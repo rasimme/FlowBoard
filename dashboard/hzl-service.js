@@ -132,16 +132,52 @@ function _isJsonObject(value) {
  * TaskUpdated's metadata projection replaces the complete JSON value, so a
  * partial `{ flowboard: ... }` event would otherwise erase unrelated
  * namespaces (and any flowboard fields not present in the patch).
+ *
+ * T-533: a key whose patch value is `undefined` is removed from the result.
+ * JSON has no `undefined`, so such a key never survived serialization anyway;
+ * making the removal explicit lets callers retire a key (e.g. the legacy
+ * `flowboard.blocked`) instead of the merge silently carrying the old value
+ * forward on every write.
  */
 function _deepMergeJson(base, patch) {
   if (!_isJsonObject(base) || !_isJsonObject(patch)) return _cloneJson(patch);
   const out = _cloneJson(base) || {};
   for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) {
+      delete out[key];
+      continue;
+    }
     out[key] = _isJsonObject(out[key]) && _isJsonObject(value)
       ? _deepMergeJson(out[key], value)
       : _cloneJson(value);
   }
   return out;
+}
+
+/**
+ * T-533: structural equality of two JSON values. Object key order is ignored
+ * and `undefined` members count as absent, matching what a JSON round trip
+ * through the event store would persist.
+ */
+function _jsonDeepEqual(a, b) {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!_jsonDeepEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const aKeys = Object.keys(a).filter((k) => a[k] !== undefined);
+  const bKeys = Object.keys(b).filter((k) => b[k] !== undefined);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const key of aKeys) {
+    if (!Object.prototype.hasOwnProperty.call(b, key) || b[key] === undefined) return false;
+    if (!_jsonDeepEqual(a[key], b[key])) return false;
+  }
+  return true;
 }
 
 function _normalizeStuckIndicator(value) {
@@ -462,6 +498,16 @@ function _restoreChild(project, cached) {
   cached.status = 'done';
 }
 
+/**
+ * Persist a metadata patch as one `task_updated` event.
+ *
+ * Returns `true` when an event was appended and `false` when the merged
+ * result equals the stored metadata (T-533). Every metadata event carries
+ * the full old and new value, so an unconditional append turned periodic
+ * sweeps and the boot-time work-state backfill into gigabytes of identical
+ * events. A key set to `undefined` in the patch is removed (see
+ * `_deepMergeJson`).
+ */
 function _updateMetadata(ulid, newMetadata) {
   if (!_eventStore || !_projectionEngine || !_EventType) {
     throw new Error('[hzl-service] Not initialized — call init() first');
@@ -483,12 +529,16 @@ function _updateMetadata(ulid, newMetadata) {
       && mergedMetadata.flowboard.status !== oldMeta?.flowboard?.status) {
     mergedMetadata.flowboard.enteredStatusAt = new Date().toISOString();
   }
+  // T-533: no-op guard. Nothing changed, so nothing is appended; the
+  // projection already reflects this exact value.
+  if (_jsonDeepEqual(oldMeta, mergedMetadata)) return false;
   const event = _eventStore.append({
     task_id: ulid,
     type: _EventType.TaskUpdated,
     data: { field: 'metadata', old_value: oldMeta, new_value: mergedMetadata },
   });
   _projectionEngine.applyEvent(event);
+  return true;
 }
 
 /**
