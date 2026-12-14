@@ -58,6 +58,11 @@ async function main() {
     await hzl.init(dbFile);
     hzl.createProject('t533');
 
+    // --- journal_size_limit ---------------------------------------------
+    assert.equal(pragma(hzl.getEventsDb(), 'journal_size_limit'), 64 * 1024 * 1024);
+    assert.equal(pragma(hzl.getCacheDb(), 'journal_size_limit'), 64 * 1024 * 1024);
+    ok('events and cache connections cap the WAL at 64 MB');
+
     // --- no-op guard ------------------------------------------------------
     const task = hzl.createTask('t533', { title: 'noop', status: 'open', description: 'same' });
     const before = eventCount();

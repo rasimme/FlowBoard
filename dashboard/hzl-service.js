@@ -572,6 +572,9 @@ function _ensureCanonicalWorkStateMetadata(hzlTask) {
 
 // --- Init ---
 
+/** T-533: upper bound for the WAL file left on disk after a checkpoint. */
+const WAL_JOURNAL_SIZE_LIMIT_BYTES = 64 * 1024 * 1024;
+
 async function init(dbPath) {
   const { createDatastore } = await import('hzl-core/db/datastore.js');
   const { EventStore }       = await import('hzl-core/events/store.js');
@@ -599,6 +602,18 @@ async function init(dbPath) {
     events: { path: eventsDbPath },
     cache:  { path: cacheDbPath },
   });
+
+  // T-533: hzl-core enables WAL but sets no journal_size_limit, so the WAL
+  // file stays at its high-water mark (hundreds of MB) after a checkpoint.
+  // Cap what SQLite keeps on disk after each checkpoint. Set here rather than
+  // in hzl-core; best-effort, because an embedded replica may reject pragmas.
+  for (const db of [datastore.eventsDb, datastore.cacheDb]) {
+    try {
+      db.exec(`PRAGMA journal_size_limit=${WAL_JOURNAL_SIZE_LIMIT_BYTES}`);
+    } catch (e) {
+      console.warn('[hzl-service] journal_size_limit not applied:', e.message);
+    }
+  }
 
   // T-417-21: the cache DB holds the GitHub token and other settings at rest.
   // Restrict the DB files to owner-only (0600) so a secret never sits world/
