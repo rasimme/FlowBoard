@@ -218,12 +218,18 @@ function resolveWorkStatePayload(payload = {}, current = null, { now = new Date(
 }
 
 function workStateMetadata(flowboard, resolved) {
-  const { blocked: _legacyBlocked, ...existing } = isPlainObject(flowboard) ? flowboard : {};
-  return {
+  const source = isPlainObject(flowboard) ? flowboard : {};
+  const { blocked: _legacyBlocked, ...existing } = source;
+  const out = {
     ...existing,
     workState: resolved.workState,
     workStateDetails: resolved.workStateDetails,
   };
+  // T-533: metadata writes deep-merge into the stored value, so omitting the
+  // retired key would keep it forever. An explicit `undefined` tells the
+  // merge to remove it; JSON serialization drops the member either way.
+  if (Object.prototype.hasOwnProperty.call(source, 'blocked')) out.blocked = undefined;
+  return out;
 }
 
 module.exports = {
