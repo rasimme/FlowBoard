@@ -14,6 +14,7 @@ const {
 const taskCreationPolicy = require('./task-creation-policy.js');
 const taskDiscipline = require('./task-discipline.js');
 const policyLedger = require('./policy-ledger.js');
+const { stuckIndicatorMateriallyEqual } = require('./hzl-compaction.js');
 
 // =============================================================================
 // T-248: Stuck-Task Notification Contract
@@ -3443,7 +3444,12 @@ function evaluateStuckIndicators(opts = {}) {
 
     const indicator = _indicatorForEntry(task, entry, now, opts);
     const current = _normalizeStuckIndicator(task.stuckIndicator);
-    const material = JSON.stringify(current) !== JSON.stringify(indicator);
+    // T-531: `updatedAt` and the derived `message` ("no checkpoint for
+    // <N>min") change on every sweep. Persisting them appended one full
+    // metadata event per stuck task per sweep; only a material change is
+    // written. The cache below still receives the fresh indicator, so API
+    // and UI show the current message.
+    const material = !stuckIndicatorMateriallyEqual(current, indicator);
     if (material || !current?.active) {
       const ulid = _fbToUlid.get(`${task._project}:${task.id}`);
       const hzlTask = ulid ? _taskService.getTaskById(ulid) : null;
@@ -3494,7 +3500,8 @@ function reevaluateStuckIndicator(project, flowboardId, opts = {}) {
   const now = opts.now ? new Date(opts.now).toISOString() : new Date().toISOString();
   const indicator = _indicatorForEntry(task, entry, now, opts);
   const current = _normalizeStuckIndicator(task.stuckIndicator);
-  if (JSON.stringify(current) !== JSON.stringify(indicator) || !current?.active) {
+  // T-531: same material-change rule as evaluateStuckIndicators().
+  if (!stuckIndicatorMateriallyEqual(current, indicator) || !current?.active) {
     const hzlTask = _taskService.getTaskById(ulid);
     if (hzlTask) {
       // Deliberately preserve every existing metadata namespace and all
