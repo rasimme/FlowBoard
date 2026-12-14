@@ -29,9 +29,9 @@ Search, backup, pruning, dependency validation, and hook observability are integ
 | File | Role |
 |------|------|
 | `~/.openclaw/workspace/.hzl/flowboard.db` | HZL event store (canonical) |
-| `~/.openclaw/workspace/.hzl/flowboard-cache.db` | Cache DB — read-side projections derived from the event store |
+| `~/.openclaw/workspace/.hzl/flowboard-cache.db` | Cache DB — read-side projections derived from the event store, plus non-rebuildable operational state (`hook_outbox`, `workflow_ops`) |
 
-The cache DB is regenerable from the event store. If cache and event store disagree, the event store wins.
+The projection tables in the cache DB are regenerable from the event store; `hook_outbox` (pending hook deliveries) and `workflow_ops` (workflow idempotency) are not. If projections and event store disagree, the event store wins.
 
 ## Lease semantics
 
@@ -79,7 +79,7 @@ If you find code treating any of these as derivable from HZL events, that is a b
 
 - **Migrations**: `dashboard/migrations.js` holds idempotent migrations m001–m012 (tasks.json → HZL, `_index.md` → `flowboard_projects`, `ACTIVE-PROJECT.md` → `flowboard_agents`, project-path move, session-log consolidation, …, m008 canvas schema, m012 session-scoped project binding). Run via `node dashboard/migrate-tasks.js` or auto-run on server startup. The canvas *data* import is separate and user-gated — see `GET/POST /api/migrations/canvas/status|run`.
 - **Env flags**: HZL is always enabled (the `HZL_ENABLED` flag was removed in T-129-1); `HZL_DB_PATH` overrides the default database path.
-- **Cache rebuild**: deleting `flowboard-cache.db*` forces the server to rebuild projections from the event store on next start.
+- **Cache rebuild**: deleting `flowboard-cache.db*` forces the server to rebuild projections from the event store on next start, but it also drops queued hook deliveries and workflow idempotency records. Back it up first and only delete it when that loss is acceptable.
 - **Maintenance / DB size** (ADR-0045): `node dashboard/scripts/hzl-maintenance.mjs` inspects the events DB (dry run by default, honours `HZL_DB_PATH`). With the dashboard service **stopped**, `--apply --backup-dir <dir> --archive-dir <dir>` backs up and integrity-checks both DB files, archives transient stuck-indicator noise events and identical no-op metadata rewrites (`--skip-identical` to keep the latter) as gzip'ed JSONL, deletes them in one transaction (append-only trigger restored), updates the integrity watermark and runs `VACUUM`. The tool refuses (exit 3) while another connection holds the DB. `--verify-against <backup>/flowboard.db` proves the projections are unchanged; `--checkpoint-only --apply` truncates the WAL and is safe while the service runs (VACUUM only when idle and the freelist exceeds `--vacuum-threshold`, default 20 %). Start the service again afterwards; the archive restores via `BackupService.importEvents` if ever needed.
 
 ## Related
