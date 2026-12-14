@@ -59,7 +59,8 @@ Fixing the writers stops the growth, but the existing noise stays forever under 
 4. Run `--apply --db <events DB> --backup-dir <dir> --archive-dir <dir>` (pass `--cache-db` if the events DB name does not end in `.db`). If no cache DB exists, the watermark pre-check and update are skipped and the server stores a fresh baseline on first boot.
 5. Copy the backup to different storage before restarting; a copy-on-write clone on the same APFS volume protects against operator error but not against volume loss.
 6. Optionally run `--verify-against <backup>/<events DB name>` to prove the projections are unchanged.
-7. Start the service and check the boot log for `REGRESSION`. If the run was interrupted after the delete, use `--repair-watermark` (Decision 4) instead of restoring.
+7. If `--apply` did not exit 0 after the delete committed, run `--repair-watermark --archive <archive> --apply` (Decision 4) **before** starting the service: once the service appends events, the repair's max-id check can no longer pass.
+8. Start the service and check the boot log for `REGRESSION`.
 
 ## Alternatives considered
 

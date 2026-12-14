@@ -468,7 +468,7 @@ async function runRepairWatermark(opts) {
     }
     for (const e of batch) stillPresent += lookup.get(e.id, e.event_id).c;
     if (lines !== manifest.deleted || lines !== manifest.archive.lines) {
-      throw new Error(`archive has ${lines} lines, manifest records ${manifest.deleted}`);
+      throw new Error(`archive has ${lines} lines, manifest records deleted=${manifest.deleted} archive.lines=${manifest.archive.lines}`);
     }
     if (stillPresent !== 0) throw new Error(`${stillPresent} archived events still exist in the DB — the delete did not commit; no repair needed`);
     const stored = integrity.getStoredWatermark(cacheDb);
