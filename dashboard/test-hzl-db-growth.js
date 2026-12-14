@@ -13,6 +13,7 @@ const WORKDIR = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-t531-growth-'))
 process.env.OPENCLAW_WORKSPACE = WORKDIR;
 
 const assert = require('node:assert/strict');
+const Database = require('libsql');
 const hzl = require('./hzl-service.js');
 const compaction = require('./hzl-compaction.js');
 
@@ -76,6 +77,49 @@ async function main() {
     assert.equal(compaction.isTransientIndicatorNoise({ field: 'metadata', old_value: meta(null), new_value: meta(b) }), false);
     assert.equal(compaction.isTransientIndicatorNoise({ field: 'title', old_value: meta(a), new_value: meta(b) }), false);
   });
+
+  check('actor-attributed events are never classified for removal', () => {
+    for (const column of ['author', 'agent_id', 'session_id', 'correlation_id', 'causation_id']) {
+      assert.equal(compaction.hasActorAttribution({ [column]: 'x' }), true, column);
+    }
+    assert.equal(compaction.hasActorAttribution({ author: null, agent_id: null, session_id: undefined, correlation_id: null, causation_id: null }), false);
+  });
+  check('findTransientNoise skips attributed rows (SQL and JS)', () => {
+    const db = new Database(':memory:');
+    db.exec(`CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT, task_id TEXT, type TEXT, data TEXT,
+      schema_version INTEGER DEFAULT 1, author TEXT, agent_id TEXT, session_id TEXT, correlation_id TEXT, causation_id TEXT, timestamp TEXT)`);
+    const ind = (m, u) => ({ flowboard: { id: 'T-1', stuckIndicator: { reason: 'stale', message: m, updatedAt: u } } });
+    const ins = db.prepare('INSERT INTO events (event_id, task_id, type, data, author, agent_id, session_id, correlation_id, causation_id) VALUES (?,?,?,?,?,?,?,?,?)');
+    const data = JSON.stringify({ field: 'metadata', old_value: ind('a', '1'), new_value: ind('b', '2') });
+    ins.run('plain', 't1', 'task_updated', data, null, null, null, null, null);
+    ins.run('author', 't1', 'task_updated', data, 'x', null, null, null, null);
+    ins.run('agent', 't1', 'task_updated', data, null, 'x', null, null, null);
+    ins.run('session', 't1', 'task_updated', data, null, null, 'x', null, null);
+    ins.run('corr', 't1', 'task_updated', data, null, null, null, 'x', null);
+    ins.run('cause', 't1', 'task_updated', data, null, null, null, null, 'x');
+    const same = JSON.stringify({ field: 'metadata', old_value: ind('a', '1'), new_value: ind('a', '1') });
+    ins.run('same-plain', 't1', 'task_updated', same, null, null, null, null, null);
+    ins.run('same-author', 't1', 'task_updated', same, 'x', null, null, null, null);
+    ins.run('latest', 't1', 'task_updated', data, null, null, null, null, null); // protected as latest
+    const r = compaction.findTransientNoise(db, { includeIdentical: true });
+    assert.deepEqual(r.ids, [1, 7]);
+    db.close();
+  });
+  await (async () => {
+    const db = new Database(':memory:');
+    db.exec(`CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT, task_id TEXT, type TEXT, data TEXT,
+      schema_version INTEGER DEFAULT 1, author TEXT, agent_id TEXT, session_id TEXT, correlation_id TEXT, causation_id TEXT, timestamp TEXT)`);
+    for (let i = 0; i < 3; i++) db.prepare("INSERT INTO events (event_id, task_id, type, data, timestamp) VALUES (?, 't', 'x', ?, 'ts')").run(`e${i}`, JSON.stringify({ n: i }));
+    const file = path.join(WORKDIR, 'verify.jsonl.gz');
+    const written = await compaction.writeArchive(db, [1, 2, 3], file);
+    assert.deepEqual(await compaction.verifyArchive(file, db, [1, 2, 3]), { lines: 3 });
+    db.prepare("UPDATE events SET data = '{\"n\":99}' WHERE id = 2").run();
+    await assert.rejects(compaction.verifyArchive(file, db, [1, 2, 3]), /content mismatch/);
+    await assert.rejects(compaction.verifyArchive(file, db, [1, 2]), /id mismatch/);
+    db.close();
+    passed++;
+    console.log(`  ✅ verifyArchive compares payload, not only ids (${written.lines} lines)`);
+  })();
 
   // --- live monitor write path ---------------------------------------------
   await hzl.init(path.join(WORKDIR, 'flowboard.db'));

@@ -23,6 +23,7 @@
 
 const fs = require('fs');
 const zlib = require('zlib');
+const crypto = require('crypto');
 const readline = require('readline');
 
 /** Indicator fields that change on every sweep without carrying state. */
@@ -107,8 +108,10 @@ const DELETE_TRIGGER = 'events_no_delete';
 // order differences), never false positives; every candidate is re-verified
 // in JS with isTransientIndicatorNoise().
 const CANDIDATE_SQL = `
-  SELECT id, task_id, data FROM events
+  SELECT id, task_id, data, author, agent_id, session_id, correlation_id, causation_id FROM events
   WHERE id > ? AND type = 'task_updated'
+    AND author IS NULL AND agent_id IS NULL AND session_id IS NULL
+    AND correlation_id IS NULL AND causation_id IS NULL
     AND json_extract(data, '$.field') = 'metadata'
     AND json_type(data, '$.old_value.flowboard.stuckIndicator') = 'object'
     AND json_type(data, '$.new_value.flowboard.stuckIndicator') = 'object'
@@ -129,11 +132,23 @@ function isIdenticalMetadataRewrite(data) {
 }
 
 const IDENTICAL_SQL = `
-  SELECT id, task_id, data FROM events
+  SELECT id, task_id, data, author, agent_id, session_id, correlation_id, causation_id FROM events
   WHERE id > ? AND type = 'task_updated'
+    AND author IS NULL AND agent_id IS NULL AND session_id IS NULL
+    AND correlation_id IS NULL AND causation_id IS NULL
     AND json_extract(data, '$.field') = 'metadata'
     AND json_extract(data, '$.old_value') = json_extract(data, '$.new_value')
   ORDER BY id ASC LIMIT ?`;
+
+/**
+ * True when an events row carries any actor attribution. Such events are
+ * never compacted: the monitor's noise events are system writes without an
+ * author, agent, session, correlation or causation id.
+ */
+function hasActorAttribution(row) {
+  return ['author', 'agent_id', 'session_id', 'correlation_id', 'causation_id']
+    .some(column => row[column] !== null && row[column] !== undefined);
+}
 
 /**
  * Find the ids of all removable noise events. Never returns the latest
@@ -161,6 +176,7 @@ function findTransientNoise(eventsDb, { batchSize = 5000, onProgress, includeIde
     for (const row of rows) {
       lastId = row.id;
       candidates++;
+      if (hasActorAttribution(row)) continue;
       let data;
       try { data = JSON.parse(row.data); } catch { continue; }
       if (!isTransientIndicatorNoise(data)) continue;
@@ -178,6 +194,7 @@ function findTransientNoise(eventsDb, { batchSize = 5000, onProgress, includeIde
       if (rows.length === 0) break;
       for (const row of rows) {
         lastId = row.id;
+        if (hasActorAttribution(row)) continue;
         let data;
         try { data = JSON.parse(row.data); } catch { continue; }
         if (!isIdenticalMetadataRewrite(data)) continue;
@@ -199,13 +216,19 @@ function findTransientNoise(eventsDb, { batchSize = 5000, onProgress, includeIde
   };
 }
 
-/** Serialize one events row exactly like hzl-core BackupService.exportEvents. */
-function exportEventLine(row) {
+/**
+ * Serialize one events row as an archive line: the BackupService.exportEvents
+ * shape plus the original rowid (`id`) and `schema_version`, so the archive
+ * is a complete audit record. It is NOT an import format — see ADR-0045.
+ */
+function archiveEventLine(row) {
   return JSON.stringify({
+    id: row.id,
     event_id: row.event_id,
     task_id: row.task_id,
     type: row.type,
     data: JSON.parse(row.data),
+    schema_version: row.schema_version,
     author: row.author ?? undefined,
     agent_id: row.agent_id ?? undefined,
     session_id: row.session_id ?? undefined,
@@ -213,6 +236,15 @@ function exportEventLine(row) {
     causation_id: row.causation_id ?? undefined,
     timestamp: row.timestamp,
   });
+}
+
+const ARCHIVE_ROW_SQL = `
+  SELECT id, event_id, task_id, type, data, schema_version, author, agent_id, session_id,
+         correlation_id, causation_id, timestamp
+  FROM events WHERE id IN (%IDS%) ORDER BY id ASC`;
+
+function _fetchRows(eventsDb, chunk) {
+  return eventsDb.prepare(ARCHIVE_ROW_SQL.replace('%IDS%', chunk.map(() => '?').join(','))).all(...chunk);
 }
 
 function* _chunks(list, size) {
@@ -234,17 +266,14 @@ async function writeArchive(eventsDb, ids, archivePath, { chunkSize = 500 } = {}
   gzip.pipe(out);
   const eventIds = [];
   for (const chunk of _chunks(ids, chunkSize)) {
-    const rows = eventsDb.prepare(`
-      SELECT id, event_id, task_id, type, data, author, agent_id, session_id,
-             correlation_id, causation_id, timestamp
-      FROM events WHERE id IN (${chunk.map(() => '?').join(',')}) ORDER BY id ASC`).all(...chunk);
+    const rows = _fetchRows(eventsDb, chunk);
     if (rows.length !== chunk.length) {
       gzip.destroy();
       throw new Error(`archive: expected ${chunk.length} rows, read ${rows.length}`);
     }
     for (const row of rows) {
       eventIds.push(row.event_id);
-      if (!gzip.write(`${exportEventLine(row)}\n`)) {
+      if (!gzip.write(`${archiveEventLine(row)}\n`)) {
         await new Promise(resolve => gzip.once('drain', resolve));
       }
     }
@@ -254,23 +283,60 @@ async function writeArchive(eventsDb, ids, archivePath, { chunkSize = 500 } = {}
   return { lines: eventIds.length, eventIds };
 }
 
-/** Re-read an archive and verify it contains exactly the expected events. */
-async function verifyArchive(archivePath, expectedEventIds) {
+/** Stream the parsed lines of a gzip'ed JSONL archive together with the raw text. */
+async function* readArchive(archivePath) {
   const input = fs.createReadStream(archivePath).pipe(zlib.createGunzip());
   const rl = readline.createInterface({ input, crlfDelay: Infinity });
-  let lines = 0;
   for await (const line of rl) {
     if (!line) continue;
-    const parsed = JSON.parse(line);
-    if (parsed.event_id !== expectedEventIds[lines]) {
-      throw new Error(`archive verification failed at line ${lines + 1}: event_id mismatch`);
+    yield { line, parsed: JSON.parse(line) };
+  }
+}
+
+/**
+ * Re-read an archive and verify it against the live rows it was written
+ * from: same count, same order, and every line byte-identical to the line
+ * regenerated from the current row (payload, attribution, timestamp).
+ */
+async function verifyArchive(archivePath, eventsDb, ids, { chunkSize = 500 } = {}) {
+  let lines = 0;
+  let pending = [];
+  const compareBatch = () => {
+    const rows = _fetchRows(eventsDb, pending.map(p => p.id));
+    if (rows.length !== pending.length) {
+      throw new Error(`archive verification failed: ${pending.length - rows.length} source rows missing`);
+    }
+    rows.forEach((row, i) => {
+      if (archiveEventLine(row) !== pending[i].line) {
+        throw new Error(`archive verification failed at line ${pending[i].no}: content mismatch for event ${row.event_id}`);
+      }
+    });
+    pending = [];
+  };
+  for await (const { line, parsed } of readArchive(archivePath)) {
+    if (parsed.id !== ids[lines]) {
+      throw new Error(`archive verification failed at line ${lines + 1}: id mismatch`);
     }
     lines++;
+    pending.push({ id: parsed.id, line, no: lines });
+    if (pending.length >= chunkSize) compareBatch();
   }
-  if (lines !== expectedEventIds.length) {
-    throw new Error(`archive verification failed: ${lines} lines, expected ${expectedEventIds.length}`);
+  if (pending.length) compareBatch();
+  if (lines !== ids.length) {
+    throw new Error(`archive verification failed: ${lines} lines, expected ${ids.length}`);
   }
   return { lines };
+}
+
+/** SHA-256 (hex) of a file, streamed. */
+function sha256File(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    fs.createReadStream(filePath)
+      .on('data', chunk => hash.update(chunk))
+      .on('error', reject)
+      .on('end', () => resolve(hash.digest('hex')));
+  });
 }
 
 /**
@@ -279,7 +345,7 @@ async function verifyArchive(archivePath, expectedEventIds) {
  * with its exact original SQL. Any failure rolls everything back, including
  * the trigger drop.
  */
-function deleteEventsWithTrigger(eventsDb, ids) {
+function deleteEventsWithTrigger(eventsDb, ids, { expectedMaxId } = {}) {
   const trigger = eventsDb.prepare(
     "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?"
   ).get(DELETE_TRIGGER);
@@ -302,6 +368,10 @@ function deleteEventsWithTrigger(eventsDb, ids) {
     if (result.changes !== ids.length || before - after !== ids.length) {
       throw new Error(`delete count mismatch: expected ${ids.length}, deleted ${result.changes}`);
     }
+    if (expectedMaxId !== undefined) {
+      const maxId = eventsDb.prepare('SELECT COALESCE(MAX(id), 0) AS m FROM events').get().m;
+      if (maxId !== expectedMaxId) throw new Error('max event id changed — this must never happen');
+    }
     eventsDb.exec('DROP TABLE temp.hzl_compaction_ids');
     eventsDb.exec('COMMIT');
     return { deleted: result.changes, before, after };
@@ -320,8 +390,11 @@ module.exports = {
   isTransientIndicatorNoise,
   isIdenticalMetadataRewrite,
   findTransientNoise,
-  exportEventLine,
+  hasActorAttribution,
+  archiveEventLine,
+  readArchive,
   writeArchive,
   verifyArchive,
+  sha256File,
   deleteEventsWithTrigger,
 };

@@ -4,9 +4,12 @@
 // Modes
 //   (default)          transient-noise compaction: backup -> archive -> delete -> VACUUM
 //                      (stuck-indicator volatile-only updates + identical no-op metadata rewrites)
-//   --checkpoint-only  WAL truncate (safe while the service runs) and an
-//                      optional VACUUM when the freelist exceeds a threshold
+//   --checkpoint-only  WAL checkpoint (PASSIVE while the DB is in use, TRUNCATE
+//                      when idle) and an optional VACUUM when idle and the
+//                      freelist exceeds a threshold
 //   --verify-against   rebuild projections from two events DBs and compare them
+//   --repair-watermark recovery after an interrupted compaction: re-store the
+//                      integrity watermark from the archive manifest
 //
 // Everything is a dry run unless --apply is given.
 //
@@ -21,6 +24,7 @@
 //        --backup-dir <dir> --archive-dir <dir>                          # compact
 //   node scripts/hzl-maintenance.mjs --checkpoint-only [--apply] [--vacuum-threshold <pct>]
 //   node scripts/hzl-maintenance.mjs --db <compacted> --verify-against <original>
+//   node scripts/hzl-maintenance.mjs --db <path> --repair-watermark --archive <file> [--apply]
 //
 // Exit codes: 0 ok, 1 failure (nothing deleted unless stated), 2 usage error,
 // 3 database in use (service still running).
@@ -48,6 +52,8 @@ function usage() {
 Options:
   --db <path>              events DB (default: $HZL_DB_PATH or
                            $OPENCLAW_WORKSPACE/.hzl/flowboard.db)
+  --cache-db <path>        cache DB (default: <db without .db>-cache.db; required
+                           when the events DB name does not end in .db)
   --apply                  perform changes (default is a dry run)
   --backup-dir <dir>       required with --apply (compaction): backup target
   --archive-dir <dir>      required with --apply (compaction): JSONL.gz archive target
@@ -57,11 +63,16 @@ Options:
   --skip-identical         do not compact metadata events whose old and new
                            value are identical (no-op rewrites; compacted
                            by default)
-  --checkpoint-only        only truncate the WAL; VACUUM when the freelist is
-                           above --vacuum-threshold and the DB is not in use
+  --checkpoint-only        only checkpoint the WAL (PASSIVE while the DB is in
+                           use); TRUNCATE + VACUUM (freelist above
+                           --vacuum-threshold) only when the DB is idle
   --vacuum-threshold <pct> freelist share that triggers VACUUM (default 20)
   --verify-against <path>  rebuild projections from --db and <path> into
                            temporary cache DBs and compare them (read-only)
+  --repair-watermark       re-store the integrity watermark after an interrupted
+                           compaction; needs --archive, checks the archive
+                           manifest against the live DB (add --apply to write)
+  --archive <file>         archive (.jsonl.gz) written by the interrupted run
   -h, --help               show this help`);
 }
 
@@ -79,6 +90,9 @@ function parseArgs(argv) {
       case '--backup-dir': opts.backupDir = takeValue(i, arg); i++; break;
       case '--archive-dir': opts.archiveDir = takeValue(i, arg); i++; break;
       case '--verify-against': opts.verifyAgainst = takeValue(i, arg); i++; break;
+      case '--cache-db': opts.cacheDb = takeValue(i, arg); i++; break;
+      case '--archive': opts.archive = takeValue(i, arg); i++; break;
+      case '--repair-watermark': opts.repairWatermark = true; break;
       case '--vacuum-threshold': {
         const n = Number(takeValue(i, arg)); i++;
         if (!Number.isFinite(n) || n < 0 || n > 100) throw new UsageError('--vacuum-threshold must be 0..100');
@@ -99,7 +113,10 @@ function parseArgs(argv) {
     opts.db = process.env.HZL_DB_PATH || path.join(workspace, '.hzl', 'flowboard.db');
   }
   opts.db = path.resolve(opts.db);
-  if (opts.apply && !opts.checkpointOnly && !opts.verifyAgainst && (!opts.backupDir || !opts.archiveDir)) {
+  if (opts.cacheDb) opts.cacheDb = path.resolve(opts.cacheDb);
+  if (opts.repairWatermark && !opts.archive) throw new UsageError('--repair-watermark needs --archive <file>');
+  if (opts.archive && !opts.repairWatermark) throw new UsageError('--archive is only valid with --repair-watermark');
+  if (opts.apply && !opts.checkpointOnly && !opts.verifyAgainst && !opts.repairWatermark && (!opts.backupDir || !opts.archiveDir)) {
     throw new UsageError('--apply requires --backup-dir and --archive-dir');
   }
   return opts;
@@ -121,8 +138,19 @@ function totalSize(dbPath) {
   return dbFiles(dbPath).reduce((sum, f) => sum + fileSize(f), 0);
 }
 
-function cachePathFor(dbPath) {
-  return dbPath.replace(/\.db$/, '-cache.db');
+/**
+ * The cache DB belonging to an events DB. An explicit --cache-db wins; the
+ * default is derived only from a `*.db` name so it can never resolve to the
+ * events DB itself.
+ */
+function cachePathFor(opts) {
+  if (opts.cacheDb) return opts.cacheDb;
+  if (!/\.db$/.test(opts.db)) {
+    throw new UsageError(`cannot derive the cache DB path from ${opts.db} (name does not end in .db); pass --cache-db <path>`);
+  }
+  const derived = opts.db.replace(/\.db$/, '-cache.db');
+  if (derived === opts.db) throw new UsageError('derived cache DB path equals the events DB; pass --cache-db <path>');
+  return derived;
 }
 
 /**
@@ -164,11 +192,12 @@ function noiseBytes(db, ids) {
   return bytes;
 }
 
-function backupDatabase(dbPath, backupRoot, { quickCheck }) {
+function backupDatabase(dbPath, cachePath, backupRoot, { quickCheck }) {
   const target = path.join(path.resolve(backupRoot), stamp());
   fs.mkdirSync(target, { recursive: true, mode: 0o700 });
   const copied = [];
-  for (const src of [...dbFiles(dbPath), ...dbFiles(cachePathFor(dbPath))]) {
+  const cacheCopied = [];
+  for (const src of [...dbFiles(dbPath), ...(cachePath ? dbFiles(cachePath) : [])]) {
     if (!fs.existsSync(src)) continue;
     const dest = path.join(target, path.basename(src));
     // COPYFILE_FICLONE uses a copy-on-write clone where the filesystem
@@ -177,25 +206,42 @@ function backupDatabase(dbPath, backupRoot, { quickCheck }) {
     if (fileSize(dest) !== fileSize(src)) throw new Error(`backup size mismatch for ${src}`);
     copied.push(dest);
   }
-  const backupDb = path.join(target, path.basename(dbPath));
-  const check = new Database(backupDb);
+  const pragma = quickCheck ? 'quick_check' : 'integrity_check';
+  const verifyCopy = (file, withEvents) => {
+    const db = new Database(file);
+    try {
+      const rows = db.prepare(`PRAGMA ${pragma}`).all();
+      const result = rows.map(r => Object.values(r)[0]).join('; ');
+      if (result !== 'ok') throw new Error(`backup ${pragma} failed for ${path.basename(file)}: ${result}`);
+      return withEvents ? db.prepare('SELECT COUNT(*) AS c FROM events').get().c : null;
+    } finally {
+      db.close();
+    }
+  };
+  const events = verifyCopy(path.join(target, path.basename(dbPath)), true);
+  let cacheChecked = false;
+  if (cachePath && fs.existsSync(cachePath)) {
+    verifyCopy(path.join(target, path.basename(cachePath)), false);
+    cacheChecked = true;
+  }
+  return { dir: target, files: copied, check: pragma, events, cacheChecked };
+}
+
+/** Watermark + compaction marker in ONE cache-DB transaction. */
+function updateWatermark(cacheDb, current, record) {
+  cacheDb.exec('BEGIN IMMEDIATE');
   try {
-    const pragma = quickCheck ? 'quick_check' : 'integrity_check';
-    const rows = check.prepare(`PRAGMA ${pragma}`).all();
-    const result = rows.map(r => Object.values(r)[0]).join('; ');
-    if (result !== 'ok') throw new Error(`backup ${pragma} failed: ${result}`);
-    const count = check.prepare('SELECT COUNT(*) AS c FROM events').get().c;
-    return { dir: target, files: copied, check: pragma, events: count };
-  } finally {
-    check.close();
+    integrity.storeWatermark(cacheDb, current);
+    cacheDb.prepare('INSERT OR REPLACE INTO hzl_local_meta (key, value) VALUES (?, ?)')
+      .run(COMPACTION_MARKER_KEY, JSON.stringify(record));
+    cacheDb.exec('COMMIT');
+  } catch (error) {
+    try { cacheDb.exec('ROLLBACK'); } catch { /* already rolled back */ }
+    throw error;
   }
 }
 
-function updateWatermark(cacheDb, current, record) {
-  integrity.storeWatermark(cacheDb, current);
-  cacheDb.prepare('INSERT OR REPLACE INTO hzl_local_meta (key, value) VALUES (?, ?)')
-    .run(COMPACTION_MARKER_KEY, JSON.stringify(record));
-}
+const manifestPathFor = archivePath => `${archivePath}.manifest.json`;
 
 function checkpointAndVacuum(db, { vacuum }) {
   const cp = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
@@ -210,8 +256,8 @@ function checkpointAndVacuum(db, { vacuum }) {
 
 async function runCompaction(opts) {
   const started = Date.now();
-  const cachePath = cachePathFor(opts.db);
-  const hasCache = fs.existsSync(cachePath);
+  const cachePath = opts.apply ? cachePathFor(opts) : null;
+  const hasCache = !!cachePath && fs.existsSync(cachePath);
   const sizeBefore = totalSize(opts.db);
 
   // Dry run: plain connection, no lock needed, nothing is written.
@@ -237,7 +283,13 @@ async function runCompaction(opts) {
   }
 
   const db = openExclusive(opts.db);
-  const cacheDb = hasCache ? openExclusive(cachePath) : null;
+  let cacheDb = null;
+  try {
+    cacheDb = hasCache ? openExclusive(cachePath) : null;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   try {
     const before = eventStats(db);
 
@@ -251,10 +303,13 @@ async function runCompaction(opts) {
     }
 
     log(`APPLY — ${opts.db}`);
+    if (!cacheDb) {
+      log(`  note: no cache DB at ${cachePath} — watermark pre-check and update are skipped; the server stores a fresh baseline on first boot`);
+    }
     log('[1/4] backup');
-    const backup = backupDatabase(opts.db, opts.backupDir, opts);
+    const backup = backupDatabase(opts.db, cachePath, opts.backupDir, opts);
     if (backup.events !== before.count) throw new Error('backup event count differs from source');
-    log(`  ${backup.dir} (${backup.check} ok, ${backup.events} events)`);
+    log(`  ${backup.dir} (${backup.check} ok on events DB${backup.cacheChecked ? ' and cache DB' : ''}, ${backup.events} events)`);
 
     log('[2/4] scan + archive');
     const noise = compaction.findTransientNoise(db, { includeIdentical: opts.includeIdentical });
@@ -265,22 +320,39 @@ async function runCompaction(opts) {
       fs.mkdirSync(path.resolve(opts.archiveDir), { recursive: true, mode: 0o700 });
       const archivePath = path.join(path.resolve(opts.archiveDir), `hzl-transient-noise-${stamp()}.jsonl.gz`);
       const written = await compaction.writeArchive(db, noise.ids, archivePath);
-      await compaction.verifyArchive(archivePath, written.eventIds);
+      await compaction.verifyArchive(archivePath, db, noise.ids);
       archive = { path: archivePath, lines: written.lines, bytes: fileSize(archivePath) };
-      log(`  archive ${archivePath} (${written.lines} lines verified, ${mb(archive.bytes)})`);
+      log(`  archive ${archivePath} (${written.lines} lines verified against the source rows, ${mb(archive.bytes)})`);
+
+      // Manifest written BEFORE the delete: it is what --repair-watermark
+      // checks the live DB against if the run dies between the delete and
+      // the watermark write.
+      const manifestPath = manifestPathFor(archivePath);
+      fs.writeFileSync(manifestPath, `${JSON.stringify({
+        version: 1,
+        created_at: new Date().toISOString(),
+        events_db: path.basename(opts.db),
+        pre: { count: before.count, max_id: before.max_id },
+        deleted: noise.ids.length,
+        post_count: before.count - noise.ids.length,
+        archive: { file: path.basename(archivePath), lines: written.lines, sha256: await compaction.sha256File(archivePath) },
+      }, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+      log(`  manifest ${manifestPath}`);
 
       log('[3/4] delete (single transaction, trigger dropped and restored)');
-      deleted = compaction.deleteEventsWithTrigger(db, noise.ids);
-      const after = eventStats(db);
-      if (after.max_id !== before.max_id) throw new Error('max event id changed — this must never happen');
+      deleted = compaction.deleteEventsWithTrigger(db, noise.ids, { expectedMaxId: before.max_id });
       if (cacheDb) {
-        updateWatermark(cacheDb, integrity.getCurrentWatermark(db), {
-          at: new Date().toISOString(),
-          deleted: deleted.deleted,
-          before: deleted.before,
-          after: deleted.after,
-          archive: path.basename(archivePath),
-        });
+        try {
+          updateWatermark(cacheDb, integrity.getCurrentWatermark(db), {
+            at: new Date().toISOString(),
+            deleted: deleted.deleted,
+            before: deleted.before,
+            after: deleted.after,
+            archive: path.basename(archivePath),
+          });
+        } catch (error) {
+          throw new Error(`events were deleted but the watermark update failed (${error.message}). Recover with: --db ${opts.db} --repair-watermark --archive ${archivePath} --apply`);
+        }
       }
       log(`  deleted ${deleted.deleted}; events ${deleted.before} -> ${deleted.after}`);
     }
@@ -303,7 +375,7 @@ function runCheckpointOnly(opts) {
   // libsql keeps a connection's file lock until its statements are garbage
   // collected, so this mode uses exactly one connection: exclusive when the
   // DB is idle (VACUUM allowed), shared when the service is running
-  // (checkpoint only — safe alongside the live server).
+  // (PASSIVE checkpoint only — never blocks the live server's writers).
   let db;
   let exclusive = false;
   if (opts.apply) {
@@ -315,8 +387,9 @@ function runCheckpointOnly(opts) {
     }
   }
   if (!db) {
-    db = new Database(opts.db, { timeout: 5, readonly: !opts.apply });
-    db.exec('PRAGMA busy_timeout = 5000');
+    // Short busy timeout: never make the live server's writers wait on us.
+    db = new Database(opts.db, { timeout: 0.25, readonly: !opts.apply });
+    db.exec('PRAGMA busy_timeout = 250');
   }
   try {
     const stats = eventStats(db);
@@ -324,8 +397,11 @@ function runCheckpointOnly(opts) {
     log(`${opts.apply ? 'CHECKPOINT' : 'DRY RUN'} — ${opts.db}${opts.apply ? (exclusive ? ' (idle)' : ' (in use)') : ''}`);
     log(`  size ${mb(totalSize(opts.db))}, wal ${mb(fileSize(`${opts.db}-wal`))}, freelist ${freePct.toFixed(1)}%`);
     if (!opts.apply) return { dryRun: true, freePct };
-    const cp = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get();
-    log(`  wal_checkpoint(TRUNCATE): busy=${cp.busy} log=${cp.log} checkpointed=${cp.checkpointed}`);
+    // TRUNCATE blocks writers while it waits for readers and resets the WAL;
+    // only do that when nobody else uses the DB. PASSIVE never blocks them.
+    const mode = exclusive ? 'TRUNCATE' : 'PASSIVE';
+    const cp = db.prepare(`PRAGMA wal_checkpoint(${mode})`).get();
+    log(`  wal_checkpoint(${mode}): busy=${cp.busy} log=${cp.log} checkpointed=${cp.checkpointed}`);
     if (freePct <= opts.vacuumThreshold) {
       log(`  freelist ${freePct.toFixed(1)}% <= ${opts.vacuumThreshold}% — no VACUUM`);
       return { dryRun: false, freePct, vacuumed: false };
@@ -339,6 +415,81 @@ function runCheckpointOnly(opts) {
     log(`  VACUUM ${mb(before)} -> ${mb(totalSize(opts.db))}`);
     return { dryRun: false, freePct, vacuumed: true };
   } finally {
+    db.close();
+  }
+}
+
+/**
+ * Recovery after a compaction that died between the delete commit and the
+ * watermark write. Nothing is trusted blindly: the archive is checked against
+ * its manifest (sha256, line count), the live DB must satisfy
+ * count + deleted == pre-compaction count with an unchanged max id, and none
+ * of the archived events may still exist.
+ */
+async function runRepairWatermark(opts) {
+  const archivePath = path.resolve(opts.archive);
+  const manifestPath = manifestPathFor(archivePath);
+  if (!fs.existsSync(archivePath)) throw new Error(`archive not found: ${archivePath}`);
+  if (!fs.existsSync(manifestPath)) throw new Error(`manifest not found: ${manifestPath}`);
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  if (manifest.version !== 1) throw new Error(`unsupported manifest version ${manifest.version}`);
+  if (manifest.events_db !== path.basename(opts.db)) {
+    throw new Error(`manifest belongs to ${manifest.events_db}, not ${path.basename(opts.db)}`);
+  }
+  const cachePath = cachePathFor(opts);
+  if (!fs.existsSync(cachePath)) throw new Error(`cache DB not found: ${cachePath} — nothing to repair (the server stores a fresh baseline on first boot)`);
+
+  log(`REPAIR WATERMARK ${opts.apply ? '(apply)' : '(check only)'} — ${opts.db}`);
+  const sha = await compaction.sha256File(archivePath);
+  if (sha !== manifest.archive.sha256) throw new Error('archive sha256 does not match the manifest');
+
+  const db = opts.apply ? openExclusive(opts.db) : new Database(opts.db, { readonly: true, fileMustExist: true });
+  let cacheDb = null;
+  try {
+    cacheDb = opts.apply ? openExclusive(cachePath) : new Database(cachePath, { readonly: true, fileMustExist: true });
+    const current = integrity.getCurrentWatermark(db);
+    if (current.max_id !== manifest.pre.max_id) {
+      throw new Error(`max event id ${current.max_id} differs from the recorded ${manifest.pre.max_id}`);
+    }
+    if (current.count + manifest.deleted !== manifest.pre.count) {
+      throw new Error(`event count ${current.count} + ${manifest.deleted} archived != pre-compaction ${manifest.pre.count}`);
+    }
+    let lines = 0;
+    let stillPresent = 0;
+    let batch = [];
+    const lookup = db.prepare('SELECT COUNT(*) AS c FROM events WHERE id = ? AND event_id = ?');
+    for await (const { parsed } of compaction.readArchive(archivePath)) {
+      lines++;
+      batch.push(parsed);
+      if (batch.length >= 500) {
+        for (const e of batch) stillPresent += lookup.get(e.id, e.event_id).c;
+        batch = [];
+      }
+    }
+    for (const e of batch) stillPresent += lookup.get(e.id, e.event_id).c;
+    if (lines !== manifest.deleted || lines !== manifest.archive.lines) {
+      throw new Error(`archive has ${lines} lines, manifest records ${manifest.deleted}`);
+    }
+    if (stillPresent !== 0) throw new Error(`${stillPresent} archived events still exist in the DB — the delete did not commit; no repair needed`);
+    const stored = integrity.getStoredWatermark(cacheDb);
+    log(`  checks ok: ${current.count} events + ${manifest.deleted} archived = ${manifest.pre.count}, max id ${current.max_id} unchanged`);
+    log(`  stored watermark: ${stored ? `${stored.count} events / max id ${stored.max_id}` : 'none'}`);
+    if (!opts.apply) {
+      log('Re-run with --apply (service stopped) to store the watermark.');
+      return { repaired: false };
+    }
+    updateWatermark(cacheDb, current, {
+      at: new Date().toISOString(),
+      deleted: manifest.deleted,
+      before: manifest.pre.count,
+      after: current.count,
+      archive: path.basename(archivePath),
+      repaired: true,
+    });
+    log('  watermark stored');
+    return { repaired: true };
+  } finally {
+    if (cacheDb) cacheDb.close();
     db.close();
   }
 }
@@ -358,7 +509,7 @@ async function projectionSnapshot(eventsPath) {
     ['comments-checkpoints.js', 'CommentsCheckpointsProjector'],
   ];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hzl-verify-'));
-  const eventsDb = new Database(eventsPath, { readonly: true });
+  const eventsDb = new Database(eventsPath, { readonly: true, fileMustExist: true });
   const cacheDb = new Database(path.join(tmp, 'cache.db'));
   try {
     runCacheMigrations(cacheDb);
@@ -389,9 +540,13 @@ async function projectionSnapshot(eventsPath) {
 
 async function runVerify(opts) {
   const started = Date.now();
-  log(`VERIFY projections: ${opts.db} vs ${opts.verifyAgainst}`);
+  const againstPath = path.resolve(opts.verifyAgainst);
+  for (const file of [opts.db, againstPath]) {
+    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) throw new Error(`events DB not found: ${file}`);
+  }
+  log(`VERIFY projections: ${opts.db} vs ${againstPath}`);
   const a = await projectionSnapshot(opts.db);
-  const b = await projectionSnapshot(path.resolve(opts.verifyAgainst));
+  const b = await projectionSnapshot(againstPath);
   let mismatches = 0;
   for (const table of Object.keys(a)) {
     const same = a[table].length === b[table].length && a[table].every((row, i) => row === b[table][i]);
@@ -414,10 +569,12 @@ async function main() {
   if (opts.help) { usage(); return; }
   if (!fs.existsSync(opts.db)) { console.error(`events DB not found: ${opts.db}`); process.exit(2); }
   try {
-    if (opts.verifyAgainst) await runVerify(opts);
+    if (opts.repairWatermark) await runRepairWatermark(opts);
+    else if (opts.verifyAgainst) await runVerify(opts);
     else if (opts.checkpointOnly) runCheckpointOnly(opts);
     else await runCompaction(opts);
   } catch (error) {
+    if (error instanceof UsageError) { console.error(error.message); process.exit(2); }
     if (error instanceof LockedError) { console.error(error.message); process.exit(3); }
     console.error(`hzl-maintenance failed: ${error.message}`);
     process.exit(1);

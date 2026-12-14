@@ -45,24 +45,25 @@ function ulidFor(cacheDb, taskId) {
   ).get(taskId);
 }
 
-function insertMetadataEvent(eventsDb, taskUlid, oldValue, newValue) {
+function insertMetadataEvent(eventsDb, taskUlid, oldValue, newValue, author = null) {
   eventsDb.prepare(
-    'INSERT INTO events (event_id, task_id, type, data, timestamp) VALUES (?, ?, ?, ?, ?)'
+    'INSERT INTO events (event_id, task_id, type, data, author, timestamp) VALUES (?, ?, ?, ?, ?, ?)'
   ).run(
     crypto.randomUUID(), taskUlid, 'task_updated',
     JSON.stringify({ field: 'metadata', old_value: oldValue, new_value: newValue }),
+    author,
     new Date().toISOString(),
   );
 }
 
 /** Emulate the pre-T-531 monitor: N sweeps rewriting only volatile fields. */
-function injectNoise(eventsDb, taskUlid, metadata, sweeps) {
+function injectNoise(eventsDb, taskUlid, metadata, sweeps, author = null) {
   let current = metadata;
   for (let i = 1; i <= sweeps; i++) {
     const next = JSON.parse(JSON.stringify(current));
     next.flowboard.stuckIndicator.updatedAt = new Date(Date.now() + i * 300000).toISOString();
     next.flowboard.stuckIndicator.message = `no checkpoint for ${15 + i * 5}min`;
-    insertMetadataEvent(eventsDb, taskUlid, current, next);
+    insertMetadataEvent(eventsDb, taskUlid, current, next, author);
     current = next;
   }
   return current;
@@ -116,7 +117,8 @@ async function buildFixture() {
 
   const rowA = ulidFor(cacheDb, a.id);
   const rowB = ulidFor(cacheDb, b.id);
-  injectNoise(eventsDb, rowA.task_id, JSON.parse(rowA.metadata), 5);
+  const afterNoiseA = injectNoise(eventsDb, rowA.task_id, JSON.parse(rowA.metadata), 5);
+  injectNoise(eventsDb, rowA.task_id, afterNoiseA, 1, 'operator'); // attributed: must be kept
   const metaB = JSON.parse(rowB.metadata);
   insertMetadataEvent(eventsDb, rowB.task_id, metaB, metaB); // identical: kept
   injectNoise(eventsDb, rowB.task_id, metaB, 4); // last one is protected
@@ -180,9 +182,24 @@ async function main() {
     const lines = zlib.gunzipSync(fs.readFileSync(path.join(archiveDir, file))).toString('utf8').trim().split('\n');
     assert.equal(lines.length, EXPECTED);
     const first = JSON.parse(lines[0]);
-    assert.deepEqual(Object.keys(first).sort(), ['data', 'event_id', 'task_id', 'timestamp', 'type']);
+    assert.deepEqual(Object.keys(first).sort(), ['data', 'event_id', 'id', 'schema_version', 'task_id', 'timestamp', 'type']);
+    assert.equal(typeof first.id, 'number');
+    assert.equal(first.schema_version, 1);
+    assert.ok(lines.every(l => !JSON.parse(l).author), 'actor-attributed events are never archived');
     assert.equal(first.type, 'task_updated');
     assert.equal(first.data.field, 'metadata');
+  });
+
+  check('manifest records pre counts, max id, deleted count and archive sha256', () => {
+    const file = fs.readdirSync(archiveDir).find(f => f.endsWith('.manifest.json'));
+    assert.ok(file, 'manifest next to the archive');
+    const m = JSON.parse(fs.readFileSync(path.join(archiveDir, file), 'utf8'));
+    const archiveFile = fs.readdirSync(archiveDir).find(f => f.endsWith('.jsonl.gz'));
+    assert.equal(m.pre.count, countBefore);
+    assert.equal(m.deleted, EXPECTED);
+    assert.equal(m.post_count, countBefore - EXPECTED);
+    assert.equal(m.archive.file, archiveFile);
+    assert.equal(m.archive.sha256, crypto.createHash('sha256').update(fs.readFileSync(path.join(archiveDir, archiveFile))).digest('hex'));
   });
 
   check('append-only delete trigger is restored', () => {
@@ -207,6 +224,78 @@ async function main() {
     assert.match(verify.stdout, /verify ok/);
   });
 
+  check('--verify-against with a missing path fails clearly and creates nothing', () => {
+    const missing = path.join(WORKDIR, 'nope.db');
+    const r = cli(['--db', DB, '--verify-against', missing]);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /events DB not found/);
+    assert.equal(fs.existsSync(missing), false);
+    assert.equal(fs.existsSync(`${missing}-wal`), false);
+  });
+
+  check('cache path is never derived to the events DB itself', () => {
+    const odd = path.join(WORKDIR, 'events.sqlite');
+    fs.copyFileSync(DB, odd);
+    const r = cli(['--db', odd, '--apply', '--backup-dir', path.join(WORKDIR, 'b1'), '--archive-dir', path.join(WORKDIR, 'a1')]);
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stderr, /--cache-db/);
+    assert.equal(fs.existsSync(path.join(WORKDIR, 'b1')), false);
+  });
+
+  // Interrupted run: the delete committed but the watermark write never
+  // happened (stored watermark still carries the pre-compaction counts).
+  const archiveFile = path.join(archiveDir, fs.readdirSync(archiveDir).find(f => f.endsWith('.jsonl.gz')));
+  const [curWm] = sql(DB, 'SELECT MAX(id) AS max_id, COUNT(*) AS count FROM events');
+  sql(CACHE, `INSERT OR REPLACE INTO hzl_local_meta (key, value) VALUES ('integrity.events_count', '${countBefore}')`, { readonly: false, mode: 'run' });
+  const stale = cli(['--db', DB, '--apply', '--backup-dir', path.join(WORKDIR, 'b2'), '--archive-dir', path.join(WORKDIR, 'a2')]);
+  check('a rerun refuses while the watermark shows the interrupted-compaction regression', () => {
+    assert.equal(stale.status, 1);
+    assert.match(stale.stderr, /integrity regression already present/);
+  });
+
+  check('--repair-watermark rejects a tampered archive manifest', () => {
+    const tmp = path.join(WORKDIR, 'tampered');
+    fs.mkdirSync(tmp);
+    const copy = path.join(tmp, path.basename(archiveFile));
+    fs.copyFileSync(archiveFile, copy);
+    const m = JSON.parse(fs.readFileSync(`${archiveFile}.manifest.json`, 'utf8'));
+    m.archive.sha256 = '0'.repeat(64);
+    fs.writeFileSync(`${copy}.manifest.json`, JSON.stringify(m));
+    const r = cli(['--db', DB, '--repair-watermark', '--archive', copy]);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /sha256/);
+  });
+
+  check('--repair-watermark without --apply only checks', () => {
+    const r = cli(['--db', DB, '--repair-watermark', '--archive', archiveFile]);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.match(r.stdout, /checks ok/);
+    const [c] = sql(CACHE, "SELECT value FROM hzl_local_meta WHERE key = 'integrity.events_count'");
+    assert.equal(Number(c.value), countBefore, 'watermark untouched');
+  });
+
+  check('--repair-watermark --apply restores the watermark and a rerun works', () => {
+    const r = cli(['--db', DB, '--repair-watermark', '--archive', archiveFile, '--apply']);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [c] = sql(CACHE, "SELECT value FROM hzl_local_meta WHERE key = 'integrity.events_count'");
+    assert.equal(Number(c.value), curWm.count);
+    const [m] = sql(CACHE, "SELECT value FROM hzl_local_meta WHERE key = 'integrity.events_max_id'");
+    assert.equal(Number(m.value), curWm.max_id);
+    assert.equal(JSON.parse(sql(CACHE, "SELECT value FROM hzl_local_meta WHERE key = 'integrity.last_compaction'")[0].value).repaired, true);
+    const rerun = cli(['--db', DB]);
+    assert.equal(rerun.status, 0);
+  });
+
+  check('--repair-watermark refuses against an uncompacted DB (count/archive mismatch)', () => {
+    const copyDir = path.join(WORKDIR, 'uncompacted');
+    fs.mkdirSync(copyDir);
+    fs.copyFileSync(ORIGINAL, path.join(copyDir, 'flowboard.db'));
+    fs.copyFileSync(CACHE, path.join(copyDir, 'flowboard-cache.db'));
+    const r = cli(['--db', path.join(copyDir, 'flowboard.db'), '--repair-watermark', '--archive', archiveFile]);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /pre-compaction|still exist/);
+  });
+
   const again = cli(['--db', DB]);
   check('a second dry run finds nothing left to compact', () => {
     assert.match(again.stdout, /removable total:\s+0 events/);
@@ -221,6 +310,12 @@ async function main() {
   // A connection held open by another process (the running server) blocks --apply.
   const holder = new Database(DB);
   holder.prepare('SELECT COUNT(*) AS c FROM events').get();
+  const inUse = cli(['--db', DB, '--checkpoint-only', '--apply']);
+  check('--checkpoint-only while the DB is in use uses PASSIVE, never TRUNCATE', () => {
+    assert.equal(inUse.status, 0, inUse.stdout + inUse.stderr);
+    assert.match(inUse.stdout, /wal_checkpoint\(PASSIVE\)/);
+    assert.doesNotMatch(inUse.stdout, /TRUNCATE/);
+  });
   const busy = cli(['--db', DB, '--apply', '--backup-dir', path.join(WORKDIR, 'b0'), '--archive-dir', path.join(WORKDIR, 'a0')]);
   check('--apply refuses while another connection holds the DB (exit 3)', () => {
     assert.equal(busy.status, 3, busy.stdout + busy.stderr);
