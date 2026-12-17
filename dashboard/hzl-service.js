@@ -2774,7 +2774,7 @@ function getProjectHistory(project, flowboardIds = null) {
     if (!key.startsWith(`${project}:`)) continue;
     const flowboardId = key.slice(project.length + 1);
     if (wanted && !wanted.has(flowboardId)) continue;
-    for (const event of _eventStore.getByTaskId(ulid)) {
+    for (const event of getAllTaskEvents(ulid)) {
       if (event.type !== 'comment_added' && event.type !== 'checkpoint_recorded') continue;
       const data = (event.data && typeof event.data === 'object') ? event.data : safeJson(event.data) || {};
       const marker = historyImportMetadata(data) || historyImportMetadata(data.data);
@@ -3155,11 +3155,31 @@ function getOpenQuestions(project, limit = 20) {
   return questions.filter(q => !answered.has(Number(q.id))).slice(-Math.max(1, Math.min(limit, 100))).reverse();
 }
 
+// hzl-core's getByTaskId returns at most 1000 events per call (T-534). Page
+// through it with the row id cursor so long-lived tasks never lose their
+// later comments, checkpoints or status events.
+const TASK_EVENT_PAGE_SIZE = 1000;
+function getAllTaskEvents(ulid, pageSize = TASK_EVENT_PAGE_SIZE) {
+  const all = [];
+  let afterId;
+  for (;;) {
+    const page = _eventStore.getByTaskId(ulid, afterId === undefined ? { limit: pageSize } : { afterId, limit: pageSize });
+    for (const ev of page) all.push(ev);
+    if (page.length < pageSize) break;
+    const last = page[page.length - 1].rowid;
+    if (!Number.isInteger(last) || (afterId !== undefined && last <= afterId)) {
+      throw new Error('Event store did not return a usable row id for paging');
+    }
+    afterId = last;
+  }
+  return all;
+}
+
 function getStatusEvents(project, flowboardId) {
   const ulid = _fbToUlid.get(`${project}:${flowboardId}`);
   if (!ulid) throw new Error(`Task not found: ${flowboardId}`);
 
-  const raw = _eventStore.getByTaskId(ulid);
+  const raw = getAllTaskEvents(ulid);
   const out = [];
   for (const ev of raw) {
     // Skip the two event types that already surface via their own
