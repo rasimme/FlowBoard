@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // T-114 — FlowBoard one-shot setup.
 //
-// After `openclaw plugins install flowboard` wires the project-context hook,
+// After `openclaw plugins install flowboard-plugin` wires the project-context hook,
 // this brings up the dashboard service: install deps + build the UI, then
 // register a per-user service (launchd on macOS, systemd --user on Linux)
 // with the env baked in — preserving an existing standard service's complete

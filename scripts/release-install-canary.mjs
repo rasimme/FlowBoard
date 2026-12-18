@@ -25,7 +25,7 @@
  *
  * Usage:
  *   node scripts/release-install-canary.mjs [--json]
- *   node scripts/release-install-canary.mjs --clawhub [flowboard@x.y.z] [--json]
+ *   node scripts/release-install-canary.mjs --clawhub [flowboard-plugin@x.y.z] [--json]
  */
 import { mkdtempSync, readFileSync, rmSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -239,7 +239,9 @@ function validateArtifact(packageDir, packedFiles, { requireControlUi }) {
   const pkg = readJson(path.join(packageDir, 'package.json'));
   const manifest = readJson(path.join(packageDir, 'openclaw.plugin.json'));
 
-  if (manifest.id !== pkg.name) throw new Error('openclaw.plugin.json id must match package.json name');
+  if (pkg.name !== manifest.id && pkg.name !== `${manifest.id}-plugin`) {
+    throw new Error('package.json name must be the openclaw.plugin.json id or `<id>-plugin`');
+  }
   if (manifest.version !== pkg.version) throw new Error('openclaw.plugin.json version must match package.json version');
 
   const extensions = pkg.openclaw?.extensions;
@@ -635,14 +637,14 @@ function usage() {
     [
       'Usage:',
       '  node scripts/release-install-canary.mjs [--json]',
-      '  node scripts/release-install-canary.mjs --clawhub [flowboard@x.y.z] [--json]',
+      '  node scripts/release-install-canary.mjs --clawhub [flowboard-plugin@x.y.z] [--json]',
       '',
       'Env:',
       '  FLOWBOARD_OPENCLAW_CLI=/path/to/openclaw   pin the host CLI (default: pinned devDependency, then PATH)',
       '  FLOWBOARD_OPENCLAW_NODE=/path/to/node      Node runtime for that CLI (prepended to PATH)',
       '  FLOWBOARD_CANARY_ARTIFACT=/path/to.tgz     reuse a packed tarball instead of running npm pack',
       '  FLOWBOARD_CANARY_KEEP_HOME=1               keep the disposable OpenClaw home for debugging',
-      '  FLOWBOARD_CLAWHUB_SPEC=flowboard@x.y.z     default spec for --clawhub',
+      '  FLOWBOARD_CLAWHUB_SPEC=flowboard-plugin@x.y.z default spec for --clawhub',
       '',
       "The canary never touches the machine's real ~/.openclaw: every run gets a",
       'fresh home with a pre-created exec-approvals.json stub (scripts/lib/openclaw-host.mjs',

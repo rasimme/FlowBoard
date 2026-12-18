@@ -131,7 +131,10 @@ for (const expected of REQUIRED_PACKAGE_FILES) {
   if (!pkg.files?.includes(expected)) fail(`package.json files must include ${expected}`);
 }
 
-if (manifest.id !== pkg.name) fail('openclaw.plugin.json id must match package.json name');
+// The ClawHub package is `flowboard-plugin` (T-537); the plugin id stays `flowboard`.
+if (pkg.name !== manifest.id && pkg.name !== `${manifest.id}-plugin`) {
+  fail('package.json name must be the openclaw.plugin.json id or `<id>-plugin`');
+}
 if (manifest.version !== pkg.version) fail('openclaw.plugin.json version must match package.json version');
 if (!manifest.description) fail('openclaw.plugin.json must define description');
 if (manifest.enabledByDefault !== false) fail('plugin must not be enabled by default before install consent');

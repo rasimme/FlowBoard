@@ -1,5 +1,5 @@
 {
-  "name": "flowboard",
+  "name": "flowboard-plugin",
   "version": "5.4.0",
   "description": "FlowBoard project workspaces, dashboard, and project-context hook for OpenClaw agents.",
   "type": "module",
@@ -27,7 +27,7 @@
     },
     "install": {
       "defaultChoice": "clawhub",
-      "clawhubSpec": "flowboard",
+      "clawhubSpec": "flowboard-plugin",
       "minHostVersion": ">=2026.6.6"
     },
     "compat": {

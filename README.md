@@ -103,13 +103,15 @@ OpenClaw agents get project context injected. External agents — Claude Code, C
 ## Quick Start
 
 ```bash
-openclaw plugins install flowboard   # the plugin: context hook, and the native page on newer hosts
+openclaw plugins install flowboard-plugin   # the plugin: context hook, and the native page on newer hosts
 node scripts/setup.mjs               # build the UI and run the dashboard as a per-user service
 ```
 
 Open **http://localhost:18700**, click **Finish setup**, then tell your agent:
 
 > FlowBoard: create project my-app
+
+> Installed FlowBoard from ClawHub as `flowboard` before 5.4? That listing stays at 5.2.1 — ClawHub does not allow it to change package type. Reinstall with `openclaw plugins install flowboard-plugin`; your config (`plugins.entries.flowboard`) and data stay. Details: [Install](docs/guide/install.md#moving-from-the-old-flowboard-package).
 
 **Prerequisites:** Node.js ≥ 18. The plugin needs OpenClaw ≥ 2026.6.6; the dashboard also runs without OpenClaw.
 

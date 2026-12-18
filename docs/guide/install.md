@@ -1,6 +1,6 @@
 # Install FlowBoard
 
-The short path is in the [README Quick Start](../../README.md#quick-start): `openclaw plugins install flowboard`, then `node scripts/setup.mjs`. This page has the detail: what each OpenClaw version gives you, what the install asks you to approve, updating, and the manual install.
+The short path is in the [README Quick Start](../../README.md#quick-start): `openclaw plugins install flowboard-plugin`, then `node scripts/setup.mjs`. This page has the detail: what each OpenClaw version gives you, what the install asks you to approve, updating, and the manual install.
 
 ## Which OpenClaw you have decides how much you get
 
@@ -30,7 +30,7 @@ On **OpenClaw 2026.8 and newer**, installing a plugin is a consent decision,
 and FlowBoard treats it as one:
 
 ```bash
-openclaw plugins install flowboard          # shows what FlowBoard asks for, then asks you
+openclaw plugins install flowboard-plugin   # shows what FlowBoard asks for, then asks you
 ```
 
 Read the capability surface it prints before you accept. FlowBoard asks for a
@@ -69,7 +69,7 @@ what you can read.
 
 ## Already installed as an OpenClaw plugin?
 
-`openclaw plugins install flowboard` wires the project-context hook. To bring
+`openclaw plugins install flowboard-plugin` wires the project-context hook. To bring
 up the dashboard in one step — install deps, build the UI, register a
 per-user service (launchd/systemd) and verify health:
 
@@ -93,6 +93,28 @@ service immediately. On macOS, setup writes launchd output to the owner-only
 `~/Library/Logs/FlowBoard/flowboard-dashboard.log` (directory `0700`, file
 `0600`, service umask `077`) rather than a shared `/tmp` path.
 Prefer the manual path? It's below.
+
+## Moving from the old `flowboard` package
+
+Until 5.2.1 FlowBoard was published on ClawHub as `flowboard`, a bundle plugin.
+Since 5.3.0 it is a code plugin, and ClawHub does not let an existing package
+change its type, so releases from 5.4.1 on are published as **`flowboard-plugin`**.
+The plugin **id** is still `flowboard`: the config key `plugins.entries.flowboard`,
+the install directory `extensions/flowboard`, `openclaw plugins inspect flowboard`
+and the other commands on this page do not change. The old `flowboard` listing
+stays at 5.2.1 and no longer resolves by name on the ClawHub CLI.
+
+```bash
+openclaw plugins install flowboard-plugin     # replaces the files of the installed `flowboard`
+openclaw plugins inspect flowboard            # Version: 5.4.1 or newer
+```
+
+Your `plugins.entries.flowboard` config (port, `serviceToken`) and the data (projects, tasks) are
+not touched. If the host answers that the plugin is
+already installed, repeat the install with `--force`. Then re-run
+`node scripts/setup.mjs --update` so the dashboard service picks up the new code.
+On install, OpenClaw prints `Plugin manifest id "flowboard" differs from npm package name
+"flowboard-plugin"; using manifest id as the config key.` — that is expected.
 
 ## Updating
 
