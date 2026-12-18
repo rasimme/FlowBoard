@@ -319,7 +319,7 @@ async function boardShapeTests() {
   const {
     createFlowBoardAdapter, compareTasks, projectStuckIndicator, projectTask,
     toFeatureError, FlowBoardAdapterError, FlowBoardFeatureRefusal,
-    MAX_REFUSAL_MESSAGE, refusalEnvelope, wrapSessionActionHandler, withRefusalEnvelopes,
+    MAX_REFUSAL_MESSAGE, refusalEnvelope, wrapSessionActionHandler, withRefusalEnvelopes, noteRefusal,
   } = await import(ADAPTER_URL);
 
   const adapterFor = (routes) => {
@@ -535,15 +535,23 @@ async function boardShapeTests() {
     assert.equal(wrapSessionActionHandler(undefined), undefined, 'a missing handler is left for the host to refuse');
   });
 
-  await check('withRefusalEnvelopes wraps only registerSessionAction and passes the real api through', async () => {
+  // The two host shapes FlowBoard's feature layer meets (T-536):
+  //  - 2026.9.x: a root registrar on the api, and `session.controls` that
+  //    delegates to it on the real api object (api-builder, 9.2 to 9.6). Its
+  //    feature SDK reads the registrar from the api root and rethrows any
+  //    error that is not its own validation error.
+  //  - 2026.12.x: only `session.controls`. Its feature SDK registers there and
+  //    answers every other error with `{ ok: false, code: 'OPERATION_FAILED' }`.
+  const ROOT_REGISTRAR = 'registerSessionAction';
+  const host9 = () => {
     const registered = [];
     const services = [];
     const api = {
       id: 'flowboard',
       pluginConfig: { dashboardPort: 1 },
       logger: { warn() {} },
-      registerSessionAction(action) {
-        assert.equal(this, api, 'the real registrar runs on the real api');
+      [ROOT_REGISTRAR](action) {
+        assert.equal(this, api, 'the host registrar runs on the real api');
         registered.push(action);
       },
       registerService(service) {
@@ -551,6 +559,49 @@ async function boardShapeTests() {
         services.push(service);
       },
     };
+    api.session = { controls: { registerSessionAction: (...args) => api[ROOT_REGISTRAR](...args) } };
+    return { api, registered, services };
+  };
+  const host12 = () => {
+    const registered = [];
+    const descriptors = [];
+    const api = {
+      id: 'flowboard',
+      pluginConfig: {},
+      session: {
+        controls: {
+          registerSessionAction(action) {
+            assert.equal(this, api.session.controls, 'the registrar runs on the real controls');
+            registered.push(action);
+          },
+          registerControlUiDescriptor: (descriptor) => descriptors.push(descriptor),
+        },
+      },
+    };
+    return { api, registered, descriptors };
+  };
+  // A feature operation the way feature-entry.js writes it: refusals are
+  // noted for the session action, then thrown.
+  const refusingOperation = (code) => async (_input, context) => {
+    const refusal = toFeatureError(new FlowBoardAdapterError(`refused ${code}`, code));
+    noteRefusal(context, refusal);
+    throw refusal;
+  };
+  const sdkHandler9 = (operation) => async (action) => ({
+    ok: true,
+    result: await operation(action.payload, { source: 'session-action', action }),
+  });
+  const sdkHandler12 = (operation) => async (action) => {
+    try {
+      return { ok: true, result: await operation(action.payload, { source: 'session-action', action }) };
+    } catch (error) {
+      return { ok: false, error: String(error?.message ?? error), code: 'OPERATION_FAILED' };
+    }
+  };
+  const actionFor = (handler) => ({ id: 'tasks.needing-me', description: 'Read', requiredScopes: ['operator.read'], handler });
+
+  await check('on a 2026.9.x host the SDK root registrar is routed through session.controls, wrapped once', async () => {
+    const { api, registered, services } = host9();
     const view = withRefusalEnvelopes(api);
     assert.notEqual(view, api);
     assert.equal(view.id, 'flowboard');
@@ -560,28 +611,59 @@ async function boardShapeTests() {
     registerService({ id: 'svc' });
     assert.equal(services.length, 1, 'a detached method still reaches the real api');
 
-    // What defineFeaturePlugin's session-action handler does with our refusal:
-    // it rethrows every error that is not its own validation error.
-    const sdkHandler = async () => {
-      throw toFeatureError(new FlowBoardAdapterError('Task T-9 not found', 'flowboard_not_found'));
-    };
-    view.registerSessionAction({ id: 'task.get', description: 'Read', requiredScopes: ['operator.read'], handler: sdkHandler });
-    assert.equal(registered.length, 1);
-    assert.equal(registered[0].id, 'task.get');
-    assert.deepEqual(registered[0].requiredScopes, ['operator.read']);
-    assert.notEqual(registered[0].handler, sdkHandler);
-    assert.deepEqual(await registered[0].handler({ payload: {} }), {
-      ok: false,
-      error: 'Task T-9 not found',
-      code: 'flowboard_not_found',
-    });
+    for (const code of ['NOT_OWNER', 'SPECIFY_REQUIRED']) {
+      const sdk = sdkHandler9(refusingOperation(code));
+      view[ROOT_REGISTRAR](actionFor(sdk));
+      const entry = registered.at(-1);
+      assert.equal(entry.id, 'tasks.needing-me');
+      assert.deepEqual(entry.requiredScopes, ['operator.read']);
+      assert.notEqual(entry.handler, sdk);
+      assert.equal(wrapSessionActionHandler(entry.handler), entry.handler, 'never wrapped twice');
+      assert.deepEqual(await entry.handler({ payload: {} }), { ok: false, error: `refused ${code}`, code });
+    }
+    view.session.controls.registerSessionAction(actionFor(sdkHandler9(refusingOperation('NOT_OWNER'))));
+    assert.deepEqual(await registered.at(-1).handler({ payload: {} }), { ok: false, error: 'refused NOT_OWNER', code: 'NOT_OWNER' });
+    assert.equal(registered.length, 3);
+  });
+
+  await check('on a 2026.12.x host the code survives the SDK OPERATION_FAILED answer', async () => {
+    const { api, registered, descriptors } = host12();
+    const view = withRefusalEnvelopes(api);
+    assert.equal(view[ROOT_REGISTRAR], undefined, 'no root registrar appears where the host has none');
+    view.session.controls.registerControlUiDescriptor({ id: 'needs-me' });
+    assert.equal(descriptors.length, 1, 'other controls stay the real ones');
+    for (const code of ['NOT_OWNER', 'SPECIFY_REQUIRED']) {
+      view.session.controls.registerSessionAction(actionFor(sdkHandler12(refusingOperation(code))));
+      assert.deepEqual(await registered.at(-1).handler({ payload: {} }), { ok: false, error: `refused ${code}`, code });
+    }
+    // Anything that is not a FlowBoard refusal keeps the host's own answer.
+    view.session.controls.registerSessionAction(actionFor(sdkHandler12(async () => {
+      throw new TypeError('internal');
+    })));
+    assert.deepEqual(await registered.at(-1).handler({ payload: {} }), { ok: false, error: 'internal', code: 'OPERATION_FAILED' });
+    view.session.controls.registerSessionAction(actionFor(sdkHandler12(async (input) => input)));
+    assert.deepEqual(await registered.at(-1).handler({ payload: { n: 1 } }), { ok: true, result: { n: 1 } });
+  });
+
+  await check('a noted refusal is used once and only for a failed result', async () => {
+    const action = { payload: {} };
+    noteRefusal({ source: 'session-action', action }, new FlowBoardFeatureRefusal('stale', 'NOT_OWNER'));
+    const ok = wrapSessionActionHandler(async () => ({ ok: true, result: 1 }));
+    assert.deepEqual(await ok(action), { ok: true, result: 1 });
+    const failed = wrapSessionActionHandler(async () => ({ ok: false, error: 'x', code: 'OPERATION_FAILED' }));
+    assert.deepEqual(await failed(action), { ok: false, error: 'x', code: 'OPERATION_FAILED' }, 'consumed by the first call');
+    noteRefusal({ source: 'tool', action }, new FlowBoardFeatureRefusal('tool', 'NOT_OWNER'));
+    noteRefusal({ source: 'session-action', action }, new Error('not a refusal'));
+    assert.deepEqual(await failed(action), { ok: false, error: 'x', code: 'OPERATION_FAILED' });
   });
 
   await check('an api that cannot be shadowed is returned unchanged', () => {
     assert.equal(withRefusalEnvelopes(null), null);
     const noActions = { id: 'flowboard' };
-    assert.equal(withRefusalEnvelopes(noActions), noActions, 'a host without session actions is left alone');
-    const frozen = Object.freeze({ id: 'flowboard', registerSessionAction() {} });
+    assert.equal(withRefusalEnvelopes(noActions), noActions, 'a host without session controls is left alone');
+    const rootOnly = { id: 'flowboard', [ROOT_REGISTRAR]() {} };
+    assert.equal(withRefusalEnvelopes(rootOnly), rootOnly, 'the root registrar alone is never used');
+    const frozen = Object.freeze({ id: 'flowboard', session: Object.freeze({ controls: Object.freeze({ registerSessionAction() {} }) }) });
     assert.equal(withRefusalEnvelopes(frozen), frozen);
   });
 

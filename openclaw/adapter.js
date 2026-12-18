@@ -78,11 +78,13 @@ export class FlowBoardAdapterError extends Error {
  *
  * It is a class of its own, not a plain Error, because the feature SDK does
  * not forward a thrown error's message: `defineFeaturePlugin` turns only its
- * private validation error into a `{ ok: false, code }` result and rethrows
- * everything else, which the Gateway reports as "plugin session action
- * failed" (verified on 2026.9.6). The session-action wrapper in
- * feature-entry.js recognises exactly this class and answers with the refusal
- * envelope the Gateway does forward. Nothing else may be an instance of it.
+ * private validation error into a `{ ok: false, code }` result. 2026.9.x
+ * rethrows everything else, which the Gateway reports as "plugin session
+ * action failed" (verified on 2026.9.6); 2026.12.x reports it as
+ * OPERATION_FAILED. The session-action wrapper installed by
+ * `withRefusalEnvelopes` recognises exactly this class and answers with the
+ * refusal envelope the Gateway does forward. Nothing else may be an instance
+ * of it.
  */
 export class FlowBoardFeatureRefusal extends Error {
   constructor(message, code) {
@@ -123,21 +125,88 @@ export function refusalEnvelope(error) {
 }
 
 /**
+ * Refusals raised while a session action runs, keyed by the host's action
+ * object. The feature SDK passes that same object to the operation handler as
+ * `context.action`, so the handler can leave its refusal here even when the
+ * SDK swallows the thrown error (see wrapSessionActionHandler).
+ */
+const pendingRefusals = new WeakMap();
+
+/**
+ * Remember a FlowBoard refusal for the session action in `context`. A no-op
+ * for anything that is not a refusal or not a session-action call (tool and
+ * command callers see the thrown error directly).
+ */
+export function noteRefusal(context, error) {
+  if (!(error instanceof FlowBoardFeatureRefusal)) return;
+  const action = context?.source === 'session-action' ? context.action : null;
+  if (action && typeof action === 'object') pendingRefusals.set(action, error);
+}
+
+function takeRefusal(action) {
+  if (!action || typeof action !== 'object') return null;
+  const refusal = pendingRefusals.get(action) ?? null;
+  pendingRefusals.delete(action);
+  return refusal;
+}
+
+const WRAPPED_HANDLER = Symbol('flowboard.refusalEnvelope');
+
+/**
  * Wrap one session-action handler so a FlowBoard refusal becomes the failure
- * envelope instead of a thrown error. Every other error is rethrown untouched
- * and keeps the host's own, detail-free "plugin session action failed".
+ * envelope `{ ok: false, error, code }` on every feature-SDK generation:
+ *
+ *  - 2026.9.x `defineFeaturePlugin` rethrows anything but its own validation
+ *    error, so the refusal arrives here as a thrown error.
+ *  - 2026.12.x catches every error itself and answers
+ *    `{ ok: false, code: 'OPERATION_FAILED' }`, which drops our code. The
+ *    refusal noted for this action (noteRefusal) replaces that failure.
+ *
+ * Every other error and every other result passes through untouched; a
+ * non-refusal error keeps the host's own, detail-free failure. Wrapping is
+ * idempotent, so a host whose registrars delegate to each other never nests.
  */
 export function wrapSessionActionHandler(handler) {
-  if (typeof handler !== 'function') return handler;
-  return async function flowBoardSessionAction(...args) {
+  if (typeof handler !== 'function' || handler[WRAPPED_HANDLER]) return handler;
+  const wrapped = async function flowBoardSessionAction(...args) {
+    const action = args[0];
+    let result;
     try {
-      return await handler.apply(this, args);
+      result = await handler.apply(this, args);
     } catch (error) {
-      const envelope = refusalEnvelope(error);
+      const noted = takeRefusal(action);
+      const envelope = refusalEnvelope(error) ?? refusalEnvelope(noted);
       if (envelope) return envelope;
       throw error;
     }
+    const noted = takeRefusal(action);
+    if (noted && result && typeof result === 'object' && result.ok === false) {
+      return refusalEnvelope(noted);
+    }
+    return result;
   };
+  Object.defineProperty(wrapped, WRAPPED_HANDLER, { value: true });
+  return wrapped;
+}
+
+/** The registrar's name — on `session.controls`, and the key 9.x SDKs read. */
+const SESSION_ACTION_REGISTRAR = 'registerSessionAction';
+
+/** A proxy may only answer `key` differently if the target allows it. */
+function canShadow(target, key) {
+  const own = Object.getOwnPropertyDescriptor(target, key);
+  return !own || own.configurable !== false || own.writable !== false;
+}
+
+/** `target` with some keys answered by `overrides`, everything else bound to it. */
+function overlay(target, overrides) {
+  return new Proxy(target, {
+    get(object, key) {
+      if (Object.prototype.hasOwnProperty.call(overrides, key)) return overrides[key];
+      const value = Reflect.get(object, key, object);
+      return typeof value === 'function' ? value.bind(object) : value;
+    },
+  });
 }
 
 /**
@@ -145,34 +214,47 @@ export function wrapSessionActionHandler(handler) {
  * every session action it registers answers a FlowBoard refusal with
  * `{ ok: false, error, code }`.
  *
- * `defineFeaturePlugin` calls the flat `api.registerSessionAction` (9.6
- * `feature-plugin.ts`), and its own handler wrapper rethrows our refusal after
- * the output schema would have run — a refusal is thrown before any output
- * exists, so no schema ever sees the envelope. The Gateway validates it only
- * against the generic failure shape, which it matches.
+ * Session actions are registered through `api.session.controls`, the only
+ * registrar OpenClaw 2026.12 offers. Every feature host (2026.9.2 and newer)
+ * has it; on 2026.9.x it delegates to the host's older registrar on the real
+ * API object, not on this view, so a handler is wrapped exactly once.
+ *
+ * The 2026.9.x feature SDK itself still reads the registrar from the API root
+ * (`feature-plugin.ts`). That key is answered with the same wrapped
+ * `session.controls` registrar, and only on a host whose API has it, so the
+ * SDK never reaches the host's root registrar through FlowBoard. 2026.12.x
+ * calls `api.session.controls` directly.
+ *
+ * A refusal is thrown before any output exists, so no output schema ever sees
+ * the envelope; the Gateway validates it only against the generic failure
+ * shape, which it matches.
  *
  * Everything else is the real API: other members are read from it and its
  * methods are bound to it, so `api.id`, `api.pluginConfig`, `api.logger` and
- * the host's own registration wrappers behave exactly as before. A host that
- * hands out an API whose `registerSessionAction` cannot be shadowed gets it
- * unchanged — refusals then read as before, nothing breaks.
+ * the host's own registration wrappers behave exactly as before. A host
+ * without `session.controls`, or one whose API cannot be shadowed along that
+ * path, gets its API unchanged — refusals then read as the host's generic
+ * failure, nothing breaks.
  */
 export function withRefusalEnvelopes(api) {
-  if (!api || typeof api.registerSessionAction !== 'function') return api;
-  const own = Object.getOwnPropertyDescriptor(api, 'registerSessionAction');
-  if (own && own.configurable === false && own.writable === false) return api;
-  const registerSessionAction = (action, ...rest) =>
-    api.registerSessionAction(
+  const session = api && typeof api === 'object' ? api.session : null;
+  const controls = session && typeof session === 'object' ? session.controls : null;
+  if (!controls || typeof controls !== 'object') return api;
+  if (typeof controls[SESSION_ACTION_REGISTRAR] !== 'function') return api;
+  if (!canShadow(api, 'session') || !canShadow(session, 'controls') || !canShadow(controls, SESSION_ACTION_REGISTRAR)) {
+    return api;
+  }
+  const register = (action, ...rest) =>
+    controls[SESSION_ACTION_REGISTRAR](
       action && typeof action === 'object' ? { ...action, handler: wrapSessionActionHandler(action.handler) } : action,
       ...rest,
     );
-  return new Proxy(api, {
-    get(target, key) {
-      if (key === 'registerSessionAction') return registerSessionAction;
-      const value = Reflect.get(target, key, target);
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-  });
+  const sessionView = overlay(session, { controls: overlay(controls, { [SESSION_ACTION_REGISTRAR]: register }) });
+  const rootOverrides = { session: sessionView };
+  if (Reflect.has(api, SESSION_ACTION_REGISTRAR) && canShadow(api, SESSION_ACTION_REGISTRAR)) {
+    rootOverrides[SESSION_ACTION_REGISTRAR] = register;
+  }
+  return overlay(api, rootOverrides);
 }
 
 function boundedHeaderValue(value) {

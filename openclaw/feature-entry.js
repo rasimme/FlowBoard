@@ -31,7 +31,7 @@ import { defineFeaturePlugin } from 'openclaw/plugin-sdk/feature-plugin';
 import { buildJsonPluginConfigSchema, definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { getToolPluginMetadata, toolPluginMetadataSymbol } from 'openclaw/plugin-sdk/tool-plugin';
 
-import { createFlowBoardAdapter, toFeatureError, withRefusalEnvelopes } from './adapter.js';
+import { createFlowBoardAdapter, noteRefusal, toFeatureError, withRefusalEnvelopes } from './adapter.js';
 import { registerTaskDiscipline } from './task-discipline.js';
 import {
   createChangePoller,
@@ -145,17 +145,21 @@ function resolveCallerPrincipal(registry, context, input) {
  * SPECIFY_REQUIRED or NOT_OWNER), never a stack or a body. The mapping lives
  * in the SDK-free adapter so FlowBoard's suite can pin it on every Node.
  *
- * The thrown refusal only reaches the caller because `register` below hands
- * the feature SDK an API whose session actions turn it into the
+ * The refusal only reaches the caller because `register` below hands the
+ * feature SDK an API whose session actions turn it into the
  * `{ ok: false, error, code }` envelope (T-504, `withRefusalEnvelopes`):
- * the SDK itself rethrows it and the Gateway would report nothing but
- * "plugin session action failed".
+ * the 2026.9.x SDK rethrows it (the Gateway would report nothing but
+ * "plugin session action failed"), and the 2026.12.x SDK swallows it as
+ * OPERATION_FAILED. `noteRefusal` keeps it for the session action of this
+ * call so the envelope can still carry FlowBoard's code (T-536).
  */
-async function guarded(run) {
+async function guarded(run, context) {
   try {
     return await run();
   } catch (error) {
-    throw toFeatureError(error);
+    const refusal = toFeatureError(error);
+    noteRefusal(context, refusal);
+    throw refusal;
   }
 }
 
@@ -308,7 +312,7 @@ export function createFeatureEntry(baseline) {
 
       const principal = (context, input) => resolveCallerPrincipal(registry, context, input);
       return {
-        'tasks.needing-me': (input, context) => guarded(() => adapter.listNeedingMe(principal(context, input), input)),
+        'tasks.needing-me': (input, context) => guarded(() => adapter.listNeedingMe(principal(context, input), input), context),
 
         // Not a FlowBoard call at all: it records what this connection is
         // looking at so the poll above watches that board. A caller without a

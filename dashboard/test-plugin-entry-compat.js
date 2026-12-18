@@ -59,8 +59,31 @@ function check(name, fn) {
   }
 }
 
+async function asyncCheck(name, fn) {
+  try {
+    await fn();
+    passed += 1;
+    console.log(`  ✅ ${name}`);
+  } catch (error) {
+    failed += 1;
+    console.error(`  ❌ ${name}\n     ${error.message}`);
+  }
+}
+
 function section(title) {
   console.log(`\n## ${title}`);
+}
+
+/** Every .js/.mjs/.cjs/.jsx file below `dir`, skipping node_modules. */
+function listSources(dir) {
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'node_modules') continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...listSources(full));
+    else if (/\.(?:c|m)?jsx?$/u.test(entry.name)) out.push(full);
+  }
+  return out;
 }
 
 /** Minimal stand-in for the plugin API surface the baseline touches. */
@@ -85,6 +108,54 @@ function fakeApi() {
   };
 }
 
+/**
+ * The two host shapes for session actions (T-536). 2026.9.x keeps a root
+ * registrar and a `session.controls` that delegates to it on the real api;
+ * 2026.12.x has `session.controls` only. Both record what was registered.
+ */
+const ROOT_REGISTRAR = 'registerSessionAction';
+
+function hostApi(shape, pluginConfig) {
+  const api = fakeApi();
+  api.pluginConfig = pluginConfig;
+  const actions = [];
+  delete api[ROOT_REGISTRAR];
+  if (shape === '2026.9') {
+    api[ROOT_REGISTRAR] = function rootRegistrar(action) {
+      assert.equal(this, api, 'the host registrar runs on the real api');
+      actions.push(action);
+    };
+    api.session = {
+      controls: {
+        registerSessionAction: (...args) => api[ROOT_REGISTRAR](...args),
+        registerControlUiDescriptor: () => {},
+      },
+    };
+  } else {
+    api.session = {
+      controls: {
+        registerSessionAction: (action) => actions.push(action),
+        registerControlUiDescriptor: () => {},
+      },
+    };
+  }
+  return { api, actions };
+}
+
+/** A dashboard that refuses every project-list read with `code`. */
+async function refusingDashboard(code) {
+  const http = require('node:http');
+  const server = http.createServer((req, res) => {
+    res.writeHead(403, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: false, error: `refused ${code}`, code }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Static guard — the baseline module graph must not reach the feature SDK
 // ---------------------------------------------------------------------------
@@ -104,6 +175,22 @@ function staticGuards() {
     ]);
     assert.deepEqual(schema.$defs.secretRef.required, ['source', 'provider', 'id']);
     assert.equal(schema.$defs.secretRef.additionalProperties, false);
+  });
+
+  section('session actions go through session.controls (T-536)');
+  check('no shipped plugin source calls the removed root session-action registrar', () => {
+    const shipped = ['openclaw', 'hooks'].flatMap((dir) => listSources(path.join(REPO_ROOT, dir)));
+    const offenders = [];
+    for (const file of shipped) {
+      const source = fs.readFileSync(file, 'utf8');
+      for (const match of source.matchAll(/([\w$\]\)]+)\s*(?:\?\.)?\s*\.?\s*registerSessionAction\s*(?:\?\.)?\s*\(/gu)) {
+        if (!/controls\??$/u.test(match[1])) offenders.push(`${path.relative(REPO_ROOT, file)}: ${match[0]}`);
+      }
+      for (const match of source.matchAll(/\bapi\s*(?:\?\.|\.)\s*registerSessionAction\b/gu)) {
+        offenders.push(`${path.relative(REPO_ROOT, file)}: ${match[0]}`);
+      }
+    }
+    assert.deepEqual(offenders, []);
   });
 
   section('baseline module graph');
@@ -306,6 +393,34 @@ async function behaviourTests() {
       assert.equal(api.hooks.length, 1);
       assert.equal(api.hooks[0].opts.name, 'project-context');
     });
+
+    section('refusal codes survive the installed feature SDK (T-536)');
+    for (const shape of ['2026.9', '2026.12']) {
+      for (const code of ['NOT_OWNER', 'SPECIFY_REQUIRED']) {
+        const dashboard = await refusingDashboard(code);
+        try {
+          const { api, actions } = hostApi(shape, { dashboardBaseUrl: dashboard.url });
+          try {
+            composed.register(api);
+          } catch (error) {
+            // A 2026.9.x SDK reads the root registrar, which a 2026.12-shaped
+            // host does not have; that combination never ships together.
+            if (shape === '2026.12' && /registerSessionAction/u.test(String(error?.message))) {
+              console.log(`  ⏭️  ${shape} host shape needs a 2026.12 feature SDK (${code})`);
+              continue;
+            }
+            throw error;
+          }
+          const action = actions.find((entry) => entry.id === 'tasks.needing-me');
+          const result = await action.handler({ id: 'tasks.needing-me', payload: {}, client: { connId: 'c1', scopes: ['operator.read'] } });
+          await asyncCheck(`${shape} host shape: ${code} reaches the caller as its own code`, () => {
+            assert.deepEqual(result, { ok: false, error: `refused ${code}`, code });
+          });
+        } finally {
+          await dashboard.close();
+        }
+      }
+    }
   }
 }
 
