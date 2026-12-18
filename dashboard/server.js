@@ -982,7 +982,9 @@ function persistSpecifyProposal(session, opts = {}) {
     // Rollback failures must be visible — silent leftovers look like bugs.
     for (const rel of specFiles) {
       try {
-        fs.rmSync(path.join(PROJECTS_DIR, session.project, rel), { force: true });
+        const safe = resolveEditableProjectFile(path.join(PROJECTS_DIR, session.project), rel, { forWrite: true });
+        if (!safe.ok) throw new Error(safe.error);
+        fs.rmSync(safe.resolved, { force: true });
       } catch (e) {
         console.warn(`[specify] rollback: failed to remove spec ${rel}: ${e.message}`);
       }
@@ -3444,8 +3446,11 @@ app.delete('/api/projects/:name/tasks/:id', (req, res) => {
   for (const { id, specFile } of specsToClean) {
     if (specFile) {
       try {
-        const specPath = path.join(PROJECTS_DIR, req.params.name, specFile);
-        if (fs.existsSync(specPath)) fs.unlinkSync(specPath);
+        // A spec link may point at any contained file (PUT task specFile), so
+        // only a file in an editable area is deleted with the task (T-538);
+        // control files such as PROJECT.md are never removed here.
+        const safe = resolveEditableProjectFile(path.join(PROJECTS_DIR, req.params.name), specFile, { forWrite: true });
+        if (safe.ok && fs.existsSync(safe.resolved) && !fs.statSync(safe.resolved).isDirectory()) fs.unlinkSync(safe.resolved);
       } catch (e) { console.warn('[delete-spec]', e); }
     }
     hzlService.setSpecLink(req.params.name, id, null);
@@ -3619,6 +3624,64 @@ function resolveProjectFile(projectDir, filePath, { forWrite = false } = {}) {
   return { ok: true, resolved };
 }
 
+// Editable areas of a project (T-355, T-538). Agent-consumed control files
+// (PROJECT.md, AGENTS.md, PROJECT-RULES.md, rules, canvas.json, …) live outside
+// these directories and must never be written, renamed or deleted through a
+// file API (indirect instruction injection).
+const EDITABLE_AREAS = Object.freeze(['context', 'specs']);
+
+function lstatOrNull(p) {
+  try { return fs.lstatSync(p); } catch { return null; }
+}
+
+/**
+ * Authorize a project-relative path for a write/delete in an editable area
+ * (T-538). The area is checked on the RESOLVED path, not on the raw string:
+ * the raw string is first rejected when it is not a plain relative path
+ * (absolute, NUL, backslash, `.`/`..`/empty segment — after the router has
+ * decoded it), then resolved through resolveProjectFile (symlink containment,
+ * fail closed), and finally the path relative to the project must start with
+ * exactly `context/` or `specs/` and name something below that directory. The
+ * nearest existing ancestor must also really live in that area, so a symlinked
+ * area directory cannot redirect writes to the project root.
+ *
+ * @returns {{ ok: true, resolved: string, relative: string } | { ok: false, code: number, error: string }}
+ */
+function resolveEditableProjectFile(projectDir, filePath, { forWrite = true } = {}) {
+  const deny = (error = 'Only files in context/ and specs/ can be modified') => ({ ok: false, code: 403, error });
+  if (typeof filePath !== 'string' || filePath === '') return deny();
+  if (filePath.includes('\0') || filePath.includes('\\')) return deny('Invalid file path');
+  if (filePath.startsWith('/') || path.isAbsolute(filePath) || path.win32.isAbsolute(filePath)) return deny('Invalid file path');
+  const segments = filePath.split('/');
+  if (segments.some(s => s === '' || s === '.' || s === '..')) return deny('Invalid file path');
+  if (segments.length < 2 || !EDITABLE_AREAS.includes(segments[0])) return deny();
+
+  const safe = resolveProjectFile(projectDir, filePath, { forWrite });
+  if (!safe.ok) return safe;
+
+  const relative = path.relative(projectDir, safe.resolved);
+  const parts = relative.split(path.sep);
+  if (!relative || path.isAbsolute(relative) || parts.length < 2 || !EDITABLE_AREAS.includes(parts[0])
+      || parts.some(p => p === '' || p === '.' || p === '..')) {
+    return deny();
+  }
+
+  // The real location of the nearest existing ancestor must stay in the same area.
+  let projReal;
+  try { projReal = fs.realpathSync(projectDir); } catch { return { ok: false, code: 404, error: 'Project not found' }; }
+  let probe = path.dirname(safe.resolved);
+  while (probe !== projectDir && !lstatOrNull(probe)) probe = path.dirname(probe);
+  let probeReal;
+  try { probeReal = fs.realpathSync(probe); } catch { return deny('Resolved path escapes the editable area'); }
+  const areaReal = path.join(projReal, parts[0]);
+  if (probe === projectDir) {
+    if (probeReal !== projReal) return deny('Resolved path escapes the editable area');
+  } else if (!withinReal(probeReal, areaReal)) {
+    return deny('Resolved path escapes the editable area');
+  }
+  return { ok: true, resolved: safe.resolved, relative: parts.join('/') };
+}
+
 // GET /api/projects/:name/files/{*filePath} — read file content
 app.get('/api/projects/:name/files/{*filePath}', (req, res) => {
   if (!projectVisibleToFileApi(req.params.name)) return res.status(404).json({ error: 'Project not found' });
@@ -3674,17 +3737,11 @@ app.put('/api/projects/:name/files/{*filePath}', (req, res) => {
   const projectDir = path.join(PROJECTS_DIR, req.params.name);
   const filePath = Array.isArray(req.params.filePath) ? req.params.filePath.join('/') : req.params.filePath;
 
-  // Only editable areas may be written via the API. Agent-consumed control
-  // files (AGENTS.md, PROJECT-RULES.md, rules, PROJECT.md, canvas.json, …) live
-  // outside context/ and specs/ and must not be overwritable through this route
-  // (indirect instruction injection). Mirrors the DELETE allow-list (T-355).
-  if (!filePath.startsWith('context/') && !filePath.startsWith('specs/')) {
-    return res.status(403).json({ error: 'Only files in context/ and specs/ can be written' });
-  }
-
-  // Security: prevent path traversal + symlink escape (no write through a symlink).
-  const safe = resolveProjectFile(projectDir, filePath, { forWrite: true });
-  if (!safe.ok) return res.status(safe.code).json({ error: safe.error });
+  // Only editable areas may be written via the API, authorized on the
+  // resolved path (T-355, T-538): no traversal, no symlink escape, no write
+  // through a symlink.
+  const safe = resolveEditableProjectFile(projectDir, filePath, { forWrite: true });
+  if (!safe.ok) return res.status(safe.code).json({ error: safe.code === 403 && safe.error.startsWith('Only files') ? 'Only files in context/ and specs/ can be written' : safe.error });
   const resolved = safe.resolved;
 
   const { content } = req.body;
@@ -3742,10 +3799,9 @@ app.post('/api/projects/:name/files/context', express.json({ limit: '5mb' }), (r
   }
 
   const contextDir = path.join(projectDir, 'context');
-  const resolved = path.resolve(contextDir, filename);
-  if (!resolved.startsWith(contextDir + path.sep)) {
-    return res.status(403).json({ error: 'Path traversal not allowed' });
-  }
+  const safe = resolveEditableProjectFile(projectDir, `context/${filename}`, { forWrite: true });
+  if (!safe.ok) return res.status(safe.code).json({ error: safe.error });
+  const resolved = safe.resolved;
 
   try {
     fs.mkdirSync(contextDir, { recursive: true });
@@ -3774,14 +3830,10 @@ app.delete('/api/projects/:name/files/{*filePath}', (req, res) => {
   const projectDir = path.join(PROJECTS_DIR, req.params.name);
   const filePath = Array.isArray(req.params.filePath) ? req.params.filePath.join('/') : req.params.filePath;
 
-  // Only allow deletion in context/ and specs/
-  if (!filePath.startsWith('context/') && !filePath.startsWith('specs/')) {
-    return res.status(403).json({ error: 'Only files in context/ and specs/ can be deleted' });
-  }
-
-  // Security: prevent path traversal + symlink escape (never delete through a symlink).
-  const safe = resolveProjectFile(projectDir, filePath, { forWrite: true });
-  if (!safe.ok) return res.status(safe.code).json({ error: safe.error });
+  // Only allow deletion in context/ and specs/, authorized on the resolved
+  // path (T-538); never delete through a symlink.
+  const safe = resolveEditableProjectFile(projectDir, filePath, { forWrite: true });
+  if (!safe.ok) return res.status(safe.code).json({ error: safe.code === 403 && safe.error.startsWith('Only files') ? 'Only files in context/ and specs/ can be deleted' : safe.error });
   const resolved = safe.resolved;
 
   if (!fs.existsSync(resolved)) {
@@ -3895,13 +3947,15 @@ function writeSpecFileForTask(projectName, task, content) {
     .slice(0, 40)
     .replace(/-$/, '');
 
-  const specsDir = path.join(PROJECTS_DIR, projectName, 'specs');
-  fs.mkdirSync(specsDir, { recursive: true });
-
+  const projectDir = path.join(PROJECTS_DIR, projectName);
   const specFilename = `${task.id}-${slug}.md`;
-  fs.writeFileSync(path.join(specsDir, specFilename), content);
-
   const specFileRelPath = `specs/${specFilename}`;
+  // Same resolved-path authorization as the file API (T-538).
+  const safe = resolveEditableProjectFile(projectDir, specFileRelPath, { forWrite: true });
+  if (!safe.ok) throw new Error(`Refusing to write spec ${specFileRelPath}: ${safe.error}`);
+  fs.mkdirSync(path.dirname(safe.resolved), { recursive: true });
+  fs.writeFileSync(safe.resolved, content);
+
   hzlService.setSpecLink(projectName, task.id, specFileRelPath);
   return specFileRelPath;
 }

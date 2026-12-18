@@ -93,7 +93,7 @@ Agents can read and write project files through the API instead of the shell:
 | `DELETE` | `/api/projects/:name/files/<path>` | Delete a file. |
 | `POST` | `/api/projects/:name/files/context` | Upload a file into `context/`. Body: `{ filename, content }` — `.md` only, **409** on duplicate. |
 
-**Write boundary:** `PUT`/`DELETE` only succeed under `context/` and `specs/`. Writing anywhere else (e.g. `PROJECT.md`) returns **403** — those files are owned by their conventions, not edited ad hoc. And **spec files are still never written by hand**: create them via `POST /api/projects/:name/specs/:taskId` (see Spec Index below), not via `PUT`.
+**Write boundary:** `PUT`/`DELETE` only succeed under `context/` and `specs/`. Writing anywhere else (e.g. `PROJECT.md`) returns **403** — those files are owned by their conventions, not edited ad hoc. The boundary is checked on the resolved path: a path with `.`/`..` or empty segments (also percent-encoded), a backslash, or a symlink that leaves the area is refused with **403** as well. And **spec files are still never written by hand**: create them via `POST /api/projects/:name/specs/:taskId` (see Spec Index below), not via `PUT`.
 
 Size limits apply (reads up to ~500 KB, writes up to ~100 KB, context uploads up to ~5 MB); larger payloads are rejected.
 
