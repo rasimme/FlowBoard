@@ -77,6 +77,9 @@ function fakeApi() {
     registerService: () => {},
     registerTool: () => {},
     registerCommand: () => {},
+    // OpenClaw >= 2026.12 registers session actions and Control UI descriptors
+    // through `api.session.controls` instead of the flat methods.
+    session: { controls: { registerSessionAction: () => {}, registerControlUiDescriptor: () => {} } },
     hooks,
     debug,
   };
