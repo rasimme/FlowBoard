@@ -618,7 +618,6 @@ async function boardShapeTests() {
       assert.equal(entry.id, 'tasks.needing-me');
       assert.deepEqual(entry.requiredScopes, ['operator.read']);
       assert.notEqual(entry.handler, sdk);
-      assert.equal(wrapSessionActionHandler(entry.handler), entry.handler, 'never wrapped twice');
       assert.deepEqual(await entry.handler({ payload: {} }), { ok: false, error: `refused ${code}`, code });
     }
     view.session.controls.registerSessionAction(actionFor(sdkHandler9(refusingOperation('NOT_OWNER'))));
@@ -652,6 +651,16 @@ async function boardShapeTests() {
     assert.deepEqual(await ok(action), { ok: true, result: 1 });
     const failed = wrapSessionActionHandler(async () => ({ ok: false, error: 'x', code: 'OPERATION_FAILED' }));
     assert.deepEqual(await failed(action), { ok: false, error: 'x', code: 'OPERATION_FAILED' }, 'consumed by the first call');
+    // A noted refusal only replaces a failure that carries its own message.
+    noteRefusal({ source: 'session-action', action }, new FlowBoardFeatureRefusal('refused', 'NOT_OWNER'));
+    const unrelated = wrapSessionActionHandler(async () => ({ ok: false, error: 'something else', code: 'OPERATION_FAILED' }));
+    assert.deepEqual(await unrelated(action), { ok: false, error: 'something else', code: 'OPERATION_FAILED' });
+    // A thrown non-refusal is rethrown even when a refusal was noted; the note is cleaned up.
+    noteRefusal({ source: 'session-action', action }, new FlowBoardFeatureRefusal('refused', 'NOT_OWNER'));
+    const boom = new TypeError('internal');
+    const throwing = wrapSessionActionHandler(async () => { throw boom; });
+    await assert.rejects(() => throwing(action), (error) => error === boom);
+    assert.deepEqual(await failed(action), { ok: false, error: 'x', code: 'OPERATION_FAILED' }, 'note cleaned up after the throw');
     noteRefusal({ source: 'tool', action }, new FlowBoardFeatureRefusal('tool', 'NOT_OWNER'));
     noteRefusal({ source: 'session-action', action }, new Error('not a refusal'));
     assert.deepEqual(await failed(action), { ok: false, error: 'x', code: 'OPERATION_FAILED' });

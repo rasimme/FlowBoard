@@ -178,19 +178,63 @@ function staticGuards() {
   });
 
   section('session actions go through session.controls (T-536)');
-  check('no shipped plugin source calls the removed root session-action registrar', () => {
-    const shipped = ['openclaw', 'hooks'].flatMap((dir) => listSources(path.join(REPO_ROOT, dir)));
+  // Shipped plugin code may name the registrar only as `controls.registerSessionAction`
+  // and on the one documented root-override line (adapter.js, answers the 9.x
+  // SDK's root read). Anything else — `api.registerSessionAction`, optional
+  // chaining, `api['registerSessionAction']`, `api[x]`, split-up strings — fails.
+  const stripComments = (source) =>
+    source.replace(/\/\*[\s\S]*?\*\//gu, (m) => m.replace(/[^\n]/gu, ' ')).replace(/(^|\s)\/\/.*$/gmu, '$1');
+  const ROOT_OVERRIDE = /\brootOverrides\.registerSessionAction = register;/u;
+  const registrarOffenders = (source, label) => {
     const offenders = [];
-    for (const file of shipped) {
+    stripComments(source).split('\n').forEach((line, index) => {
+      const where = `${label}:${index + 1}`;
+      const allowedRoot = ROOT_OVERRIDE.test(line);
+      let rest = line.replace(/\bcontrols\s*\??\.\s*registerSessionAction\b/gu, '');
+      // The documented root-override line also tests the root key it overrides.
+      if (allowedRoot) rest = rest.replace(ROOT_OVERRIDE, '').replace(/(?:Reflect\.has|canShadow)\(api, 'registerSessionAction'\)/gu, '');
+      if (/register\W{0,6}Session/u.test(rest)) {
+        offenders.push(`${where}: ${line.trim()}`);
+      }
+      if (/\bapi\s*\??\.?\s*\[/u.test(line)) offenders.push(`${where}: computed api access: ${line.trim()}`);
+    });
+    return offenders;
+  };
+  const shippedSources = () => ['openclaw', 'hooks'].flatMap((dir) => listSources(path.join(REPO_ROOT, dir)));
+  check('no shipped plugin source names the session-action registrar outside controls and the one root override', () => {
+    const offenders = [];
+    let rootLines = 0;
+    for (const file of shippedSources()) {
       const source = fs.readFileSync(file, 'utf8');
-      for (const match of source.matchAll(/([\w$\]\)]+)\s*(?:\?\.)?\s*\.?\s*registerSessionAction\s*(?:\?\.)?\s*\(/gu)) {
-        if (!/controls\??$/u.test(match[1])) offenders.push(`${path.relative(REPO_ROOT, file)}: ${match[0]}`);
-      }
-      for (const match of source.matchAll(/\bapi\s*(?:\?\.|\.)\s*registerSessionAction\b/gu)) {
-        offenders.push(`${path.relative(REPO_ROOT, file)}: ${match[0]}`);
-      }
+      offenders.push(...registrarOffenders(source, path.relative(REPO_ROOT, file)));
+      rootLines += stripComments(source).split('\n').filter((line) => ROOT_OVERRIDE.test(line)).length;
     }
     assert.deepEqual(offenders, []);
+    assert.equal(rootLines, 1, 'exactly one root override line');
+  });
+  check('the guard fails on the v5.3.1 adapter and on computed or optional access', () => {
+    const { execFileSync } = require('node:child_process');
+    let old = null;
+    try {
+      old = execFileSync('git', ['show', 'v5.3.1:openclaw/adapter.js'], { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    } catch {
+      console.log('     (tag v5.3.1 not available here; the synthetic cases below still run)');
+    }
+    if (old) assert.notDeepEqual(registrarOffenders(old, 'v5.3.1'), [], 'v5.3.1 adapter must be flagged');
+    // Built from parts so this file never spells a root registrar call itself.
+    const N = ['register', 'SessionAction'].join('');
+    for (const bad of [
+      `api.${N}(x);`,
+      `api?.${N}?.(x);`,
+      `api['${N}'](x);`,
+      'api[name](x);',
+      "const k = 'registerSession' + 'Action';",
+      `const { ${N} } = api;`,
+      `rootOverrides.${N} = register; api.${N}(x);`,
+    ]) {
+      assert.notDeepEqual(registrarOffenders(bad, 'synthetic'), [], bad);
+    }
+    assert.deepEqual(registrarOffenders('controls.registerSessionAction(x);\ncontrols?.registerSessionAction(y);', 'ok'), []);
   });
 
   section('baseline module graph');
@@ -394,33 +438,88 @@ async function behaviourTests() {
       assert.equal(api.hooks[0].opts.name, 'project-context');
     });
 
-    section('refusal codes survive the installed feature SDK (T-536)');
-    for (const shape of ['2026.9', '2026.12']) {
-      for (const code of ['NOT_OWNER', 'SPECIFY_REQUIRED']) {
-        const dashboard = await refusingDashboard(code);
+    await refusalCodes(composed, ['2026.9', '2026.12'], 'installed feature SDK');
+  }
+
+  await sdk12Run();
+}
+
+/** Refusal codes reach the caller through `composed`, for each host shape. */
+async function refusalCodes(composed, shapes, label) {
+  section(`refusal codes survive the ${label} (T-536)`);
+  for (const shape of shapes) {
+    for (const code of ['NOT_OWNER', 'SPECIFY_REQUIRED']) {
+      const dashboard = await refusingDashboard(code);
+      try {
+        const { api, actions } = hostApi(shape, { dashboardBaseUrl: dashboard.url });
         try {
-          const { api, actions } = hostApi(shape, { dashboardBaseUrl: dashboard.url });
-          try {
-            composed.register(api);
-          } catch (error) {
-            // A 2026.9.x SDK reads the root registrar, which a 2026.12-shaped
-            // host does not have; that combination never ships together.
-            if (shape === '2026.12' && /registerSessionAction/u.test(String(error?.message))) {
-              console.log(`  ⏭️  ${shape} host shape needs a 2026.12 feature SDK (${code})`);
-              continue;
-            }
-            throw error;
+          composed.register(api);
+        } catch (error) {
+          // A 2026.9.x SDK reads the root registrar, which a 2026.12-shaped
+          // host does not have; that combination never ships together.
+          if (shape === '2026.12' && /registerSessionAction/u.test(String(error?.message))) {
+            console.log(`  ⏭️  ${shape} host shape needs a 2026.12 feature SDK (${code})`);
+            continue;
           }
-          const action = actions.find((entry) => entry.id === 'tasks.needing-me');
-          const result = await action.handler({ id: 'tasks.needing-me', payload: {}, client: { connId: 'c1', scopes: ['operator.read'] } });
-          await asyncCheck(`${shape} host shape: ${code} reaches the caller as its own code`, () => {
-            assert.deepEqual(result, { ok: false, error: `refused ${code}`, code });
-          });
-        } finally {
-          await dashboard.close();
+          throw error;
         }
+        await asyncCheck(`${shape} host shape: ${code} reaches the caller as its own code`, async () => {
+          const action = actions.find((entry) => entry.id === 'tasks.needing-me');
+          assert.ok(action, 'tasks.needing-me was registered');
+          const result = await action.handler({ id: 'tasks.needing-me', payload: {}, client: { connId: 'c1', scopes: ['operator.read'] } });
+          assert.deepEqual(result, { ok: false, error: `refused ${code}`, code });
+        });
+      } finally {
+        await dashboard.close();
       }
     }
+  }
+}
+
+/**
+ * Optional: the same refusal check against a real OpenClaw 12.x SDK.
+ * OPENCLAW_SDK_12 names an installed `openclaw` package. It is only read: the
+ * plugin sources are copied to a temp dir whose node_modules links to the
+ * repo's dependencies, with `openclaw` pointing at that package.
+ */
+async function sdk12Run() {
+  const sdkDir = process.env.OPENCLAW_SDK_12;
+  section('real OpenClaw 12.x SDK (optional, OPENCLAW_SDK_12)');
+  if (!sdkDir) {
+    console.log('  ⏭️  OPENCLAW_SDK_12 not set — skipping the real 12.x SDK run (point it at an installed openclaw 12.x package)');
+    return;
+  }
+  const os = require('node:os');
+  const tmp = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'flowboard-sdk12-'));
+  try {
+    const sdkRoot = path.resolve(sdkDir);
+    const version = JSON.parse(fs.readFileSync(path.join(sdkRoot, 'package.json'), 'utf8')).version;
+    console.log(`  using openclaw ${version} from ${sdkRoot}`);
+    fs.copyFileSync(path.join(REPO_ROOT, 'package.json'), path.join(tmp, 'package.json'));
+    for (const dir of ['openclaw', 'hooks']) {
+      fs.cpSync(path.join(REPO_ROOT, dir), path.join(tmp, dir), {
+        recursive: true,
+        filter: (src) => path.basename(src) !== 'node_modules',
+      });
+    }
+    fs.symlinkSync(path.join(REPO_ROOT, 'dashboard'), path.join(tmp, 'dashboard'));
+    const modules = path.join(tmp, 'node_modules');
+    fs.mkdirSync(modules);
+    const repoModules = path.join(REPO_ROOT, 'node_modules');
+    for (const entry of fs.readdirSync(repoModules)) {
+      if (entry === 'openclaw' || entry === '.bin') continue;
+      fs.symlinkSync(path.join(repoModules, entry), path.join(modules, entry));
+    }
+    fs.symlinkSync(sdkRoot, path.join(modules, 'openclaw'));
+    const entry = await import(`file://${path.join(tmp, 'openclaw', 'flowboard-plugin.js')}`);
+    const composed = entry.resolveEntry();
+    const status = entry.featureLayerStatus();
+    await asyncCheck('the feature layer loads on the real 12.x SDK', () => {
+      assert.equal(status.active, true, String(status.reason));
+    });
+    if (status.active) await refusalCodes(composed, ['2026.12'], `real openclaw ${version} SDK`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 }
 
