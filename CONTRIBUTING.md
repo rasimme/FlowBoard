@@ -320,7 +320,7 @@ not regress to a legacy ZIP artifact.
 After publishing to ClawHub, run the live registry canary once:
 
 ```bash
-node scripts/release-install-canary.mjs --clawhub flowboard-plugin@x.y.z
+node scripts/release-install-canary.mjs --clawhub @rasimme/flowboard-plugin@x.y.z
 ```
 
 This installs the published ClawHub artifact into a temporary `OPENCLAW_HOME`

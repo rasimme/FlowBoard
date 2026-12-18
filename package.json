@@ -27,7 +27,7 @@
     },
     "install": {
       "defaultChoice": "clawhub",
-      "clawhubSpec": "flowboard-plugin",
+      "clawhubSpec": "@rasimme/flowboard-plugin",
       "minHostVersion": ">=2026.6.6"
     },
     "compat": {

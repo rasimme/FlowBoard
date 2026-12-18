@@ -1,6 +1,6 @@
 # Install FlowBoard
 
-The short path is in the [README Quick Start](../../README.md#quick-start): `openclaw plugins install flowboard-plugin`, then `node scripts/setup.mjs`. This page has the detail: what each OpenClaw version gives you, what the install asks you to approve, updating, and the manual install.
+The short path is in the [README Quick Start](../../README.md#quick-start): `openclaw plugins install clawhub:@rasimme/flowboard-plugin`, then `node scripts/setup.mjs`. This page has the detail: what each OpenClaw version gives you, what the install asks you to approve, updating, and the manual install.
 
 ## Which OpenClaw you have decides how much you get
 
@@ -30,7 +30,7 @@ On **OpenClaw 2026.8 and newer**, installing a plugin is a consent decision,
 and FlowBoard treats it as one:
 
 ```bash
-openclaw plugins install flowboard-plugin   # shows what FlowBoard asks for, then asks you
+openclaw plugins install clawhub:@rasimme/flowboard-plugin   # shows what FlowBoard asks for, then asks you
 ```
 
 Read the capability surface it prints before you accept. FlowBoard asks for a
@@ -69,7 +69,7 @@ what you can read.
 
 ## Already installed as an OpenClaw plugin?
 
-`openclaw plugins install flowboard-plugin` wires the project-context hook. To bring
+`openclaw plugins install clawhub:@rasimme/flowboard-plugin` wires the project-context hook. To bring
 up the dashboard in one step — install deps, build the UI, register a
 per-user service (launchd/systemd) and verify health:
 
@@ -98,14 +98,19 @@ Prefer the manual path? It's below.
 
 Until 5.2.1 FlowBoard was published on ClawHub as `flowboard`, a bundle plugin.
 Since 5.3.0 it is a code plugin, and ClawHub does not let an existing package
-change its type, so releases from 5.4.1 on are published as **`flowboard-plugin`**.
+change its type, so releases from 5.4.1 on are published as **`flowboard-plugin`**
+under the owner `rasimme`. ClawHub resolves the package only by its owner-scoped
+name, so the install spec is **`clawhub:@rasimme/flowboard-plugin`**: a bare
+`flowboard-plugin` is not found on ClawHub, and without the `clawhub:` prefix
+OpenClaw 2026.9.x looks up `@rasimme/flowboard-plugin` on npm instead (newer
+hosts try ClawHub first). The prefixed form works on every supported host.
 The plugin **id** is still `flowboard`: the config key `plugins.entries.flowboard`,
 the install directory `extensions/flowboard`, `openclaw plugins inspect flowboard`
 and the other commands on this page do not change. The old `flowboard` listing
 stays at 5.2.1 and receives no further releases.
 
 ```bash
-openclaw plugins install flowboard-plugin     # replaces the files of the installed `flowboard`
+openclaw plugins install clawhub:@rasimme/flowboard-plugin   # replaces the files of the installed `flowboard`
 openclaw plugins inspect flowboard            # Version: 5.4.1 or newer
 ```
 
