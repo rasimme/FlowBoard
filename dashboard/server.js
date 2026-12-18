@@ -1740,11 +1740,20 @@ function getCanonicalActiveProject(agentId, sessionKey = null) {
   return fbMeta.resolveActiveProject(agentId, sessionKey).activeProject;
 }
 
+// Existence check for a task's spec link, confined to the editable areas so a
+// stored link can never be used as an existence oracle outside the project (T-538).
+function specTargetExists(projectName, specFile) {
+  if (typeof specFile !== 'string') return false;
+  const safe = resolveEditableProjectFile(path.join(PROJECTS_DIR, projectName), specFile, { forWrite: false });
+  if (!safe.ok) return false;
+  try { return fs.statSync(safe.resolved).isFile(); } catch { return false; }
+}
+
 function taskWithSpecStatus(projectName, task) {
   const { blocked: _legacyBlocked, ...taskWithoutLegacy } = task || {};
   const specFile = task?.specFile;
   const hasSpec = Boolean(specFile);
-  const specExists = hasSpec && fs.existsSync(path.join(PROJECTS_DIR, projectName, specFile));
+  const specExists = hasSpec && specTargetExists(projectName, specFile);
   // Ensure the canonical work-state shape is present on every API response.
   const normalized = normalizeStoredWorkState(task || {});
   return {
@@ -3150,14 +3159,19 @@ app.put('/api/projects/:name/tasks/:id', (req, res) => {
       if (typeof nextSpec !== 'string' || !nextSpec.trim()) {
         return res.status(400).json({ error: 'specFile must be a non-empty string or null' });
       }
-      const resolvedSpec = path.resolve(PROJECTS_DIR, req.params.name, nextSpec);
-      const projectRoot = path.resolve(PROJECTS_DIR, req.params.name) + path.sep;
-      if (!resolvedSpec.startsWith(projectRoot)) {
-        return res.status(400).json({ error: 'specFile path traversal not allowed' });
+      // Only an existing file in specs/ or context/ may be linked (T-538):
+      // the link is later read and deleted with the task. Store the
+      // normalized relative path.
+      const safeSpec = resolveEditableProjectFile(path.join(PROJECTS_DIR, req.params.name), nextSpec, { forWrite: false });
+      if (!safeSpec.ok) {
+        return res.status(400).json({ error: `specFile must be a file in specs/ or context/ (${safeSpec.error})` });
       }
-      if (!fs.existsSync(resolvedSpec) || fs.statSync(resolvedSpec).isDirectory()) {
+      let specIsFile = false;
+      try { specIsFile = fs.statSync(safeSpec.resolved).isFile(); } catch { /* not found */ }
+      if (!specIsFile) {
         return res.status(400).json({ error: `specFile target not found: ${nextSpec}` });
       }
+      updates.specFile = safeSpec.relative;
     }
   }
 
@@ -3655,6 +3669,10 @@ function resolveEditableProjectFile(projectDir, filePath, { forWrite = true } = 
   const segments = filePath.split('/');
   if (segments.some(s => s === '' || s === '.' || s === '..')) return deny('Invalid file path');
   if (segments.length < 2 || !EDITABLE_AREAS.includes(segments[0])) return deny();
+  // The spec index is bookkeeping owned by the server, never a file target.
+  if (segments.length === 2 && segments[0] === 'specs' && segments[1] === '_index.json') {
+    return deny('specs/_index.json is managed by the server');
+  }
 
   const safe = resolveProjectFile(projectDir, filePath, { forWrite });
   if (!safe.ok) return safe;
@@ -3678,6 +3696,14 @@ function resolveEditableProjectFile(projectDir, filePath, { forWrite = true } = 
     if (probeReal !== projReal) return deny('Resolved path escapes the editable area');
   } else if (!withinReal(probeReal, areaReal)) {
     return deny('Resolved path escapes the editable area');
+  }
+  if (!forWrite) {
+    // Reads (spec links) must also END in the editable area: resolveProjectFile
+    // additionally trusts the projects dir and the install root, which is too
+    // wide for a link target.
+    let targetReal;
+    try { targetReal = fs.realpathSync(safe.resolved); } catch { return { ok: false, code: 404, error: 'File not found' }; }
+    if (!withinReal(targetReal, areaReal)) return deny('Resolved path escapes the editable area');
   }
   return { ok: true, resolved: safe.resolved, relative: parts.join('/') };
 }
@@ -3751,7 +3777,15 @@ app.put('/api/projects/:name/files/{*filePath}', (req, res) => {
   try {
     // Ensure parent directory exists
     const dir = path.dirname(resolved);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+      // Re-authorize after creating directories (TOCTOU hardening).
+      const again = resolveEditableProjectFile(projectDir, filePath, { forWrite: true });
+      if (!again.ok || again.resolved !== resolved) return res.status(403).json({ error: 'Resolved path escapes the editable area' });
+    }
+    if (fs.existsSync(resolved) && fs.statSync(resolved).isDirectory()) {
+      return res.status(409).json({ error: 'Path is a directory' });
+    }
 
     fs.writeFileSync(resolved, content);
     const stat = fs.statSync(resolved);
@@ -3876,8 +3910,7 @@ app.post('/api/projects/:name/specs/:taskId', (req, res) => {
   if (!task) return res.status(404).json({ error: `Task ${taskId} not found` });
 
   if (task.specFile) {
-    const existingSpec = path.join(projectDir, task.specFile);
-    if (fs.existsSync(existingSpec) && !fs.statSync(existingSpec).isDirectory()) {
+    if (specTargetExists(req.params.name, task.specFile)) {
       return res.status(409).json({ error: 'Task already has a spec file', specFile: task.specFile });
     }
     // stale link — allow recreation

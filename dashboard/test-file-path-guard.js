@@ -97,6 +97,10 @@ async function run() {
       'context',
       'context//PROJECT.md',
       'context/%00x.md',
+      'Context/../PROJECT.md',
+      'CONTEXT/x.md',
+      'Specs/x.md',
+      'specs/_index.json',
     ];
     for (const a of attacks) {
       const put = await raw('PUT', `${P}/files/${a}`, { content: 'pwned' });
@@ -104,6 +108,15 @@ async function run() {
       seed();
       const del = await raw('DELETE', `${P}/files/${a}`);
       ok(del.status >= 400 && intact(), `DELETE ${a} → refused (status ${del.status}), control files intact`);
+      seed();
+    }
+    // Double-encoded dots decode once to a literal name: they must never act as
+    // traversal, so the write stays inside context/ and control files are intact.
+    for (const a of ['context/%252e%252e/PROJECT.md', 'context/%252e%252e%252fPROJECT.md']) {
+      const put = await raw('PUT', `${P}/files/${a}`, { content: 'pwned' });
+      ok(intact() && fs.readFileSync(path.join(pdir, 'PROJECT.md'), 'utf8') === SENTINEL, `PUT ${a} does not traverse (status ${put.status}), control files intact`);
+      fs.rmSync(path.join(pdir, 'context', '%2e%2e'), { recursive: true, force: true });
+      fs.rmSync(path.join(pdir, 'context', '%2e%2e%2fPROJECT.md'), { force: true });
       seed();
     }
     ok(!fs.existsSync(path.join(pdir, 'context', 'a')), 'no stray directory created by a refused nested write');
@@ -154,10 +167,51 @@ async function run() {
     // Task delete removes the linked spec only inside an editable area.
     const task = (await raw('POST', `${P}/tasks`, { title: 'linked to control file', status: 'open' })).body?.task;
     ok(task && task.id, 'task created');
-    r = await raw('PUT', `${P}/tasks/${task.id}`, { specFile: 'PROJECT.md' });
-    ok(r.status === 200, `spec link to a contained file is accepted (status ${r.status})`);
+    for (const bad of ['PROJECT.md', 'context/../PROJECT.md', 'context/%2e%2e/PROJECT.md', 'specs/_index.json', '/etc/passwd', '../../etc/passwd', 'context', 'AGENTS.md']) {
+      r = await raw('PUT', `${P}/tasks/${task.id}`, { specFile: bad });
+      ok(r.status === 400, `task specFile "${bad}" → 400 (status ${r.status})`);
+    }
+    r = await raw('PUT', `${P}/tasks/${task.id}`, { specFile: 'context/../PROJECT.md' });
+    ok(r.status === 400 && /specs\/ or context\//.test(r.body?.error || ''), 'specFile rejection names the allowed areas');
     r = await raw('DELETE', `${P}/tasks/${task.id}`);
-    ok(r.status === 200 && intact(), `deleting a task linked to PROJECT.md leaves PROJECT.md in place (status ${r.status})`);
+    ok(r.status === 200 && intact(), `deleting a task whose link was refused leaves PROJECT.md in place (status ${r.status})`);
+    // A valid link into context/ is normalized and accepted; clearing works.
+    fs.writeFileSync(path.join(pdir, 'context', 'linked.md'), '# linked');
+    const linkTask = (await raw('POST', `${P}/tasks`, { title: 'context link', status: 'open' })).body?.task;
+    r = await raw('PUT', `${P}/tasks/${linkTask.id}`, { specFile: 'context/linked.md' });
+    ok(r.status === 200 && r.body?.task?.specFile === 'context/linked.md', `specFile context/linked.md accepted (status ${r.status})`);
+    r = await raw('PUT', `${P}/tasks/${linkTask.id}`, { specFile: null });
+    ok(r.status === 200 && !r.body?.task?.specFile, 'specFile can be cleared with null');
+    await raw('DELETE', `${P}/tasks/${linkTask.id}`);
+
+    // Index file is not writable/deletable through the file API.
+    r = await raw('PUT', `${P}/files/specs/_index.json`, { content: '{"T-1":"PROJECT.md"}' });
+    ok(r.status >= 400 && r.status < 500, `PUT specs/_index.json refused (status ${r.status})`);
+    r = await raw('DELETE', `${P}/files/specs/_index.json`);
+    ok(r.status >= 400 && r.status < 500, `DELETE specs/_index.json refused (status ${r.status})`);
+
+    // PUT on an existing directory is a client error, not a 500.
+    fs.mkdirSync(path.join(pdir, 'context', 'sub'), { recursive: true });
+    r = await raw('PUT', `${P}/files/context/sub`, { content: 'x' });
+    ok(r.status >= 400 && r.status < 500, `PUT on an existing directory → 4xx (status ${r.status})`);
+
+    // specExists must not probe outside the editable areas: a linked spec that
+    // is (or becomes) a symlink to a file outside the project reports false.
+    fs.writeFileSync(path.join(tmp, 'outside-file.txt'), 'secret');
+    fs.writeFileSync(path.join(pdir, 'context', 'probe.md'), '# probe');
+    const probeTask = (await raw('POST', `${P}/tasks`, { title: 'probe', status: 'open' })).body?.task;
+    r = await raw('PUT', `${P}/tasks/${probeTask.id}`, { specFile: 'context/probe.md' });
+    ok(r.status === 200 && r.body?.task?.specExists === true, 'specExists true for a regular linked file');
+    fs.unlinkSync(path.join(pdir, 'context', 'probe.md'));
+    fs.symlinkSync(path.join(tmp, 'outside-file.txt'), path.join(pdir, 'context', 'probe.md'));
+    r = await raw('GET', `${P}/tasks`);
+    const probed = (r.body?.tasks || []).find(t => t.id === probeTask.id);
+    ok(probed && probed.specExists === false, `specExists is false for a link resolving outside the project (got ${probed && probed.specExists})`);
+    r = await raw('POST', `${P}/specs/${probeTask.id}`, {});
+    ok(r.status === 200 && /^specs\//.test(r.body?.specFile || '') && fs.readFileSync(path.join(tmp, 'outside-file.txt'), 'utf8') === 'secret', 'spec scaffold replaces the outside-pointing link without touching the target');
+    fs.unlinkSync(path.join(pdir, 'context', 'probe.md'));
+    await raw('DELETE', `${P}/tasks/${probeTask.id}`);
+    ok(intact(), 'control files intact after probing');
     const specTask = (await raw('POST', `${P}/tasks`, { title: 'with spec', status: 'open' })).body?.task;
     r = await raw('POST', `${P}/specs/${specTask.id}`, {});
     ok(r.status === 200 && /^specs\/[^/]+\.md$/.test(r.body?.specFile || '') && fs.existsSync(path.join(pdir, r.body.specFile)), `spec scaffold writes into specs/ (${r.body?.specFile})`);
