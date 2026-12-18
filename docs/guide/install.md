@@ -102,7 +102,7 @@ change its type, so releases from 5.4.1 on are published as **`flowboard-plugin`
 The plugin **id** is still `flowboard`: the config key `plugins.entries.flowboard`,
 the install directory `extensions/flowboard`, `openclaw plugins inspect flowboard`
 and the other commands on this page do not change. The old `flowboard` listing
-stays at 5.2.1 and no longer resolves by name on the ClawHub CLI.
+stays at 5.2.1 and receives no further releases.
 
 ```bash
 openclaw plugins install flowboard-plugin     # replaces the files of the installed `flowboard`
