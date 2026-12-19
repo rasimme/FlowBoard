@@ -102,9 +102,15 @@ async function run() {
     let res = await fetchJson(base, 'POST', '/api/projects', { name: PROJECT });
     ok(res.status === 201 && res.body?.project?.name === PROJECT, 'creates test project');
 
+    // T-540: promote reads notes from the canvas store, so create one first.
+    const created = await fetchJson(base, 'POST', `/api/projects/${PROJECT}/canvas/notes`, {
+      text: 'Test idea for stepper visibility', color: 'yellow', x: 10, y: 10,
+    });
+    const visualNoteId = (created.body?.note || created.body)?.id;
+
     // Test 1: Canvas promote without agentId creates dashboard Specify session
     res = await fetchJson(base, 'POST', `/api/projects/${PROJECT}/canvas/promote`, {
-      notes: [{ id: 'n-visual-1', text: 'Test idea for stepper visibility', color: 'yellow' }],
+      notes: [{ id: visualNoteId, text: 'Test idea for stepper visibility', color: 'yellow' }],
       connections: [],
       mode: 'single',
     });
@@ -119,7 +125,7 @@ async function run() {
 
     // Test 3: Duplicate active session is detected
     res = await fetchJson(base, 'POST', `/api/projects/${PROJECT}/canvas/promote`, {
-      notes: [{ id: 'n-visual-1', text: 'Duplicate note', color: 'blue' }],
+      notes: [{ id: visualNoteId, text: 'Duplicate note', color: 'blue' }],
       connections: [],
       mode: 'single',
     });

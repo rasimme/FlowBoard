@@ -412,8 +412,11 @@ async function runTests() {
     // -----------------------------------------------------------------------
     section('Promote endpoint still creates dashboard sessions');
 
+    const promoteNote = await makeRequest('POST', `/api/projects/${TEST_PROJECT}/canvas/notes`, {
+      text: '[SCENARIO:guard] single idea', color: 'yellow', x: 40, y: 40,
+    });
     const promoteRes = await makeRequest('POST', `/api/projects/${TEST_PROJECT}/canvas/promote`, {
-      notes: [{ id: 'note-promote-1', text: '[SCENARIO:guard] single idea', color: 'yellow' }],
+      notes: [{ id: (promoteNote.body.note || promoteNote.body).id, text: '[SCENARIO:guard] single idea', color: 'yellow' }],
       connections: [],
       mode: 'single',
     });
