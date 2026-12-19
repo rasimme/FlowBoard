@@ -140,7 +140,7 @@ const systemdUnitPath = join(systemdUnitDir, `${SERVICE_NAME}.service`);
 const CONFIGURABLE_ENV_KEYS = [
   'ALLOWED_USER_IDS', 'AUTH_ALWAYS', 'DASHBOARD_ORIGIN', 'DEBUG',
   'FLOWBOARD_AGENT_IDLE_TTL_HOURS', 'FLOWBOARD_ALLOW_ACTIVE_PROJECT_FILE_FALLBACK',
-  'FLOWBOARD_ALLOW_LAN', 'FLOWBOARD_API', 'FLOWBOARD_BASE_URL',
+  'FLOWBOARD_ALLOW_LAN', 'FLOWBOARD_ALLOWED_HOSTS', 'FLOWBOARD_API', 'FLOWBOARD_BASE_URL',
   'FLOWBOARD_ENABLE_SELF_UPDATE', 'FLOWBOARD_FRAME_ANCESTORS', 'FLOWBOARD_GITHUB_TOKEN',
   'FLOWBOARD_HOOK_FETCH_RETRIES', 'FLOWBOARD_HOOK_FETCH_TIMEOUT_MS',
   'FLOWBOARD_HOOK_TELEMETRY', 'FLOWBOARD_HOST', 'FLOWBOARD_KNOWN_AGENT_IDS',
@@ -1150,3 +1150,11 @@ if (DRY) {
 step('Done.');
 log(`  Open  \x1b[36mhttp://127.0.0.1:${PORT}\x1b[0m`);
 log(c.dim('  Remote access (Telegram Mini App / tunnel) is optional — see docs/ for setup.'));
+// T-539 (ADR-0046): since v5.4.3 the dashboard answers only for loopback
+// names, IP literals, and configured host names. Say so on update, where an
+// install reached through a custom host name would otherwise start getting 421.
+if (UPDATE && !effectiveServiceEnv.FLOWBOARD_ALLOWED_HOSTS) {
+  log(c.dim('  Host allowlist: the dashboard answers only for localhost, IP addresses, and the host names in'));
+  log(c.dim('  DASHBOARD_ORIGIN, FLOWBOARD_BASE_URL, LOCAL_HOSTNAME. Reach it by another name? Add it with'));
+  log(c.dim('  FLOWBOARD_ALLOWED_HOSTS=<name> node scripts/setup.mjs --update --override-env FLOWBOARD_ALLOWED_HOSTS'));
+}

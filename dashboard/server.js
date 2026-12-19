@@ -107,6 +107,7 @@ const overview = require('./overview.js');
 const github = require('./github.js');
 const { isEditorVisible } = require('./file-visibility.js');
 const { isDirectLoopbackRequest, isLoopbackHost } = require('./host-utils.js');
+const { createCrossSiteReadGuard, createHostGuard } = require('./host-allowlist.js');
 const { buildStuckNotifications } = require('./stuck-notify.js');
 const {
   ProjectBundleExportError,
@@ -553,6 +554,19 @@ function telegramAuthMiddleware(req, res, next) {
 
 // --- Middleware stack ---
 
+// T-539 (ADR-0046): DNS-rebinding guard. Runs first — before auth, the static
+// UI, and every API route — so a request addressed to a host name the
+// operator does not own (a rebound attacker domain) is answered 421 without
+// reaching any data. The loopback admission below is unchanged; it now only
+// applies to requests that actually addressed this dashboard.
+const hostGuard = createHostGuard();
+console.log(
+  `Host allowlist: loopback names, IP literals` +
+  (hostGuard.allowedHosts.length ? ` + ${hostGuard.allowedHosts.length} configured host name(s)` : '') +
+  ' (FLOWBOARD_ALLOWED_HOSTS)'
+);
+app.use(hostGuard);
+
 app.use(cookieParser());
 installPrivacyFilter();
 // Import preview owns a bounded raw JSON parser. The global parser must skip
@@ -622,8 +636,13 @@ app.use('/api/', (req, res, next) => {
 // here would block every non-browser client without removing any attack. A
 // browser request that *does* carry an Origin is still checked, service
 // credential or not.
+// T-539: Fetch-Metadata defense in depth for API reads — refuse a GET/HEAD a
+// browser marks `Sec-Fetch-Site: cross-site` unless it is a CORS request from
+// an origin the CORS policy already trusts.
+app.use('/api/', createCrossSiteReadGuard({ isAllowedCorsOrigin }));
+
 app.use('/api/', (req, res, next) => {
-  if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method)) {
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
     const origin = req.headers['origin'];
     if (origin) {
       let isLocalOrigin = false;
