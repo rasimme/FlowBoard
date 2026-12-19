@@ -91,7 +91,7 @@
   ],
   "devDependencies": {
     "esbuild": "0.28.2",
-    "openclaw": "2026.9.6"
+    "openclaw": "2026.12.13"
   },
   "overrides": {
     "@hono/node-server": "2.1.9",
