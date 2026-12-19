@@ -27,6 +27,12 @@ as a symlink to `AGENTS.md` so Claude Code reads the same content.
 Use `--no-symlink` on filesystems without symlink support (Windows,
 sync-mounted drives); the installer falls back to a copy.
 
+The installer treats the repository as untrusted: it only edits regular
+`AGENTS.md` / `CLAUDE.md` files that live directly in the repository (plus its
+own `CLAUDE.md -> AGENTS.md` link). If either is a symlink to somewhere else,
+a hard link, or not a regular file, it changes nothing and exits with code 3;
+replace the entry with a regular file and run it again.
+
 To remove the block later:
 
 ```bash

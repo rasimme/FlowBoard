@@ -48,9 +48,18 @@ not permission to run commands. A value-blind scanner catches common
 credential-like patterns but can miss encoded or novel secrets and can flag
 normal prose. Do not share a bundle until you have reviewed it yourself.
 
+The preview lists every file the import will write. `PROJECT.md` is loaded into
+every agent session of the project, so the bundle's `PROJECT.md` only becomes
+the new project's `PROJECT.md` when you tick **Use the bundle's PROJECT.md as
+project context** (off by default; API: `importProjectMd=true`). Otherwise it
+is kept as `context/imported-PROJECT.md` so you can review it first. Files that
+look like agent instructions are flagged in the list.
+
 If a write is interrupted, the import journal exposes a safe `importId` and
-bounded progress. Retry only the same target and bundle; a different bundle
-cannot reuse a reserved name. A failed import never becomes visible as a
+bounded progress. Retry the same target with the same bundle to resume. If the
+failed import never created the project, another bundle may use the name, or
+`POST /api/projects/import/<importId>/cleanup` releases it; once the project was
+created, only the same bundle can resume. A failed import never becomes visible as a
 normal project until its journal commits. See the [bundle concept](../../concepts/project-review-bundles.md)
 and [Projects API reference](../../reference/api/projects.md) for the
 machine-readable media and error contract.

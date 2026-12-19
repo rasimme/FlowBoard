@@ -43,8 +43,16 @@ Question/answer links use portable IDs and are remapped on import.
 An external agent can submit the JSON document to the read-only preview route
 before asking the operator to import it. Preview reports source/provenance,
 format compatibility, counts, redactions, warnings, security findings and
-whether the requested destination slug is available. Preview has no write
+whether the requested destination slug is available. It also lists every
+content path the import would write, flags agent-loaded files (`PROJECT.md`)
+and instruction-like file names, and reports content outside the import
+boundary (non-Markdown files, the spec index) as errors. Preview has no write
 side effects and does not activate anything.
+
+`PROJECT.md` is injected into agent context, so an imported bundle's
+`PROJECT.md` replaces the destination's scaffolded `PROJECT.md` only when the
+import request opts in with `importProjectMd=true`; by default it is stored as
+`context/imported-PROJECT.md` (T-540).
 
 Import is explicitly **create-only**. A registered project, tombstone,
 reserved destination or existing directory is a conflict. The destination
