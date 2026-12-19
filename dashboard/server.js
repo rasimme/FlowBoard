@@ -569,17 +569,6 @@ app.use(hostGuard);
 
 app.use(cookieParser());
 installPrivacyFilter();
-// Import preview owns a bounded raw JSON parser. The global parser must skip
-// that route or it would consume the upload before the media/UTF-8 checks run.
-const globalJsonParser = express.json();
-const CONTEXT_UPLOAD_PATH = /^\/api\/projects\/[^/]+\/files\/context\/?$/;
-app.use((req, res, next) => {
-  if (req.method === 'POST' && (req.path === '/api/projects/import/preview' || req.path === '/api/projects/import')) return next();
-  // The context upload route carries its own 5 MB parser (T-516). Parsing it
-  // here first applied the default 100 KB limit and rejected larger files.
-  if (req.method === 'POST' && CONTEXT_UPLOAD_PATH.test(req.path)) return next();
-  return globalJsonParser(req, res, next);
-});
 
 // S-15: Request logger — only in development or when explicitly enabled
 if (process.env.LOG_REQUESTS === 'true' || process.env.DEBUG || process.env.NODE_ENV !== 'production') {
@@ -702,6 +691,21 @@ const laneLimiter = new LaneTokenBucketLimiter({
   skip: (req) => !req.headers['cf-ray'] && (req.ip === '127.0.0.1' || req.ip === '::1'),
 });
 app.use('/api/', laneLimiter.middleware());
+
+// T-540: request bodies are parsed only after the host guard, auth, the
+// Origin/CSRF checks, CORS and the rate limiter have admitted the request, so
+// an unauthenticated caller can no longer make the server parse a body.
+// Import preview owns a bounded raw JSON parser. The global parser must skip
+// that route or it would consume the upload before the media/UTF-8 checks run.
+const globalJsonParser = express.json();
+const CONTEXT_UPLOAD_PATH = /^\/api\/projects\/[^/]+\/files\/context\/?$/i;
+app.use((req, res, next) => {
+  if (req.method === 'POST' && /^\/api\/projects\/import(?:\/preview)?$/i.test(req.path)) return next();
+  // The context upload route carries its own 5 MB parser (T-516). Parsing it
+  // here first applied the default 100 KB limit and rejected larger files.
+  if (req.method === 'POST' && CONTEXT_UPLOAD_PATH.test(req.path)) return next();
+  return globalJsonParser(req, res, next);
+});
 
 // Security + Cache Headers
 // S-25: Nonce-based CSP replaces unsafe-inline for script-src
@@ -5644,6 +5648,47 @@ app.post('/api/hooks/task-complete', (req, res) => {
 });
 
 // =============================================================================
+// T-540: final error handler. Every error that reaches Express ends here as a
+// small JSON document: no stack trace, no file path, no exception text.
+// Body-parser failures are client errors (4xx) with a stable code.
+// =============================================================================
+
+const BODY_PARSER_ERRORS = Object.freeze({
+  'entity.parse.failed': [400, 'BODY_INVALID_JSON', 'Request body is not valid JSON.'],
+  'entity.too.large': [413, 'BODY_TOO_LARGE', 'Request body is too large.'],
+  'entity.verify.failed': [400, 'BODY_INVALID', 'Request body was rejected.'],
+  'request.aborted': [400, 'BODY_ABORTED', 'Request body was aborted.'],
+  'request.size.invalid': [400, 'BODY_INVALID', 'Request body size does not match its length.'],
+  'stream.encoding.set': [500, 'INTERNAL_ERROR', 'Internal server error.'],
+  'stream.not.readable': [400, 'BODY_INVALID', 'Request body could not be read.'],
+  'charset.unsupported': [415, 'BODY_CHARSET_UNSUPPORTED', 'Request body charset is not supported.'],
+  'encoding.unsupported': [415, 'BODY_ENCODING_UNSUPPORTED', 'Request body encoding is not supported.'],
+  'parameters.too.many': [413, 'BODY_TOO_MANY_PARAMETERS', 'Request has too many parameters.'],
+});
+
+function jsonErrorHandler(err, req, res, next) {
+  if (res.headersSent) return next(err);
+  const mapped = err && typeof err.type === 'string' ? BODY_PARSER_ERRORS[err.type] : null;
+  let status;
+  let code;
+  let message;
+  if (mapped) {
+    [status, code, message] = mapped;
+  } else if (err instanceof RangeError && /call stack/i.test(String(err.message))) {
+    [status, code, message] = [400, 'REQUEST_TOO_COMPLEX', 'Request is nested too deeply.'];
+  } else {
+    const candidate = Number(err?.status ?? err?.statusCode);
+    status = Number.isInteger(candidate) && candidate >= 400 && candidate < 600 ? candidate : 500;
+    code = status >= 500 ? 'INTERNAL_ERROR' : 'REQUEST_INVALID';
+    message = status >= 500 ? 'Internal server error.' : 'Request could not be processed.';
+  }
+  if (status >= 500) {
+    console.error('[api] unhandled error:', err?.name || 'Error', err?.message || String(err));
+  }
+  res.status(status).json({ error: message, code });
+}
+
+app.use(jsonErrorHandler);
 
 async function startServer() {
   console.log('[hzl-service] Initializing...');
