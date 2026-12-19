@@ -27,7 +27,15 @@ The system is *not* designed for multi-tenant deployment, untrusted networks, or
 The middleware on `/api/` runs this decision tree in order:
 
 ```
+incoming request (any path, before the /api/ middleware)
+  │
+  ├─ Host header names this dashboard? (ADR-0046)
+  │     no  → 421 HOST_NOT_ALLOWED (no data)
+  │
 incoming request to /api/<path>
+  │
+  ├─ GET/HEAD with Sec-Fetch-Site: cross-site from an origin CORS does not trust?
+  │     yes → 403 CROSS_SITE_READ
   │
   ├─ path is /api/health or /api/info?
   │     yes → pass (public discovery endpoints)
@@ -99,6 +107,8 @@ resolves to the trusted operator, not to a human. The contract is fixed in
 ADR-0040; the surfaces that use it are described in
 [OpenClaw Integration](openclaw-integration.md).
 
+**Loopback admission only applies to requests addressed to this dashboard (ADR-0046).** A browser can be tricked into sending loopback requests by DNS rebinding: a hostile page re-points its own name at `127.0.0.1`, and its requests then arrive on the loopback socket as same-origin requests, carrying the attacker's name in `Host`. A guard mounted before the auth middleware, the static UI and every API route answers only for loopback names (`localhost`, `127.0.0.0/8`, `[::1]`, any port), IP literals (rebinding needs a DNS name), the host names of `DASHBOARD_ORIGIN` (the tunnel), `FLOWBOARD_BASE_URL`, `FLOWBOARD_API` and `LOCAL_HOSTNAME`, and the exact names in `FLOWBOARD_ALLOWED_HOSTS`; everything else gets `421 HOST_NOT_ALLOWED` without data. A request without `Host` (HTTP/1.0) passes only from a loopback peer without browser markers. This keeps the credential-free loopback model: what changed is that the browser can no longer launder a foreign site through it. Fetch-Metadata adds a second layer for reads: a GET/HEAD marked `Sec-Fetch-Site: cross-site` is refused unless it is a CORS request from an origin the CORS policy already trusts.
+
 **`AUTH_ALWAYS` overrides the loopback bypass.** Default false: loopback always passes. Setting `AUTH_ALWAYS=true` removes the loopback shortcut so even local requests must authenticate. Use case: exposing the dashboard via a non-Cloudflare tunnel where the operator wants every request authenticated.
 
 **`LOCAL_HOSTNAME` enables LAN bypass only by explicit opt-in.** Setting
@@ -135,6 +145,7 @@ Prefer `AUTH_ALWAYS=true` when exposing the dashboard beyond loopback.
 ## Code
 
 - `dashboard/telegram-auth.js` — ordered bot-identity configuration and typed Telegram init-data validation.
+- `dashboard/host-allowlist.js` — `Host` allowlist (DNS-rebinding guard) and the Fetch-Metadata cross-site read guard (ADR-0046).
 - `dashboard/server.js` — auth environment loading, session issue/rebind/clear behavior, middleware mount, `POST /api/auth` exchange, and the independent hooks-token endpoint.
 - `dashboard/src/bootstrap.js` — performs the typed exchange before the first dashboard fetch and forwards failures to the application bootstrap/connection state.
 - `templates/flowboard-dashboard.service` — example systemd unit; expects auth env vars set per operator.

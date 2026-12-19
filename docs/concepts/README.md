@@ -22,7 +22,7 @@ Each concept doc answers five questions:
 - [HZL Event Sourcing](hzl-event-sourcing.md) — event log + projections, brain/muscle split, `tasks_current` materialization, single-writer constraint
 - [Specify Workflow](specify-workflow.md) — 6-step agent process for unstructured-to-structured work, session lifecycle, RAM-only sessions
 - [Modular Project Overview](overview-widgets.md) — server-driven widget grid, trusted registry, presets, GitHub binding, milestones/questions as task conventions
-- [Auth Model](auth-model.md) — middleware decision tree, Telegram init-data + JWT cookie, loopback / tunnel / LAN bypasses, fail-closed in production
+- [Auth Model](auth-model.md) — middleware decision tree, Telegram init-data + JWT cookie, loopback / tunnel / LAN bypasses, host allowlist against DNS rebinding, fail-closed in production
 - [Governance Trust Contract](governance-trust-contract.md) — server-authoritative attribution, authenticated Specify confirmation, and task-discipline boundary
 - [Portable Project Review Bundles](project-review-bundles.md) — JSON-only v1 review copies, create-only import, redaction, history privacy, and journaled recovery
 - [Smart Search](smart-search.md) — cross-project `Cmd/Ctrl+K` palette; query parser, operators, typo-tolerant matching
@@ -57,7 +57,7 @@ Legend: ✅ done · 🔲 planned (tracked task) · ⬜ not yet considered · `�
 | HZL Event Sourcing | Event store + `tasks_current` materialization; why event-sourced; bounded transient-noise compaction | ✅ [hzl-event-sourcing.md](hzl-event-sourcing.md) | ✅ ADR-0007, ADR-0045 | T-531 |
 | Specify Workflow | Spec generation lifecycle; sessions; abort/complete | ✅ [specify-workflow.md](specify-workflow.md) | ✅ ADR-0015, ADR-0016 | — |
 | Modular Project Overview | Server-driven widget grid; trusted registry; presets; GitHub binding | ✅ [overview-widgets.md](overview-widgets.md) | ✅ ADR-0023 | — |
-| Auth Model | Telegram init-data; ordered bot→agent mapping; JWT rebinding; loopback bypass; `ALLOWED_USER_IDS` | ✅ [auth-model.md](auth-model.md) | ✅ ADR-0028, ADR-0030 | — |
+| Auth Model | Telegram init-data; ordered bot→agent mapping; JWT rebinding; loopback bypass; `ALLOWED_USER_IDS` | ✅ [auth-model.md](auth-model.md) | ✅ ADR-0028, ADR-0030, ADR-0046 | — |
 | External-Agent Discovery | `/api/info`; self-onboarding snippet; lazy registration | ✅ [external-agent-discovery.md](external-agent-discovery.md) | ✅ ADR-0011 | — |
 | Snippet / Doctor | Drift detection; install-trigger marker injection; legacy advisory | ✅ [snippet-doctor.md](snippet-doctor.md) | ✅ ADR-0006 | — |
 | Project File Structure | `PROJECT.md`, `SESSIONS.md`, `specs/`, `context/` roles | ✅ [project-file-structure.md](project-file-structure.md) | ⬜ none (predates ADRs) | — |

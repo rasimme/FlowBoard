@@ -103,6 +103,23 @@ immediate, exclusively trusted proxy peer (for local `cloudflared`, usually
 address. It never grants authentication, and a routable client network must
 never be listed.
 
+## Requests answer `421` / `HOST_NOT_ALLOWED`
+
+Since v5.4.3 the dashboard answers only for host names it knows, so a web
+page cannot reach it through DNS rebinding. Allowed without configuration:
+`localhost`, `127.0.0.1` (any `127.x` address), `[::1]`, any IP address, and
+the host names in `DASHBOARD_ORIGIN`, `FLOWBOARD_BASE_URL`, `FLOWBOARD_API`
+and `LOCAL_HOSTNAME`. If you open the dashboard (or point the plugin's
+`dashboardBaseUrl`) at another name, such as a Tailscale name, an
+`/etc/hosts` alias, or a proxy that sends its own `Host`, add that name:
+
+```bash
+FLOWBOARD_ALLOWED_HOSTS=flowboard.lan node scripts/setup.mjs --update --override-env FLOWBOARD_ALLOWED_HOSTS
+```
+
+The dashboard log names each refused host once (`[host-guard]`). See
+[`FLOWBOARD_ALLOWED_HOSTS`](../../reference/env-vars.md).
+
 ## The dashboard does not start: port already in use
 
 The service log shows `Failed to listen on http://127.0.0.1:<port>: port <port> is already in use`.

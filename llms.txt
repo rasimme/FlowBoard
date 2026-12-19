@@ -80,6 +80,7 @@
 - [ADR-0043](docs/adr/0043-claim-required-for-agent-task-writes.md) — Claim required for agent task writes: checkpoint/complete on an unclaimed task answer `409 NOT_CLAIMED` with the claim call in the body; refusals are recorded as `rejectedUnclaimed`
 - [ADR-0044](docs/adr/0044-project-activity-from-live-claims-and-recent-bindings.md) — Project activity is derived server-side from live claims and session/agent bindings seen within a window; it drives the sidebar dot and the viewer's start project
 - [ADR-0045](docs/adr/0045-bounded-transient-noise-compaction.md) — Bounded exception to the append-only events table: offline, archived compaction of transient stuck-indicator noise and no-op metadata rewrites; the monitor persists only material indicator changes
+- [ADR-0046](docs/adr/0046-host-allowlist-for-loopback-admission.md) — Host allowlist for loopback admission: the dashboard answers only for loopback names, IP literals and configured host names (`421` otherwise), closing DNS-rebinding reads without credentials for local agents
 
 ## Reference
 

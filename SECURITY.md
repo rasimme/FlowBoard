@@ -47,6 +47,20 @@ coordinate projects, tasks, a canvas, and the Specify workflow.
   default, no auth-bypass on network exposure, and the one optional LAN path is
   off unless you explicitly opt in (see below).
 
+- **Only requests addressed to this dashboard are answered (DNS rebinding,
+  T-539, ADR-0046).** A hostile web page can re-point its own host name at
+  `127.0.0.1` and make the operator's browser send same-origin requests over
+  loopback. The dashboard therefore checks the `Host` header before anything
+  else and answers only for loopback names (`localhost`, `127.0.0.0/8`,
+  `[::1]`), IP literals, the host names of `DASHBOARD_ORIGIN`,
+  `FLOWBOARD_BASE_URL`, `FLOWBOARD_API`, `LOCAL_HOSTNAME`, and
+  `FLOWBOARD_ALLOWED_HOSTS`; anything else gets `421` with no data. A request
+  without `Host` is answered only from a loopback peer without browser
+  markers. As defense in depth, API reads marked `Sec-Fetch-Site: cross-site`
+  are refused unless they come from an origin the CORS policy already trusts,
+  and writes with a foreign `Origin` are refused for every non-safe method.
+  Local agents still need no credential.
+
 **Deploying beyond a trusted single-user machine?** Set `AUTH_ALWAYS=true` and
 configure authentication (below) *before* exposing the dashboard. Treat any
 local process that can reach the API port as able to read, mutate, or delete
