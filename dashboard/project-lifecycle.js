@@ -415,6 +415,17 @@ function updateProject(name, input, { hzlService, fbMeta }) {
  *
  * @throws Error with .code in 'NOT_FOUND' | 'METADATA_ERROR'
  */
+// `.trash/<name>-<timestamp>` snapshots: ISO-8601 UTC with `:` and `.`
+// replaced by `-`, e.g. `demo-2026-12-19T00-49-57-877Z`.
+function trashTimestamp(date = new Date()) {
+  return date.toISOString().replace(/[:.]/g, '-');
+}
+
+function trashSnapshotPattern(name) {
+  const escaped = String(name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^${escaped}-\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}-\\d{3}Z$`);
+}
+
 function deleteProject(name, { hzlService, fbMeta, projectsDir }) {
   if (typeof fbMeta.isProjectDeleted === 'function' && fbMeta.isProjectDeleted(name)) {
     throw Object.assign(new Error(`Project "${name}" is already deleted`), { code: 'NOT_FOUND' });
@@ -451,7 +462,7 @@ function deleteProject(name, { hzlService, fbMeta, projectsDir }) {
       try { fs.mkdirSync(trashRoot, { recursive: true }); }
       catch (e) { warnings.push(`mkdir .trash: ${e.message}`); }
     }
-    const ts = new Date().toISOString().replace(/[:.]/g, '-');
+    const ts = trashTimestamp();
     const dest = path.join(trashRoot, `${name}-${ts}`);
     try {
       fs.renameSync(projectDir, dest);
@@ -495,10 +506,12 @@ function restoreProject(name, { fbMeta, projectsDir }) {
   if (fs.existsSync(projectDir)) {
     warnings.push('project directory already present — left as-is');
   } else if (fs.existsSync(trashRoot)) {
+    const snapshot = trashSnapshotPattern(name);
     const candidates = fs.readdirSync(trashRoot)
-      // `${name}-${ISOtimestamp}`; the timestamp part starts with the year digit
-      // so a sibling project like `${name}-2` is not mistaken for a snapshot.
-      .filter(d => d.startsWith(`${name}-`) && /^\d{4}-/.test(d.slice(name.length + 1)))
+      // Exactly `${name}-${timestamp}` as written by deleteProject (T-540): a
+      // sibling project such as `${name}-2026` or `${name}-2` is never taken
+      // for a snapshot of `${name}`.
+      .filter(d => snapshot.test(d))
       .sort(); // ISO timestamps sort lexically → last is newest
     const latest = candidates[candidates.length - 1];
     if (latest) {
@@ -653,6 +666,8 @@ function detectProjectDrift({ hzlService, fbMeta, projectsDir }) {
 }
 
 module.exports = {
+  trashSnapshotPattern,
+  trashTimestamp,
   createProject,
   ensureProjectScaffold,
   healProject,

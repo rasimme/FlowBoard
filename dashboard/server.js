@@ -278,26 +278,52 @@ const ALLOW_LAN = process.env.FLOWBOARD_ALLOW_LAN === 'true';
 const AUTH_ENABLED = !!(TELEGRAM_BOT_IDENTITIES.length && JWT_SECRET && ALLOWED_USER_IDS.length);
 const TELEGRAM_WEB_ORIGIN = 'https://web.telegram.org';
 const CORS_ALLOWED_METHODS = ['GET', 'POST', 'PUT', 'DELETE'];
-const CORS_ALLOWED_HEADERS = ['Content-Type', 'X-Telegram-Init-Data', 'X-Requested-With'];
+const CORS_ALLOWED_HEADERS = ['Content-Type', 'X-Telegram-Init-Data', 'X-Requested-With', 'X-FlowBoard-Client'];
 
-function isLoopbackOrigin(origin) {
+// T-540: a loopback origin is only "local" when it is this dashboard itself
+// (same port) or an explicitly trusted development origin. Any other page on
+// a loopback port (another local dev server, a local tool's web UI) is a
+// different origin and gets no credentialed CORS or write access.
+const DEFAULT_DEV_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173'];
+function parseOriginList(value) {
+  const out = [];
+  for (const raw of String(value || '').split(',').map(v => v.trim()).filter(Boolean)) {
+    try {
+      const url = new URL(raw);
+      if ((url.protocol === 'http:' || url.protocol === 'https:') && url.origin !== 'null') out.push(url.origin);
+    } catch { /* ignore invalid entries */ }
+  }
+  return out;
+}
+const DEV_ORIGINS = process.env.FLOWBOARD_DEV_ORIGINS !== undefined
+  ? parseOriginList(process.env.FLOWBOARD_DEV_ORIGINS)
+  : (process.env.NODE_ENV === 'production' ? [] : DEFAULT_DEV_ORIGINS);
+
+function isOwnLoopbackOrigin(origin) {
   try {
     const url = new URL(origin);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
-    return isLoopbackHost(url.hostname.replace(/^\[|\]$/g, ''));
+    if (!isLoopbackHost(url.hostname.replace(/^\[|\]$/g, ''))) return false;
+    const port = url.port ? Number(url.port) : (url.protocol === 'https:' ? 443 : 80);
+    return port === PORT;
   } catch {
     return false;
   }
 }
 
+function isTrustedLocalOrigin(origin) {
+  if (isOwnLoopbackOrigin(origin)) return true;
+  try { return DEV_ORIGINS.includes(new URL(origin).origin); } catch { return false; }
+}
+
 function isAllowedCorsOrigin(origin) {
   if (!origin) return true;
   if (!AUTH_ENABLED) {
-    return process.env.NODE_ENV !== 'production' && isLoopbackOrigin(origin);
+    return process.env.NODE_ENV !== 'production' && isTrustedLocalOrigin(origin);
   }
   if (DASHBOARD_ORIGIN && origin === DASHBOARD_ORIGIN) return true;
   if (origin === TELEGRAM_WEB_ORIGIN) return true;
-  if (process.env.NODE_ENV !== 'production' && isLoopbackOrigin(origin)) return true;
+  if (process.env.NODE_ENV !== 'production' && isTrustedLocalOrigin(origin)) return true;
   return false;
 }
 
@@ -638,7 +664,9 @@ app.use('/api/', (req, res, next) => {
       try {
         const url = new URL(origin);
         const hostname = url.hostname;
-        isLocalOrigin = isLoopbackHost(hostname.replace(/^\[|\]$/g, ''));
+        // T-540: loopback must be this dashboard's own port (or a configured
+        // dev origin), not any page served from some other loopback port.
+        isLocalOrigin = isTrustedLocalOrigin(origin);
         // T-428-1: exact LOCAL_HOSTNAME match, not substring
         const localHostname = process.env.LOCAL_HOSTNAME || '';
         if (localHostname && hostname === localHostname) {
@@ -653,6 +681,24 @@ app.use('/api/', (req, res, next) => {
         : [TELEGRAM_WEB_ORIGIN];
       if (!isLocalOrigin && !allowedOrigins.includes(origin)) {
         return res.status(403).json({ error: 'Origin not allowed' });
+      }
+    }
+    // T-540: a write that carries a body or comes from a browser must be a
+    // JSON request or carry a FlowBoard client header. Neither can be sent by
+    // a plain HTML form, so a cross-site form post cannot reach a write route
+    // even where Origin is missing or unreliable. Bundle import has its own
+    // media-type gate; non-browser clients without a body are unaffected.
+    const hasBody = Number(req.headers['content-length'] || 0) > 0 || req.headers['transfer-encoding'] !== undefined;
+    if (origin || hasBody) {
+      const mediaType = String(req.headers['content-type'] || '').split(';', 1)[0].trim().toLowerCase();
+      const isJson = mediaType === 'application/json' || /^application\/[a-z0-9.+-]+\+json$/.test(mediaType);
+      const hasClientHeader = Boolean(req.headers['x-flowboard-client'] || req.headers['x-requested-with']);
+      const isImportUpload = req.method === 'POST' && /^\/projects\/import(?:\/preview)?\/?$/i.test(req.path);
+      if (!isJson && !hasClientHeader && !isImportUpload) {
+        return res.status(415).json({
+          error: 'Write requests must use Content-Type: application/json.',
+          code: 'CONTENT_TYPE_REQUIRED',
+        });
       }
     }
   }
@@ -1425,8 +1471,10 @@ app.get('/api/status', (req, res) => {
   // auto-deactivated as idle. T-487-2: heartbeat the row that answered, so a
   // session binding stays alive on its own traffic and an agent-level binding
   // that nothing uses any more still ages out (ADR-0020).
+  // T-540: a GET never creates an agent row; only agents FlowBoard already
+  // knows (activation, claims, writes) get their heartbeat refreshed.
   if (resolved.binding === 'session') fbMeta.touchSessionLastSeen(agentId, sessionKey);
-  else fbMeta.touchAgentLastSeen(agentId); // upsert keeps any existing active_project
+  else fbMeta.touchExistingAgentLastSeen(agentId);
   const activeProject = resolved.activeProject;
   const readiness = activeProject
     ? rulesApi.getBootstrapReadiness(activeProject)
@@ -2341,9 +2389,33 @@ function safeExportDiagnostics(error) {
   return diagnostics.length > 0 ? diagnostics : undefined;
 }
 
+// T-540: GET export is a read the dashboard repeats (modal open, history
+// toggle). Audit it at most once per project/principal/variant per window so
+// reads cannot flood the audit log; explicit sensitive exports (POST) are
+// always recorded.
+const EXPORT_AUDIT_WINDOW_MS = 10 * 60 * 1000;
+const EXPORT_AUDIT_MAX_KEYS = 512;
+const exportAuditSeen = new Map();
+function shouldAuditExport(req, auditAction) {
+  if (auditAction !== 'project.export') return true;
+  const now = Date.now();
+  const principal = `${req.user?.id ?? req.serviceCaller?.id ?? ""}|${getTrustedPrincipal(req, TRUSTED_PROXY_IPS)}`;
+  const key = `${req.params.name}\0${String(req.query.includeHistory || '').toLowerCase() === 'true'}\0${principal}`;
+  const last = exportAuditSeen.get(key);
+  if (last !== undefined && now - last < EXPORT_AUDIT_WINDOW_MS) return false;
+  exportAuditSeen.delete(key);
+  exportAuditSeen.set(key, now);
+  while (exportAuditSeen.size > EXPORT_AUDIT_MAX_KEYS) {
+    exportAuditSeen.delete(exportAuditSeen.keys().next().value);
+  }
+  return true;
+}
+
 function sendProjectExportResponse(req, res, result, auditAction) {
   const filename = safeDownloadFilename(result.bundle.project.slug);
-  audit({ action: auditAction, project: req.params.name, target: filename }, req);
+  if (shouldAuditExport(req, auditAction)) {
+    audit({ action: auditAction, project: req.params.name, target: filename }, req);
+  }
   res.set({
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Disposition': `attachment; filename="${filename}"`,
@@ -2723,13 +2795,46 @@ app.get('/api/dashboard/snapshot/v1', (req, res) => {
 //   chip   — { text, variant } | null (null = hidden, setup complete)
 //   files  — entries needing UI attention (identical / drifted / missing);
 //            files in state `current` are excluded from this list.
+// T-540: the status read model never exposes absolute host paths, and the
+// AGENTS.md diff excerpts / PROJECT.md snippets are only returned to a direct
+// loopback caller without a foreign browser Origin (the local dashboard and
+// the Gateway lane). Tunnel and LAN callers get the same rows without content.
+function redactSnippetStatus(status, { includeContent }) {
+  const home = path.resolve(OPENCLAW_HOME);
+  const displayPath = (value) => {
+    if (typeof value !== 'string' || !value) return value;
+    const resolved = path.resolve(value);
+    const relative = path.relative(home, resolved);
+    if (relative && !relative.startsWith('..') && !path.isAbsolute(relative)) {
+      return `$OPENCLAW_HOME/${relative.split(path.sep).join('/')}`;
+    }
+    return path.basename(resolved);
+  };
+  const redactEntry = (entry) => {
+    if (!entry || typeof entry !== 'object') return entry;
+    const copy = { ...entry, path: displayPath(entry.path) };
+    if (!includeContent) {
+      delete copy.diff;
+      delete copy.snippet;
+    }
+    return copy;
+  };
+  const out = { ...status };
+  for (const key of ['files', 'bootLegacyFiles', 'legacyStateFiles', 'configAdvisories', 'bootstrapDocAdvisories']) {
+    if (Array.isArray(status[key])) out[key] = status[key].map(redactEntry);
+  }
+  return out;
+}
+
 app.get('/api/snippets/status', (req, res) => {
   try {
-    const status = snippetsDoctor.collectStatus(OPENCLAW_HOME);
+    const origin = req.headers.origin;
+    const includeContent = isDirectLoopbackRequest(req) && (!origin || isTrustedLocalOrigin(origin));
+    const status = redactSnippetStatus(snippetsDoctor.collectStatus(OPENCLAW_HOME), { includeContent });
     res.json({ ok: true, ...status });
   } catch (err) {
     console.error('[snippets/status]', err);
-    res.status(500).json({ error: 'Failed to collect snippet status', detail: err.message });
+    res.status(500).json({ error: 'Failed to collect snippet status' });
   }
 });
 
@@ -2759,7 +2864,8 @@ app.post('/api/snippets/apply', (req, res) => {
     res.json({ ok: true, ...result });
   } catch (err) {
     console.error('[snippets/apply]', err);
-    res.status(500).json({ error: 'Failed to apply snippet actions', detail: err.message });
+    console.error('[snippets/apply]', err?.message || err);
+    res.status(500).json({ error: 'Failed to apply snippet actions' });
   }
 });
 
@@ -3663,6 +3769,7 @@ app.get('/api/projects/:name/files', (req, res) => {
 // are stricter: the real parent must stay inside the project and the target is
 // never followed through a symlink.
 const REPO_ROOT_REAL = (() => { try { return fs.realpathSync(path.join(__dirname, '..')); } catch { return path.join(__dirname, '..'); } })();
+const REPO_ROOT_READ_ALLOWLIST = new Set(['PROJECT-RULES.md']);
 function withinReal(target, root) {
   return target === root || target.startsWith(root + path.sep);
 }
@@ -3689,7 +3796,12 @@ function resolveProjectFile(projectDir, filePath, { forWrite = false } = {}) {
   if (!fs.existsSync(resolved)) return { ok: false, code: 404, error: 'File not found' };
   let real;
   try { real = fs.realpathSync(resolved); } catch { return { ok: false, code: 404, error: 'File not found' }; }
-  const roots = [projReal, REPO_ROOT_REAL];
+  // T-540: the FlowBoard install is a read root only for the explicit
+  // allowlist (a project's PROJECT-RULES.md link). Any other symlink into the
+  // install (server source, .env, data files) is refused, includeHidden or not.
+  const relativeToProject = path.relative(projectDir, resolved).split(path.sep).join('/');
+  const roots = [projReal];
+  if (REPO_ROOT_READ_ALLOWLIST.has(relativeToProject)) roots.push(REPO_ROOT_REAL);
   try { roots.push(fs.realpathSync(PROJECTS_DIR)); } catch { /* ignore */ }
   if (!roots.some(r => withinReal(real, r))) {
     return { ok: false, code: 403, error: 'Resolved path escapes the allowed roots' };
@@ -4219,12 +4331,17 @@ app.post('/api/migrations/canvas/run', (req, res) => {
   }
 });
 
-// Agent ids FlowBoard can vouch for: agents that already have a FlowBoard
-// row (activation, claims, heartbeats) plus OpenClaw agent workspaces next to
-// the configured workspace (`workspace` -> main, `workspace-<id>` -> <id>).
-// Used as the allowlist for routes that wake an agent through the gateway.
+// Agent ids FlowBoard can vouch for: operator-configured ids
+// (FLOWBOARD_MANAGED_AGENT_IDS / FLOWBOARD_KNOWN_AGENT_IDS), agents that
+// already have a FlowBoard row (activation, claims, heartbeats) and OpenClaw
+// agent workspaces next to the configured workspace (`workspace` -> main,
+// `workspace-<id>` -> <id>). Allowlist for routes that wake an agent through
+// the gateway (T-540); the dashboard pseudo-identity `human` is never one.
 function knownAgentIds() {
   const ids = new Set();
+  for (const value of [process.env.FLOWBOARD_MANAGED_AGENT_IDS, process.env.FLOWBOARD_KNOWN_AGENT_IDS]) {
+    for (const id of String(value || '').split(',').map(v => v.trim()).filter(Boolean)) ids.add(id);
+  }
   try { for (const row of fbMeta.listAgents()) if (row?.agent_id) ids.add(String(row.agent_id)); } catch {}
   try {
     for (const entry of fs.readdirSync(OPENCLAW_HOME, { withFileTypes: true })) {
@@ -4234,6 +4351,7 @@ function knownAgentIds() {
       if (match) ids.add(match[1]);
     }
   } catch {}
+  ids.delete('human');
   return ids;
 }
 
@@ -4619,12 +4737,33 @@ app.post('/api/specify/sessions/:id/retry', (req, res) => handleSpecifyStep(req,
 app.post('/api/specify/sessions/:id/revise', (req, res) => handleSpecifyStep(req, res, 'revise'));
 
 // POST /api/specify/sessions/:id/answer — record user answer to clarification or proposal
+// T-540: a Dashboard-human Specify session belongs to the verified human
+// that started it. Body-supplied worker results (error/question/proposal)
+// may not replace its state or draft from a different principal.
+function isHumanOwnedSpecifySession(session) {
+  return session?.transport === 'dashboard' && session?.agentId === 'human'
+    && session?.principalBinding?.kind === 'human';
+}
+function principalOwnsSpecifySession(principal, session) {
+  const binding = session?.principalBinding;
+  return Boolean(binding && governance.isVerifiedHuman(principal)
+    && binding.actor === principal.actor && binding.humanId === principal.humanId);
+}
+
 app.post('/api/specify/sessions/:id/answer', async (req, res) => {
   try {
     const session = specifySession.getSession(req.params.id);
     if (!session) return res.status(404).json({ error: 'Session not found' });
 
-    const { action, clarificationId, answer, specContent, taskBreakdown } = req.body;
+    const { action, clarificationId, answer, specContent, taskBreakdown } = req.body || {};
+
+    if (['error', 'question', 'proposal'].includes(action) && isHumanOwnedSpecifySession(session)
+      && !principalOwnsSpecifySession(governance.resolvePrincipal(req), session)) {
+      return res.status(403).json({
+        error: 'This Specify session belongs to the dashboard user who started it.',
+        code: 'SPECIFY_SESSION_OWNER_MISMATCH',
+      });
+    }
 
     if (action === 'error') {
       specifySession.updateSession(req.params.id, {
@@ -4779,24 +4918,39 @@ app.post('/api/specify/sessions/:id/confirm', async (req, res) => {
       });
     }
 
+    // T-540: the confirmation is recorded as a verified human confirmation
+    // only when governance.verifyHumanConfirmation accepts it (verified
+    // Dashboard human, matching session binding, fresh proposal binding).
+    // Anything else is recorded truthfully as an agent confirmation. Per
+    // ADR-0035 Specify is not an authorization gate, so an unverified
+    // confirmation still persists the proposal; it just never claims to be
+    // human-confirmed.
     const principal = governance.resolvePrincipal(req);
-    const confirmationCheck = { ok: true, record: {
-      principalKind: session.transport === 'dashboard' && session.agentId === 'human' ? 'human' : 'agent',
-      actor: principal.actor || 'local:operator',
-      humanId: session.transport === 'dashboard' && session.agentId === 'human' ? (principal.humanId || null) : null,
-      authSessionId: session.transport === 'dashboard' && session.agentId === 'human' ? (principal.authSessionId || null) : null,
-      confirmedAt: new Date().toISOString(),
-      specifySessionId: session.id,
-      proposalIdentity: governance.proposalIdentityOf(session.draftProposal),
-      proposalVersion: session.principalBinding?.proposalVersion || 1,
-      proposalBoundAt: (() => {
-        const boundAt = session.principalBinding?.proposalBoundAt;
-        const timestamp = typeof boundAt === 'number' ? boundAt : Date.parse(boundAt);
-        return new Date(Number.isFinite(timestamp) ? timestamp : Date.now()).toISOString();
-      })(),
-    }};
-    // Record the verified binding before persistence. If persistence fails, the
-    // session remains recoverable and the attempted human authorization is not
+    const verification = governance.verifyHumanConfirmation({
+      principal,
+      session,
+      expectedSessionId: req.params.id,
+    });
+    const confirmationCheck = verification.ok
+      ? { ok: true, record: { principalKind: 'human', ...verification.record } }
+      : { ok: true, record: {
+        principalKind: 'agent',
+        actor: principal.actor || 'local:operator',
+        humanId: null,
+        authSessionId: null,
+        humanVerification: verification.code,
+        confirmedAt: new Date().toISOString(),
+        specifySessionId: session.id,
+        proposalIdentity: governance.proposalIdentityOf(session.draftProposal),
+        proposalVersion: session.principalBinding?.proposalVersion || 1,
+        proposalBoundAt: (() => {
+          const boundAt = session.principalBinding?.proposalBoundAt;
+          const timestamp = typeof boundAt === 'number' ? boundAt : Date.parse(boundAt);
+          return new Date(Number.isFinite(timestamp) ? timestamp : Date.now()).toISOString();
+        })(),
+      } };
+    // Record the binding before persistence. If persistence fails, the
+    // session remains recoverable and the attempted confirmation is not
     // silently discarded.
     specifySession.updateSession(req.params.id, { confirmation: confirmationCheck.record });
 

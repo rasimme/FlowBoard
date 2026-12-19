@@ -37,6 +37,7 @@ const EXCLUDED = new Map([
   ['POST /api/auth', 'dashboard sign-in; the Gateway connection is the identity'],
   ['POST /api/hooks/task-complete', 'webhook for agents'],
   ['DELETE /api/agents/:id', 'not used by the dashboard client'],
+  ['POST /api/projects/import/:importId/cleanup', 'operator recovery for failed imports'],
   ['GET /api/health/integrity', 'operator diagnostics'],
   ['GET /api/tasks/notifiable-stuck', 'notifier endpoint'],
   ['GET /api/projects/:name/bootstrap', 'agent context'],
@@ -119,6 +120,14 @@ async function allowListTests() {
     for (const candidate of bad) {
       assert.equal(verdict({ path: candidate }, false).code, 'GATEWAY_PATH_INVALID', JSON.stringify(candidate));
     }
+  });
+  await check('excluded routes stay excluded in any letter case (T-540)', () => {
+    // Express 5 routes case-insensitively; the allow-list must not be easier to pass.
+    for (const variant of ['batch', 'BATCH', 'Batch', 'bAtCh']) {
+      assert.equal(verdict({ method: 'DELETE', path: `/api/projects/demo/canvas/notes/${variant}` }, true).code,
+        'GATEWAY_PATH_NOT_ALLOWED', variant);
+    }
+    assert.equal(verdict({ method: 'DELETE', path: '/api/projects/demo/canvas/notes/N-001' }, true).ok, true);
   });
   await check('the query string is kept and never matched against', () => {
     const result = verdict({ path: '/api/projects/demo/tasks?includeArchived=true&x=/api/update/run' }, false);

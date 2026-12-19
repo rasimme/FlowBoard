@@ -76,15 +76,21 @@ async function run() {
     ok(!evilPreflight.headers.get('access-control-allow-origin'), 'no-auth preflight omits allow-origin for cross-site origin');
     ok(methods(evilPreflight).length === 0, 'no-auth preflight does not advertise methods to cross-site origin');
 
-    // CORS: all three loopback origin forms are allowed (the dashboard itself).
-    for (const loop of ['http://127.0.0.1:9999', 'http://localhost:3000', 'http://[::1]:9999']) {
+    // CORS: all three loopback forms of the dashboard's own origin (same
+    // port) are allowed; T-540 refuses other loopback ports (another local
+    // web app is a different origin), except the configured dev origin.
+    for (const loop of [`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`, `http://[::1]:${PORT}`, 'http://localhost:5173']) {
       const acao = (await fetch(base + '/api/health', { headers: { Origin: loop } })).headers.get('access-control-allow-origin');
-      ok(acao === loop, `no-auth CORS allows loopback origin ${loop} (acao=${acao})`);
+      ok(acao === loop, `no-auth CORS allows own/dev loopback origin ${loop} (acao=${acao})`);
+    }
+    for (const other of ['http://127.0.0.1:9999', 'http://localhost:3000', 'http://[::1]:9999']) {
+      const acao = (await fetch(base + '/api/health', { headers: { Origin: other } })).headers.get('access-control-allow-origin');
+      ok(acao !== other && acao !== '*', `no-auth CORS denies another loopback port ${other} (acao=${acao})`);
     }
 
     const loopbackPreflight = await fetch(base + '/api/health', {
       method: 'OPTIONS',
-      headers: { Origin: 'http://127.0.0.1:9999', 'Access-Control-Request-Method': 'PUT' },
+      headers: { Origin: `http://127.0.0.1:${PORT}`, 'Access-Control-Request-Method': 'PUT' },
     });
     const allowed = methods(loopbackPreflight);
     ok(allowed.includes('GET') && allowed.includes('POST') && allowed.includes('PUT') && allowed.includes('DELETE'),

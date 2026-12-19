@@ -1232,9 +1232,13 @@ function createTaskWithPolicy(project, opts = {}, context = {}) {
       structureReview: opts.structureReview || null,
     });
 
-    // Specify confirmation is already verified by governance.js before this
-    // boundary is entered. Keep it on the durable task record so a confirmed
-    // task remains answerable after the in-memory Specify session is gone.
+    // The Specify confirm route builds this record server-side. It is
+    // provenance, not authorization (ADR-0035): only a confirmation accepted
+    // by governance.verifyHumanConfirmation carries principalKind 'human'
+    // (and appears as a verified human in the creation audit); any other
+    // confirmation is recorded as an agent confirmation. Keep it on the
+    // durable task record so a confirmed task remains answerable after the
+    // in-memory Specify session is gone.
     if (context.specifyConfirmation) {
       setSpecifyConfirmation(project, task.id, context.specifyConfirmation);
     }

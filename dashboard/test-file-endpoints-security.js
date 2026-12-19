@@ -108,8 +108,14 @@ async function run() {
     fs.symlinkSync(path.join(ROOT, 'package.json'), path.join(pdir, 'repo-link'));
     ok((await api(base, 'GET', `/api/projects/${PROJECT}/files/repo-link`)).status === 403,
       'GET in-repo symlink (non-knowledge) without includeHidden → 403 (read allow-list)');
-    ok((await api(base, 'GET', `/api/projects/${PROJECT}/files/repo-link?includeHidden=true`)).status === 200,
-      'GET in-repo symlink with ?includeHidden=true → 200 (PROJECT-RULES.md pattern preserved)');
+    // T-540: only the PROJECT-RULES.md link may resolve into the install; any
+    // other in-repo symlink stays refused even with includeHidden.
+    ok((await api(base, 'GET', `/api/projects/${PROJECT}/files/repo-link?includeHidden=true`)).status === 403,
+      'GET arbitrary in-repo symlink with ?includeHidden=true → 403 (install is not a read root)');
+    try { fs.unlinkSync(path.join(pdir, 'PROJECT-RULES.md')); } catch {}
+    fs.symlinkSync(path.join(ROOT, 'package.json'), path.join(pdir, 'PROJECT-RULES.md'));
+    ok((await api(base, 'GET', `/api/projects/${PROJECT}/files/PROJECT-RULES.md?includeHidden=true`)).status === 200,
+      'GET PROJECT-RULES.md link into the install → 200 (allowlisted pattern preserved)');
 
     // --- write/delete never follow a symlink ---
     fs.mkdirSync(path.join(pdir, 'context'), { recursive: true });

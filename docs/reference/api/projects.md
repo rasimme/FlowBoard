@@ -254,7 +254,20 @@ confirmation-gated `allow` mode instead of misclassifying it as invalid.
 **200** returns a structured preview containing the stable `bundleDigest`,
 source/provenance, format compatibility, counts, options, redactions,
 included/excluded content, manifest warnings, security warnings and target
-availability. Preview is read-only: it does not append HZL events/audits,
+availability. `fileList` names every content path the import would write
+(`section`, `path`, `importAs`, `sizeBytes`) and flags agent-loaded files
+(`agentLoaded`, `agentLoadedInSource`) and instruction-like file names
+(`instructionLike`); `agentContext` summarizes the PROJECT.md placement. The
+optional `importProjectMd=true` query parameter previews the opted-in
+placement.
+
+Content outside the import boundary is a **422** preview error
+(`IMPORT_PATH_FORBIDDEN`): `files` entries must be Markdown (`.md`) at the root
+(`PROJECT.md`, `DECISIONS.md`) or below `context/` / `specs/`, and the spec
+index (`_index.json`, any case, any section) is server-managed runtime state.
+History in which an answer has no question, or precedes its question in replay
+order, is reported as `REFERENCE_MISSING` / `REFERENCE_ORDER_INVALID`. A body
+nested deeper than 64 levels is a **400** `BUNDLE_TOO_DEEP`. Preview is read-only: it does not append HZL events/audits,
 write metadata or files, or activate a project.
 
 ### POST /api/projects/import?targetName=<slug>
@@ -263,8 +276,21 @@ Imports a previously validated JSON review bundle as a new project. The
 destination is create-only: registered projects, tombstones, reserved names,
 and existing directories are conflicts. A failed journal with the identical
 target and bundle digest may be resumed idempotently; a different digest may
-not reuse that name. Claims, leases, routes, agent ownership and runtime
+not reuse that name while the failed import holds a registered project. A
+failed import that never registered the project or created its directory holds
+no data: a different bundle may take the name over (the old journal is closed as
+`cleaned`), and `POST /api/projects/import/<importId>/cleanup` releases the
+name explicitly. Claims, leases, routes, agent ownership and runtime
 notifications are never imported.
+
+**PROJECT.md is opt-in.** `PROJECT.md` is injected into every agent bootstrap
+for the project, so a bundle's `PROJECT.md` is only published at the project
+root when the request sets `importProjectMd=true` (the import dialog's "Use the
+bundle's PROJECT.md as project context" checkbox, off by default). Without the
+opt-in the file is kept as `context/imported-PROJECT.md` (or
+`context/imported-PROJECT-<n>.md` when that path is taken) and the new project
+keeps its scaffolded `PROJECT.md`, so the content can be reviewed before it
+becomes agent context.
 
 The importer persists a recovery journal before lifecycle/HZL/filesystem
 mutation. Non-committed targets stay hidden from the ordinary project list and
@@ -316,6 +342,14 @@ staging paths or credentials are returned.
 Returns one safe recovery journal. An active journal found during startup is
 marked `failed` with `IMPORT_INTERRUPTED`; retrying the same digest/target is
 safe and idempotent.
+
+### POST /api/projects/import/<importId>/cleanup
+
+Closes the latest failed import of a target as `cleaned` and releases the
+target name, but only when that import never registered the project or created
+its directory. **200** `{ ok, journal }` (also for an already cleaned journal),
+**404** unknown import, **409** `IMPORT_NOT_CLEANABLE` when the failure left a
+registered project behind — resume it with the same bundle instead.
 
 ### PUT /api/projects/:name/overview
 Body is either `{ preset: "default" | "coding" | "knowledge" | "mission" }` (materializes the

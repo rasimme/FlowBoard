@@ -372,6 +372,14 @@
       "description": "Read one safe project import recovery journal."
     },
     {
+      "method": "POST",
+      "path": "/api/projects/import/:importId/cleanup",
+      "auth": "user",
+      "group": "projects",
+      "doc": "api/projects.md",
+      "description": "Close the latest failed import of a target that left no project behind (failed -> cleaned) and release its name."
+    },
+    {
       "method": "PUT",
       "path": "/api/projects/:name/overview",
       "auth": "user",

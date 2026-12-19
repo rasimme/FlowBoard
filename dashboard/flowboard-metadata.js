@@ -590,6 +590,18 @@ function touchAgentLastSeen(agentId) {
 }
 
 /**
+ * T-540: heartbeat for read paths. Refreshes last_seen of an agent that
+ * already has a row and never creates one, so a GET cannot register an
+ * arbitrary agent id. Returns true when a row was updated.
+ */
+function touchExistingAgentLastSeen(agentId) {
+  if (!_db || !agentId) return false;
+  const res = _db.prepare('UPDATE flowboard_agents SET last_seen = ? WHERE agent_id = ?')
+    .run(new Date().toISOString(), agentId);
+  return res.changes > 0;
+}
+
+/**
  * T-231: clear an agent's active_project (auto-deactivation). Keeps the row and
  * last_seen so the agent stays visible and re-establishes liveness on its next
  * heartbeat. Returns true if a row was actually changed.
@@ -954,6 +966,7 @@ module.exports = {
   isAgentIdleExpired,
   countLiveClaims,
   touchAgentLastSeen,
+  touchExistingAgentLastSeen,
   clearAgentActiveProject,
   // Session-scoped project binding (T-487-2, ADR-0039)
   ensureSessionProjectsSchema,

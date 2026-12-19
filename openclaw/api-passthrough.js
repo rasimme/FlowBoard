@@ -110,7 +110,10 @@ export const ALLOW_RULES = Object.freeze([
   ['DELETE', `${P}/canvas/connections`],
 ]);
 
-const COMPILED = ALLOW_RULES.map(([method, pattern]) => ({ method, re: new RegExp(`^${pattern}$`) }));
+// T-540: Express 5 routes case-insensitively, so the allowlist must match
+// the same way. Case-sensitive rules let `/canvas/notes/BATCH` slip past the
+// `(?!batch$)` exclusion and reach the batch route.
+const COMPILED = ALLOW_RULES.map(([method, pattern]) => ({ method, re: new RegExp(`^${pattern}$`, 'i') }));
 
 const WRITE_METHODS = new Set(['POST', 'PUT', 'DELETE']);
 

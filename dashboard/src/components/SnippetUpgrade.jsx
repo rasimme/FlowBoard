@@ -967,6 +967,9 @@ function sigilFor(type) {
 }
 
 function shortPath(abs) {
+  // T-540: the server reports paths relative to $OPENCLAW_HOME.
+  const rel = String(abs).match(/^\$OPENCLAW_HOME\/(.+)$/);
+  if (rel) return rel[1];
   const m = String(abs).match(/\/\.openclaw\/([^/]+)\/([^/]+)$/);
   if (m) return `${m[1]}/${m[2]}`;
   return abs;

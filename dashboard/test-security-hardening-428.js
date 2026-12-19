@@ -118,14 +118,23 @@ async function run() {
     // --- T-428-1: CSRF Origin exact hostname matching ---
     console.log('\n# T-428-1: CSRF Origin exact hostname matching');
 
-    // Valid loopback origins should work
+    // The dashboard's own loopback origins (same port) and the dev origin work.
+    for (const origin of [`http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`, `http://[::1]:${PORT}`, 'http://localhost:5173']) {
+      const res = await authedFetch(base, '/api/projects', {
+        method: 'POST',
+        headers: { Origin: origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: `test-${crypto.randomBytes(4).toString('hex')}` }),
+      });
+      ok(res.status !== 403, `own/dev loopback origin ${origin} is allowed (not blocked by CSRF)`);
+    }
+    // T-540: a page on another loopback port is a different origin.
     for (const origin of ['http://localhost:9000', 'http://127.0.0.1:8080', 'http://[::1]:3000']) {
       const res = await authedFetch(base, '/api/projects', {
         method: 'POST',
         headers: { Origin: origin, 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: `test-${crypto.randomBytes(4).toString('hex')}` }),
       });
-      ok(res.status !== 403, `loopback origin ${origin} is allowed (not blocked by CSRF)`);
+      ok(res.status === 403, `other loopback port ${origin} is refused by CSRF (${res.status})`);
     }
 
     // Valid LOCAL_HOSTNAME origin should work
