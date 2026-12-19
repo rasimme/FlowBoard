@@ -16,6 +16,9 @@
  *   node install-trigger.mjs --repo /path/to/repo --uninstall
  *
  * Idempotent. Backups every file it modifies as <file>.bak-<timestamp>.
+ * Refuses (exit 3) to read, back up or write symlinked, hard-linked or
+ * out-of-repo instruction files; only its own CLAUDE.md -> AGENTS.md link is
+ * accepted (T-540).
  */
 
 import fs from 'node:fs';
@@ -60,15 +63,141 @@ it too. Idempotent: safe to re-run after the snippet evolves.
   -h, --help       show this help`);
 }
 
-function backup(file) {
-  if (!fs.existsSync(file)) return null;
-  const bak = `${file}.bak-${Date.now()}`;
-  fs.copyFileSync(file, bak);
-  return bak;
+// ---------------------------------------------------------------------------
+// Safe file access (T-540). The target repo is untrusted input: a cloned repo
+// can ship AGENTS.md / CLAUDE.md as symlinks (or hard links) pointing outside
+// the repo. Every read, backup and write therefore checks the entry with
+// lstat first, only accepts regular files that live directly inside the repo
+// (realpath containment), opens with O_NOFOLLOW where the platform has it,
+// and writes through an exclusive temp file + rename so an existing link is
+// replaced instead of followed. The only symlink we accept is our own
+// CLAUDE.md -> AGENTS.md link.
+// ---------------------------------------------------------------------------
+
+const O_NOFOLLOW = fs.constants.O_NOFOLLOW || 0;
+const OWN_LINK_TARGET = 'AGENTS.md';
+
+class UnsafeFileError extends Error {
+  constructor(file, reason) {
+    super(`${file}: ${reason}`);
+    this.name = 'UnsafeFileError';
+    this.file = file;
+    this.reason = reason;
+  }
 }
 
-function readOrEmpty(file) {
-  try { return fs.readFileSync(file, 'utf8'); } catch { return ''; }
+let REPO_REAL = null;
+
+function setRepoRoot(repo) {
+  REPO_REAL = fs.realpathSync(repo);
+}
+
+/**
+ * Classify a repo-level instruction file without following links.
+ * Returns { kind: 'missing' | 'file' | 'own-link', stat }.
+ * Throws UnsafeFileError for anything else (foreign symlinks, hard links,
+ * directories, devices, entries resolving outside the repo).
+ */
+function inspectEntry(file, { allowOwnLink = false } = {}) {
+  let st;
+  try { st = fs.lstatSync(file); }
+  catch (e) {
+    if (e && e.code === 'ENOENT') return { kind: 'missing', stat: null };
+    throw new UnsafeFileError(file, `cannot inspect (${e && e.code ? e.code : 'error'})`);
+  }
+  if (st.isSymbolicLink()) {
+    let target = null;
+    try { target = fs.readlinkSync(file); } catch {}
+    if (allowOwnLink && target === OWN_LINK_TARGET) return { kind: 'own-link', stat: st };
+    throw new UnsafeFileError(file, 'is a symbolic link that FlowBoard did not create; refusing to follow it');
+  }
+  if (!st.isFile()) {
+    throw new UnsafeFileError(file, 'is not a regular file');
+  }
+  if (st.nlink > 1) {
+    throw new UnsafeFileError(file, 'has multiple hard links; refusing to modify a file that may live outside the repo');
+  }
+  if (REPO_REAL) {
+    let real;
+    try { real = fs.realpathSync(file); }
+    catch { throw new UnsafeFileError(file, 'cannot resolve its real path'); }
+    if (path.dirname(real) !== REPO_REAL) {
+      throw new UnsafeFileError(file, 'resolves outside the target repository');
+    }
+  }
+  return { kind: 'file', stat: st };
+}
+
+/** Read a regular in-repo file without following links; '' when missing. */
+function readSafe(file) {
+  const info = inspectEntry(file);
+  if (info.kind === 'missing') return '';
+  let fd;
+  try {
+    fd = fs.openSync(file, fs.constants.O_RDONLY | O_NOFOLLOW);
+  } catch (e) {
+    throw new UnsafeFileError(file, `cannot open safely (${e && e.code ? e.code : 'error'})`);
+  }
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.ino !== info.stat.ino || st.dev !== info.stat.dev) {
+      throw new UnsafeFileError(file, 'changed while it was being read');
+    }
+    return fs.readFileSync(fd, 'utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** Create `file` exclusively (never follows or overwrites an existing entry). */
+function writeExclusive(file, content, mode = 0o644) {
+  const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | O_NOFOLLOW;
+  const fd = fs.openSync(file, flags, mode);
+  try {
+    fs.writeFileSync(fd, content);
+    try { fs.fsyncSync(fd); } catch {}
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/** Atomically replace `file` via an exclusive temp file + rename. */
+function writeSafe(file, content, { allowOwnLink = false } = {}) {
+  const info = inspectEntry(file, { allowOwnLink });
+  const mode = info.kind === 'file' ? (info.stat.mode & 0o777) : 0o644;
+  const dir = path.dirname(file);
+  const tmp = path.join(dir, `.${path.basename(file)}.flowboard-tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  writeExclusive(tmp, content, mode);
+  try {
+    // Re-check right before the rename; rename itself never follows links.
+    inspectEntry(file, { allowOwnLink });
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch {}
+    throw e;
+  }
+}
+
+/**
+ * Back up a regular in-repo file as <file>.bak-<timestamp>. The content is
+ * read through readSafe() and the backup is created exclusively, so neither a
+ * symlinked source nor a pre-planted backup path is ever followed.
+ */
+function backup(file) {
+  const info = inspectEntry(file, { allowOwnLink: true });
+  if (info.kind !== 'file') return null;
+  const content = readSafe(file);
+  const stamp = Date.now();
+  for (let i = 0; i < 100; i++) {
+    const bak = i === 0 ? `${file}.bak-${stamp}` : `${file}.bak-${stamp}-${i}`;
+    try {
+      writeExclusive(bak, content, info.stat.mode & 0o777);
+      return bak;
+    } catch (e) {
+      if (!e || (e.code !== 'EEXIST' && e.code !== 'ELOOP')) throw e;
+    }
+  }
+  throw new UnsafeFileError(file, 'could not create a fresh backup file next to it');
 }
 
 /**
@@ -112,11 +241,11 @@ function removeBlock(existing) {
 }
 
 function setupClaudeMd(claudePath, agentsPath, agentsContent, useSymlink, snippet) {
-  // If CLAUDE.md exists and is NOT a symlink owned by us, leave it alone.
-  let existingIsSymlink = false;
-  try { existingIsSymlink = fs.lstatSync(claudePath).isSymbolicLink(); } catch {}
-  if (fs.existsSync(claudePath) && !existingIsSymlink) {
-    const existing = readOrEmpty(claudePath);
+  const info = inspectEntry(claudePath, { allowOwnLink: true });
+
+  if (info.kind === 'file') {
+    // A regular CLAUDE.md: only touch it when it already carries our block.
+    const existing = readSafe(claudePath);
     if (!existing.includes(MARKER_START)) {
       console.warn(`! ${claudePath} exists, is not a symlink, and has no FlowBoard block.`);
       console.warn(`  Leaving it alone — your existing CLAUDE.md may not be visible to Claude Code with the FlowBoard snippet.`);
@@ -125,16 +254,24 @@ function setupClaudeMd(claudePath, agentsPath, agentsContent, useSymlink, snippe
     }
     // CLAUDE.md is a regular file we previously installed via --no-symlink.
     // Update it in place.
+    const updated = upsertBlock(existing, snippet);
+    if (updated === existing) {
+      console.log(`= ${claudePath} already up to date`);
+      return true;
+    }
     backup(claudePath);
-    fs.writeFileSync(claudePath, upsertBlock(existing, snippet));
+    writeSafe(claudePath, updated);
     console.log(`✓ Updated ${claudePath} (copy mode — already a regular file)`);
     return true;
   }
 
   if (useSymlink) {
+    if (info.kind === 'own-link') {
+      console.log(`= ${claudePath} → AGENTS.md (symlink already in place)`);
+      return true;
+    }
     try {
-      try { fs.unlinkSync(claudePath); } catch {}
-      fs.symlinkSync('AGENTS.md', claudePath);
+      fs.symlinkSync(OWN_LINK_TARGET, claudePath);
       console.log(`✓ ${claudePath} → AGENTS.md (symlink)`);
       return true;
     } catch (e) {
@@ -143,30 +280,35 @@ function setupClaudeMd(claudePath, agentsPath, agentsContent, useSymlink, snippe
     }
   }
 
-  backup(claudePath);
-  fs.writeFileSync(claudePath, agentsContent);
+  // Copy mode: CLAUDE.md is missing or our own link. writeSafe() replaces the
+  // link itself via rename; it never writes through it.
+  writeSafe(claudePath, agentsContent, { allowOwnLink: true });
   console.log(`✓ ${claudePath} (copy of AGENTS.md)`);
   return true;
 }
 
-function main() {
-  const args = parseArgs(process.argv.slice(2));
-  if (args.help || !args.repo) {
-    printHelp();
-    process.exit(args.help ? 0 : 2);
-  }
+function refuse(err) {
+  console.error(`! Refusing to modify ${err.file}`);
+  console.error(`  Reason: ${err.reason}.`);
+  console.error('  FlowBoard only edits regular AGENTS.md / CLAUDE.md files inside the repository');
+  console.error('  (plus its own CLAUDE.md -> AGENTS.md symlink). Replace the entry with a regular');
+  console.error('  file, or remove it, and re-run the installer.');
+  process.exit(3);
+}
 
+function run(args) {
   const repo = path.resolve(args.repo);
   if (!fs.existsSync(repo) || !fs.statSync(repo).isDirectory()) {
     console.error(`! Not a directory: ${repo}`);
     process.exit(2);
   }
+  setRepoRoot(repo);
 
   const agentsPath = path.join(repo, 'AGENTS.md');
   const claudePath = path.join(repo, 'CLAUDE.md');
 
   if (args.uninstall) {
-    const existing = readOrEmpty(agentsPath);
+    const existing = readSafe(agentsPath);
     if (!existing.includes(MARKER_START)) {
       console.log(`No FlowBoard block found in ${agentsPath} — nothing to remove.`);
     } else {
@@ -176,23 +318,23 @@ function main() {
         fs.unlinkSync(agentsPath);
         console.log(`✓ ${agentsPath} removed (was empty after uninstall)`);
       } else {
-        fs.writeFileSync(agentsPath, updated);
+        writeSafe(agentsPath, updated);
         console.log(`✓ Removed FlowBoard block from ${agentsPath}`);
       }
     }
-    // Drop CLAUDE.md if it's a symlink to AGENTS.md
-    try {
-      const stat = fs.lstatSync(claudePath);
-      if (stat.isSymbolicLink()) {
-        const target = fs.readlinkSync(claudePath);
-        if (target === 'AGENTS.md') {
-          fs.unlinkSync(claudePath);
-          console.log(`✓ Removed ${claudePath} symlink`);
-        }
-      }
-    } catch {}
+    // Drop CLAUDE.md if it's our symlink to AGENTS.md (unlink never follows).
+    let claudeInfo = { kind: 'missing' };
+    try { claudeInfo = inspectEntry(claudePath, { allowOwnLink: true }); } catch {}
+    if (claudeInfo.kind === 'own-link') {
+      fs.unlinkSync(claudePath);
+      console.log(`✓ Removed ${claudePath} symlink`);
+    }
     return;
   }
+
+  // Validate both entries before touching anything.
+  inspectEntry(agentsPath);
+  inspectEntry(claudePath, { allowOwnLink: true });
 
   let snippet;
   try { snippet = fs.readFileSync(SNIPPET_PATH, 'utf8'); }
@@ -204,23 +346,37 @@ function main() {
   snippet = renderSnippetBaseUrl(snippet, apiBase);
 
   // 1) AGENTS.md — install or refresh the block
-  const existing = readOrEmpty(agentsPath);
+  const existing = readSafe(agentsPath);
   const updated = upsertBlock(existing, snippet);
   if (updated === existing) {
     console.log(`= ${agentsPath} already up to date`);
   } else {
     backup(agentsPath);
-    fs.writeFileSync(agentsPath, updated);
+    writeSafe(agentsPath, updated);
     console.log(`✓ ${agentsPath} updated`);
   }
 
   // 2) CLAUDE.md — symlink (default) or copy
-  const finalAgents = fs.readFileSync(agentsPath, 'utf8');
+  const finalAgents = readSafe(agentsPath);
   setupClaudeMd(claudePath, agentsPath, finalAgents, !args.noSymlink, snippet);
 
   console.log('');
   console.log('Done. Restart your agent (Claude Code / Codex / Cursor) so it picks up the new instructions.');
   console.log(`Discovery URL: ${joinApiPath(apiBase, '/api/info')}`);
+}
+
+function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (args.help || !args.repo) {
+    printHelp();
+    process.exit(args.help ? 0 : 2);
+  }
+  try {
+    run(args);
+  } catch (e) {
+    if (e instanceof UnsafeFileError) refuse(e);
+    throw e;
+  }
 }
 
 main();
