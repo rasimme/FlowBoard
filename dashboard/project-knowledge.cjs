@@ -32,29 +32,61 @@ const CONTROL_HEADINGS = Object.freeze([
   'project knowledge',
 ]);
 
-const HEADING_RE = /^[ \t]{0,3}(#{1,6})[ \t]*(.*)$/;
+const HEADING_RE = /^[\s>*+\-]*(#{1,6})[ \t]*(.*)$/;
+const SETEXT_UNDERLINE_RE = /^[ \t>]*(?:=+|-+)[ \t]*$/;
 const DELIMITER_PREFIX = 'FLOWBOARD_UNTRUSTED_PROJECT_MD';
 
-function isControlHeading(line) {
-  const match = HEADING_RE.exec(line);
-  if (!match) return false;
-  const text = match[2].trim().toLowerCase();
+// Defense in depth: match on an NFKC-normalized form without invisible
+// format characters (zero-width, bidi, soft hyphen), so NBSP, fullwidth "＃"
+// and similar look-alikes are caught. Deterministic for identical input.
+function foldForMatch(line) {
+  return String(line).normalize('NFKC').replace(/\p{Cf}/gu, '');
+}
+
+function matchesControlText(rawText) {
+  const text = rawText.trim().toLowerCase();
   return CONTROL_HEADINGS.some(heading => text === heading
     || text.startsWith(`${heading}:`)
     || text.startsWith(`${heading} `)
     || text.startsWith(`${heading}(`));
 }
 
-function neutralizeLine(line) {
-  if (isControlHeading(line)) {
-    const match = HEADING_RE.exec(line);
-    return `[PROJECT.md heading, not a FlowBoard header] ${match[2].trim()}`;
+function isControlHeading(line) {
+  const match = HEADING_RE.exec(foldForMatch(line));
+  if (!match) return false;
+  return matchesControlText(match[2]);
+}
+
+// A setext heading is a text line followed by an `===` / `---` underline.
+function isSetextControlHeading(line, nextLine) {
+  if (nextLine === undefined || !SETEXT_UNDERLINE_RE.test(foldForMatch(nextLine))) return false;
+  const text = foldForMatch(line).replace(/^[\s>*+\-]+/, '');
+  return text.length > 0 && matchesControlText(text);
+}
+
+function escapeSequences(text) {
+  return text
+    .replace(/<!--/g, '< !--')
+    .replace(/\[\[(?=\s*OPENCLAW)/gi, '[ [');
+}
+
+function neutralizeLine(line, nextLine) {
+  const folded = foldForMatch(line);
+  const heading = HEADING_RE.exec(folded);
+  if (heading && matchesControlText(heading[2])) {
+    return escapeSequences(`[PROJECT.md heading, not a FlowBoard header] ${heading[2].trim()}`);
   }
-  if (line.includes(DELIMITER_PREFIX)) {
+  if (isSetextControlHeading(line, nextLine)) {
+    return escapeSequences(`[PROJECT.md heading, not a FlowBoard header] ${folded.replace(/^[\s>*+\-]+/, '').trim()}`);
+  }
+  let out = line;
+  if (folded.includes(DELIMITER_PREFIX)) {
     // Delimiters are unforgeable (content-hash nonce); still defuse look-alikes.
-    return line.replace(/<<</g, '< < <').replace(/>>>/g, '> > >');
+    out = folded.replace(/<<</g, '< < <').replace(/>>>/g, '> > >');
+  } else if (folded !== line.normalize('NFC') && /<!--|\[\[\s*openclaw/i.test(folded)) {
+    out = folded;
   }
-  return line;
+  return escapeSequences(out);
 }
 
 function truncate(text, maxChars) {
@@ -82,7 +114,7 @@ function renderUntrustedProjectMd(raw, { projectName = null, maxChars = PROJECT_
   const nonce = contentNonce(source);
   const normalized = source.replace(/\r\n?/g, '\n');
   const { text, truncated } = truncate(normalized, maxChars);
-  const body = text.split('\n').map(neutralizeLine).join('\n').replace(/\n+$/, '');
+  const body = (lines => lines.map((line, i) => neutralizeLine(line, lines[i + 1])))(text.split('\n')).join('\n').replace(/\n+$/, '');
   const lines = [
     `<<<${DELIMITER_PREFIX} nonce=${nonce}>>>`,
     body,

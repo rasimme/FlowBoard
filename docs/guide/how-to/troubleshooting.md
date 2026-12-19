@@ -120,6 +120,19 @@ FLOWBOARD_ALLOWED_HOSTS=flowboard.lan node scripts/setup.mjs --update --override
 The dashboard log names each refused host once (`[host-guard]`). See
 [`FLOWBOARD_ALLOWED_HOSTS`](../../reference/env-vars.md).
 
+## `403 Origin not allowed`
+
+A browser app on another local port (a local reverse proxy or a dev server)
+is only trusted as an origin if it is listed. Set `FLOWBOARD_DEV_ORIGINS` to
+its origin, for example:
+
+```bash
+FLOWBOARD_DEV_ORIGINS=http://localhost:3000 node scripts/setup.mjs --update --override-env FLOWBOARD_DEV_ORIGINS
+```
+
+Without it only the dashboard's own port (and, outside production, the Vite
+dev server on port 5173) counts as local.
+
 ## The dashboard does not start: port already in use
 
 The service log shows `Failed to listen on http://127.0.0.1:<port>: port <port> is already in use`.

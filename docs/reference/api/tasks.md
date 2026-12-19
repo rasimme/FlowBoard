@@ -4,6 +4,8 @@ Task CRUD + lifecycle (claim, release, complete, checkpoint, comment, route,
 handoff, approve/reject), canonical work state, and transient stuck-indicator
 actions. HZL is always enabled in current FlowBoard releases.
 
+**Convention:** Write requests with a body must send `Content-Type: application/json`; otherwise the dashboard answers `415 CONTENT_TYPE_REQUIRED`.
+
 ## CRUD
 
 ### `GET /api/projects/:name/tasks`

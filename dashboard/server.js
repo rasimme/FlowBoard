@@ -2863,7 +2863,6 @@ app.post('/api/snippets/apply', (req, res) => {
     const result = snippetsDoctor.applyActions(OPENCLAW_HOME, actions);
     res.json({ ok: true, ...result });
   } catch (err) {
-    console.error('[snippets/apply]', err);
     console.error('[snippets/apply]', err?.message || err);
     res.status(500).json({ error: 'Failed to apply snippet actions' });
   }

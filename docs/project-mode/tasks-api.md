@@ -55,6 +55,8 @@ blind mass rewrite.
 
 Base: `http://localhost:18700/api`
 
+Write requests with a body must send `Content-Type: application/json`; otherwise the dashboard answers `415 CONTENT_TYPE_REQUIRED`.
+
 ### Project-Scoped Task CRUD
 
 | Method | Path | Description |

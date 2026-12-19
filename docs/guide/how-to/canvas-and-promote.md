@@ -48,6 +48,8 @@ OPENCLAW_DELIVER_TO=your-chat-id         # optional
 
 Without these, everything works — including canvas promote via the dashboard stepper; only the chat-agent promote path is unavailable.
 
+Promote uses session keys of the form `agent:<id>:flowboard-specify-<id>`; operators who restrict `hooks.allowedSessionKeyPrefixes` must allow that prefix.
+
 
 ## See also
 
