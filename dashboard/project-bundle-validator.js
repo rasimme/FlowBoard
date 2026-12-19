@@ -565,7 +565,7 @@ function validateHistory(history, tasks, errors) {
       && !(typeof comment.questionId === 'string' || (Number.isInteger(comment.questionId) && comment.questionId >= 0))) {
       addIssue(errors, 'TYPE_INVALID', `${path}.questionId`, 'must be a portable string or non-negative integer id');
     } else if (comment.questionId !== undefined) {
-      questionRefs.push({ value: String(comment.questionId), taskId: comment.taskId, path: `${path}.questionId` });
+      questionRefs.push({ value: String(comment.questionId), taskId: comment.taskId, path: `${path}.questionId`, comment });
     }
     finiteNumberField(comment, 'sequence', path, errors, { min: 0, max: LIMITS.historyItems, integer: true });
     timestampField(comment, 'createdAt', path, errors, { required: true });
@@ -585,14 +585,34 @@ function validateHistory(history, tasks, errors) {
     timestampField(checkpoint, 'createdAt', path, errors, { required: true });
     if (checkpoint.taskId && !tasks.has(checkpoint.taskId)) addIssue(errors, 'REFERENCE_MISSING', `${path}.taskId`, `task ${checkpoint.taskId} does not exist`);
   });
+  // The importer replays history per task ordered by (sequence, id) and links
+  // an answer to the already-imported question event. Reject orderings the
+  // importer cannot replay here, so the preview reports them before any
+  // journal, project or file is created (T-540).
+  const replayKey = (item) => [
+    Number.isInteger(item?.sequence) ? item.sequence : Number.MAX_SAFE_INTEGER,
+    String(item?.id),
+  ];
+  const replaysBefore = (left, right) => {
+    const [ls, lid] = replayKey(left);
+    const [rs, rid] = replayKey(right);
+    return ls - rs < 0 || (ls === rs && lid.localeCompare(rid) < 0);
+  };
   for (const ref of questionRefs) {
     const question = commentsById.get(ref.value);
     if (!question) addIssue(errors, 'REFERENCE_MISSING', ref.path, 'questionId does not reference a comment in this bundle');
     else if (question.kind !== 'question') addIssue(errors, 'REFERENCE_INVALID', ref.path, 'questionId must reference a question comment');
     else if (question.taskId !== ref.taskId) {
       addIssue(errors, 'REFERENCE_INVALID', ref.path, 'questionId must reference a question on the same task');
+    } else if (!replaysBefore(question, ref.comment)) {
+      addIssue(errors, 'REFERENCE_ORDER_INVALID', ref.path, 'the referenced question must precede the answer in history order');
     }
   }
+  history.comments.forEach((comment, index) => {
+    if (isObject(comment) && comment.kind === 'answer' && comment.questionId === undefined) {
+      addIssue(errors, 'REFERENCE_MISSING', `history.comments[${index}].questionId`, 'an answer must reference its question');
+    }
+  });
 }
 
 function validateCounts(bundle, errors) {

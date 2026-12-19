@@ -290,7 +290,7 @@ function listProjects(hzlProjects) {
     ? new Set(_db.prepare(`
         SELECT target_name
           FROM flowboard_project_imports i
-         WHERE i.state <> 'committed'
+         WHERE i.state NOT IN ('committed', 'cleaned')
            AND NOT EXISTS (
              SELECT 1
                FROM flowboard_project_imports i2
@@ -529,7 +529,7 @@ function recoverInterruptedProjectImports() {
 
 function projectImportIsVisible(name) {
   const journal = getLatestProjectImport(name);
-  return !journal || journal.state === 'committed';
+  return !journal || journal.state === 'committed' || journal.state === 'cleaned';
 }
 
 function _parseJson(str, defaultVal) {

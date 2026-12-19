@@ -63,12 +63,14 @@ function refreshRedactedChecksums(bundle) {
 const RESERVED_TARGET_NAMES = new Set([
   '.audit', '.trash', '_index', 'projects', 'workspace',
 ]);
-const IMPORT_CONTENT_ROOTS = Object.freeze(['context/', 'specs/']);
-const IMPORT_ROOT_FILES = Object.freeze(['PROJECT.md', 'DECISIONS.md']);
-const IMPORT_FORBIDDEN_FILES = new Set([
-  'sessions.md', 'agents.md', 'project-rules.md', 'canvas.json',
-  'overview.json', 'tasks.json', '_index.md', 'flowboard.db',
-]);
+const {
+  IMPORT_CONTENT_ROOTS,
+  IMPORT_ROOT_FILES,
+  IMPORT_FORBIDDEN_FILES,
+  importDestinationPath,
+  importedProjectMdPath,
+  portableContentPath,
+} = require('./project-bundle-import-preview.js');
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -108,20 +110,6 @@ function safeProjectPath(projectsDir, projectName) {
 
 function safeImportId(importId) {
   return typeof importId === 'string' && /^[A-Za-z0-9][A-Za-z0-9-]{0,127}$/.test(importId);
-}
-
-function portableContentPath(relativePath, section) {
-  let normalized;
-  try { normalized = normalizeRelativePath(relativePath); } catch { return null; }
-  const lower = normalized.toLowerCase();
-  if (section === 'specs') {
-    if (!lower.startsWith('specs/') && !lower.startsWith('context/')) return null;
-    if (lower === 'specs/_index.json') return null;
-    return normalized;
-  }
-  if (IMPORT_ROOT_FILES.includes(normalized)) return normalized;
-  if (IMPORT_CONTENT_ROOTS.some(prefix => lower.startsWith(prefix))) return normalized;
-  return null;
 }
 
 function sourceTaskComparable(task) {
@@ -320,6 +308,39 @@ class ProjectBundleImporter {
     } catch { return current; }
   }
 
+  _releaseFailedJournal(importId) {
+    const current = this._journal(importId);
+    if (!current || current.state !== IMPORT_JOURNAL_STATES.FAILED) return;
+    try { this.fs.rmSync(this._stagingDir(importId), { recursive: true, force: true }); } catch {}
+    this._transition(importId, IMPORT_JOURNAL_STATES.CLEANING, { phase: 'cleaning' });
+    this._transition(importId, IMPORT_JOURNAL_STATES.CLEANED, { phase: 'cleaned', recoverable: false, supersededByNewBundle: true });
+  }
+
+  /**
+   * Release a target name held by a failed import that left no project
+   * behind (no HZL/metadata registration, no directory). Returns true when
+   * the journal was closed as cleaned. Failures after the project was
+   * registered stay resumable with the same bundle instead.
+   */
+  releaseEmptyFailedImport(targetName) {
+    const latest = this.fbMeta.getLatestProjectImport(targetName);
+    if (!latest || latest.state !== IMPORT_JOURNAL_STATES.FAILED) return false;
+    if (ProjectBundleImporter.locks.has(importLockKey(targetName))) return false;
+    let registered;
+    try {
+      registered = this.hzlService.listHzlProjects().some(project => project.name === targetName)
+        || Boolean(this.fbMeta.getProject(targetName));
+    } catch { return false; }
+    if (registered) return false;
+    let targetDir;
+    try { targetDir = safeProjectPath(this.projectsDir, targetName); } catch { return false; }
+    if (this.fs.existsSync(targetDir)) return false;
+    try {
+      this._releaseFailedJournal(latest.importId);
+      return true;
+    } catch { return false; }
+  }
+
   _stagingDir(importId) {
     if (!safeImportId(importId)) throw errorWithCode('Invalid import id', 'IMPORT_ID_INVALID');
     return path.join(this.projectsDir, '.flowboard-import-staging', importId);
@@ -364,7 +385,7 @@ class ProjectBundleImporter {
     }
   }
 
-  _canonicalAdmission(bundle, requestedTarget) {
+  _canonicalAdmission(bundle, requestedTarget, { importProjectMd = false } = {}) {
     const validation = validateBundle(bundle);
     if (!validation.ok) {
       throw new ProjectBundleImportError('Project bundle failed schema validation', 'BUNDLE_PREVIEW_INVALID', 422, {
@@ -411,7 +432,8 @@ class ProjectBundleImporter {
     // Tombstones are permanent create-only boundaries.  A matching failed
     // import must never resurrect one through the resume path.
     if (targetDeleted) throw errorWithCode('Import target is tombstoned', 'IMPORT_TARGET_CONFLICT', 409);
-    if (latest && latest.bundleDigest === digest && latest.state !== IMPORT_JOURNAL_STATES.COMMITTED && !resumable) {
+    if (latest && latest.bundleDigest === digest && latest.state !== IMPORT_JOURNAL_STATES.COMMITTED
+      && latest.state !== IMPORT_JOURNAL_STATES.CLEANED && !resumable) {
       throw errorWithCode('Import journal is not resumable for this target', 'IMPORT_NOT_RESUMABLE', 409);
     }
     const preview = previewBundle(normalized, {
@@ -429,7 +451,16 @@ class ProjectBundleImporter {
         { preview: preview.ok ? preview.preview : preview },
       );
     }
-    if (latest && latest.bundleDigest !== digest) {
+    // A failed import that never registered a project or created its
+    // directory holds no data. It must not reserve the name forever: a
+    // different bundle may take the target over, and the stale journal is
+    // closed as cleaned (T-540).
+    const releasableFailure = Boolean(latest
+      && latest.bundleDigest !== digest
+      && latest.state === IMPORT_JOURNAL_STATES.FAILED
+      && !targetRegistered && !directoryExists && !targetDeleted);
+    if (latest && latest.bundleDigest !== digest && !releasableFailure
+      && latest.state !== IMPORT_JOURNAL_STATES.CLEANED) {
       throw errorWithCode('A different bundle digest already targets this project name', 'IMPORT_DIGEST_CONFLICT', 409);
     }
     if (targetRegistered && !resumable) throw errorWithCode('Import target is already registered', 'IMPORT_TARGET_CONFLICT', 409);
@@ -446,14 +477,19 @@ class ProjectBundleImporter {
       target,
       digest,
       latest,
+      releasableFailure,
       resumable: Boolean(resumable),
       targetDir,
       overview: overviewResult.config,
       counts: normalized.manifest.counts,
+      placement: {
+        importProjectMd: importProjectMd === true,
+        projectMdTarget: importedProjectMdPath(normalized),
+      },
     };
   }
 
-  _stageBundle(importId, bundle) {
+  _stageBundle(importId, bundle, placement = {}) {
     const stagingDir = this._stagingDir(importId);
     const stagingRoot = path.dirname(stagingDir);
     this._assertNoSymlink(stagingRoot);
@@ -474,7 +510,9 @@ class ProjectBundleImporter {
     for (const entry of entries) {
       const relative = portableContentPath(entry.path, entry.section);
       if (!relative) throw errorWithCode('Unsafe content path during staging', 'PATH_UNSAFE', 422);
-      const destination = path.resolve(stagingDir, ...relative.split('/'));
+      const placed = importDestinationPath(relative, entry.section, placement);
+      if (!placed) throw errorWithCode('Unsafe content path during staging', 'PATH_UNSAFE', 422);
+      const destination = path.resolve(stagingDir, ...placed.split('/'));
       if (destination !== stagingDir && !destination.startsWith(`${stagingDir}${path.sep}`)) {
         throw errorWithCode('Staged path escapes importer directory', 'PATH_UNSAFE', 422);
       }
@@ -499,7 +537,7 @@ class ProjectBundleImporter {
     return { stagingDir, stagedFiles, stagedSpecs };
   }
 
-  _publishStagedFiles(stagingDir, targetDir, bundle) {
+  _publishStagedFiles(stagingDir, targetDir, bundle, placement = {}) {
     this._assertNoSymlink(targetDir);
     const entries = [
       ...(bundle.files || []).map(file => ({ ...file, section: 'files' })),
@@ -508,7 +546,9 @@ class ProjectBundleImporter {
     let files = 0;
     let specs = 0;
     for (const entry of entries) {
-      const relative = portableContentPath(entry.path, entry.section);
+      const sourceRelative = portableContentPath(entry.path, entry.section);
+      const relative = sourceRelative ? importDestinationPath(sourceRelative, entry.section, placement) : null;
+      if (!relative) throw errorWithCode('Unsafe content path during publish', 'PATH_UNSAFE', 422);
       const source = path.resolve(stagingDir, ...relative.split('/'));
       const target = path.resolve(targetDir, ...relative.split('/'));
       this._assertNoSymlink(source);
@@ -773,7 +813,7 @@ class ProjectBundleImporter {
   }
 
   _verify(admission) {
-    const { target, bundle, targetDir, overview: expectedOverview } = admission;
+    const { target, bundle, targetDir, overview: expectedOverview, placement = {} } = admission;
     const tasks = this.hzlService.listTasks(target, { includeArchived: true });
     if (tasks.length !== bundle.tasks.length) throw errorWithCode('Imported task count verification failed', 'TASK_COUNT_MISMATCH', 500);
     for (const source of bundle.tasks) {
@@ -792,7 +832,8 @@ class ProjectBundleImporter {
       if (index[spec.taskId] !== spec.path) throw errorWithCode(`Imported spec index verification failed: ${spec.path}`, 'SPEC_INDEX_VERIFY_FAILED', 500);
     }
     for (const file of bundle.files || []) {
-      const filename = path.resolve(targetDir, ...file.path.split('/'));
+      const relative = importDestinationPath(portableContentPath(file.path, 'files'), 'files', placement);
+      const filename = path.resolve(targetDir, ...relative.split('/'));
       if (!this.fs.existsSync(filename)) throw errorWithCode(`Imported file is missing: ${file.path}`, 'FILE_VERIFY_FAILED', 500);
       const content = this.fs.readFileSync(filename, 'utf8');
       if (sha256(content, { canonical: false }) !== file.sha256) throw errorWithCode(`Imported file checksum failed: ${file.path}`, 'FILE_CHECKSUM_FAILED', 500);
@@ -846,14 +887,14 @@ class ProjectBundleImporter {
     return { historyComments: expected.comments.length, historyCheckpoints: expected.checkpoints.length };
   }
 
-  async importBundle(bundle, { targetName, sensitiveMode = 'redact', confirmation } = {}) {
+  async importBundle(bundle, { targetName, sensitiveMode = 'redact', confirmation, importProjectMd = false } = {}) {
     if (!['redact', 'allow'].includes(sensitiveMode)) throw errorWithCode('Invalid sensitive content mode', 'SENSITIVE_MODE_INVALID', 422);
     const findings = collectSensitiveFindings(bundle);
     if (sensitiveMode === 'allow' && findings.length > 0 && confirmation !== UNCHANGED_CONFIRMATION) {
       throw errorWithCode('Unchanged import requires the exact confirmation phrase', 'SENSITIVE_CONFIRMATION_REQUIRED', 422);
     }
     const importBundle = sensitiveMode === 'redact' ? refreshRedactedChecksums(redactBundle(bundle)) : bundle;
-    const admission = this._canonicalAdmission(importBundle, targetName);
+    const admission = this._canonicalAdmission(importBundle, targetName, { importProjectMd: importProjectMd === true });
     const provenance = safeImportProvenance(admission.bundle);
     if (findings.length > 0) provenance.sensitive = { mode: sensitiveMode, findings: findings.length };
     const lock = importLockKey(admission.target);
@@ -861,11 +902,12 @@ class ProjectBundleImporter {
       throw errorWithCode('Another import is already running for this target', 'IMPORT_IN_PROGRESS', 409);
     }
     ProjectBundleImporter.locks.set(lock, true);
-    let importId = admission.latest?.importId || null;
+    let importId = admission.resumable ? (admission.latest?.importId || null) : null;
     let stagingDir = null;
     let journal = null;
     try {
       if (!importId) {
+        if (admission.releasableFailure) this._releaseFailedJournal(admission.latest.importId);
         importId = this.crypto.randomUUID();
         journal = this.fbMeta.createProjectImportJournal({
           importId,
@@ -890,7 +932,7 @@ class ProjectBundleImporter {
         journal = this._transition(importId, IMPORT_JOURNAL_STATES.STAGING, { phase: 'staging' }, undefined, { clearError: true });
       }
       this._maybeFail('staging');
-      const staged = this._stageBundle(importId, admission.bundle);
+      const staged = this._stageBundle(importId, admission.bundle, admission.placement);
       stagingDir = staged.stagingDir;
       journal = this._transition(importId, IMPORT_JOURNAL_STATES.CREATING_PROJECT, {
         phase: 'creating-project', stagedFiles: staged.stagedFiles, stagedSpecs: staged.stagedSpecs,
@@ -909,7 +951,7 @@ class ProjectBundleImporter {
         phase: 'importing-files', tasksImported: taskResult.tasksImported,
       });
       this._maybeFail('file');
-      const published = this._publishStagedFiles(stagingDir, admission.targetDir, admission.bundle);
+      const published = this._publishStagedFiles(stagingDir, admission.targetDir, admission.bundle, admission.placement);
       this._restoreSpecsIndex(admission.target, admission.bundle);
       this.overview.writeOverview(this.projectsDir, admission.target, admission.overview);
       const history = this._restoreHistory(admission.target, admission.bundle);

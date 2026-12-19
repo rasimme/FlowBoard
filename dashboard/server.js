@@ -2048,7 +2048,10 @@ app.post('/api/projects', (req, res) => {
   const requestedName = typeof req.body?.name === 'string' ? req.body.name.trim().toLowerCase() : null;
   if (requestedName) {
     const latestImport = fbMeta.getLatestProjectImport(requestedName);
-    if (latestImport && latestImport.state !== 'committed') {
+    // A failed import keeps its name reserved so the same bundle can resume.
+    // POST /api/projects/import/:importId/cleanup releases an empty failure;
+    // cleaned journals never reserve a name (T-540).
+    if (latestImport && latestImport.state !== 'committed' && latestImport.state !== 'cleaned') {
       return res.status(409).json({
         error: 'Project name is reserved by an incomplete project import.',
         code: 'IMPORT_TARGET_RESERVED',
@@ -2470,6 +2473,7 @@ app.post('/api/projects/import/preview', (req, res, next) => {
     existingProjects,
     deletedProjects,
     directoryExists: canCheckDirectory && fs.existsSync(path.join(PROJECTS_DIR, effectiveTarget)),
+    importProjectMd: String(req.query.importProjectMd || '').toLowerCase() === 'true',
   });
   if (!result.ok) {
     return res.status(422).json({
@@ -2509,6 +2513,35 @@ app.get('/api/projects/import/:importId', (req, res) => {
   } catch (error) {
     console.error('[project-import-status]', error.message);
     return res.status(500).json({ error: 'Project import status unavailable', code: 'IMPORT_JOURNAL_UNAVAILABLE' });
+  }
+});
+
+// POST /api/projects/import/:importId/cleanup — release the target name of a
+// failed import that left no project behind (failed -> cleaning -> cleaned).
+// Failures after the project was registered stay resumable with the same
+// bundle and are refused here (T-540).
+app.post('/api/projects/import/:importId/cleanup', (req, res) => {
+  if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,127}$/.test(req.params.importId)) {
+    return res.status(404).json({ error: 'Import journal not found' });
+  }
+  try {
+    const journal = fbMeta.getProjectImportJournal(req.params.importId);
+    if (!journal) return res.status(404).json({ error: 'Import journal not found' });
+    const latest = fbMeta.getLatestProjectImport(journal.targetName);
+    if (journal.state === 'cleaned') return res.json({ ok: true, journal });
+    if (journal.state !== 'failed' || latest?.importId !== journal.importId
+      || !projectBundleImporter.releaseEmptyFailedImport(journal.targetName)) {
+      return res.status(409).json({
+        error: 'Only the latest failed import without a registered project can be cleaned up; resume it with the same bundle instead.',
+        code: 'IMPORT_NOT_CLEANABLE',
+        state: journal.state,
+      });
+    }
+    audit({ action: 'project.import.cleanup', project: journal.targetName, target: journal.importId }, req);
+    return res.json({ ok: true, journal: fbMeta.getProjectImportJournal(journal.importId) });
+  } catch (error) {
+    console.error('[project-import-cleanup]', error.message);
+    return res.status(500).json({ error: 'Project import cleanup failed', code: 'IMPORT_CLEANUP_FAILED' });
   }
 });
 
@@ -2586,6 +2619,9 @@ app.post('/api/projects/import', (req, res, next) => {
     }
     const result = await importer.importBundle(parsed.bundle, {
       targetName: req.query.targetName,
+      // PROJECT.md is agent-loaded context; it is only published at the
+      // project root with this explicit opt-in (T-540, default off).
+      importProjectMd: String(req.query.importProjectMd || '').toLowerCase() === 'true',
       sensitiveMode: req.query.sensitiveMode || 'redact',
       confirmation: req.headers['x-flowboard-sensitive-confirmation'],
     });
@@ -2594,8 +2630,8 @@ app.post('/api/projects/import', (req, res, next) => {
     audit({ action: 'project.import', project: result.project.name, target: result.importId }, req);
     return res.status(201).json(result);
   } catch (error) {
-    const safeCode = /^[A-Z0-9_:-]{1,96}$/.test(String(error?.code || 'PROJECT_IMPORT_FAILED'))
-      ? String(error.code) : 'PROJECT_IMPORT_FAILED';
+    const candidateCode = String(error?.code || 'PROJECT_IMPORT_FAILED');
+    const safeCode = /^[A-Z0-9_:-]{1,96}$/.test(candidateCode) ? candidateCode : 'PROJECT_IMPORT_FAILED';
     const journal = error?.journal || (error?.importId ? fbMeta.getProjectImportJournal(error.importId) : null);
     const status = error instanceof ProjectBundleImportError
       ? (error.status || 500)

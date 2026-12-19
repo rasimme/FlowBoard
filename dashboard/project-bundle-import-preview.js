@@ -29,6 +29,140 @@ const SUPPORTED_MEDIA_TYPES = Object.freeze([
 ]);
 const TARGET_NAME_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
+// Import content boundary (T-468-5, tightened in T-540). Shared by the
+// read-only preview and the importer so the preview reports every path the
+// importer would refuse.
+const IMPORT_CONTENT_ROOTS = Object.freeze(['context/', 'specs/']);
+const IMPORT_ROOT_FILES = Object.freeze(['PROJECT.md', 'DECISIONS.md']);
+const IMPORT_FORBIDDEN_FILES = new Set([
+  'sessions.md', 'agents.md', 'project-rules.md', 'canvas.json',
+  'overview.json', 'tasks.json', '_index.md', '_index.json', 'flowboard.db',
+]);
+// PROJECT.md is injected into agent bootstraps by the project-context hook.
+// A bundle's PROJECT.md is therefore only published at the project root when
+// the import request opts in explicitly; otherwise it is kept as context.
+const PROJECT_MD = 'PROJECT.md';
+const IMPORTED_PROJECT_MD_BASE = 'context/imported-PROJECT';
+// Basenames that agents or agent tooling commonly treat as instructions.
+const INSTRUCTION_LIKE_BASENAMES = new Set([
+  'agents.md', 'claude.md', 'gemini.md', 'copilot-instructions.md',
+  'project-rules.md', 'rules.md', '.cursorrules', 'soul.md', 'memory.md',
+]);
+const MAX_BUNDLE_DEPTH = 64;
+
+/**
+ * Normalize a bundle content path and return it when it is inside the import
+ * boundary, else null. Files must be Markdown; the spec index is runtime
+ * state and never importable from either section.
+ */
+function portableContentPath(relativePath, section) {
+  let normalized;
+  try { normalized = normalizeRelativePath(relativePath); } catch { return null; }
+  const lower = normalized.toLowerCase();
+  const base = lower.split('/').pop();
+  if (IMPORT_FORBIDDEN_FILES.has(base) || base.startsWith('flowboard.db')) return null;
+  if (section === 'specs') {
+    if (!lower.startsWith('specs/') && !lower.startsWith('context/')) return null;
+    return normalized;
+  }
+  if (!lower.endsWith('.md')) return null;
+  if (IMPORT_ROOT_FILES.includes(normalized)) return normalized;
+  if (IMPORT_CONTENT_ROOTS.some(prefix => lower.startsWith(prefix))) return normalized;
+  return null;
+}
+
+function bundleContentPaths(bundle) {
+  const paths = [];
+  for (const section of ['files', 'specs']) {
+    if (!Array.isArray(bundle?.[section])) continue;
+    for (const entry of bundle[section]) {
+      if (typeof entry?.path !== 'string') continue;
+      try { paths.push(normalizeRelativePath(entry.path)); } catch { /* reported elsewhere */ }
+    }
+  }
+  return paths;
+}
+
+/**
+ * Deterministic, collision-free destination for a bundle PROJECT.md that is
+ * not opted in: context/imported-PROJECT.md, -2, -3 ...
+ */
+function importedProjectMdPath(bundle) {
+  const taken = new Set(bundleContentPaths(bundle).map(p => p.toLowerCase()));
+  for (let i = 1; i < 1000; i++) {
+    const candidate = i === 1 ? `${IMPORTED_PROJECT_MD_BASE}.md` : `${IMPORTED_PROJECT_MD_BASE}-${i}.md`;
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+  }
+  return null;
+}
+
+/** Map a bundle content path to the project-relative path it is written to. */
+function importDestinationPath(relative, section, { importProjectMd = false, projectMdTarget = null } = {}) {
+  if (section === 'files' && relative === PROJECT_MD && importProjectMd !== true) {
+    return projectMdTarget;
+  }
+  return relative;
+}
+
+function classifyContentPath(relative, section) {
+  const lower = String(relative).toLowerCase();
+  const base = lower.split('/').pop();
+  return {
+    agentLoaded: section === 'files' && relative === PROJECT_MD,
+    instructionLike: INSTRUCTION_LIKE_BASENAMES.has(base) || /(?:^|[-_.])rules?\.md$/.test(base),
+  };
+}
+
+function scanContentBoundary(bundle, errors) {
+  for (const section of ['files', 'specs']) {
+    if (!Array.isArray(bundle?.[section])) continue;
+    bundle[section].forEach((entry, index) => {
+      if (typeof entry?.path !== 'string') return;
+      try { normalizeRelativePath(entry.path); } catch { return; }
+      if (!portableContentPath(entry.path, section)) {
+        addIssue(errors, 'IMPORT_PATH_FORBIDDEN', `${section}[${index}].path`, 'path is outside the import content boundary');
+      }
+    });
+  }
+}
+
+function buildFileListPreview(bundle, options) {
+  const files = [];
+  for (const section of ['files', 'specs']) {
+    for (const entry of bundle?.[section] || []) {
+      const relative = portableContentPath(entry.path, section);
+      if (!relative) continue;
+      const shown = safeLocationPath(relative);
+      const destination = importDestinationPath(relative, section, options);
+      const flags = classifyContentPath(relative, section);
+      files.push({
+        section,
+        path: shown || '[redacted path]',
+        importAs: destination === relative ? (shown || '[redacted path]') : destination,
+        sizeBytes: Buffer.byteLength(String(entry.content ?? ''), 'utf8'),
+        agentLoaded: flags.agentLoaded && destination === PROJECT_MD,
+        agentLoadedInSource: flags.agentLoaded,
+        instructionLike: flags.instructionLike,
+      });
+    }
+  }
+  return files;
+}
+
+/** Iterative nesting check so recursive scanners can never overflow. */
+function exceedsDepth(value, limit = MAX_BUNDLE_DEPTH) {
+  const stack = [[value, 0]];
+  while (stack.length > 0) {
+    const [current, depth] = stack.pop();
+    if (current === null || typeof current !== 'object') continue;
+    if (depth >= limit) return true;
+    for (const child of Array.isArray(current) ? current : Object.values(current)) {
+      if (child !== null && typeof child === 'object') stack.push([child, depth + 1]);
+    }
+  }
+  return false;
+}
+
 const ARCHIVE_METADATA_KEYS = Object.freeze([
   'symlink', 'isSymlink', 'symbolicLink', 'isSymbolicLink',
   'hardlink', 'isHardlink', 'hardLink', 'isHardLink', 'hard_link', 'is_hardlink',
@@ -260,11 +394,19 @@ function strictDecodeUtf8(body) {
 
 function parseJsonBody(body) {
   const text = strictDecodeUtf8(body);
+  let bundle;
   try {
-    return { bundle: JSON.parse(text), decodedBytes: Buffer.byteLength(text, 'utf8') };
-  } catch {
+    bundle = JSON.parse(text);
+  } catch (error) {
+    if (error instanceof RangeError) {
+      throw Object.assign(new Error('request body is nested too deeply'), { code: 'BUNDLE_TOO_DEEP' });
+    }
     throw Object.assign(new Error('request body is not valid JSON'), { code: 'MALFORMED_JSON' });
   }
+  if (exceedsDepth(bundle)) {
+    throw Object.assign(new Error('request body is nested too deeply'), { code: 'BUNDLE_TOO_DEEP' });
+  }
+  return { bundle, decodedBytes: Buffer.byteLength(text, 'utf8') };
 }
 
 function scanArchiveMetadata(bundle, errors) {
@@ -420,13 +562,24 @@ function makeDigest(bundle) {
  * Build a no-write preview. `state` is deliberately supplied by the caller
  * as read-only data so this function cannot reach persistence accidentally.
  */
-function previewBundle(bundle, { targetName: requestedTarget, existingProjects, deletedProjects, directoryExists = false } = {}) {
+function previewBundle(bundle, { targetName: requestedTarget, existingProjects, deletedProjects, directoryExists = false, importProjectMd = false } = {}) {
+  if (exceedsDepth(bundle)) {
+    return {
+      ok: false,
+      bundleDigest: null,
+      errors: [{ code: 'BUNDLE_TOO_DEEP', path: '$' }],
+      warnings: [],
+      securityWarnings: [],
+      target: buildTargetAvailability(String(requestedTarget || ''), { existingProjects, deletedProjects, directoryExists }),
+    };
+  }
   const bundleDigest = makeDigest(bundle);
   const validation = validateBundle(bundle);
   const errors = [...validation.errors];
   scanArchiveMetadata(bundle, errors);
   scanPathCollisions(bundle, errors);
   scanSuspiciousFilenames(bundle, errors);
+  scanContentBoundary(bundle, errors);
 
   const target = targetName(requestedTarget, bundle?.project?.slug);
   if (!target.valid) addIssue(errors, 'TARGET_INVALID', 'targetName', 'target name must be a lowercase project slug');
@@ -455,6 +608,12 @@ function previewBundle(bundle, { targetName: requestedTarget, existingProjects, 
   const normalized = validation.bundle;
   const manifest = normalized.manifest;
   const canImport = availability.valid && availability.conflicts.length === 0;
+  const projectMdPresent = (normalized.files || []).some(file => portableContentPath(file.path, 'files') === PROJECT_MD);
+  const importOptions = {
+    importProjectMd: importProjectMd === true,
+    projectMdTarget: importedProjectMdPath(normalized),
+  };
+  const fileList = buildFileListPreview(normalized, importOptions);
   return {
     ok: true,
     preview: {
@@ -475,12 +634,35 @@ function previewBundle(bundle, { targetName: requestedTarget, existingProjects, 
       securityWarnings,
       sensitiveContent: securityWarnings.length > 0 ? { count: securityWarnings.length, modes: ['redact', 'allow'] } : null,
       target: availability,
+      // Every content path the importer would write, with agent-context
+      // flags. PROJECT.md is injected into agent bootstraps, so it is only
+      // published at the root with the explicit importProjectMd opt-in.
+      fileList,
+      agentContext: {
+        projectMdPresent,
+        importProjectMd: importOptions.importProjectMd,
+        projectMdImportAs: projectMdPresent
+          ? (importOptions.importProjectMd ? PROJECT_MD : importOptions.projectMdTarget)
+          : null,
+        optInParameter: 'importProjectMd',
+        instructionLikeFiles: fileList.filter(file => file.instructionLike).length,
+      },
       canImport,
     },
   };
 }
 
 module.exports = {
+  IMPORT_CONTENT_ROOTS,
+  IMPORT_FORBIDDEN_FILES,
+  IMPORT_ROOT_FILES,
+  MAX_BUNDLE_DEPTH,
+  PROJECT_MD,
+  classifyContentPath,
+  exceedsDepth,
+  importDestinationPath,
+  importedProjectMdPath,
+  portableContentPath,
   ARCHIVE_METADATA_KEYS,
   RAW_BODY_LIMIT,
   REDACTED_VALUE,

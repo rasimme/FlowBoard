@@ -457,7 +457,44 @@ function isTargetStale(preview, targetName) {
   return !!preview && !preview.blocked && !!preview.target && preview.target.name !== targetName;
 }
 
-function ImportPreviewSummary({ preview, targetName, onTargetChange, onTargetBlur, onUseSuggested, targetInputRef, sensitiveMode, setSensitiveMode, confirmation, setConfirmation }) {
+// T-540: every content path the import writes, with agent-context flags.
+// PROJECT.md is injected into agent bootstraps, so publishing it at the
+// project root is an explicit, default-off choice.
+function ImportFileList({ preview, importProjectMd, setImportProjectMd }) {
+  const files = Array.isArray(preview?.fileList) ? preview.fileList : [];
+  const agentContext = preview?.agentContext || {};
+  if (files.length === 0 && !agentContext.projectMdPresent) return null;
+  return (
+    <div className="rounded-lg border border-solid border-border bg-bg-elevated p-3 text-xs" data-testid="import-file-list">
+      <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.09em] text-muted">Files ({files.length})</div>
+      <ul className="max-h-40 overflow-auto font-mono text-[11px] text-text">
+        {files.map((file, index) => {
+          const projectMd = file.agentLoadedInSource;
+          const destination = projectMd ? (importProjectMd ? 'PROJECT.md' : (agentContext.projectMdImportAs || file.importAs)) : file.importAs;
+          return (
+            <li key={`${file.section}:${file.path}:${index}`} className="flex flex-wrap items-center gap-1.5 py-0.5">
+              <span className="truncate">{file.path}</span>
+              {destination !== file.path && <span className="text-muted">→ {destination}</span>}
+              {projectMd && importProjectMd && <span className="rounded bg-warn-subtle px-1 text-[10px] text-warn">agent context</span>}
+              {file.instructionLike && <span className="rounded bg-warn-subtle px-1 text-[10px] text-warn">instruction-like</span>}
+            </li>
+          );
+        })}
+      </ul>
+      {agentContext.projectMdPresent && (
+        <label className="mt-3 flex items-start gap-2" data-testid="import-project-md-optin">
+          <input type="checkbox" className="mt-0.5 h-4 w-4 accent-accent" checked={importProjectMd} onChange={(event) => setImportProjectMd(event.target.checked)} />
+          <span>
+            <span className="font-semibold text-text-strong">Use the bundle's PROJECT.md as project context</span>
+            <span className="block text-muted">PROJECT.md is loaded into every agent session for this project. Leave this off to keep it as {agentContext.projectMdImportAs || 'context/imported-PROJECT.md'} and review it first.</span>
+          </span>
+        </label>
+      )}
+    </div>
+  );
+}
+
+function ImportPreviewSummary({ preview, targetName, onTargetChange, onTargetBlur, onUseSuggested, targetInputRef, sensitiveMode, setSensitiveMode, confirmation, setConfirmation, importProjectMd, setImportProjectMd }) {
   const counts = preview?.counts || {};
   const conflict = preview?.target?.availability === 'conflict';
   const targetValid = /^[a-z0-9][a-z0-9-]{0,62}$/.test(targetName);
@@ -481,6 +518,7 @@ function ImportPreviewSummary({ preview, targetName, onTargetChange, onTargetBlu
       </div>
       <CountGrid counts={counts} includeHistory={preview?.options?.includeHistory === true} />
       <ScopeLists includeHistory={preview?.options?.includeHistory === true} />
+      <ImportFileList preview={preview} importProjectMd={importProjectMd} setImportProjectMd={setImportProjectMd} />
       <FormGroup label="New project name" htmlFor="import-target" error={!targetValid ? 'Use a lowercase project slug (letters, numbers and hyphens).' : null} hint="Import always creates a new project.">
         <Input ref={targetInputRef} id="import-target" value={targetName} onChange={(event) => onTargetChange(event.target.value)} onBlur={onTargetBlur} aria-invalid={!targetValid} />
       </FormGroup>
@@ -518,6 +556,7 @@ export function ImportProjectModal({ open, onClose, onImported, onOpenProject })
   const [importError, setImportError] = useState(null);
   const [sensitiveMode, setSensitiveMode] = useState('redact');
   const [confirmation, setConfirmation] = useState('');
+  const [importProjectMd, setImportProjectMd] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef(null);
   const targetInputRef = useRef(null);
@@ -540,6 +579,7 @@ export function ImportProjectModal({ open, onClose, onImported, onOpenProject })
     setImportError(null);
     setSensitiveMode('redact');
     setConfirmation('');
+    setImportProjectMd(false);
     setDragActive(false);
     pendingPreview.current = null;
     submitting.current = false;
@@ -716,7 +756,7 @@ export function ImportProjectModal({ open, onClose, onImported, onOpenProject })
     setStage('progress');
     setImportError(null);
     try {
-      const response = await apiFetch(`/api/projects/import?targetName=${encodeURIComponent(currentTarget)}&sensitiveMode=${sensitiveMode}`, {
+      const response = await apiFetch(`/api/projects/import?targetName=${encodeURIComponent(currentTarget)}&sensitiveMode=${sensitiveMode}${importProjectMd ? '&importProjectMd=true' : ''}`, {
         method: 'POST',
         headers: { 'Content-Type': BUNDLE_MEDIA_TYPE, ...(sensitiveMode === 'allow' ? { 'X-FlowBoard-Sensitive-Confirmation': confirmation } : {}) },
         body: rawBody,
@@ -824,7 +864,7 @@ export function ImportProjectModal({ open, onClose, onImported, onOpenProject })
               title="Bundle cannot be imported"
               action={rawBody ? <Button variant="secondary" size="xs" onClick={() => requestPreview(rawBody, targetName)}><RefreshCw size={12} /> Try again</Button> : null}
             ><span data-testid="import-preview-error">{fileError}</span></Alert>}
-            <ImportPreviewSummary preview={preview} targetName={targetName} onTargetChange={updateTarget} onTargetBlur={refreshTargetOnBlur} onUseSuggested={useSuggestedTarget} targetInputRef={targetInputRef} sensitiveMode={sensitiveMode} setSensitiveMode={setSensitiveMode} confirmation={confirmation} setConfirmation={setConfirmation} />
+            <ImportPreviewSummary preview={preview} targetName={targetName} onTargetChange={updateTarget} onTargetBlur={refreshTargetOnBlur} onUseSuggested={useSuggestedTarget} targetInputRef={targetInputRef} sensitiveMode={sensitiveMode} setSensitiveMode={setSensitiveMode} confirmation={confirmation} setConfirmation={setConfirmation} importProjectMd={importProjectMd} setImportProjectMd={setImportProjectMd} />
           </>
         )}
         {stage === 'progress' && (
