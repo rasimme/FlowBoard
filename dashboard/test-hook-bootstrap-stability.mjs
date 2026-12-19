@@ -54,30 +54,30 @@ try {
   console.log(`Empty PROJECT.md FLOWBOARD.md: ${first.length} characters`)
   assert.equal(warnings.length, 0)
 
-  // Boundary, deduplication, and its complete (agent, project, size) key.
-  writeFileSync(projectMd, 'boundary-marker')
-  const overhead = (await run()).length - 'boundary-marker'.length
-  writeFileSync(projectMd, 'x'.repeat(18000 - overhead))
-  assert.equal((await run()).length, 18000)
-  assert.equal(warnings.length, 0, 'no warning at the threshold')
-  writeFileSync(projectMd, 'x'.repeat(18001 - overhead))
-  const oversized = await run()
-  assert.equal(oversized.length, 18001)
-  assert.equal(await run(), oversized)
-  assert.equal(warnings.length, 1, 'oversize warning is deduplicated')
-  assert(warnings[0].includes('18001 characters'))
-  assert(warnings[0].includes('agents.defaults.bootstrapMaxChars (default 20000)'))
-  assert(!warnings[0].includes('xxxx'), 'no document content in warning')
-  await run('alternate-probe')
-  assert.equal(warnings.length, 2, 'different agent has a separate warning key')
-  writeFileSync(projectMd, 'x'.repeat(18002 - overhead))
-  await run()
-  assert.equal(warnings.length, 3, 'different size has a separate warning key')
+  // T-540: PROJECT.md is capped and delimited. An unchanged PROJECT.md keeps
+  // the document byte-identical (deterministic content-hash nonce), a changed
+  // one changes the nonce, and an oversized one is truncated with a note so
+  // FLOWBOARD.md stays below the bootstrap budget.
+  writeFileSync(projectMd, '# Demo\n\nStable knowledge.\n')
+  const stableA = await run()
+  const stableB = await run()
+  assert.equal(stableA, stableB, 'unchanged PROJECT.md keeps FLOWBOARD.md byte-identical')
+  assert.match(stableA, /<<<FLOWBOARD_UNTRUSTED_PROJECT_MD nonce=[0-9a-f]{16}>>>/)
+  writeFileSync(projectMd, '# Demo\n\nChanged knowledge.\n')
+  const changed = await run()
+  const nonceOf = text => text.match(/FLOWBOARD_UNTRUSTED_PROJECT_MD nonce=([0-9a-f]{16})/)[1]
+  assert.notEqual(nonceOf(changed), nonceOf(stableA), 'content change changes the delimiter nonce')
+  writeFileSync(projectMd, 'x'.repeat(50000))
+  const capped = await run()
+  assert(capped.includes('PROJECT.md truncated to 12000 of 50000 characters'), 'truncation note present')
+  assert(!capped.includes('x'.repeat(12001)), 'content is capped at 12000 characters')
+  assert(capped.length < 18000, `capped document stays below the warning threshold (${capped.length})`)
+  assert.equal(await run(), capped, 'capped document is deterministic')
+  assert.equal(warnings.length, 0, 'no oversize warning for a capped PROJECT.md')
   activeProject = 'twin'
   mkdirSync(join(root, activeProject))
-  writeFileSync(join(root, activeProject, 'PROJECT.md'), 'x'.repeat(18001 - overhead))
-  await run()
-  assert.equal(warnings.length, 4, 'different project has a separate warning key')
+  writeFileSync(join(root, activeProject, 'PROJECT.md'), 'y'.repeat(30000))
+  assert((await run()).includes('PROJECT.md truncated to 12000 of 30000 characters'))
 
   activeProject = project
   writeFileSync(projectMd, '')

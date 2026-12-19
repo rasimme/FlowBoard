@@ -202,6 +202,9 @@ section('buildBootstrapDocument() — non-empty context contract');
   assert(doc.indexOf('## Operational Task State') < doc.indexOf('## Project Knowledge: flowboard'), 'task state appears before project knowledge');
   assert(doc.includes('not authoritative for current task focus'), 'marks PROJECT.md as non-authoritative for task state');
   assert(doc.includes('FlowBoard'), 'includes project document content');
+  // T-540: PROJECT.md is wrapped in the same nonce-delimited untrusted block as the hook.
+  assert(/<<<FLOWBOARD_UNTRUSTED_PROJECT_MD nonce=[0-9a-f]{16}>>>/.test(doc), 'bootstrap wraps PROJECT.md in an untrusted block');
+  assert((doc.match(/^# Active Project:/gm) || []).length === 1, 'bootstrap has exactly one active-project header');
 
   const blockerDoc = rulesApi.buildBootstrapDocument('flowboard', {
     taskStateBlocker: 'Could not fetch live task state from test.',
