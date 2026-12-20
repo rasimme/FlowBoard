@@ -3,24 +3,27 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
     groups:
       actions:
         patterns: ["*"]
   # Root: the build toolchain only (pinned openclaw CLI, esbuild). Nothing here
-  # ships in the published package; see CONTRIBUTING.md "Build pin and
-  # dependency audit" before raising the openclaw pin.
+  # ships in the published package. The openclaw pin is the oldest supported
+  # host and is raised deliberately; see CONTRIBUTING.md "Build pin and
+  # dependency audit". Security updates are not affected by this ignore rule.
   - package-ecosystem: npm
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
+    ignore:
+      - dependency-name: openclaw
     groups:
       build-toolchain:
         patterns: ["*"]
   - package-ecosystem: npm
     directory: /dashboard
     schedule:
-      interval: weekly
+      interval: monthly
     groups:
       dashboard-minor-patch:
         update-types: ["minor", "patch"]
