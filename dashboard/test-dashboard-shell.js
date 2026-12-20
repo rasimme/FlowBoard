@@ -469,6 +469,9 @@ async function run() {
 
     // --- Flow 17 (T-367-1): overview widgets don't overflow at mobile width ---
     await page.setViewport({ width: 375, height: 720 });
+    // At 375px the project list overlays the tab bar; close it first, as a user
+    // would. Older Puppeteer clicked the covering project item by coordinates.
+    await page.evaluate(() => document.querySelector('.app')?.classList.add('sidebar-collapsed'));
     await page.click('#tabBar .tab[data-tab="overview"]');
     const hasWidgets = await waitFor(() => page.$('.ov-cell'), 'overview renders widgets', 4000).catch(() => null);
     if (!hasWidgets) { ok(true, 'overview has no widgets in test env — overflow check skipped'); }
