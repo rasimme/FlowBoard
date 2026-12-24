@@ -19,12 +19,13 @@ Use your own injected `# Active Project: <name>` / `# No Active Project` plus `#
 - Delete tasks or empty the trash only when the user explicitly asks.
 - Change tasks through the API only; never edit state files or create project folders by hand. Current task state comes from the API, never from `tasks.json`, `PROJECT.md`, `SESSIONS.md` or memory.
 
-## Project files → `files`, `specify`
+## Project files → `files`, `design`, `specify`
 
 - `PROJECT.md`: stable project knowledge only, never task focus, claims, priorities, status or next steps.
-- `DECISIONS.md`: record decisions with date and reasoning; load it on demand. `SESSIONS.md`: one entry per session.
+- `DECISIONS.md`: record decisions for the whole project with date and reasoning, those on one design topic in the topic; load it on demand. `SESSIONS.md`: one entry per session.
 - Specs are never written by hand: create and change them with `/api/projects/:name/specs/:taskId`. Keep their checkboxes and log current; specs of done tasks stay.
-- `context/`: reference material, loaded on demand.
+- `context/D-*.md`: design topics, what the result should be. Read the topic a task names, and compare your result with it before you complete. Never required.
+- Other files in `context/`: reference material, loaded on demand.
 
 ## Canvas → `canvas`
 

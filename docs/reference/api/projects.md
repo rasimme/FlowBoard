@@ -159,6 +159,7 @@ Lists available rule sections.
     { "name": "hzl",            "label": "HZL backend — event store, lease semantics, multi-agent state" },
     { "name": "canvas",         "label": "Canvas — ideas, spatial notes, promote-to-task" },
     { "name": "files",          "label": "Project file roles — PROJECT.md, SESSIONS.md, context/, specs/" },
+    { "name": "design",         "label": "Design topics — what the result should be" },
     { "name": "specify",        "label": "Specify workflow — spec generation lifecycle" },
     { "name": "agent-bridge",   "label": "Agent bridge — claim/checkpoint/complete, handoff, multi-agent" },
     { "name": "error-handling", "label": "Error handling — missing files, inconsistency resolution, migration leftovers" },

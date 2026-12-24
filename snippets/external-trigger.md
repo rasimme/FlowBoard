@@ -15,10 +15,11 @@ Use a local-capable tool for this localhost API (exec/curl/node or an internal A
    - Wait for `contextReady` to be true; details live in `rules/error-handling`.
    - Fetch project context: `GET /api/projects/<activeProject>/bootstrap` (project knowledge, task state, list of rules; no rule texts)
    - Load each rule before the action it covers: `GET /api/projects/<activeProject>/rules/<section>`
-   - Sections: `commands`, `api-access`, `hzl`, `canvas`, `files`, `specify`, `agent-bridge`, `compliance`, `error-handling`, `key-principles`, `overview`
+   - Sections: `commands`, `api-access`, `hzl`, `canvas`, `files`, `design`, `specify`, `agent-bridge`, `compliance`, `error-handling`, `key-principles`, `overview`
 
 ### Where details live
 
 This file is only the trigger. Do not add workflow/API detail here.
 Identity and project commands: load `rules/commands`.
 Task execution: load `rules/agent-bridge` and `rules/api-access`.
+Design topics (`context/D-*.md`): load `rules/design` before work on a task that names one, and before changing one.

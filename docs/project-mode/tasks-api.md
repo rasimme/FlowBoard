@@ -129,7 +129,7 @@ Paths below start with `/projects/:name/tasks/:id`.
 |--------|------|-------------|
 | `POST` | `…/claim` | `{ agent, lease?, sessionKey? }` (`lease` in minutes, default 30). Sets `in-progress`, returns `task` and `assignment`. `409` another agent's lease runs, `403` routed elsewhere, `400` not claimable (`review`, `done`) |
 | `GET` | `…/handoff` | Markdown package for spawning; `?format=json` returns `assignment` and context |
-| `POST` | `…/checkpoint` | `{ agent, message, progress?, sessionKey? }` |
+| `POST` | `…/checkpoint` | `{ agent, message, progress?, sessionKey? }`. `message` holds at most 256 characters (`400`); longer text goes in a comment |
 | `POST` | `…/complete` | `{ agent, sessionKey? }` — to `review` |
 | `POST` | `…/release` | `{ agent, force? }` — back to `open` or `backlog` |
 | `POST` | `…/comment` | `{ agent, message, kind?, questionId? }` (`author` instead of `agent` for people) |

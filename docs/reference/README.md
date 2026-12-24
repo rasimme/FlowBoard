@@ -7,6 +7,7 @@ Factual lookups: what every endpoint takes and returns, what every config knob d
 <!-- Reference docs land here as they are written. -->
 
 - [Environment Variables](env-vars.md) — every env var the server and hook read, defaults, purpose
+- [Design topic format](design-topics.md) — file name, sections, elements, relations and references of a design topic, with a complete example
 - [API manifest](api-manifest.json) — machine-readable list of every HTTP endpoint (used by the drift test in T-197-8)
 - API endpoint docs (per-group, prose):
   - [Discovery](api/discovery.md) — `/api/health`, `/api/info`

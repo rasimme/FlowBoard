@@ -89,6 +89,7 @@ ADRs are numbered monotonically: `0001`, `0002`, …. Numbers are assigned at me
 - [ADR-0046](0046-host-allowlist-for-loopback-admission.md) — Host allowlist for loopback admission: answer only for loopback names, IP literals and configured host names (`421` otherwise); closes DNS-rebinding reads while loopback agents stay credential-free (2026-12-19; builds on ADR-0029, ADR-0033)
 - [ADR-0047](0047-spec-changes-through-the-spec-route.md) — Specs are changed through the spec route with a mandatory file version; only the task's own spec, under the path rules of the file API (2026-12-24)
 - [ADR-0048](0048-bootstrap-names-rules-instead-of-embedding-them.md) — The bootstrap names the rules instead of embedding them: task state, `PROJECT.md`, rules list and when to load which; `?rules=full` returns the former full document (2026-12-24; changes the endpoint default described with ADR-0005)
+- [ADR-0049](0049-design-topics-are-files.md) — Design topics are Markdown files in the project; the database only keeps their versions, a task has its own reference to a topic, and a topic is never required (2026-12-24)
 
 ## See also
 

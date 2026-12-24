@@ -1,0 +1,39 @@
+# Design Topics
+
+## What it is
+
+A design topic describes what one area of a project should be in the end: why it exists, how it behaves, its limits, screens, parts and decisions. It is a Markdown file `context/D-<number>-<name>.md` in the project. The design says what should be true, tasks say what to do next for it.
+
+**State:** the decision, the format and the agent rules exist. FlowBoard does not interpret topics yet; they are read and written as ordinary project files. Versions, a reference on the task and a view in the dashboard follow.
+
+## Why it exists
+
+Without a fixed place, the intended result is spread over chats, tasks, specs and loose files. Agents drift away from it in long work, and nobody can check at the end whether the result fits. A topic outlives the single task and gives people and agents the same text to compare against.
+
+## What it is not
+
+- **Not a spec.** A spec belongs to one task and says how that task is done. A topic covers an area that many tasks work on, and stays.
+- **Not `PROJECT.md`.** That is the short map of the project every agent gets at the start. A topic is read when the work touches it.
+- **Not `DECISIONS.md`.** That holds decisions for the whole project. Decisions on one topic are in the topic.
+- **Not an ADR.** Architecture decisions on a code base stay in its repository. A topic can link to them.
+- **Not a progress report.** It holds no status and no task list.
+- **Not a canvas note.** Notes are loose ideas in the database, a topic is agreed text in a file.
+- **Not a requirement.** Projects and tasks without a topic are normal, and nothing blocks because one is missing or malformed.
+
+## How it works
+
+- The file is the source; the database is only meant to keep earlier versions ([ADR-0049](../adr/0049-design-topics-are-files.md)).
+- Headings of the third level are elements, labelled links between them are relations. See the [format](../reference/design-topics.md) with a complete [example](../reference/design-topic-example/context/D-002-loans.md).
+- Agents learn from the `design` rule section when to read a topic, how to change one and how to check their result against it. The rules manifest, `/api/status` and the external trigger lead there.
+
+## Consequences
+
+- A topic can be written in every editor, and works without a Git repository or an OpenClaw installation.
+- Until tasks carry their own reference, a task that belongs to a topic names it in its description or spec.
+- A deviation from a topic is a question to the user, not something an agent settles by changing the topic.
+
+## Where the code lives
+
+- `docs/project-mode/design.md` — the rule section, registered in `dashboard/rules-api.js`.
+- `dashboard/test-design-format.js` — checks format, example and rule against each other.
+- Related: [Project File Structure](project-file-structure.md), [Lazy Loading](lazy-loading.md).

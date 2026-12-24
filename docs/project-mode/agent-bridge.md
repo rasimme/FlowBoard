@@ -91,7 +91,7 @@ POST /api/projects/:name/sessions
 { "agent": "<your-agent-id>", "summary": "what was done, key outcomes/blockers, next step", "title": "<optional short title>" }
 ```
 
-One entry per session, not per task. The server adds a dated heading, newest first. Besides setting tasks to review, this is all you must write at shutdown; durable decisions go to `DECISIONS.md` when they are made.
+One entry per session, not per task. The server adds a dated heading, newest first. Besides setting tasks to review, this is all you must write at shutdown; durable decisions go to `DECISIONS.md` when they are made, decisions on a design topic into the topic (`design`).
 
 ## Handoff Context
 

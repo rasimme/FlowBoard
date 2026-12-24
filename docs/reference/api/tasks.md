@@ -294,9 +294,10 @@ Add a progress checkpoint. Resets the lease timer.
 
 **Body:** `{"agent": "<id>", "message": "<text>", "progress"?: <0-100>, "sessionKey"?: "<key>"}`
 **Response 200:** `{"ok": true, "checkpoint": {<entry>}}`
-**400** `message` missing. **409** `NOT_CLAIMED` — the caller holds no claim on
-the task; the refused text comes back in `rejected`. **403** `NOT_OWNER`
-(another agent holds a live claim). **404** task not found.
+**400** `message` missing or longer than 256 characters; put longer text in a
+comment. **409** `NOT_CLAIMED` — the caller holds no claim on the task; the
+refused text comes back in `rejected`. **403** `NOT_OWNER` (another agent holds
+a live claim). **404** task not found.
 
 ### Claim required for checkpoint and complete
 

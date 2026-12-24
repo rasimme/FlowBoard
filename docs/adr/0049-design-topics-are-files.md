@@ -1,0 +1,56 @@
+# ADR-0049: Design topics are files, the database only keeps their versions
+
+## Status
+Accepted (2026-12-24, T-543-1)
+
+## Date
+2026-12-24
+
+## Source
+- Task: **T-543-1** (decision and format, first part of the design area T-543).
+- Format: `docs/reference/design-topics.md`, `docs/project-mode/design.md`, `dashboard/test-design-format.js`.
+
+## Context
+What a project should be in the end has no fixed place in FlowBoard. It is spread
+over chats, tasks, specs and loose files. In long work agents drift away from the
+goal, and nobody can check at the end whether the result fits. A spec does not
+fill the gap: it belongs to one task and is finished with it.
+
+## Decision
+1. **The file is the source.** A design topic is a Markdown file
+   `context/D-<number>-<name>.md` in the project. The dashboard, a map and agents
+   all read this one file, and editing it by hand is a normal way to change it.
+2. **The database only keeps versions.** It stores earlier texts of a topic, so
+   that a task can say which one it was built from. The current text is never only
+   there: if the versions are missing, the topic can still be read.
+3. **A task has its own reference to a topic.** It names topic, version and, if
+   wanted, an element. It is never the spec link: a task can have both, and a spec
+   belongs to one task while many tasks share a topic.
+4. **A topic is never required.** A missing topic, a broken reference or a mistake
+   in the format never blocks a task. Mistakes are shown, not refused. Projects
+   and tasks without a topic are normal.
+5. **A topic says what should be, not how far it is.** Progress comes from tasks
+   and checks and is never written into the file.
+
+This record sets the direction. Reading, versions and the task reference are
+built in separate steps; the `design` rule section describes only what works.
+
+## Consequences
+- Topics work without FlowBoard running, in every editor, with or without a Git
+  repository, and are part of an ordinary file backup.
+- FlowBoard has to notice edits made outside its API and cope with text that does
+  not follow the format.
+- Element ids come from headings, so renaming a heading breaks links to it. This
+  is reported, not prevented.
+- Decisions on one topic are kept in the topic. `DECISIONS.md` stays for the whole
+  project, and architecture decisions on a code base stay in its ADRs.
+
+## Alternatives considered
+- **The database as the source.** Rejected: agents and people would need FlowBoard
+  to read or change a topic, and text and file could contradict each other.
+- **HTML as the source.** Rejected: it shows a design well, but differences between
+  two versions are hard to read, agents spend more on it, and it can carry scripts.
+  HTML drafts can be referred to from a topic.
+- **Extending the canvas tables.** Rejected: the canvas holds loose notes with
+  positions (ADR-0025). Topics need continuous text, versions and a file agents can
+  read. A map can be generated from the topics instead.

@@ -10,8 +10,26 @@ Defines the standard file structure and conventions for FlowBoard projects. Each
 |------|---------|-----------|
 | `PROJECT.md` | Stable project map: goal, scope, background, repo/files, durable constraints | Slim, task-neutral |
 | `SESSIONS.md` | Historical session log | Append-only timeline; not current truth |
-| `DECISIONS.md` | Durable architecture and design reasoning | Why-records, rarely deleted |
+| `DECISIONS.md` | Durable decisions for the whole project; those on one design topic are in the topic | Why-records, rarely deleted |
+| `context/D-*.md` | Design topics: what the result should be (see `design`) | Kept current, optional |
 | `canvas.json` | Legacy spatial-idea store — canvas state is DB-backed since T-344 (ADR-0025); file exists only in unmigrated projects or as `.pre-db.bak` backup | API-managed, never hand-edited (see canvas-and-notes.md) |
+
+## Which file takes what
+
+| Content | Place |
+|---------|-------|
+| What an area should be in the end: behavior, limits, screens, parts | Design topic, `context/D-<number>-<name>.md` |
+| How one task is done and when it is finished | The task's spec |
+| A decision on one topic | That topic, under Decisions |
+| A decision for the whole project | `DECISIONS.md` |
+| Stable facts and rules everyone needs from the start | `PROJECT.md` |
+| An architecture decision on a code base that keeps ADRs | An ADR in the code repo |
+
+- Record a decision once and refer to it from the other places.
+- Where a spec contradicts the topic of its task, the topic wins; tell the user.
+- Topics are optional. Without a topic for it, a decision goes to `DECISIONS.md`.
+
+## The files
 
 ### PROJECT.md
 
@@ -58,18 +76,18 @@ Append-only. Old entries are not edited. `SESSIONS.md` may mention tasks histori
 
 ### DECISIONS.md
 
-Durable reasoning records. Each entry answers:
+Durable reasoning records for the whole project. Decisions on one design topic are in that topic. Each entry answers:
 - What was decided
 - Why (trade-offs, alternatives considered)
 - When
 
 Decisions persist across sessions. They're the "institutional memory" of the project.
 
-**When to write:** append an entry immediately when a durable architecture, design or scope decision is made — don't batch them for session end. Use a dated heading (`### YYYY-MM-DD — <title>`) with `**Decision:**` / `**Reasoning:**` / `**Alternatives:**` lines. Routine implementation choices that are obvious from the code don't belong here. The file API does not write `DECISIONS.md`: edit the file in the project directory.
+**When to write:** append an entry immediately when a durable architecture, design or scope decision is made that no design topic covers — don't batch them for session end. Use a dated heading (`### YYYY-MM-DD — <title>`) with `**Decision:**` / `**Reasoning:**` / `**Alternatives:**` lines. Routine implementation choices that are obvious from the code don't belong here. The file API does not write `DECISIONS.md`: edit the file in the project directory.
 
 ## Context Directory
 
-`context/` holds reference material such as architecture notes, research and implementation notes. It is **lazy-loaded**: read it when relevant, not on every session start. Task specs live in `specs/`.
+`context/` holds design topics (`D-<number>-<name>.md`, see `design`) and reference material such as architecture notes, research and implementation notes. It is **lazy-loaded**: read it when relevant, not on every session start. Task specs live in `specs/`.
 
 ## Content Encoding
 
