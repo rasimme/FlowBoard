@@ -6,6 +6,9 @@
 // One shot.
 //   moveWithSubtasks | setParent — the call completes, then throws
 //   metadata:<n>                 — the n-th task metadata write from now fails
+//   write:<needle>               — the next file write whose text contains
+//                                  <needle> happens, then throws, so the file
+//                                  is already there when the failure hits
 //
 // Write order: FLOWBOARD_TEST_FS_TRACE names a file that receives one line per
 // fsync and unlink of the dashboard process.
@@ -44,6 +47,18 @@ EventStore.prototype.append = function faultableAppend(input) {
   }
   return append.call(this, input);
 };
+
+if (flag) {
+  const { writeFileSync } = fs;
+  fs.writeFileSync = (target, data, ...rest) => {
+    writeFileSync(target, data, ...rest);
+    const needle = /^write:(.+)$/.exec(armed())?.[1];
+    if (needle && typeof data === 'string' && data.includes(needle)) {
+      fs.rmSync(flag);
+      throw Object.assign(new Error('injected fault in a file write'), { code: 'ENOSPC' });
+    }
+  };
+}
 
 const trace = process.env.FLOWBOARD_TEST_FS_TRACE;
 if (trace) {

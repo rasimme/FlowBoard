@@ -139,7 +139,7 @@ const projectBundleImporter = createProjectBundleImporter({
   lifecycle: projectLifecycle,
 });
 const { formatSessionEntry, insertEntry } = require('./session-log.js');
-const { freeSpecPath, soleSpecFile } = require('./spec-links.js');
+const { freeSpecPath, soleSpecFile, writeNewFileSynced } = require('./spec-links.js');
 const {
   normalizeStoredWorkState,
   resolveWorkStatePayload,
@@ -3170,29 +3170,24 @@ app.post('/api/projects/:name/tasks', (req, res) => {
       if (item.priority !== undefined && !normalizePriority(item.priority)) return res.status(400).json({ error: `Invalid priority "${item.priority}" — use low, medium or high` });
       if (item.status !== undefined && !['backlog', 'open', 'in-progress', 'review', 'done', 'archived'].includes(item.status)) return res.status(400).json({ error: `Invalid status "${item.status}"` });
       if (item.tags !== undefined && (!Array.isArray(item.tags) || item.tags.some(tag => typeof tag !== 'string'))) return res.status(400).json({ error: 'tags must be an array of strings' });
+      if (inlineSpecError(item.spec)) return res.status(400).json({ error: inlineSpecError(item.spec) });
       if (item.parentId !== undefined || item.forceId !== undefined) return res.status(400).json({ error: 'batch items cannot set parentId or forceId' });
     }
-    const created = [];
     try {
       const discipline = getProjectDiscipline(req.params.name);
-      const createBatchItem = (item, parentId = null) => {
-        const reasons = taskDiscipline.reasonsFor({ discipline, title: item.title.trim(), description: item.description });
-        const priority = item.priority !== undefined
-          ? normalizePriority(item.priority)
-          : (parentId ? normalizePriority(batchParent.priority) : 'medium');
-        const task = hzlService.createTaskWithPolicy(req.params.name, { title: item.title.trim(), priority: priority || 'medium', parentId, status: item.status || 'backlog', description: item.description || '', ...(item.tags !== undefined ? { tags: item.tags } : {}), ...(reasons.length ? { structureReview: taskDiscipline.review(reasons) } : {}) }, { origin: 'tasks-api', principal: governance.resolvePrincipal(req), governanceMode: 'compat', taskDiscipline: discipline });
-        created.push(task.id); return task;
-      };
-      const parent = createBatchItem(batchParent, null);
-      const subtasks = batchChildren.map(item => createBatchItem(item, parent.id));
+      const [parent, ...subtasks] = createTasksWithSpecs(req.params.name, (create) => {
+        const createBatchItem = (item, parentId = null) => {
+          const reasons = taskDiscipline.reasonsFor({ discipline, title: item.title.trim(), description: item.description });
+          const priority = item.priority !== undefined
+            ? normalizePriority(item.priority)
+            : (parentId ? normalizePriority(batchParent.priority) : 'medium');
+          return create({ title: item.title.trim(), priority: priority || 'medium', parentId, status: item.status || 'backlog', description: item.description || '', ...(item.tags !== undefined ? { tags: item.tags } : {}), ...(reasons.length ? { structureReview: taskDiscipline.review(reasons) } : {}) }, { origin: 'tasks-api', principal: governance.resolvePrincipal(req), governanceMode: 'compat', taskDiscipline: discipline }, item.spec);
+        };
+        const { id } = createBatchItem(batchParent, null);
+        for (const item of batchChildren) createBatchItem(item, id);
+      });
       return res.json({ ok: true, batch: true, parent: taskWithSpecStatus(req.params.name, parent), subtasks: subtasks.map(t => taskWithSpecStatus(req.params.name, t)) });
     } catch (err) {
-      for (const id of created.reverse()) {
-        try {
-          const task = hzlService.getTask(req.params.name, id, { includeArchived: true });
-          if (task) hzlService.purgeTaskForCreationRollback(req.params.name, task);
-        } catch (rollbackError) { console.error('[batch-create rollback]', rollbackError); }
-      }
       return res.status(err.status || 400).json({ error: err.message, code: err.code || 'BATCH_CREATE_FAILED' });
     }
   }
@@ -3238,6 +3233,10 @@ app.post('/api/projects/:name/tasks', (req, res) => {
     return res.status(400).json({ error: 'description must be a string of at most 16KB' });
   }
 
+  if (inlineSpecError(req.body.spec)) {
+    return res.status(400).json({ error: inlineSpecError(req.body.spec) });
+  }
+
   // Validate canonical work-state before creating anything.
   if (Object.prototype.hasOwnProperty.call(req.body, 'blocked')) {
     return res.status(400).json({ error: 'blocked is retired; use workState', code: 'LEGACY_BLOCKED_RETIRED' });
@@ -3261,16 +3260,13 @@ app.post('/api/projects/:name/tasks', (req, res) => {
   // every time, which is how spec-shaped content ended up in a field meant
   // for a one-line summary. Making the right path the short one is the
   // actual lever; the flag alone never moved anybody.
-  const inlineSpec = typeof req.body.spec === 'string' && req.body.spec.trim()
-    ? req.body.spec
-    : null;
   const structureReasons = taskDiscipline.reasonsFor({
     discipline,
     title: cleanTitle,
     description: req.body.description,
   });
   try {
-    const task = hzlService.createTaskWithPolicy(req.params.name, {
+    const [created] = createTasksWithSpecs(req.params.name, create => create({
       title: cleanTitle,
       priority: effectivePriority,
       parentId: parentId || null,
@@ -3290,27 +3286,7 @@ app.post('/api/projects/:name/tasks', (req, res) => {
       taskDiscipline: discipline,
       sourceContext: req.body.sourceContext,
       structuredDecisions: req.body.structuredDecisions,
-    });
-    let created = task;
-    if (inlineSpec) {
-      // All or nothing, like the batch create: a task that promised a spec
-      // and did not get one is worse than no task, because nothing marks it
-      // as incomplete.
-      try {
-        writeSpecFileForTask(req.params.name, task, inlineSpec);
-        created = hzlService.getTask(req.params.name, task.id) || task;
-      } catch (specErr) {
-        // Same rollback call the Specify persistence uses when a spec write
-        // fails after its tasks already exist (see the createdTaskIds unwind).
-        try { hzlService.deleteTask(req.params.name, task.id, 'all'); } catch (cleanupErr) {
-          console.warn('[spec] rollback failed for', task.id, cleanupErr.message);
-        }
-        return res.status(500).json({
-          error: `Task rolled back — the spec could not be written: ${specErr.message}`,
-          code: 'SPEC_WRITE_FAILED',
-        });
-      }
-    }
+    }, req.body.spec));
     const response = { ok: true, task: taskWithSpecStatus(req.params.name, created) };
     try {
       const r = getTaskReminder(created, 'create', null, null, structureReasons, req.params.name);
@@ -4197,16 +4173,79 @@ function writeSpecFileForTask(projectName, task, content) {
   const safe = resolveEditableProjectFile(projectDir, specFileRelPath, { forWrite: true });
   if (!safe.ok) throw new Error(`Refusing to write spec ${specFileRelPath}: ${safe.error}`);
   fs.mkdirSync(path.dirname(safe.resolved), { recursive: true });
-  fs.writeFileSync(safe.resolved, content, { flag: 'wx' });
 
+  let created = false;
   try {
+    writeNewFileSynced(safe.resolved, content, () => { created = true; });
     hzlService.setSpecLink(projectName, task.id, specFileRelPath);
   } catch (err) {
-    // Nothing links the file just written; do not leave it behind.
-    try { fs.unlinkSync(safe.resolved); } catch (e) { console.warn('[spec] unlinked spec left behind:', e.message); }
+    // Nothing links the file just written (possibly in part); do not leave it
+    // behind.
+    if (created) {
+      try { fs.unlinkSync(safe.resolved); } catch (e) { console.warn('[spec] unlinked spec left behind:', e.message); }
+    }
     throw err;
   }
   return specFileRelPath;
+}
+
+// A spec passed at creation is text or absent. Anything else is refused rather
+// than dropped without a word (T-492).
+function inlineSpecError(spec) {
+  return spec === undefined || spec === null || typeof spec === 'string' ? null : 'spec must be a string';
+}
+
+/**
+ * Tasks and their specs are created as one unit, for a single task and for a
+ * parent with subtasks alike (T-492). `build` makes them through
+ * `create(opts, context, spec)`; when anything in it fails, no task and no spec
+ * file of the request remains. Returns the tasks in the order of creation.
+ */
+function createTasksWithSpecs(projectName, build) {
+  const taskIds = [];
+  const written = [];
+  const create = (opts, context, spec) => {
+    const task = hzlService.createTaskWithPolicy(projectName, opts, context);
+    taskIds.push(task.id);
+    if (spec?.trim()) {
+      try {
+        written.push({ taskId: task.id, specFile: writeSpecFileForTask(projectName, task, spec) });
+      } catch (err) {
+        throw Object.assign(new Error(`Task rolled back — the spec could not be written: ${err.message}`), {
+          status: 500,
+          code: 'SPEC_WRITE_FAILED',
+        });
+      }
+    }
+    return task;
+  };
+  try {
+    build(create);
+  } catch (err) {
+    discardCreatedTasks(projectName, taskIds, written);
+    throw err;
+  }
+  // Read again: the specs were linked after the tasks were returned.
+  return taskIds.map(id => hzlService.getTask(projectName, id, { includeArchived: true }));
+}
+
+// Tasks are purged, not archived: a failed request leaves no record behind.
+function discardCreatedTasks(projectName, taskIds, written) {
+  const projectDir = path.join(PROJECTS_DIR, projectName);
+  for (const { taskId, specFile } of written) {
+    try {
+      const safe = resolveEditableProjectFile(projectDir, specFile, { forWrite: true });
+      if (!safe.ok) throw new Error(safe.error);
+      fs.rmSync(safe.resolved, { force: true });
+      hzlService.setSpecLink(projectName, taskId, null);
+    } catch (e) { console.warn(`[create rollback] spec ${specFile} not fully removed:`, e.message); }
+  }
+  for (const id of [...taskIds].reverse()) {
+    try {
+      const task = hzlService.getTask(projectName, id, { includeArchived: true });
+      if (task) hzlService.purgeTaskForCreationRollback(projectName, task);
+    } catch (e) { console.error(`[create rollback] task ${id} left behind:`, e.message); }
+  }
 }
 
 

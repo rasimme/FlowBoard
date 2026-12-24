@@ -40,6 +40,11 @@ Create a task.
 **Body:** `{"title": "...", "priority": "high|medium|low", "parentId"?, "workState"?: "working|waiting|blocked|paused", "workStateDetails"?: {"reason"?, "waitingFor"?, "responsible"?, "checkAgainAt"?, "setAt"?}, ...}`. `checkAgainAt` uses an ISO-8601 date-time with an explicit timezone. `setAt` is server-owned: a client value is ignored and the server stamps the write time; responses always expose the normalized key.
 **Response 201:** `{"ok": true, "task": {<created>}}`
 
+`spec` (string, optional) is written as `specs/<taskId>-<title>.md` and linked
+in the same call; a blank or `null` value means no spec, any other type is
+refused with **400**. If the spec cannot be written the request answers
+**500** `SPEC_WRITE_FAILED` and leaves neither a task nor a file.
+
 #### Structured batch creation (T-449-4)
 
 For a structured unit of work, the endpoint also accepts exactly one parent and
@@ -47,9 +52,9 @@ one or more subtasks in a single request:
 
 ```json
 {
-  "parent": { "title": "Release API", "description": "...", "priority": "high" },
+  "parent": { "title": "Release API", "description": "...", "priority": "high", "spec": "# Goal\n..." },
   "subtasks": [
-    { "title": "Implement endpoint", "description": "..." },
+    { "title": "Implement endpoint", "description": "...", "spec": "# Goal\n..." },
     { "title": "Add coverage", "description": "...", "priority": "low" }
   ]
 }
@@ -62,7 +67,9 @@ provided, otherwise it inherits the parent's priority. Structure-discipline
 reviews are calculated for every item independently. The complete request is
 validated before the first write, and any later failure purges all tasks from
 the request, so the operation is all-or-nothing. Batch items cannot set
-`parentId` or `forceId`.
+`parentId` or `forceId`. The parent and every subtask take their own `spec`,
+with the same rules as above; a single failing spec removes all tasks and spec
+files of the request. The whole request body is limited to 100 KB.
 
 Task creation is not gated on governance mode or Specify. On a
 `standard`/`development` item, `taskDiscipline` may attach a `structureReview`

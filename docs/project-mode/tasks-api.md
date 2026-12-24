@@ -96,7 +96,7 @@ POST /projects/:name/tasks
 | `workState` | string | no | Optional canonical state: `working`, `waiting`, `blocked`, or `paused`. |
 | `workStateDetails` | object | no | Optional contextual details; reads normalize all known keys to present-or-null. |
 | `description` | string | no | Short inline context, max 16KB. See **Description vs spec** below — most tasks should have one. |
-| `spec` | string | no | Spec markdown, written as `specs/<taskId>-*.md` **in this same call** — a task and its spec cost one request instead of two. All or nothing: if the spec cannot be written, the task is rolled back. Prefer this over putting spec-shaped content into `description`. |
+| `spec` | string | no | Spec markdown, written as `specs/<taskId>-*.md` **in this same call** — a task and its spec cost one request instead of two. In a `{ parent, subtasks }` request, the parent and every subtask take their own `spec`. All or nothing: if a spec cannot be written, no task and no spec file of the request remains. Prefer this over putting spec-shaped content into `description`. |
 | `tags` | string[] | no | Filterable tags, max 100 |
 | `forceId` | string | no | Migration mode: use exact ID instead of auto-generated. Throws on duplicate. |
 | `staleAfterMinutes` | positive int | no | Per-task stale threshold (minutes) for stuck detection; also updatable via `PUT`. `null` clears the override; zero/negative values are rejected. |
