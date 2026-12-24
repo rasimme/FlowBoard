@@ -163,13 +163,14 @@ async function rereadOnceTheTaskHasSubtasks() {
   const task = await newTask(project, { title: 'Grows', description: 'GROWS' });
   await claim(project, task.id, 'worker-one');
   await api('POST', '/api/workflows/delegate', { project, fromTaskId: task.id, title: 'Delegated part', agent: 'helper' });
-  ok((await claim(project, task.id, 'worker-one')).status === 409, 'claiming it again is refused once it has subtasks');
+  const again = await claim(project, task.id, 'worker-one');
+  ok(again.status === 200 && again.body?.assignment?.description === 'GROWS', 'claiming it again still delivers it (T-546)');
 
   const md = await handoffText(project, task.id);
   const section = md.slice(md.indexOf('### Re-read the Assignment'), md.indexOf('### Record Checkpoint'));
   const url = /`GET (\S+handoff\?format=json)`/.exec(section)?.[1];
   ok(!!url && (await api('GET', url)).body?.assignment?.description === 'GROWS', 'the named read still delivers the assignment');
-  ok(/claiming[^\n]*(no|without) subtasks/i.test(section), 'the handoff says claiming again only works without subtasks');
+  ok(/claiming[^\n]*also once it has subtasks/i.test(section), 'the handoff says claiming again also works with subtasks');
   const reference = fs.readFileSync(path.join(REPO, 'docs/reference/api/tasks.md'), 'utf8');
   ok(/re-read at any time[^\n]*\n?[^\n]*(no|without) subtasks/i.test(reference), 'so does the API reference');
 }

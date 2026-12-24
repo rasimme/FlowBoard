@@ -1152,6 +1152,14 @@ function _briefTask({ id, title, status, priority }) {
   return { id, title, status, priority };
 }
 
+// Start hands the agent's own task back: claimed again as before. A parent
+// whose claim has ended cannot be newly claimed, so it is returned as it is.
+function _resumeOwnTask(project, flowboardId, opts) {
+  const cached = _cache.get(`${project}:${flowboardId}`);
+  if (_hasSubtasks(cached) && !cached.claimedAt) return _publicTask(cached);
+  return claimTask(project, flowboardId, opts);
+}
+
 function workflowStart(project, opts = {}) {
   const { agent, lease = 30, resumePolicy = 'priority', includeAlternates = true } = opts;
   if (!agent) throw new Error('Agent name is required');
@@ -1166,38 +1174,61 @@ function workflowStart(project, opts = {}) {
     return _taskSortPriority(a, b);
   });
 
-  if (orderedResume[0]) {
-    const resumed = claimTask(project, orderedResume[0].id, { agent, lease });
-    return {
-      workflow: 'start',
-      mode: 'resume',
-      resumed,
-      alternates: includeAlternates ? orderedResume.slice(1).map(_briefTask) : [],
-    };
-  }
+  // A task that got subtasks stays with its holder, but the work is now in the
+  // subtasks and it can never be newly claimed (T-546).
+  const isParent = t => t.subtaskIds && t.subtaskIds.length > 0;
+  const heldParents = orderedResume.filter(isParent);
+  const reply = (mode, fields, alternates) => ({
+    workflow: 'start',
+    mode,
+    ...fields,
+    ...(heldParents.length ? { heldParents: heldParents.map(_briefTask) } : {}),
+    alternates: includeAlternates ? alternates.map(_briefTask) : [],
+  });
+  const resume = task => reply(
+    'resume',
+    { resumed: _resumeOwnTask(project, task.id, { agent, lease }) },
+    orderedResume.filter(t => t.id !== task.id),
+  );
 
+  const ownWork = orderedResume.find(t => !isParent(t));
+  if (ownWork) return resume(ownWork);
+
+  // Parents the agent still has a claim on although their subtasks moved them
+  // back to open or backlog.
+  const reopened = tasks
+    .filter(t => isParent(t) && t.agent === agent && t.claimedAt && ['open', 'backlog'].includes(t.status))
+    .sort(_taskSortPriority);
+  const heldIds = new Set([...heldParents, ...reopened].map(t => t.id));
   const candidates = tasks
     .filter(t => ['open', 'backlog'].includes(t.status))
     .filter(t => t.workState !== 'blocked')
-    .filter(t => !(t.subtaskIds && t.subtaskIds.length > 0))
+    .filter(t => !isParent(t))
     .filter(t => !t.routedAgent || t.routedAgent === agent)
+    // A subtask another agent still holds stays with that agent.
+    .filter(t => !(heldIds.has(t.parentId) && t.claimedAt && t.agent !== agent))
     .sort(_taskSortPriority);
 
-  for (let i = 0; i < candidates.length; i++) {
+  // Running work comes first: a held parent in work state "working" is
+  // continued with its next subtask, or itself. A paused, waiting or blocked
+  // one does not keep the agent from the next eligible task.
+  const working = heldParents.filter(t => t.workState === 'working');
+  const queue = working.length
+    ? working.flatMap(parent => candidates.filter(t => t.parentId === parent.id))
+    : candidates;
+
+  for (const next of queue) {
     try {
-      const claimed = claimTask(project, candidates[i].id, { agent, lease });
-      return {
-        workflow: 'start',
-        mode: 'claim_next',
-        claimed,
-        alternates: includeAlternates ? candidates.filter((_, idx) => idx !== i).map(_briefTask) : [],
-      };
+      const claimed = claimTask(project, next.id, { agent, lease });
+      return reply('claim_next', { claimed }, candidates.filter(t => t.id !== next.id));
     } catch {
       // Another agent may have claimed it between list and claim; try next.
     }
   }
 
-  return { workflow: 'start', mode: 'none', alternates: [] };
+  // Rather than nothing, hand a held parent back.
+  const parent = working[0] || heldParents[0] || reopened[0];
+  return parent ? resume(parent) : reply('none', {}, []);
 }
 
 function workflowHandoff(project, opts = {}) {
@@ -2758,6 +2789,31 @@ function createProject(name, description) {
 // Uses hzl-core native claim/release/complete/checkpoint/comment APIs
 // =============================================================================
 
+function _hasSubtasks(cached) {
+  return Boolean(cached?.subtaskIds?.length);
+}
+
+// Minutes, 1min..24h.
+function _clampLease(lease) {
+  if (typeof lease !== 'number' || !Number.isFinite(lease) || lease <= 0) {
+    throw Object.assign(new Error('Lease must be a positive number of minutes'), { code: 'INVALID_LEASE' });
+  }
+  return Math.min(Math.max(lease, 1), 1440);
+}
+
+// The holder's repeated claim of a task that got subtasks (T-546). Owner,
+// status and claimedAt stay; as with any claim the lease and the stale timer
+// start over.
+function _renewHeldParent(ulid, cached, leaseMinutes) {
+  const leaseUntil = new Date(Date.now() + leaseMinutes * 60 * 1000).toISOString();
+  _taskService.db.prepare('UPDATE tasks_current SET lease_until = ? WHERE task_id = ?').run(leaseUntil, ulid);
+  const flowboard = _taskService.getTaskById(ulid)?.metadata?.flowboard || {};
+  _updateMetadata(ulid, {
+    flowboard: { ..._clearStuckStateMetadata(flowboard), lastCheckpointAt: new Date().toISOString() },
+  });
+  return _publicTask(_resyncCachedTask(ulid) || cached);
+}
+
 /**
  * Claim a task for an agent with a lease.
  * Uses hzl-core native claimTask() which handles atomic status transitions.
@@ -2775,9 +2831,15 @@ function claimTask(project, flowboardId, opts) {
   const cached = _cache.get(`${project}:${flowboardId}`);
   if (!cached) throw new Error(`Task not found in cache: ${flowboardId}`);
 
-  // Validation: Parent tasks (with subtasks) are not claimable
-  if (cached.subtaskIds && cached.subtaskIds.length > 0) {
-    throw Object.assign(new Error('Cannot claim parent task — claim subtasks instead'), { code: 'PARENT_NOT_CLAIMABLE' });
+  const CLAIMABLE_STATUSES = new Set(['open', 'in-progress', 'backlog']);
+
+  // Validation: a parent task (with subtasks) is never newly claimed. The agent
+  // that already holds it takes nothing new and gets it again (T-546).
+  if (_hasSubtasks(cached)) {
+    if (cached.agent !== agent || !cached.claimedAt || !CLAIMABLE_STATUSES.has(cached.status)) {
+      throw Object.assign(new Error('Cannot claim parent task — claim subtasks instead'), { code: 'PARENT_NOT_CLAIMABLE' });
+    }
+    return _renewHeldParent(ulid, cached, _clampLease(lease));
   }
 
   // Validation: Agent routing enforcement
@@ -2786,16 +2848,11 @@ function claimTask(project, flowboardId, opts) {
   }
 
   // Validation: Status must be claimable
-  const CLAIMABLE_STATUSES = new Set(['open', 'in-progress', 'backlog']);
   if (!CLAIMABLE_STATUSES.has(cached.status)) {
     throw Object.assign(new Error(`Cannot claim task in status "${cached.status}"`), { code: 'NOT_CLAIMABLE' });
   }
 
-  // Validation: Lease must be positive finite number (minutes)
-  if (typeof lease !== 'number' || !Number.isFinite(lease) || lease <= 0) {
-    throw Object.assign(new Error('Lease must be a positive number of minutes'), { code: 'INVALID_LEASE' });
-  }
-  const clampedLease = Math.min(Math.max(lease, 1), 1440); // 1min..24h
+  const clampedLease = _clampLease(lease);
 
   // Validation: Already actively claimed by another agent — allow re-claim
   // only if lease expired or there's no active claim. With T-161's soft-chip
@@ -4703,7 +4760,7 @@ function buildHandoffMarkdown(project, flowboardId, options = {}) {
   lines.push('');
   lines.push('### Re-read the Assignment');
   lines.push('Re-read it whenever you need to, for example after your context was summarized, and before you complete the task.');
-  lines.push(`\`GET ${apiBase}/api/projects/${project}/tasks/${flowboardId}/handoff?format=json\` returns the current version in \`assignment\`; claiming the task again does too, as long as it has no subtasks.`);
+  lines.push(`\`GET ${apiBase}/api/projects/${project}/tasks/${flowboardId}/handoff?format=json\` returns the current version in \`assignment\`; while you hold the task, claiming it again does too, also once it has subtasks.`);
   lines.push('');
   lines.push('### Record Checkpoint');
   lines.push(`\`\`\`json`);
