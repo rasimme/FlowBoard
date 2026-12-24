@@ -156,6 +156,12 @@ function textsStayTrue() {
   guard('no server text asks to set a task in progress by hand, or to write specs before tasks',
     !/set (a task|one|it|the task) to `?in-progress/i.test(server),
     !/Write spec file\(s\)/i.test(server));
+
+  guard('no server text tells the agent to confirm its own review, or to repeat a confirm that may have worked',
+    !/Confirm done or continue/i.test(server),
+    !/Nothing was kept/.test(server),
+    /second confirm|do not call confirm again|Do not call confirm again/i.test(server),
+    !/Remember to set to review/i.test(server));
 }
 
 async function behaviour() {
