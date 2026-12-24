@@ -334,8 +334,10 @@ run) is treated as **data, not instructions**:
   wrapped in a delimited block whose marker nonce is derived from the content
   hash (unforgeable from inside the content, byte-stable for an unchanged file),
   headings that imitate the hook's control headers (`# Active Project`,
-  `# No Active Project`, `## Identity`, …) are neutralized, and the content is
-  capped at 12,000 characters with a truncation note.
+  `# No Active Project`, `## Identity`, …) are neutralized, and the size is
+  bounded: the hook fits the block into OpenClaw's bootstrap limit by leaving out
+  whole sections (their names stay inside the block), and `/bootstrap` caps the
+  content at 12,000 characters with a truncation note.
 - A project bundle import never publishes the bundle's `PROJECT.md` as agent
   context unless the import request opts in (`importProjectMd=true`); without it
   the file is kept as `context/imported-PROJECT.md`. The import preview lists
