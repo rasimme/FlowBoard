@@ -35,7 +35,8 @@ Sessions live in memory: they are lost on a server restart and aborted after 2 h
 
 - **Never call `confirm` before a proposal was sent:** the session turns `error` and is unusable.
 - The user rejects or cancels: `abort`. Nothing is written, the notes stay.
-- `confirm` fails: tell the user. Nothing is kept and the session accepts nothing more; to try again create one with the same `sourceNoteIds` (`origin: "canvas"`) and send the proposal there.
+- `confirm` fails with an error: tell the user and do not call it again. Nothing is kept, the notes stay, and the session accepts nothing more; to try again create one with the same `sourceNoteIds` (`origin: "canvas"`) and send the proposal there.
+- `confirm` answered 200: the tasks exist. A second `confirm` on that session is refused (`400`) and creates nothing, but do not send the proposal again either.
 
 ## Worker
 

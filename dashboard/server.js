@@ -3114,10 +3114,11 @@ app.get('/api/projects/:name/tasks', (req, res) => {
     if (inProgress.length > 0) {
       const t = inProgress[0];
       const subInfo = t.progress ? ` (${t.progress.done}/${t.progress.total} subtasks done)` : '';
-      response.taskContext = `\u26A1 Currently in-progress: ${t.id}${subInfo} \u2014 ${t.title}. Remember to set to review when done.`;
+      const mine = t.agent ? ` (claimed by ${t.agent})` : '';
+      response.taskContext = `\u26A1 Currently in-progress: ${t.id}${subInfo}${mine} \u2014 ${t.title}. Complete it when done; it then goes to review.`;
     } else if (review.length > 0) {
       const titles = review.map(t => `${t.id}`).join(', ');
-      response.taskContext = `\uD83D\uDD0D ${review.length} task(s) in review (${titles}). Confirm done or continue working. ${open.length} open task(s) available.`;
+      response.taskContext = `\uD83D\uDD0D ${review.length} task(s) in review (${titles}). They wait for the user's decision; do not approve them yourself. ${open.length} open task(s) available.`;
     } else if (open.length > 0) {
       response.taskContext = `\uD83D\uDCA1 No task in-progress. ${open.length} open task(s) available \u2014 get one with POST /api/workflows/start, or claim it, before you work.`;
     }
@@ -4780,7 +4781,7 @@ Dashboard API: http://localhost:${PORT}/api
 Source Note IDs: ${JSON.stringify(sourceNoteIds)}
 
 If user cancels: persist nothing, notes stay. Call POST /api/specify/sessions/${session.id}/abort
-If confirm fails: inform user. Nothing was kept, the notes stay and this session accepts nothing more. To try again, call POST /api/specify/sessions with ${JSON.stringify({ project: projectName, agentId: triggerAgentId, origin: 'canvas', sourceNoteIds })} and repeat steps 3 to 5 with the id it returns.`;
+If confirm fails with an error: inform user. Do not call confirm again: a session that was confirmed once accepts no second confirm, and a failed one accepts nothing more. Its notes stay. To try again, call POST /api/specify/sessions with ${JSON.stringify({ project: projectName, agentId: triggerAgentId, origin: 'canvas', sourceNoteIds })} and repeat steps 3 to 5 with the id it returns. If confirm answered 200, the tasks exist: do not repeat steps 3 to 5.`;
 
   // Send immediately, don't await
   res.json({ ok: true, message: 'Idea sent to session', sessionId: session.id });
