@@ -200,7 +200,7 @@ caller. **409** `EXCEPTION_REVIEW_IMMUTABLE` after the first review.
 Review/admin action — send a reviewed task back to actionable work with a required reason.
 
 **Body:** `{"actor"?: "<id>", "reason": "<text>", "target"?: "in-progress" | "blocked"}`
-- Default target is `in-progress`.
+- Default target is `in-progress`. A task that was `paused` is set back to `workState="working"`, so the rework is not hidden by the earlier pause.
 - `target: "blocked"` lands the task in `in-progress` with `workState="blocked"` so the reviewer can request changes without leaving the task adrift in review.
 
 **Response 200:** `{"ok": true, "task": {<task back in actionable state>}}`

@@ -342,6 +342,33 @@ function rejectedParentReturns() {
   ok(hzl.completeTask(P, parent.id, { agent: 'first' }).status === 'review', 'the previous worker can finish it again');
 }
 
+function pausedParentReturnsAfterRejection() {
+  console.log('# a paused parent sent back from review is work again');
+  const P = 'paused-rejected';
+  hzl.createProject(P);
+  const parent = hzl.createTask(P, { title: 'Parent', status: 'open' });
+  hzl.claimTask(P, parent.id, { agent: 'owner' });
+  const part = hzl.createTask(P, { title: 'Part', parentId: parent.id, status: 'open' });
+  hzl.claimTask(P, part.id, { agent: 'helper' });
+  hzl.updateTask(P, parent.id, { workState: 'paused', workStateDetails: { reason: 'the helper is on it' } });
+  hzl.completeTask(P, part.id, { agent: 'helper' });
+  hzl.recalcParentStatus(P, parent.id);
+  const other = hzl.createTask(P, { title: 'Other', status: 'open' });
+  hzl.rejectTask(P, parent.id, { actor: 'human', reason: 'not what was asked' });
+
+  const back = hzl.getTask(P, parent.id);
+  ok(back.status === 'in-progress' && back.workState === 'working' && !back.workStateDetails.reason,
+    `the pause and its reason end with the rejection (${back.workState})`);
+  const next = hzl.workflowStart(P, { agent: 'owner' });
+  ok(next.resumed?.id === parent.id && hzl.getTask(P, other.id).status === 'open', 'start brings it back before new work');
+  hzl.completeTask(P, parent.id, { agent: 'owner' });
+  ok(hzl.getTask(P, parent.id).status === 'review', 'its previous worker completes it without a claim');
+
+  hzl.updateTask(P, parent.id, { workState: 'paused' });
+  hzl.rejectTask(P, parent.id, { actor: 'human', reason: 'needs an answer first', target: 'blocked' });
+  ok(hzl.getTask(P, parent.id).workState === 'blocked', 'a rejection to blocked still blocks');
+}
+
 function subtasksInNumberOrder() {
   console.log('# 8c. subtasks are handed out in number order');
   P = 'order';
@@ -488,6 +515,7 @@ async function main() {
     const dbPath = path.join(tmp, 'service.db');
     await hzl.init(dbPath);
     for (const section of [severalRunningTasks, expiredLease, subtasksOfOthers, parentFinishes, rejectedParentReturns,
+      pausedParentReturnsAfterRejection,
       subtasksInNumberOrder, twoHeldParents, renewalKeepsHistory, parentMovedBackByItsSubtasks, onlyTrashedSubtasks,
       textsDescribeTheBehaviour]) await run(section);
     await run(function duplicateIds() { return duplicateIdsKeepTheOrder(dbPath); });

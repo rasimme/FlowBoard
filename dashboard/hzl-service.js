@@ -3113,6 +3113,12 @@ function rejectTask(project, flowboardId, opts = {}) {
   const wantBlocked = (target === 'blocked');
   const nextUpdates = { status: 'in-progress' };
   if (wantBlocked) nextUpdates.workState = 'blocked';
+  else if (cached.workState === 'paused') {
+    // The pause was about the work before the review. Left in place it would
+    // hide the rework from workflows/start and from reminders (T-546).
+    nextUpdates.workState = 'working';
+    nextUpdates.workStateDetails = {};
+  }
   const updated = updateTask(project, flowboardId, nextUpdates);
 
   const arrow = wantBlocked ? 'review -> in-progress (blocked)' : 'review -> in-progress';
