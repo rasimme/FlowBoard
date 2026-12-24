@@ -31,20 +31,35 @@ function cutAt(text, maxChars) {
   return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
 }
 
+// A fence may open behind list markers; only indentation precedes the closing one.
+const FENCE_OPEN = /^( {0,3}(?:(?:[-+*]|\d{1,9}[.)]) {1,4})*)(`{3,}|~{3,})(.*)$/;
+const FENCE_CLOSE = /^([ \t]*)(`{3,}|~{3,})\s*$/;
+const indentWidth = line => /^[ \t]*/.exec(line)[0].replace(/\t/g, '    ').length;
+
 // A cut inside a fenced code block would swallow the truncation note and all
 // that follows it, so an open fence is closed with its own indent and marker.
 function closeOpenFence(text) {
   let open = null;
   for (const line of text.split(/\r\n|\r|\n/)) {
-    const match = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line);
-    if (!match) continue;
-    const [, indent, fence, rest] = match;
-    if (!open) {
-      // Backticks after a backtick fence make it inline code, not a block.
-      if (fence[0] !== '`' || !rest.includes('`')) open = { indent, fence };
-    } else if (fence[0] === open.fence[0] && fence.length >= open.fence.length && !rest.trim()) {
-      open = null;
+    if (open) {
+      // A list item ends at the first text left of its content, and the block
+      // inside it ends with it.
+      if (line.trim() && indentWidth(line) < open.column) open = null;
+      else {
+        const close = FENCE_CLOSE.exec(line);
+        if (close && indentWidth(line) <= open.column + 3
+          && close[2][0] === open.fence[0] && close[2].length >= open.fence.length) open = null;
+        continue;
+      }
     }
+    const match = FENCE_OPEN.exec(line);
+    if (!match) continue;
+    const [, prefix, fence, rest] = match;
+    // Backticks after a backtick fence make it inline code, not a block.
+    if (fence[0] === '`' && rest.includes('`')) continue;
+    // Behind a list marker the block belongs to the item and starts at its column.
+    const column = prefix.trim() ? prefix.length : 0;
+    open = { fence, column, indent: column ? ' '.repeat(column) : prefix };
   }
   return open ? `${text}\n${open.indent}${open.fence}` : text;
 }

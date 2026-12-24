@@ -1,7 +1,7 @@
 # ADR-0005: Minimal-trigger snippet + lazy rule loading
 
 ## Status
-Accepted — **amended 2026-06-11** (T-296)
+Accepted — **amended 2026-06-11** (T-296) and 2026-12-24 ([ADR-0048](0048-bootstrap-names-rules-instead-of-embedding-them.md): `/bootstrap` names the rule sections instead of embedding them)
 
 > **Amendment (T-296):** the manifest now carries an action→section mapping
 > ("read `api-access` before mutating tasks; `files`+`specify` before touching

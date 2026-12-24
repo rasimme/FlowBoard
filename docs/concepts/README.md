@@ -12,7 +12,7 @@ Each concept doc answers five questions:
 
 ## Available concepts
 
-- [Lazy Loading](lazy-loading.md) — how rule sections are loaded on demand, the manifest/section split, and the eager-load escape hatch for external agents
+- [Lazy Loading](lazy-loading.md) — how rule sections are loaded on demand, the manifest/section split, and the full rule texts in the bootstrap on request
 - [Agent Identity](agent-identity.md) — agent-id as a string contract, the OpenClaw vs. FlowBoard layers, lazy registration, attribution
 - [Hook Architecture](hook-architecture.md) — the single `agent:bootstrap` subscription, what it mutates, why no other events
 - [Multi-Agent Model](multi-agent-model.md) — `flowboard_agents` vs. `tasks_current.agent`, lazy registration, claim/release/handoff
@@ -47,7 +47,7 @@ Legend: ✅ done · 🔲 planned (tracked task) · ⬜ not yet considered · `�
 
 | Surface | Scope | Concept doc | Foundation ADR | Tracked tasks |
 |---|---|:---:|:---:|---|
-| Lazy Loading | Rule sections served on demand; manifest/section split | ✅ [lazy-loading.md](lazy-loading.md) | ✅ ADR-0005, ADR-0006 | — |
+| Lazy Loading | Rule sections served on demand; manifest/section split | ✅ [lazy-loading.md](lazy-loading.md) | ✅ ADR-0005, ADR-0006, ADR-0048 | — |
 | Agent Identity | agent-id string contract; OpenClaw vs FlowBoard layers; session-scoped project binding with agent-level fallback | ✅ [agent-identity.md](agent-identity.md) | ✅ ADR-0002, ADR-0003, ADR-0039 | T-487-2 |
 | Hook Architecture | `agent:bootstrap` subscription; live-inject; no on-disk writes | ✅ [hook-architecture.md](hook-architecture.md) | ✅ ADR-0001, ADR-0004 | — |
 | Multi-Agent Model | `flowboard_agents` + task ownership; collaboration; handoff | ✅ [multi-agent-model.md](multi-agent-model.md) | ✅ ADR-0007 | — |

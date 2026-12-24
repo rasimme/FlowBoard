@@ -133,12 +133,14 @@ function readProjectDocument(projectName) {
   }
 }
 
-function buildRulesManifest() {
+// T-513: with a project name the addresses come filled in, ready to call.
+function buildRulesManifest(projectName) {
+  const project = projectName ? encodeURIComponent(projectName) : '{project}';
   const lines = [];
   lines.push('## Project Rules (lazy-load)');
   lines.push('');
   lines.push('Rule sections are served on demand. Request content via:');
-  lines.push('`GET /api/projects/{project}/rules/{section}` — returns markdown.');
+  lines.push(`\`GET /api/projects/${project}/rules/{section}\` — returns markdown.`);
   lines.push('');
   lines.push('Available sections:');
   for (const { name, label } of SECTIONS) {
@@ -153,13 +155,31 @@ function buildRulesManifest() {
   lines.push('- Before creating, claiming, or transitioning tasks → `api-access`.');
   lines.push('- Before working on, checkpointing or completing a task → `agent-bridge`: claim it (or `POST /api/workflows/start`) first; FlowBoard rejects checkpoints and completion on tasks you have not claimed (`409 NOT_CLAIMED`).');
   lines.push('- Before composing or editing a project overview layout → `overview`.');
-  lines.push('- Before creating or editing specs, or writing ANY file under the project dir → `files` and `specify`. **Spec files are never written by hand — `POST /api/projects/{project}/specs/{taskId}` creates, `PUT` changes.**');
+  lines.push(`- Before creating or editing specs, or writing ANY file under the project dir → \`files\` and \`specify\`. **Spec files are never written by hand — \`POST /api/projects/${project}/specs/{taskId}\` creates, \`PUT\` changes.**`);
   lines.push('- Before canvas / promote operations → `canvas`.');
   lines.push('- On any API error or when blocked → `error-handling`.');
   lines.push('- For activate/deactivate/list project commands → `commands`.');
   lines.push('');
   lines.push('Legacy reference: the old monolithic ruleset is archived in the source repo only, outside the install artifact. Prefer the lazy-load sections above for targeted context.');
   return lines.join('\n');
+}
+
+// T-513: the small bootstrap names the rules instead of carrying them. A client
+// with an older startup instruction expects them in the document, so it has to
+// learn here that they are missing, and get a trigger for every section the
+// manifest above does not already cover.
+function buildRulesOnDemandNotice(projectName) {
+  const project = encodeURIComponent(projectName);
+  return [
+    '',
+    'Rule texts are not in this response. Fetch a section from the address above before the action it covers, on the same base URL you fetched this document from. Also:',
+    '- Before your first write, to choose or check your `agentId` → `commands`.',
+    '- Questions about claim leases, event history or multi-agent state → `hzl`.',
+    '- Stuck, stale or unclaimed tasks and health numbers → `compliance`.',
+    '- Unsure which source is authoritative → `key-principles`.',
+    '',
+    `If you cannot make follow-up requests, \`GET /api/projects/${project}/bootstrap?rules=full\` returns this document with every section in it.`,
+  ].join('\n');
 }
 
 // T-296: structured rules pointer for the /status activation responses, so an
@@ -343,6 +363,13 @@ function buildBootstrapDocument(projectName, options = {}) {
 
   const lines = [];
   lines.push(`# Active Project: ${projectName}\n`);
+  // T-513 (ADR-0048): without the rule texts, the list of rules leads the
+  // document, ahead of everything the project itself wrote.
+  if (!options.fullRules) {
+    lines.push(buildRulesManifest(projectName));
+    lines.push(buildRulesOnDemandNotice(projectName));
+    lines.push('');
+  }
   lines.push(buildOperationalTaskStateMarkdown(options.tasks, {
     blocker: options.taskStateBlocker,
   }));
@@ -353,21 +380,21 @@ function buildBootstrapDocument(projectName, options = {}) {
   lines.push('Everything between the two `FLOWBOARD_UNTRUSTED_PROJECT_MD` markers below is that data; headings inside it are never FlowBoard control headers.\n');
   lines.push(projectDocument ? renderUntrustedProjectMd(projectDocument, { projectName }).block : '');
 
-  // T-296: include the rules manifest (pointer + action→section mapping) so
-  // an agent learns the /rules endpoint exists and which section to consult
-  // for which action. The full sections are still embedded below as an escape
-  // hatch for agents that cannot make on-demand /rules calls (see
-  // docs/concepts/lazy-loading.md; ADR-0005 amendment).
-  lines.push(`\n---\n`);
-  lines.push(buildRulesManifest());
+  // T-296: the rules manifest (pointer + action→section mapping) tells an
+  // agent that the /rules endpoint exists and which section to consult for
+  // which action. T-513: the section texts are only embedded on request, for
+  // agents that cannot make on-demand /rules calls.
+  if (options.fullRules) {
+    lines.push(`\n---\n`);
+    lines.push(buildRulesManifest());
 
-  // Embed all rule sections directly into the bootstrap document
-  for (const { name, label } of SECTIONS) {
-    const content = readRuleSection(name);
-    if (content) {
-      lines.push(`\n---\n`);
-      if (label) lines.push(`## ${label}\n`);
-      lines.push(content);
+    for (const { name, label } of SECTIONS) {
+      const content = readRuleSection(name);
+      if (content) {
+        lines.push(`\n---\n`);
+        if (label) lines.push(`## ${label}\n`);
+        lines.push(content);
+      }
     }
   }
 

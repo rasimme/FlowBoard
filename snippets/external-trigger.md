@@ -13,8 +13,8 @@ Use a local-capable tool for this localhost API (exec/curl/node or an internal A
 
 3. **If `activeProject !== null`:**
    - Wait for `contextReady` to be true; details live in `rules/error-handling`.
-   - Fetch full project context: `GET /api/projects/<activeProject>/bootstrap`
-   - Load rules on demand: `GET /api/projects/<activeProject>/rules/<section>`
+   - Fetch project context: `GET /api/projects/<activeProject>/bootstrap` (project knowledge, task state, list of rules; no rule texts)
+   - Load each rule before the action it covers: `GET /api/projects/<activeProject>/rules/<section>`
    - Sections: `commands`, `api-access`, `hzl`, `canvas`, `files`, `specify`, `agent-bridge`, `compliance`, `error-handling`, `key-principles`, `overview`
 
 ### Where details live

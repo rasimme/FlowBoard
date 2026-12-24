@@ -16,7 +16,7 @@
 
 - [Portable Project Review Bundles](docs/concepts/project-review-bundles.md) — JSON-only v1 review copies; create-only import; redaction, optional history, untrusted content, and journaled recovery
 
-- [Lazy Loading](docs/concepts/lazy-loading.md) — rule sections served on demand; manifest/section split; eager-load escape hatch for external agents
+- [Lazy Loading](docs/concepts/lazy-loading.md) — rule sections served on demand; manifest/section split; full rule texts in the bootstrap only on request
 - [Agent Identity](docs/concepts/agent-identity.md) — agent-id as a string contract; OpenClaw vs. FlowBoard layers; lazy registration; attribution
 - [Hook Architecture](docs/concepts/hook-architecture.md) — the single `agent:bootstrap` subscription; mutates `bootstrapFiles`; no on-disk writes
 - [Multi-Agent Model](docs/concepts/multi-agent-model.md) — `flowboard_agents` vs. `tasks_current.agent`; lazy registration; claim/release/handoff
@@ -82,6 +82,7 @@
 - [ADR-0045](docs/adr/0045-bounded-transient-noise-compaction.md) — Bounded exception to the append-only events table: offline, archived compaction of transient stuck-indicator noise and no-op metadata rewrites; the monitor persists only material indicator changes
 - [ADR-0046](docs/adr/0046-host-allowlist-for-loopback-admission.md) — Host allowlist for loopback admission: the dashboard answers only for loopback names, IP literals and configured host names (`421` otherwise), closing DNS-rebinding reads without credentials for local agents
 - [ADR-0047](docs/adr/0047-spec-changes-through-the-spec-route.md) — Specs are changed through the spec route with a mandatory file version; only the task's own spec, under the path rules of the file API
+- [ADR-0048](docs/adr/0048-bootstrap-names-rules-instead-of-embedding-them.md) — The bootstrap names the rules instead of embedding them: task state, `PROJECT.md`, rules list and when to load which; `?rules=full` returns the former full document
 
 ## Reference
 
