@@ -3119,7 +3119,7 @@ app.get('/api/projects/:name/tasks', (req, res) => {
       const titles = review.map(t => `${t.id}`).join(', ');
       response.taskContext = `\uD83D\uDD0D ${review.length} task(s) in review (${titles}). Confirm done or continue working. ${open.length} open task(s) available.`;
     } else if (open.length > 0) {
-      response.taskContext = `\uD83D\uDCA1 No task in-progress. ${open.length} open task(s) available \u2014 set one to in-progress before starting work.`;
+      response.taskContext = `\uD83D\uDCA1 No task in-progress. ${open.length} open task(s) available \u2014 get one with POST /api/workflows/start, or claim it, before you work.`;
     }
   } catch (e) { console.warn('[taskContext]', e); }
 
@@ -4763,22 +4763,24 @@ Connections: ${JSON.stringify(connLines)}
 CANVAS_NOTES_UNTRUSTED>>>
 
 --- Specify Instructions ---
-Start a Specify session for this input. Follow the Specify workflow from context/specify-prompt.md:
+The session above is already open. Rules: GET http://localhost:${PORT}/api/projects/${encodeURIComponent(projectName)}/rules/specify
+A context/specify-prompt.md in the project may guide analysis and questions; persist only as in step 5.
 
 1. ANALYZE: Assess the input across 5 categories (Scope, Users, Data, Behavior, Constraints). Decide: Simple or Complex.
 2. CLARIFY (if Complex): Ask max 4 questions, one at a time, with recommended answer.
-3. GENERATE: Write a spec following context/specify-spec-template.md. Decide task structure (1 task, parent+subtasks, or parent+subtasks with individual specs).
-4. CONFIRM: Show summary to user. Wait for explicit confirmation before persisting.
-5. PERSIST (in order): Write spec file(s) → Create task(s) via API → Delete canvas notes via batch-delete.
-6. DONE: Send confirmation message.
+3. GENERATE: Write the spec text (template context/specify-spec-template.md, if there is one) and decide the task structure (1 task, parent+subtasks, or parent+subtasks with individual specs). Do not write spec files or create tasks yourself. Send the proposal:
+   POST /api/specify/sessions/${session.id}/answer
+   {"action":"proposal","summary":"...","taskStructure":"...","specContent":"...","taskBreakdown":[{"title":"..."}]}
+   With subtasks, give each entry a "role" ("parent" or "subtask"); an entry may carry its own "specContent".
+4. CONFIRM: Show summary to user. Wait for explicit confirmation before persisting. To change the proposal, send it again.
+5. PERSIST: Only after that confirmation, POST /api/specify/sessions/${session.id}/confirm {"approved":true}. The server writes tasks and specs and removes the notes last. Never call confirm before step 3: the session becomes unusable.
+6. DONE: Send confirmation message with the created task ids.
 
 Dashboard API: http://localhost:${PORT}/api
-Source Note IDs for cleanup: ${JSON.stringify(sourceNoteIds)}
+Source Note IDs: ${JSON.stringify(sourceNoteIds)}
 
 If user cancels: persist nothing, notes stay. Call POST /api/specify/sessions/${session.id}/abort
-If spec write fails: stop, inform user. Call POST /api/specify/sessions/${session.id}/abort
-If task create fails: delete spec file, inform user. Call POST /api/specify/sessions/${session.id}/abort
-When fully done: Call POST /api/specify/sessions/${session.id}/complete`;
+If confirm fails: inform user. Nothing was kept, the notes stay and this session accepts nothing more. To try again, call POST /api/specify/sessions with ${JSON.stringify({ project: projectName, agentId: triggerAgentId, origin: 'canvas', sourceNoteIds })} and repeat steps 3 to 5 with the id it returns.`;
 
   // Send immediately, don't await
   res.json({ ok: true, message: 'Idea sent to session', sessionId: session.id });

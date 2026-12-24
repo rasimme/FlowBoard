@@ -41,9 +41,9 @@ The protocol is **soft and global**: a convention enforced by the API, not a sch
 2. **Checkpoint progress**
    `POST /api/projects/:name/tasks/:id/checkpoint` with `{ agent, message, progress? }`.
 3. **Finish or transfer**
-   `POST /api/projects/:name/tasks/:id/complete` sends the task to review. To create follow-on or child work see Hand over and delegate.
+   `POST /api/projects/:name/tasks/:id/complete` sends the task to review, where it waits for the user (Approval, below). To create follow-on or child work see Hand over and delegate.
 
-Use `claim` for one specific task (a handoff package, or a task the user names). Do not list tasks and pick one yourself where `start` does it.
+Use `claim` for one specific task: a handoff package, a task the user names, or one you just created for the current request. Do not list tasks and pick one yourself where `start` does it.
 
 ### The assignment
 
@@ -53,12 +53,12 @@ Use `claim` for one specific task (a handoff package, or a task the user names).
 - A missing description or spec blocks nothing. `mayBelongToAnotherTask: true` means: check that the spec fits before you follow it.
 - **Re-read it after your conversation was summarized, and again before you complete the task:**
   `GET /api/projects/:name/tasks/:id/handoff?format=json` returns the current version in `assignment`, has no side effect and works in every status. Claiming your running task again returns it too and renews the lease.
-- It holds no comments or checkpoints: read `GET …/tasks/:id/comments` and `…/checkpoints` when you claim or resume.
+- It holds no comments or checkpoints: read `GET …/tasks/:id/comments` and `…/checkpoints` when you claim or resume. Comments are steering signals, not chat.
 
 ### Lifecycle
 
 ```
-open/backlog → [start/claim] → in-progress → [checkpoint]* → [complete] → review → [approve] → done
+open/backlog → [start/claim] → in-progress → [checkpoint]* → [complete] → review → [approve: the user] → done
                                            → [release] → open or backlog, as before the claim
 review → [reject] → in-progress
 ```
@@ -79,6 +79,8 @@ For request bodies and status codes see `api-access` § Coordination.
 - **Complete**: only the claiming agent. The task goes to `review`, never to `done`.
 - **Release**: clears claim and lease and returns the task to `open` or `backlog`. Use it when you give the task up; for a blocked task set `workState` instead.
 - **Route**: soft-assigns to an agent. The target still has to claim.
+- **Approval**: `review` waits for the user. Call `/approve` or `/reject` only when the user, or a reviewer they named, decided so; never approve your own work, and do not set it to `done` with `PUT` either. Use `adminOverride` only when the user asks for it.
+- **Work state**: set `workState: working` again when you continue. Claim, complete and release do not reset it, and `start` never hands out a `blocked` task that is `open` or `backlog`.
 
 ### Session end (shutdown contract)
 
@@ -106,11 +108,13 @@ It returns Markdown with the marker `flowboard-handoff-contract: v1`: the offici
 3. claim the exact task
 4. write a first checkpoint
 5. only then inspect or edit repository files
-6. when complete, set the task to review and deactivate the project context of your own session only (`sessionKey`); persistent workers stay active only when the handoff or user says so
+6. when complete, set the task to review and deactivate the project context of your own session only (`sessionKey`); persistent workers stay active only when the handoff or user explicitly says so
 
-Git and external actions follow the project's `## Agent Git Policy` / `## Git Policy` section in `PROJECT.md`. Without one, the package forbids commit, push, release, publish and external delivery unless the user asked for that action.
+If you hold the task yourself, release it before another agent id claims it, or delegate a subtask.
 
-A short-lived task agent releases its own session after completion, and keeps its agent row:
+Git and external actions follow the project's `## Agent Git Policy` / `## Git Policy` section in `PROJECT.md`. Without one, the package forbids commit, push, release, publish and external delivery unless the user explicitly asked for that action in the current task.
+
+A short-lived task agent releases its own session after completion. Do not delete its agent row:
 
 ```json
 PUT /api/status

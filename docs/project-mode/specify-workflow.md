@@ -14,7 +14,7 @@ Sessions live in memory: they are lost on a server restart and aborted after 2 h
 
 - One active session per agent; no overlapping `sourceNoteIds` in a project.
 - Sessions are created by the canvas promote endpoint or `POST /specify/sessions` `{ project, agentId, origin }` (`origin`: `canvas` or `chat`).
-- `error` is recoverable only via `retry`.
+- `error` ends a session. `retry` re-runs the dashboard worker; a chat agent creates a new session instead.
 
 ## Session API
 
@@ -31,7 +31,11 @@ Sessions live in memory: they are lost on a server restart and aborted after 2 h
 | `POST` | `/specify/sessions/:id/abort` | Abort (notes stay on canvas) |
 | `POST` | `/specify/sessions/:id/complete` | Mark session done |
 
-**Chat transport:** the chat-bound agent asks the questions itself. It records each with `answer` `{ action: "question", question, answer }` and then sends `{ action: "proposal", summary, taskStructure, specContent, taskBreakdown }` (`specContent` and `taskBreakdown` non-empty; entries `{ title, description?, priority?, role?, specContent? }`). After the user's explicit approval it calls `confirm`; the server writes tasks and specs.
+**Chat transport:** the chat-bound agent asks the questions itself. It may record each with `answer` `{ action: "question", question, answer }`, then sends `{ action: "proposal", summary, taskStructure, specContent, taskBreakdown }` (`specContent` and `taskBreakdown` non-empty; entries `{ title, description?, priority?, role?, specContent? }`) and shows it to the user; to change it, send the proposal again. Only after the user's explicit approval it calls `confirm`; the server writes tasks and specs.
+
+- **Never call `confirm` before a proposal was sent:** the session turns `error` and is unusable.
+- The user rejects or cancels: `abort`. Nothing is written, the notes stay.
+- `confirm` fails: tell the user. Nothing is kept and the session accepts nothing more; to try again create one with the same `sourceNoteIds` (`origin: "canvas"`) and send the proposal there.
 
 ## Worker
 
@@ -48,7 +52,7 @@ Enforced server-side for the dashboard path (`specify-policy.js`); follow it in 
 
 1. **Ambiguity scan** of 5 categories: Scope, Users, Data, Behavior, Constraints.
 2. **Max 4 questions**, one at a time, then a proposal.
-3. Each question names `affectedFields` (which requirement or success criterion the answer changes). No implementation-detail questions; none where a low-risk default exists.
+3. Each question must name `affectedFields` (which requirement or success criterion the answer changes). No implementation-detail questions; none where a low-risk default exists.
 4. Prefer **2-4 options with one recommendation**; free text is always possible.
 5. A single canvas note is underspecified: an instant proposal is sent back once for a question.
 6. The user may skip the rest (in chat: "weiter"/"passt").
@@ -63,8 +67,8 @@ Enforced server-side for the dashboard path (`specify-policy.js`); follow it in 
    - Complex → parent + subtasks with their own `specContent`
    - Several distinct features → several parents: each `role: parent` entry starts a group, `role: subtask` entries attach to the parent before them; the session spec goes to the first parent
 4. **CONFIRM** — show summary and spec preview; get explicit confirmation before any write. It is recorded as human only when the server can verify that, otherwise as an agent confirmation.
-5. **PERSIST** (`confirm` does it) — create each task first, then write its spec; source canvas notes are deleted last (`customizations.cleanupNotes: false` keeps them). New tasks land in `backlog`. Persist by hand only if you cannot use `confirm`, in the same order (ADR-0016, amendment).
-6. **ERRORS** — a failed persist step removes what was written and leaves the notes on the canvas.
+5. **PERSIST** (`confirm` does it) — each task is created first, then its spec written; source canvas notes are deleted last (`customizations.cleanupNotes: false` keeps them). New tasks land in `backlog` (ADR-0016, amendment).
+6. **ERRORS** — a failed persist step removes what was written and leaves the notes on the canvas; tell the user.
 
 ## Entry Points
 

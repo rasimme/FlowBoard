@@ -348,7 +348,7 @@ function buildOperationalTaskStateMarkdown(tasks, options = {}) {
 
   lines.push('');
   lines.push('**Reminder:** The FlowBoard Tasks API is the only source of truth for operational task state.');
-  lines.push('Always set a task to `in-progress` before starting work. Set to `review` when done. Never infer current work, claims, review state, or next tasks from project Markdown.');
+  lines.push('Get a task with `POST /api/workflows/start` or claim it before you work; `complete` sends it to `review`. Never infer current work, claims, review state, or next tasks from project Markdown.');
 
   return lines.join('\n');
 }

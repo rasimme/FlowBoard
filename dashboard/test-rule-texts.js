@@ -20,7 +20,6 @@ const failures = [];
 function ok(c, m) { if (c) { pass++; console.log(`  ok - ${m}`); } else { fail++; failures.push(m); console.log(`  not ok - ${m}`); } }
 
 const read = file => fs.readFileSync(path.join(REPO, file), 'utf8');
-const rule = name => read(`docs/project-mode/${name}`);
 const texts = [
   ...fs.readdirSync(RULES).filter(f => f.endsWith('.md')).map(f => `docs/project-mode/${f}`),
   'templates/PROJECT-RULES.md',
@@ -67,21 +66,96 @@ function endpointsExist() {
   ok(count > 80 && missing.length === 0, `${count} named endpoints exist${missing.length ? ` (missing: ${missing.join(' | ')})` : ''}`);
 }
 
-function textsStayTrue() {
-  console.log('# 2. former wrong statements stay out, the new ways are named');
-  const all = texts.map(read).join('\n');
-  ok(!/appState|app\.js\b/.test(all), 'no rule text describes the removed frontend runtime');
-  ok(!/returns? (the )?task to `ready`|\[release\] → open\n/i.test(all), 'release is not described as a fixed status');
-  ok(!/reference their spec via `links`|write spec file\(s\) → create/i.test(all), 'specify: no spec link in links, no spec before its task');
-  ok(!/rebuild projections from the event store|regenerable from the event store/i.test(all)
-    && /Do not delete `flowboard-cache\.db\*`/.test(rule('hzl.md')), 'no rebuild is promised for the cache database');
+// Harmless rewording, other line breaks and other formatting must not fail these
+// checks, so they look for key terms inside one statement: a block (paragraph,
+// list item, table row) or one sentence of it, without markdown emphasis.
+const plain = s => s.replace(/[`*]/g, '').replace(/\s+/g, ' ').trim();
+const blocks = file => read(file).split(/\n\s*\n|\n(?=\s*(?:[-*] |\d+\. |\| |#{1,6} ))/).map(plain);
+const sentences = file => blocks(file).flatMap(b => b.split(/(?<=[.!?])(?<!e\.g\.|i\.e\.)\s+/));
+const matching = (parts, terms) => parts.filter(part => terms.every(term => term.test(part)));
+const rulePath = name => `docs/project-mode/${name}.md`;
+const says = (name, ...terms) => matching(sentences(rulePath(name)), terms).length > 0;
+const saysInBlock = (name, ...terms) => matching(blocks(rulePath(name)), terms).length > 0;
+const allSentences = () => texts.flatMap(sentences);
+// A wrong claim: the terms in one sentence without the words that would turn it round.
+const claims = (terms, unless) => matching(allSentences(), terms).filter(part => !unless?.test(part));
+const never = /\b(never|not|no|nothing)\b/i;
 
-  const bridge = rule('agent-bridge.md');
-  ok(/`claim`, `workflows\/start` and the handoff deliver the same `assignment`/.test(bridge), 'claim, start and handoff deliver the assignment');
-  ok(/summarized[^\n]*before you complete[^\n]*\n[^\n]*handoff\?format=json/.test(bridge), 'and it is re-read after a summary and before completion');
-  ok(/PUT \/api\/projects\/\{project\}\/specs\/\{taskId\}\n\{[^}]*expectedVersion/.test(rule('project-files.md')), 'a spec is changed with its version');
-  const source = read('dashboard/server.js');
-  ok(/read up to 5 MB/.test(rule('project-files.md')) && source.includes('stat.size > 5 * 1024 * 1024'), 'the read limit is the one in the code');
+function guard(label, ...conditions) {
+  ok(conditions.every(Boolean), `${label}${conditions.every(Boolean) ? '' : ` (condition ${conditions.findIndex(c => !c) + 1})`}`);
+}
+
+function textsStayTrue() {
+  console.log('# 2. the protective rules are there, former wrong statements stay out');
+  const user = /\buser\b/i;
+  const onlyWhen = /\b(only|unless)\b/i;
+
+  guard('approval: review waits for the user, nobody approves their own work',
+    says('agent-bridge', /review/i, user, /wait|decid/i),
+    says('agent-bridge', never, /your own|own work/i, /approv/i),
+    says('agent-bridge', /approve/i, onlyWhen, user),
+    says('commands', never, /your own|own work/i, /approv/i),
+    saysInBlock('tasks-api', /\/approve/, onlyWhen, user, /your own|own work/i),
+    says('agent-bridge', /adminOverride/, onlyWhen, user),
+    says('tasks-api', /adminOverride/, onlyWhen, user),
+    claims([/approver need not|may approve (your|its|their) own/i]).length === 0);
+
+  guard('trash: emptying it is final and needs the user, trashing a parent keeps its subtasks',
+    saysInBlock('tasks-api', /empty/i, /trash/i, /permanent|no undo|cannot be undone|for good|irrevers|unrecoverable/i, user, /only|unless|explicit/i),
+    says('tasks-api', /trash/i, /parent/i, /subtask/i, /\b(leaves?|keeps?|not|never|stays?)\b/i),
+    claims([/trash/i, /parent/i, /subtask/i], /\b(leaves?|keeps?|not|never|stays?)\b/i).length === 0);
+
+  guard('release: back to open or backlog',
+    says('agent-bridge', /releas/i, /\bopen\b/, /backlog/),
+    claims([/releas/i, /\bready\b/i, /task/i]).length === 0);
+
+  guard('cache database: not to be deleted, no rebuild, restored only as a pair by the user\'s decision',
+    saysInBlock('hzl', never, /delet/i, /flowboard-cache\.db/),
+    saysInBlock('hzl', /stop/i, user, /pair|both/i, /same backup/i),
+    claims([/rebuil|regenerat/i, /cache|projection/i], never).length === 0,
+    claims([/restor/i, /\b(old|older|previous)\b( cache)? (file|database|copy)/i, /everything|all/i], never).length === 0);
+
+  guard('subtask priority and dependencies',
+    says('tasks-api', /subtask/i, /parent/i, /priority/i),
+    claims([/priority/i, /unless (explicitly )?overridden/i]).length === 0,
+    claims([/depend/i, /reject|block|cannot be claimed/i], never).length === 0);
+
+  guard('git and external actions need an explicit request in the current task',
+    says('agent-bridge', /commit/i, /push/i, /explicit/i, /current task/i));
+
+  guard('claim for a task just created; release before another agent takes it; work state is set back',
+    says('agent-bridge', /claim/i, /created/i, /request/i),
+    says('agent-bridge', /releas/i, /another agent|other agent/i),
+    says('agent-bridge', /workState: working/, /again/i),
+    says('agent-bridge', never, /blocked/i, /start/i));
+
+  guard('claim, start and handoff deliver the assignment, re-read after a summary and before completion',
+    says('agent-bridge', /claim/i, /start/i, /handoff/i, /assignment/i),
+    saysInBlock('agent-bridge', /summari[sz]|compact/i, /before/i, /complet|finish/i, /handoff\?format=json/));
+
+  guard('specs: changed with their version, linked in the index, written after their task',
+    saysInBlock('project-files', /PUT/, /specs\//, /expectedVersion/),
+    saysInBlock('project-files', /DECISIONS\.md/, /not write|cannot write|refuses|edit the file/i),
+    saysInBlock('project-files', /SPEC_EXISTS/),
+    says('specify-workflow', /task/i, /first|before/i, /spec/i),
+    says('specify-workflow', /confirm/i, never, /before/i, /proposal/i),
+    claims([/spec/i, /\b(via|in|through) (the )?(links|metadata)\b|\blinks or metadata\b/i]).length === 0,
+    claims([/spec files?(\(s\))?( →| ->|, then| and then).*creat\w* (the )?task/i]).length === 0);
+
+  guard('files: the read limit is the one in the code',
+    saysInBlock('project-files', /\b(read|serve|return|open)/i, /5 ?MB/),
+    read('dashboard/server.js').includes('stat.size > 5 * 1024 * 1024'));
+
+  guard('errors and compliance name what really happens',
+    saysInBlock('error-handling', /Active Project: Unknown/),
+    saysInBlock('error-handling', /NOT_CLAIMED/),
+    claims([/\[(OVERSIZED|CONSTRAINT|DETAIL)\]/]).length === 0,
+    claims([/appState|app\.js\b/]).length === 0);
+
+  const server = read('dashboard/server.js') + read('dashboard/rules-api.js');
+  guard('no server text asks to set a task in progress by hand, or to write specs before tasks',
+    !/set (a task|one|it|the task) to `?in-progress/i.test(server),
+    !/Write spec file\(s\)/i.test(server));
 }
 
 async function behaviour() {

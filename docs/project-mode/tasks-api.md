@@ -21,7 +21,7 @@ These are the names the API returns. The project is the `:name` in the path.
 | `agent`, `claimedAt`, `leaseUntil` | A claim is live while `claimedAt` is set; `agent` stays afterwards as history |
 | `routedAgent` | Soft assignment |
 | `workState` | `working`, `waiting`, `blocked`, `paused` |
-| `workStateDetails` | `reason`, `waitingFor`, `responsible`, `checkAgainAt` (ISO-8601 with timezone, offset within ±14:00), `setAt` (set by the server); absent values are `null` |
+| `workStateDetails` | `reason`, `waitingFor`, `responsible`, `checkAgainAt` (ISO-8601 with timezone, offset within ±14:00; it only schedules a re-check), `setAt` (set by the server); absent values are `null`. `responsible` is not a claim |
 | `tags` | Max 100; `milestone:<name>` feeds the milestones widget |
 | `links`, `dependsOn` | Read-only here; dependencies are not enforced |
 | `trashedAt` | Set while in the trash |
@@ -29,7 +29,7 @@ These are the names the API returns. The project is the `:name` in the path.
 
 A task listed as `T-007.dup_<suffix>` shares its stored id with another one. Adding a subtask to it or linking a spec answers `409 DUPLICATE_TASK_ID`; move or re-parent it to give it an id of its own.
 
-Titles and descriptions are UTF-8 in their natural spelling (`files` § Content Encoding).
+Titles and descriptions are UTF-8 in their natural spelling: do not transliterate them to ASCII (`files` § Content Encoding).
 
 ## Endpoints
 
@@ -74,7 +74,7 @@ The retired `blocked` is `400`; other fields are ignored. The answer is `{ ok, t
 
 ### Task discipline and structure review
 
-A project's `taskDiscipline` is `list`, `standard` or `development` (`GET/PUT /projects/:name/task-discipline`). Form never blocks creation. On `standard` and `development` a new task may get `structureReview { status, reviewer, reviewedAt, reasons }` for `missing_description` or `title_pattern` (a bare verb stub). A later `PUT` that fixes the cause removes the reason. `POST /projects/:name/tasks/:id/structure-review` acknowledges a pending one (no human credential needed; a second call is `409`).
+A project's `taskDiscipline` is `list`, `standard` or `development` (`GET/PUT /projects/:name/task-discipline`). Form never blocks creation. On `standard` and `development` a new task (never a later `PUT`) may get `structureReview { status, reviewer, reviewedAt, reasons }` for `missing_description` or `title_pattern` (a bare verb stub). A later `PUT` that fixes the cause removes the reason. `POST /projects/:name/tasks/:id/structure-review` acknowledges a pending one (no human credential needed; a second call is `409`). `reviewed` is a human's explicit "fine as is": acknowledge only when the user decides so.
 
 Specify is optional (`specify`), and `governance/mode` is not a task-creation gate.
 
@@ -97,7 +97,7 @@ PUT /projects/:name/tasks/:id
 
 No claim is needed. Other fields are ignored (`parentId`: use `/parent`), and the retired `blocked` is `400`.
 
-Status rules: `review → done` is `409`, use `/approve`. Leaving `done` for `open`, `backlog`, `in-progress` or `review` is `409` without `adminOverride: true` and a `reason`. Changing a claimed task's status with another `actor` is `403 NOT_OWNER`. `review` and `done` end the claim.
+Status rules: `review → done` is `409`, use `/approve`. Leaving `done` for `open`, `backlog`, `in-progress` or `review` is `409` without `adminOverride: true` and a `reason`. Changing a claimed task's status with another `actor` is `403 NOT_OWNER`. `review` and `done` end the claim. `review` waits for the user: never set your own work to `done`, and use `adminOverride` only when the user asks for it.
 
 ### Description vs spec
 
@@ -108,10 +108,10 @@ Status rules: `review → done` is `409`, use `/approve`. Leaving `done` for `op
 
 ### Delete, trash, archive
 
-- **Archive** (`status: archived`): top-level tasks only, once all subtasks are `done`; they are archived with it.
+- **Archive** (`status: archived`): top-level tasks only, once all subtasks are `done` or `archived`; they are archived with it.
 - **Trash** (`trashedAt`): restorable. Trashing a parent leaves its subtasks where they are.
-- **Delete** (`DELETE`): no undo — only on explicit instruction. A parent needs `?mode=keep-children`, or `?mode=all` with body `{ "confirmation": "delete-task-cascade" }`. The task's own spec goes with it; shared specs and `context/` files stay.
-- **Empty trash:** `DELETE /projects/:name/tasks/trash` with `{ "confirmation": "empty-trash" }`.
+- **Delete** (`DELETE`): permanent, no undo — only when the user explicitly asks. A parent needs `?mode=keep-children`, or `?mode=all` with body `{ "confirmation": "delete-task-cascade" }`. The task's own spec goes with it; shared specs and `context/` files stay.
+- **Empty trash:** permanently deletes every trashed task of the project, also ones you did not trash. No undo — only when the user explicitly asks. `DELETE /projects/:name/tasks/trash` with `{ "confirmation": "empty-trash" }`.
 
 ### Coordination
 
@@ -134,12 +134,12 @@ Paths below start with `/projects/:name/tasks/:id`.
 | `POST` | `…/release` | `{ agent, force? }` — back to `open` or `backlog` |
 | `POST` | `…/comment` | `{ agent, message, kind?, questionId? }` (`author` instead of `agent` for people) |
 | `POST` | `…/route` | `{ agent }`; empty clears |
-| `POST` | `…/approve` | `{ actor?, reason? }` — `review → done`; the approver need not be the claimant |
-| `POST` | `…/reject` | `{ actor?, reason, target? }` — `reason` required; `target` `in-progress` (default) or `blocked`. `409` unless in `review` |
+| `POST` | `…/approve` | `{ actor?, reason? }` — `review → done`. Only on the user's or their reviewer's decision, never your own work |
+| `POST` | `…/reject` | `{ actor?, reason, target? }` — same rule as `approve`; `reason` required; `target` `in-progress` (default) or `blocked`. `409` unless in `review` |
 | `POST` | `…/move` | `{ toProject }` — top-level task with subtasks; new ids, specs move along |
 | `POST` | `…/parent` | `{ parentId }` (`null` detaches); new id |
 | `GET` | `…/checkpoints`, `…/comments`, `…/events` | History |
-| `POST` | `…/stuck-indicator/retry`, `…/stuck-indicator/clear` | Re-evaluate or clear the stuck signal; lifecycle and work state stay |
+| `POST` | `…/stuck-indicator/retry`, `…/stuck-indicator/clear` | Re-evaluate or clear the stuck signal (use these, not a `PUT`); lifecycle and work state stay |
 
 `GET /tasks/stuck?staleThreshold=` covers all projects (`compliance`).
 
@@ -163,9 +163,9 @@ Active project is context loading, not access control. It is stored per agent; a
 
 - `GET` resolves **session → agent → null**, returns `binding` (`session`, `agent` or `null`) and echoes `sessionKey`.
 - `PUT` with `sessionKey` writes only that session's binding; `project: null` removes it, and the agent-level project applies again.
-- A successful `claim`, or a `start` that holds a task, binds the session and reports `sessionBinding`. `checkpoint` and `complete` only refresh an existing binding.
+- A successful `claim`, or a `start` that holds a task, binds the session and reports `sessionBinding`. `checkpoint` and `complete` only refresh an existing binding. None of these changes the agent-level project.
 - `sessionKey` is at most 256 characters without control characters (`400`). It is **context, never authorization**. Without it everything works agent-wide.
-- Session bindings expire after the idle TTL, like agent activations.
+- Session bindings expire after the idle TTL, like agent activations; the agent-level project then applies.
 
 Agent ids are stable, lowercase kebab-case, at most 64 characters; placeholders and workspace or replay ids are `400`.
 

@@ -243,6 +243,27 @@ async function run() {
     const failedSessionId = res.body.sessionId;
     res = await fetchJson(base, 'GET', `/api/specify/sessions/${failedSessionId}`);
     ok(res.status === 200 && res.body?.status === 'created', 'async gateway failure does not abort dashboard-owned session');
+
+    // T-542-3: the instructions an agent receives work when followed as printed.
+    gateway.setMode('ok');
+    const followed = await fetchJson(base, 'POST', `/api/projects/${PROJECT}/canvas/notes`, { text: 'Follow the instructions', color: 'yellow', x: 10, y: 10 });
+    const followedNote = followed.body.note.id;
+    const hooksBefore = gateway.calls.length;
+    await fetchJson(base, 'POST', `/api/projects/${PROJECT}/canvas/promote`, { notes: [followedNote], agentId: 'test-other-agent' });
+    await waitForGatewayCalls(gateway, hooksBefore + 1);
+    const instructions = String(gateway.calls[hooksBefore]?.body?.message || '');
+    const answerPath = instructions.match(/POST (\/api\/specify\/sessions\/\S+\/answer)/)?.[1];
+    const confirmPath = instructions.match(/POST (\/api\/specify\/sessions\/\S+\/confirm) /)?.[1];
+    const printed = instructions.match(/\{"action":"proposal".*\}/)?.[0];
+    ok(Boolean(answerPath && confirmPath && printed) && instructions.indexOf(answerPath) < instructions.indexOf(confirmPath),
+      'instructions send the proposal first and persist through confirm');
+    res = await fetchJson(base, 'POST', answerPath, {
+      ...JSON.parse(printed || '{}'), summary: 'Followed', specContent: '# Followed', taskBreakdown: [{ title: 'Followed' }],
+    });
+    ok(res.status === 200 && res.body?.session?.status === 'proposal-ready', 'the printed proposal body is accepted');
+    res = await fetchJson(base, 'POST', confirmPath, { approved: true });
+    ok(res.status === 200 && res.body?.createdTasks?.length === 1 && res.body?.specPath && res.body?.cleanedNotes?.includes(followedNote),
+      'confirm writes the task and its spec and removes the note');
   } catch (err) {
     if (logs) console.error(logs);
     throw err;
