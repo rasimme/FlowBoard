@@ -118,6 +118,19 @@ async function withDashboard(fn) {
       await start();
       return result;
     },
+    /** The next call that reaches this point fails; see the fault preload. */
+    arm: fault => fs.writeFileSync(faultFile, fault),
+    spec: (project, rel) => fs.existsSync(path.join(paths.projectsDir, project, rel)),
+    links(project) {
+      // The service reads the index from the workspace; the harness keeps that apart.
+      try {
+        return JSON.parse(fs.readFileSync(path.join(paths.workspace, 'projects', project, 'specs', '_index.json'), 'utf8'));
+      } catch { return {}; }
+    },
+    async comments(project, id) { return JSON.stringify((await api('GET', `/projects/${project}/tasks/${id}/comments`)).body); },
+    archive: (project, id) => api('PUT', `/projects/${project}/tasks/${id}`, { status: 'archived', adminOverride: true, reason: 'test' }),
+    trash: (project, id) => api('PUT', `/projects/${project}/tasks/${id}`, { trashedAt: new Date().toISOString() }),
+    emptyTrash: project => api('DELETE', `/projects/${project}/tasks/trash`, { confirmation: 'empty-trash' }),
     async crashDuring(fault, request) {
       fs.writeFileSync(faultFile, fault);
       await request().catch(() => null);
@@ -342,6 +355,173 @@ async function startsWithDuplicates(d) {
   ok(unique(d.stored('out').map(t => t.id)) && d.stored('family').length === 2, 'and the deleted one gets an id of its own');
 }
 
+// Two tasks of a project with one stored id: the first one has the spec.
+async function twins(d, project) {
+  await d.projects(project);
+  const first = await d.create(project, { title: 'First', spec: `${project} spec` });
+  await d.create(project, { title: 'Second' });
+  return first;
+}
+const share = (d, project, first) => d.setStored(project, 'Second', { id: first.id });
+const listed = async (d, project, title) => byTitle(await d.list(project), title)?.id;
+
+async function sharedIdsKeepSpecs(d) {
+  console.log('# (4) while an id is shared, delete and move leave spec files and links alone');
+  const names = ['arch', 'archmove', 'bin', 'emptied', 'undone', 'gone', 'under', 'confirm'];
+  const first = {};
+  for (const name of names) first[name] = await twins(d, name);
+  await d.projects('sink', 'casc');
+
+  // A subtask id shared with a task outside the family that is deleted.
+  const parent = await d.create('casc', { title: 'Parent', spec: 'parent spec' });
+  const sub = await d.create('casc', { title: 'Sub', parentId: parent.id, spec: 'sub spec' });
+  await d.create('casc', { title: 'Elsewhere' });
+
+  await d.restart(() => {
+    for (const name of names) share(d, name, first[name]);
+    d.setStored('casc', 'Elsewhere', { id: sub.id });
+  });
+  const kept = name => d.spec(name, first[name].specFile) && d.links(name)[first[name].id] === first[name].specFile;
+
+  // Status changes, then a restart: the second task now holds the plain id.
+  await d.archive('arch', first.arch.id);
+  await d.archive('archmove', first.archmove.id);
+  await d.trash('bin', first.bin.id);
+  await d.trash('emptied', first.emptied.id);
+  const dupBefore = await listed(d, 'undone', 'Second');
+  d.arm('moveWithSubtasks');
+  let r = await d.move('undone', first.undone.id, 'sink');
+  ok(r.status >= 400, `a move is taken back (status ${r.status})`);
+  await d.restart();
+  ok(await listed(d, 'undone', 'First') === first.undone.id && await listed(d, 'undone', 'Second') === dupBefore,
+    'a move that was taken back does not swap the ids');
+
+  r = await d.remove('arch', await listed(d, 'arch', 'Second'));
+  ok(r.status === 200 && kept('arch') && r.body.keptSpecs?.join() === first.arch.specFile,
+    'archived, restart, delete: file and link stay and the answer names them');
+
+  const second = await listed(d, 'archmove', 'Second');
+  r = await d.move('archmove', second, 'sink');
+  ok(r.status === 200 && kept('archmove') && !r.body.task.specFile
+    && (await d.comments('sink', r.body.task.id)).includes(first.archmove.specFile),
+  'archived, restart, move: the spec stays behind and the comment says so');
+
+  r = await d.remove('bin', await listed(d, 'bin', 'Second'));
+  ok(r.status === 200 && kept('bin'), 'in the trash, restart, delete: file and link stay');
+
+  r = await d.emptyTrash('emptied');
+  ok(r.status === 200 && kept('emptied'), 'emptying the trash keeps the link of a shared id');
+  await d.restart();
+  await d.remove('emptied', await listed(d, 'emptied', 'Second'));
+  ok(kept('emptied'), 'and the task that stayed does not take the file with it later');
+
+  await d.remove('undone', await listed(d, 'undone', 'Second'));
+  ok(kept('undone'), 'move taken back, restart, delete: file and link stay');
+
+  // The task with the spec leaves while the id is shared.
+  r = await d.move('gone', first.gone.id, 'sink');
+  ok(r.status === 200 && kept('gone') && !r.body.task.specFile, 'moving the first task leaves file and link');
+  await d.restart();
+  await d.remove('gone', await listed(d, 'gone', 'Second'));
+  ok(kept('gone'), 'the task left behind, alone with the id now, does not delete that file');
+
+  const target = await d.create('under', { title: 'Target' });
+  r = await d.api('POST', `/projects/under/tasks/${first.under.id}/parent`, { parentId: target.id });
+  ok(r.status === 200 && kept('under') && !r.body.task.specFile, 're-parenting leaves the link of a shared id where it is');
+
+  r = await d.api('DELETE', `/projects/casc/tasks/${parent.id}?mode=all`, { confirmation: 'delete-task-cascade' });
+  ok(r.status === 200 && d.spec('casc', sub.specFile) && d.links('casc')[sub.id] === sub.specFile
+    && !d.spec('casc', parent.specFile), 'cascade delete: only the spec under the shared id stays');
+
+  // Once one task is left, linking its spec again settles whose it is.
+  await d.move('confirm', await listed(d, 'confirm', 'Second'), 'sink');
+  r = await d.api('PUT', `/projects/confirm/tasks/${first.confirm.id}`, { specFile: first.confirm.specFile });
+  await d.remove('confirm', first.confirm.id);
+  ok(r.status === 200 && !d.spec('confirm', first.confirm.specFile), 'after linking it again the spec is deleted with its task');
+}
+
+async function listedIdsStayWithTheirTask(d) {
+  console.log('# (5) a listed id never comes to mean another task');
+  await d.projects('three', 'filed', 'sink', 'real', 'order', 'sub', 'reserve', 'reserve-dst');
+  for (const project of ['three', 'filed', 'real', 'order']) {
+    for (const title of ['A', 'B', 'C']) await d.create(project, { title });
+  }
+  const p1 = await d.create('sub', { title: 'P1' });
+  const p2 = await d.create('sub', { title: 'P2' });
+  await d.create('sub', { title: 'S2', parentId: p2.id });
+
+  await d.restart(() => {
+    for (const project of ['three', 'filed']) for (const title of ['B', 'C']) d.setStored(project, title, { id: 'T-001' });
+    d.setStored('real', 'B', { id: 'T-001' });
+    // What an import of an exported duplicate stores: an id that looks listed.
+    d.setStored('real', 'C', { id: `T-001.dup_${byTitle(d.stored('real'), 'B').task_id.slice(-16)}` });
+    d.setStored('order', 'B', { id: 'T-001' });
+    d.setStored('order', 'A', { trashedAt: new Date().toISOString() });
+    d.setStored('sub', 'P2', { id: p1.id });
+    d.setStored('sub', 'S2', { parentId: p1.id });
+  });
+
+  const b = await listed(d, 'three', 'B');
+  const c = await listed(d, 'three', 'C');
+  ok(b === `T-001.dup_${byTitle(d.stored('three'), 'B').task_id.slice(-16)}` && c !== b,
+    `a listed id is made from the task's own internal id (${b})`);
+
+  const real = byTitle(d.stored('real'), 'C').id;
+  ok(await listed(d, 'real', 'C') === real && await listed(d, 'real', 'B') === `${real}X` && await allFindable(d, 'real'),
+    'a stored id that looks listed stays with its task');
+  ok(await listed(d, 'order', 'B') === 'T-001' && await allFindable(d, 'order'), 'a live task keeps the id over a trashed one');
+
+  // The first task leaves or is archived, then a restart.
+  const filedB = await listed(d, 'filed', 'B');
+  await d.move('three', 'T-001', 'sink');
+  await d.archive('filed', 'T-001');
+  await d.restart();
+  const stale = [['three', b], ['filed', filedB]];
+  for (const [project, id] of stale) {
+    const before = d.snapshot(project);
+    const task = `/projects/${project}/tasks/${id}`;
+    const calls = [
+      ['GET', task], ['PUT', task, { priority: 'low' }], ['DELETE', task],
+      ['POST', `${task}/comment`, { message: 'x', author: 'tester' }],
+      ['POST', `${task}/claim`, { agent: 'tester' }],
+      ['POST', `${task}/checkpoint`, { agent: 'tester', message: 'x' }],
+      ['POST', `${task}/complete`, { agent: 'tester' }],
+      ['POST', `${task}/move`, { toProject: 'sink' }],
+      ['POST', `${task}/parent`, { parentId: null }],
+      ['GET', `${task}/comments`], ['GET', `${task}/checkpoints`],
+      ['POST', `${task}/release`, { agent: 'tester' }], ['POST', `${task}/route`, { agent: 'tester' }],
+    ];
+    const statuses = [];
+    for (const call of calls) statuses.push((await d.api(...call)).status);
+    ok(statuses.every(s => s === 404) && d.snapshot(project) === before,
+      `${project}: an id that is no longer listed answers 404 and changes nothing (${statuses.join(' ')})`);
+  }
+  ok(await listed(d, 'three', 'C') === c && (await d.get('three', c)).title === 'C', 'the other listed id still means its task');
+
+  const search = async q => (await d.api('GET', `/search?q=${encodeURIComponent(q)}`)).body.tasks.map(t => `${t.project}/${t.title}`);
+  ok((await search(c)).join() === 'three/C' && (await search(c.toLowerCase())).join() === 'three/C', 'searching a listed id finds its task');
+
+  // A re-parent that fails for a subtask of a listed parent stores what was there.
+  const s2 = await listed(d, 'sub', 'S2');
+  for (const fault of ['setParent', 'metadata:1']) {
+    d.arm(fault);
+    const r = await d.api('POST', `/projects/sub/tasks/${s2}/parent`, { parentId: null });
+    ok(r.status >= 400 && byTitle(d.stored('sub'), 'S2').parentId === p1.id,
+      `re-parent failing after ${fault} writes back the stored parent id`);
+  }
+
+  // The highest subtask number belongs to a deleted subtask: it stays taken.
+  const main = await d.create('reserve', { title: 'Main' });
+  await d.create('reserve', { title: 'Kept', parentId: main.id });
+  const last = await d.create('reserve', { title: 'Removed', parentId: main.id });
+  await d.remove('reserve', last.id);
+  const moved = (await d.move('reserve', main.id, 'reserve-dst')).body.task.id;
+  const removed = byTitle(d.stored('reserve-dst'), 'Removed').id;
+  const added = await d.create('reserve-dst', { title: 'Added', parentId: moved });
+  ok(added.id !== removed && unique(d.stored('reserve-dst').map(t => t.id)),
+    `the id of a moved deleted subtask stays taken (${removed}, ${added.id})`);
+}
+
 async function survivesHardCrash(d, fault, label) {
   console.log(`# (3) hard crash in the middle of a move: ${label}`);
   const name = fault.replace(/[^a-z0-9]/gi, '').toLowerCase();
@@ -367,6 +547,13 @@ async function survivesHardCrash(d, fault, label) {
     && (await d.get(dst, resident.id)).specFile === resident.specFile, 'the resident tasks keep ids and spec');
   ok(moved && ['Moved sub 1', 'Moved sub 2'].every(title => byTitle(tasks, title)?.parentId === moved.id),
     'the moved subtasks are listed under the moved task');
+
+  // Taking a move back moves the task twice; it has not newly arrived.
+  const ids = list => list.map(t => `${t.title}=${t.id}`).sort().join();
+  d.arm('moveWithSubtasks');
+  await d.move(dst, resident.id, src);
+  await d.restart();
+  ok(ids(await d.list(dst)) === ids(tasks), 'after a move that was taken back every task keeps its listed id');
 }
 
 (async () => {
@@ -374,6 +561,8 @@ async function survivesHardCrash(d, fault, label) {
   const scenarios = [
     moveRenumbersEverything,
     startsWithDuplicates,
+    sharedIdsKeepSpecs,
+    listedIdsStayWithTheirTask,
     d => survivesHardCrash(d, 'crash:moveWithSubtasks', 'before any new id'),
     d => survivesHardCrash(d, 'crash:metadata:2', 'after the main task has its new id'),
   ];

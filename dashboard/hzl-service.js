@@ -834,23 +834,31 @@ async function rebuildCache() {
   return fbByProject;
 }
 
-// When the task came to the project it is in: the event that created it there
-// or moved it there last.
-function _arrivalInProject(ulid) {
+// Since when the task has held this id in this project: the first event that
+// gave it both. A move or re-parent that was taken back does not count anew.
+function _heldSince(task, project, id) {
   try {
-    return _eventsDb.prepare('SELECT MAX(id) AS n FROM events WHERE task_id = ? AND type IN (?, ?)')
-      .get(ulid, _EventType.TaskCreated, _EventType.TaskMoved)?.n ?? 0;
+    const events = _eventsDb.prepare('SELECT id, type, data FROM events WHERE task_id = ? AND type IN (?, ?, ?) ORDER BY id')
+      .all(task.task_id, _EventType.TaskCreated, _EventType.TaskMoved, _EventType.TaskUpdated);
+    let at = {};
+    for (const event of events) {
+      const data = JSON.parse(event.data);
+      if (event.type === _EventType.TaskCreated) at = { project: data.project, id: data.metadata?.flowboard?.id };
+      else if (event.type === _EventType.TaskMoved) at.project = data.to_project;
+      else if (data.field === 'metadata') at.id = data.new_value?.flowboard?.id;
+      if (at.project === project && at.id === id) return event.id;
+    }
   } catch (e) {
     console.warn('[hzl-service] arrival order unknown:', e.message);
-    return 0;
   }
+  return Number.MAX_SAFE_INTEGER;
 }
 
 // Map every task to an id of its own. Earlier versions could leave several
 // tasks of a project with one stored id (T-545). Nothing is rewritten: one of
-// them is listed under it, the others as `<id>.dup<n>`, and each is reported.
+// them is listed under it, the others as `<id>.dup_<suffix>`, and each is reported.
 // The id stays with a live task before a trashed or archived one, then with the
-// task that was in the project first, which also keeps the spec linked to it.
+// task that held it in the project first.
 function _assignIds(hzlTasks) {
   const holders = new Map(); // "project:id" → tasks storing it
   for (const task of hzlTasks) {
@@ -867,21 +875,22 @@ function _assignIds(hzlTasks) {
   const rank = task => (task.status === 'archived' ? 2 : 0) + (task.metadata.flowboard.trashedAt ? 1 : 0);
 
   for (const [key, tasks] of holders) {
+    const { project } = tasks[0];
+    const id = tasks[0].metadata.flowboard.id;
     if (tasks.length > 1) {
-      const arrived = new Map(tasks.map(t => [t.task_id, _arrivalInProject(t.task_id)]));
-      tasks.sort((a, b) => rank(a) - rank(b) || arrived.get(a.task_id) - arrived.get(b.task_id)
+      const since = new Map(tasks.map(t => [t.task_id, _heldSince(t, project, id)]));
+      tasks.sort((a, b) => rank(a) - rank(b) || since.get(a.task_id) - since.get(b.task_id)
         || a.task_id.localeCompare(b.task_id));
     }
     const [first, ...others] = tasks;
     claim(key, first);
     if (others.length === 0) continue;
 
-    const { project } = first;
-    const id = first.metadata.flowboard.id;
-    let n = 0;
     const listed = others.map(task => {
-      let alias;
-      do { alias = `${id}.dup${++n}`; } while (holders.has(`${project}:${alias}`));
+      // Built from the task's own ULID, so it can never come to mean another
+      // task, also after a restart. No "-": subtask numbers follow the last one.
+      let alias = `${id}.dup_${task.task_id.slice(-16)}`;
+      while (holders.has(`${project}:${alias}`)) alias += 'X'; // an imported id can look like this
       _aliasIds.set(task.task_id, alias);
       claim(`${project}:${alias}`, task);
       return `${alias} (${task.task_id})`;
@@ -891,6 +900,41 @@ function _assignIds(hzlTasks) {
       + `listed as ${[`${id} (${first.task_id})`, ...listed].join(', ')}. `
       + 'Move a .dup task to another project or re-parent it to give it an id of its own.'
     );
+  }
+}
+
+// The tasks of a project that store one id. The spec link under that id could
+// belong to any of them.
+function _holdersOf(project, storedId) {
+  return _taskService.db.prepare(
+    "SELECT task_id FROM tasks_current WHERE project = ? AND json_extract(metadata, '$.flowboard.id') = ?"
+  ).all(project, storedId).map(row => row.task_id);
+}
+
+// True while delete and move must leave the link and its file where they are.
+// The mark outlives the sharing: a task leaving does not settle whose link it is.
+function _specLinkInDoubt(project, ulid) {
+  const fb = _taskService.getTaskById(ulid)?.metadata?.flowboard;
+  return Boolean(fb?.id) && (fb.sharedId === fb.id || _holdersOf(project, fb.id).length > 1);
+}
+
+function isSpecLinkInDoubt(project, flowboardId) {
+  const ulid = _fbToUlid.get(`${project}:${flowboardId}`);
+  return Boolean(ulid) && _specLinkInDoubt(project, ulid);
+}
+
+// Call before tasks leave their ids (move, re-parent, emptied trash): the ones
+// that stay with a linked id are marked.
+function _markRemainingHolders(project, leaving) {
+  let index = null;
+  try { index = _readSpecsIndex(project); } catch { /* unreadable: any id may have a link */ }
+  const gone = new Set(leaving);
+  for (const ulid of gone) {
+    const id = _taskService.getTaskById(ulid)?.metadata?.flowboard?.id;
+    if (!id || (index && !index[id])) continue;
+    for (const other of _holdersOf(project, id)) {
+      if (!gone.has(other)) _updateMetadata(other, { flowboard: { sharedId: id } });
+    }
   }
 }
 
@@ -1895,6 +1939,10 @@ function emptyTrash(project) {
   }
   if (victims.length === 0) return { removed, failed };
 
+  // Links under a shared id stay (T-545); decided while all holders exist.
+  const inDoubt = new Set(victims.filter(v => _specLinkInDoubt(project, v.ulid)).map(v => v.id));
+  _markRemainingHolders(project, victims.map(v => v.ulid));
+
   const taskIds = victims.map(v => v.ulid);
   const cacheDb = _taskService.db;
   const eventsDb = _taskService.eventsDb;
@@ -1932,16 +1980,19 @@ function emptyTrash(project) {
 
   // The tasks are gone for good: their links go, so a reused id cannot inherit
   // them. The spec files stay (T-542-2).
+  const keptSpecs = [];
   try {
     const index = _readSpecsIndex(project);
-    const linked = removed.filter(id => id in index);
+    const linked = removed.filter(id => id in index && !inDoubt.has(id));
+    keptSpecs.push(...removed.filter(id => id in index && inDoubt.has(id)).map(id => index[id]));
     if (linked.length > 0) {
       for (const id of linked) delete index[id];
       _saveSpecsIndex(project, index);
     }
   } catch (err) { console.warn('[emptyTrash]', err.message); }
+  if (keptSpecs.length > 0) console.warn(`[emptyTrash] spec links of shared ids kept in "${project}": ${keptSpecs.join(', ')}`);
 
-  return { removed, failed };
+  return { removed, failed, keptSpecs };
 }
 
 /**
@@ -2109,7 +2160,7 @@ function getProjectStats(project) {
 }
 
 // A `.dup` listing holds its number too: the stored id behind it is still taken.
-const TOP_LEVEL_ID = /^T-(\d+)(?:\.dup\d+)?$/;
+const TOP_LEVEL_ID = /^T-(\d+)(?:\.dup_\w+)?$/;
 
 /**
  * Generate next top-level task ID for a project.
@@ -2171,6 +2222,12 @@ function setSpecLink(project, flowboardId, specFile) {
     index[flowboardId] = specFile;
   }
   _saveSpecsIndex(project, index);
+
+  // Linking or unlinking by hand settles whose spec it is (T-545).
+  const ulid = _fbToUlid.get(`${project}:${flowboardId}`);
+  if (ulid && _taskService.getTaskById(ulid)?.metadata?.flowboard?.sharedId) {
+    _updateMetadata(ulid, { flowboard: { sharedId: undefined } });
+  }
 
   // Update cache
   const cached = _cache.get(`${project}:${flowboardId}`);
@@ -2247,7 +2304,10 @@ function recalcParentStatus(project, parentId) {
 function _stageSpecMove(project, toProject, moving) {
   const fromIndex = _readSpecsIndex(project);
   const toIndex = _readSpecsIndex(toProject);
-  const linked = moving.some(t => fromIndex[t.oldId]);
+  // A link in doubt stays behind with its file (T-545).
+  const carrying = moving.filter(t => !t.keepLink);
+  const kept = moving.filter(t => t.keepLink && fromIndex[t.oldId]).map(t => ({ oldId: t.oldId, link: fromIndex[t.oldId] }));
+  const linked = carrying.some(t => fromIndex[t.oldId]);
   let transfer = { links: {}, carried: [], retire: [], skipped: [], durable: true, discard() {} };
   if (linked) {
     if (!_specFiles) {
@@ -2259,7 +2319,7 @@ function _stageSpecMove(project, toProject, moving) {
       resolve: _specFiles.resolve,
       fromIndex,
       toIndex,
-      tasks: moving,
+      tasks: carrying,
     });
   }
 
@@ -2277,6 +2337,7 @@ function _stageSpecMove(project, toProject, moving) {
 
   return {
     skipped: transfer.skipped,
+    kept,
     abort() {
       try {
         if (targetChanged) _saveSpecsIndex(toProject, toIndex);
@@ -2339,6 +2400,12 @@ function _moveTaskRecords(project, toProject, moving) {
   }
 }
 
+// Says in the log and in the task's comment that a link did not follow it.
+function _keptLinkNote(project, oldId, link) {
+  console.warn(`[hzl-service] spec link kept at ${project}:${oldId} (shared id): ${link}`);
+  return ` Spec link "${link}" of ${oldId} stayed in project "${project}": the id was shared, so it may belong to another task.`;
+}
+
 /**
  * T-302: move a top-level task (with its subtasks) to another project.
  * FlowBoard ids are project-scoped, so the task and its subtasks receive
@@ -2383,6 +2450,9 @@ function moveTaskToProject(project, flowboardId, toProject) {
     ...subtasks.map(([subUlid, oldId], i) => ({ ulid: subUlid, oldId, newId: `${newId}-${firstNumber + i}`, parentId: newId })),
   ];
 
+  for (const t of moving) t.keepLink = _specLinkInDoubt(project, t.ulid);
+  _markRemainingHolders(project, moving.map(t => t.ulid));
+
   const specs = _stageSpecMove(project, toProject, moving);
   try {
     _moveTaskRecords(project, toProject, moving);
@@ -2404,7 +2474,8 @@ function moveTaskToProject(project, flowboardId, toProject) {
   for (const t of [...moving.slice(1), moving[0]]) _resyncCachedTask(t.ulid);
 
   try {
-    const lost = specs.skipped.map(s => ` Spec link "${s.link}" of ${s.oldId} was not carried over (${s.reason}).`).join('');
+    const lost = specs.skipped.map(s => ` Spec link "${s.link}" of ${s.oldId} was not carried over (${s.reason}).`).join('')
+      + specs.kept.map(s => _keptLinkNote(project, s.oldId, s.link)).join('');
     addComment(toProject, newId, { message: `Moved from project "${project}" (was ${flowboardId}).${lost}`, author: 'system' });
   } catch (e) { console.warn('[move] audit comment failed:', e.message); }
 
@@ -2444,7 +2515,10 @@ function setTaskParent(project, flowboardId, newParentId) {
   // The spec link is keyed by task id (T-542-2): record it under the new id
   // first and drop the old key only once the task really carries the new one.
   const index = _readSpecsIndex(project);
-  const link = index[flowboardId];
+  // A link in doubt stays where it is (T-545).
+  const keptLink = _specLinkInDoubt(project, ulid) ? index[flowboardId] : undefined;
+  const link = keptLink ? undefined : index[flowboardId];
+  _markRemainingHolders(project, [ulid]);
   const staged = { ...index };
   if (link) staged[newId] = link; else delete staged[newId];
   const indexChanged = Boolean(link) || newId in index;
@@ -2483,10 +2557,11 @@ function setTaskParent(project, flowboardId, newParentId) {
     if (pid) { try { recalcParentStatus(project, pid); } catch (e) { console.warn('[reparent] recalc:', e.message); } }
   }
   try {
+    const note = keptLink ? _keptLinkNote(project, flowboardId, keptLink) : '';
     addComment(project, newId, {
-      message: target
+      message: (target
         ? `Re-parented under ${target} (was ${flowboardId})`
-        : `Promoted to top-level task (was ${flowboardId})`,
+        : `Promoted to top-level task (was ${flowboardId})`) + (note && `.${note}`),
       author: 'system',
     });
   } catch (e) { console.warn('[reparent] audit comment failed:', e.message); }
@@ -5289,6 +5364,7 @@ module.exports = {
   getSpecsIndex,
   assertSpecsIndexReadable,
   assertOwnId,
+  isSpecLinkInDoubt,
   setSpecFileAccess,
   recalcParentStatus,
   ensureProject,
