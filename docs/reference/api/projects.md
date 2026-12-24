@@ -132,7 +132,7 @@ Reverses a hard-delete: untombstones the project and moves its folder back from 
 
 ## `GET /api/projects/:name/bootstrap`
 
-Returns the start document for a project: active-project header, task state, the project's `PROJECT.md`, and the rules manifest with when to load which section. Used by external agents. The rule texts are not in it; fetch them per section from `/rules/:section` (ADR-0048).
+Returns the start document for a project: active-project header, the rules manifest with when to load which section, task state, and the project's `PROJECT.md`. Used by external agents. The rule texts are not in it; fetch them per section from `/rules/:section` (ADR-0048).
 
 **Query:** `rules=full` (optional) embeds every rule section, for a client that cannot make follow-up requests. Any other value gives the default.
 

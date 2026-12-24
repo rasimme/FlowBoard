@@ -17,9 +17,10 @@ undid the lazy loading of ADR-0005. The external startup instruction and the
 task handoff told agents to fetch it.
 
 ## Decision
-1. **Rules are named, not included.** The default answer carries the task state,
-   `PROJECT.md`, the rules manifest with its addresses filled in, and when to
-   load which section.
+1. **Rules are named, not included.** The default answer carries the rules
+   manifest with its addresses filled in and when to load which section, then
+   the task state and `PROJECT.md`. The manifest comes first, so a long or
+   oddly formatted project text cannot push it out of sight.
 2. **The answer says so itself.** It states that the rule texts are missing and
    gives a trigger for every section, so a client that still follows an older
    startup instruction does not work without rules unawares.

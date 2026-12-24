@@ -2,7 +2,7 @@
 
 ## What
 
-FlowBoard's project-context system loads operational rules **on demand**, not all at once. There are two delivery paths. The OpenClaw-managed **hook** injects only the *manifest* of available rule sections — names, one-line labels, a URL template, and (since T-296) an action→section mapping — so the agent fetches a section only when it needs it. The **bootstrap endpoint** (`GET /api/projects/:name/bootstrap`), used by external agents, returns task state, `PROJECT.md` and the same manifest, with a note that the rule texts are not in it; `?rules=full` embeds every section, for agents that cannot make per-section follow-up calls. Either way, the manifest is what teaches the agent that `/rules/<section>` exists and which section to read before which action.
+FlowBoard's project-context system loads operational rules **on demand**, not all at once. There are two delivery paths. The OpenClaw-managed **hook** injects only the *manifest* of available rule sections — names, one-line labels, a URL template, and (since T-296) an action→section mapping — so the agent fetches a section only when it needs it. The **bootstrap endpoint** (`GET /api/projects/:name/bootstrap`), used by external agents, returns the same manifest first, with a note that the rule texts are not in it, then task state and `PROJECT.md`; `?rules=full` embeds every section, for agents that cannot make per-section follow-up calls. Either way, the manifest is what teaches the agent that `/rules/<section>` exists and which section to read before which action.
 
 Concrete example: an agent that wants to claim a task fetches the `api-access` section. An agent that never touches the canvas never fetches `canvas`. The rules for sections the agent doesn't use never enter its run context.
 
@@ -26,7 +26,7 @@ The lazy-loading machinery is a small registry plus three endpoints.
 
 - `GET /api/projects/:name/rules/` — lists available sections (manifest).
 - `GET /api/projects/:name/rules/:section` — returns one section's markdown.
-- `GET /api/projects/:name/bootstrap` — returns the start document: task state, `PROJECT.md`, the manifest with addresses filled in, and when to load which section. No rule texts.
+- `GET /api/projects/:name/bootstrap` — returns the start document: the manifest with addresses filled in and when to load which section, then task state and `PROJECT.md`. No rule texts.
 - `GET /api/projects/:name/bootstrap?rules=full` — the same document with every section embedded (ADR-0048).
 
 **The injection path** (OpenClaw-managed agents): the `project-context` hook fires on `agent:bootstrap`, builds a document containing the active-project header, identity section, the rules **manifest** (not full content), the project's `PROJECT.md`, and a static directive to fetch task state live. It never requests or embeds live tasks, so task mutations do not invalidate the stable prompt content. The hook injects this as `FLOWBOARD.md` into `event.context.bootstrapFiles` (not `BOOTSTRAP.md`, which OpenClaw reserves for onboarding and filters out; see [Hook Architecture](hook-architecture.md)). See ADR-0001 for the live-inject decision; ADR-0004 for why on-disk copies are not authoritative.

@@ -18,8 +18,8 @@ function ok(c, m) { if (c) { pass++; console.log(`  ok - ${m}`); } else { fail++
 const PROJECT = 'small-start';
 const KNOWLEDGE = 'PROJECT-KNOWLEDGE-MARKER';
 
-// The full document as it was assembled before the small one existed, written
-// out here so that a change to it cannot pass unnoticed.
+// Order and framing of the full document as before the small one existed,
+// written out here. The manifest and the rule texts come from their builders.
 function fullDocument(rulesApi, projectMd, tasks) {
   const lines = [];
   lines.push(`# Active Project: ${PROJECT}\n`);
@@ -39,6 +39,16 @@ function fullDocument(rulesApi, projectMd, tasks) {
   }
   return lines.join('\n');
 }
+
+// A sentence saying that the plain bootstrap holds the rules. One that names
+// ?rules=full says where they really are.
+const CLAIM = /bootstrap[^\n]*?\b(bundles|embeds|eager|all (the )?rules|every (rule|section))\b|\bembedded in the (full )?bootstrap|\b(all (the )?rules|every (rule|section))\b[^\n]*?bootstrap/i;
+const falseClaims = text => text.split(/\n|(?<=[.;:])\s+/).filter(s => CLAIM.test(s) && !s.includes('rules=full'));
+const FORMER_CLAIMS = [
+  'This section is embedded in the bootstrap document and applies when a project is active.',
+  'For an older compatible server without this lightweight path, `/bootstrap` remains a **large, eager-loading fallback**, not the default;',
+  'The full bootstrap bundles all rules and is only a large compatibility fallback.',
+];
 
 async function run({ base, api, projectsDir }) {
   process.env.FLOWBOARD_PROJECTS_DIR = projectsDir;
@@ -75,6 +85,11 @@ async function run({ base, api, projectsDir }) {
   ok(fetched.every((r, i) => r.status === 200 && String(r.body).startsWith(rulesApi.readRuleSection(names[i]))),
     'every section is served at that address');
 
+  const knowledgeAt = doc.indexOf(`## Project Knowledge: ${PROJECT}`);
+  ok(['## Project Rules (lazy-load)', 'When to load what', 'Rule texts are not in this response']
+    .every(t => doc.indexOf(t) > 0 && doc.indexOf(t) < knowledgeAt),
+    'small answer puts the rules list and the notice before PROJECT.md');
+
   console.log('# 2. the full text on request, as before');
   const tasks = (await api('GET', `/projects/${PROJECT}/tasks`)).body.tasks;
   const expected = fullDocument(rulesApi, fs.readFileSync(projectMdPath, 'utf8'), tasks);
@@ -86,6 +101,21 @@ async function run({ base, api, projectsDir }) {
   ok(other.body === doc && String(full.body).length > doc.length * 3, 'any other value stays small');
   const unknown = await api('GET', '/projects/no-such-project/bootstrap?rules=full');
   ok(unknown.status === 503 && unknown.body?.contextReady === false, 'a project that is not ready still answers 503');
+
+  console.log('# 2b. the rule texts agree with the small answer');
+  ok(FORMER_CLAIMS.every(c => falseClaims(c).length === 1), 'the check recognises the three former sentences');
+  const claims = names.flatMap(n => falseClaims(rulesApi.readRuleSection(n)).map(s => `${n}: ${s}`));
+  ok(claims.length === 0, `no rule text says the plain bootstrap holds the rules${claims.length ? ` (${claims.join(' | ')})` : ''}`);
+  ok(['commands', 'key-principles'].every(n => rulesApi.readRuleSection(n).includes('?rules=full')),
+    'the rules that describe the bootstrap name ?rules=full');
+  const commands = rulesApi.readRuleSection('commands');
+  ok(!/\/rules` \(Markdown\)/.test(commands) && /\/rules` \(JSON: read its `manifest` field/.test(commands),
+    'the startup rule reads the rules list as JSON');
+  const identity = commands.slice(commands.indexOf('## Identity'), commands.indexOf('## HTTP parsing contract'));
+  ok(lines.some(l => l.includes('`agentId`') && l.includes('→ `commands`'))
+    && /Outside OpenClaw[^\n]*\n?[^\n]*`codex`/.test(identity)
+    && !/If neither bootstrap identity nor OpenClaw workspace convention is available, stop/.test(identity),
+    'the agentId trigger leads an external agent to a way to choose one');
 
   console.log('# 3. handoff and external startup instruction lead to the small answer');
   const handoff = String((await api('GET', `/projects/${PROJECT}/tasks/${task.id}/handoff`)).body);

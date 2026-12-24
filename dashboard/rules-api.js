@@ -363,6 +363,13 @@ function buildBootstrapDocument(projectName, options = {}) {
 
   const lines = [];
   lines.push(`# Active Project: ${projectName}\n`);
+  // T-513 (ADR-0048): without the rule texts, the list of rules leads the
+  // document, ahead of everything the project itself wrote.
+  if (!options.fullRules) {
+    lines.push(buildRulesManifest(projectName));
+    lines.push(buildRulesOnDemandNotice(projectName));
+    lines.push('');
+  }
   lines.push(buildOperationalTaskStateMarkdown(options.tasks, {
     blocker: options.taskStateBlocker,
   }));
@@ -375,13 +382,10 @@ function buildBootstrapDocument(projectName, options = {}) {
 
   // T-296: the rules manifest (pointer + action→section mapping) tells an
   // agent that the /rules endpoint exists and which section to consult for
-  // which action. T-513 (ADR-0048): the section texts are only embedded on
-  // request, for agents that cannot make on-demand /rules calls.
-  lines.push(`\n---\n`);
-  if (!options.fullRules) {
-    lines.push(buildRulesManifest(projectName));
-    lines.push(buildRulesOnDemandNotice(projectName));
-  } else {
+  // which action. T-513: the section texts are only embedded on request, for
+  // agents that cannot make on-demand /rules calls.
+  if (options.fullRules) {
+    lines.push(`\n---\n`);
     lines.push(buildRulesManifest());
 
     for (const { name, label } of SECTIONS) {
