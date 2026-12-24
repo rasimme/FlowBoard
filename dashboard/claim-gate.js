@@ -15,7 +15,7 @@
  *   answering NOT_OWNER;
  * - the caller's own finished task (review/done, `agent` kept as history)
  *   passes, so a closing checkpoint after complete still works;
- * - a parent task (one with subtasks) passes: it cannot be claimed, its
+ * - a parent task (one with subtasks) passes: it cannot be newly claimed, its
  *   status is aggregated from its subtasks, and orchestrators checkpoint it
  *   (production locks, stage notes). The service's owner check still applies;
  * - everything else has no claim to work under: NOT_CLAIMED.

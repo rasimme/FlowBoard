@@ -226,7 +226,7 @@ With `sessionKey`, a successful claim binds that session to the project (ADR-003
 
 **Response 200:** `{"ok": true, "task": {<task with claim fields populated>}, "assignment": {<see Assignment>}}`
 **409** `ALREADY_CLAIMED` — another agent holds an unexpired lease.
-**409** `PARENT_NOT_CLAIMABLE` — parent task blocks subtask claim.
+**409** `PARENT_NOT_CLAIMABLE` — the task has subtasks and the caller does not hold it: claim a subtask instead. A parent is never newly claimed. The agent that holds one (its claim is still set and the task is `in-progress`, `open` or `backlog`) may claim it again and gets **200** with `task` and `assignment`: owner, status and `claimedAt` stay, the lease is renewed.
 **403** `ROUTING_MISMATCH` — task is routed to a different agent.
 
 ### `POST /api/projects/:name/tasks/:id/release`
@@ -275,7 +275,7 @@ caller. **409** `EXCEPTION_REVIEW_IMMUTABLE` after the first review.
 Review/admin action — send a reviewed task back to actionable work with a required reason.
 
 **Body:** `{"actor"?: "<id>", "reason": "<text>", "target"?: "in-progress" | "blocked"}`
-- Default target is `in-progress`.
+- Default target is `in-progress`. A task that was `paused` is set back to `workState="working"`, so the rework is not hidden by the earlier pause.
 - `target: "blocked"` lands the task in `in-progress` with `workState="blocked"` so the reviewer can request changes without leaving the task adrift in review.
 
 **Response 200:** `{"ok": true, "task": {<task back in actionable state>}}`
@@ -307,7 +307,7 @@ Since T-526 ([ADR-0043](../../adr/0043-claim-required-for-agent-task-writes.md))
 - live claim of another agent — `403 NOT_OWNER`, as before;
 - the caller's own task after `complete` (`review`/`done`, `agent` kept as
   history) — allowed, so a closing checkpoint still works;
-- a parent task (one with subtasks) — not gated: it cannot be claimed, its
+- a parent task (one with subtasks) — not gated: it cannot be newly claimed, its
   status is aggregated, and orchestrators checkpoint it without a claim;
   checkpoint and complete behave as before;
 - anything else (never claimed, released, routed but not claimed, finished by
@@ -452,6 +452,19 @@ With `sessionKey`, mode `resume` or `claim_next` binds that session to the proje
 
 `assignment` is present in the modes that hold a task. `alternates` entries are brief: `{id, title, status, priority}`; fetch `GET /api/projects/:name/tasks/:id` for the rest.
 
+A task the agent held when it got subtasks stays with that agent while its claim stands, and never makes start fail (`409`). `heldParents` lists the parents with such a claim, also ones their subtasks have moved back to `open` or `backlog` (same brief entries, only when there are any).
+
+A parent without a claim no longer holds its former worker: after a release, start neither returns nor lists it. The exception is a parent sent back from review (`in-progress`, every subtask in `review` or `done`): it goes to its previous worker (`resume`, not claimed anew), though `heldParents` does not name it.
+
+Start picks, in this order:
+
+1. the agent's in-progress task without subtasks (`resume`), as before;
+2. while a parent of the agent (held or sent back) has `workState` `working`: its next eligible subtask by priority, creation date and number (`claim_next`), else the parent itself (`resume`);
+3. otherwise: the next eligible task (`claim_next`);
+4. with nothing eligible: such a parent, also a paused one or one moved back to `open` or `backlog` (`resume`); else `none`.
+
+A returned parent is not claimed anew: owner and status stay, and a claim that is still set gets a fresh lease. `alternates` then names the other eligible tasks too. An agent with nothing to do on a parent sets `workState: paused` on it, and start moves on; it does not complete a parent while subtasks are open. A subtask of a held parent that another agent still holds is not handed out.
+
 ### Assignment
 
 Claim, `workflows/start` and the handoff deliver the task's content in one shape:
@@ -464,7 +477,7 @@ Claim, `workflows/start` and the handoff deliver the task's content in one shape
 }
 ```
 
-The assignment can be re-read at any time, always in its current version, with `GET /api/projects/:name/tasks/:id/handoff?format=json`: it has no side effect and works in every status, also once the task has subtasks. Claiming the held task again, or `workflows/start` resuming it, returns it too, but only while it has no subtasks (a parent task is not claimable, `409`).
+The assignment can be re-read at any time, always in its current version, with `GET /api/projects/:name/tasks/:id/handoff?format=json`: it has no side effect and works in every status, also once the task has subtasks. Claiming the held task again, or `workflows/start` resuming it, returns it too, also once it has subtasks: nothing is claimed anew (an agent that does not hold such a task still gets `409`).
 
 `parent` is `null` for a top-level task, `spec` is `null` without a spec link. A linked spec that cannot be read has `content: null` and `missing: true`; nothing is blocked by either. A spec over 10,000 characters is shortened: `content` ends with a note naming the URL of the whole file, and the object adds `truncated: true`, `totalChars` and `fullTextUrl`.
 
@@ -508,7 +521,7 @@ Error codes are surfaced as HTTP status:
 | Code | Status | Meaning |
 |---|---|---|
 | `ALREADY_CLAIMED`       | 409 | Active lease by another agent |
-| `PARENT_NOT_CLAIMABLE`  | 409 | Parent task is in a state that blocks subtask claim |
+| `PARENT_NOT_CLAIMABLE`  | 409 | The task has subtasks and the caller does not hold it |
 | `ROUTING_MISMATCH`      | 403 | Task is routed to a different agent |
 | `NOT_OWNER`             | 403 | Caller does not hold the lease |
 | `NOT_CLAIMED`           | 409 | `checkpoint`/`complete` on a task the caller has not claimed (T-526) |

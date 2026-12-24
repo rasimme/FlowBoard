@@ -104,7 +104,7 @@ POST /projects/:name/tasks
 **Subtask behavior:**
 - Setting `parentId` creates a subtask. The ID is auto-generated as `{parentId}-{N}` (e.g. `T-042-1`, `T-042-2`).
 - Subtasks inherit the parent's priority unless explicitly overridden.
-- Parent tasks (with existing subtasks) cannot be claimed — claim subtasks instead.
+- Parent tasks (with existing subtasks) cannot be newly claimed — claim subtasks instead. The agent that already holds one can claim it again to get its assignment (`agent-bridge`, held parent).
 - Max 1 nesting level: a subtask cannot have its own subtasks.
 - Completing a subtask triggers parent status recalculation.
 
@@ -225,7 +225,7 @@ The soft/global protocol for agent task execution:
 
 Rules:
 - Only the claiming agent can checkpoint/complete/release (unless `force: true`)
-- Checkpoint and complete on a task the caller has not claimed are refused with `409 NOT_CLAIMED`; the body names the claim call (`hint`), the rules section (`rules`) and, for a checkpoint, echoes the refused `message`/`progress` in `rejected` so it can be resent after claiming. A live claim of another agent stays `403 NOT_OWNER`. Parent tasks (tasks with subtasks) cannot be claimed and are not gated: orchestrators may checkpoint them without a claim. Workflow endpoints (`handoff`, `delegate`) are not gated, nor is `PUT /tasks/:id` (T-526, ADR-0043)
+- Checkpoint and complete on a task the caller has not claimed are refused with `409 NOT_CLAIMED`; the body names the claim call (`hint`), the rules section (`rules`) and, for a checkpoint, echoes the refused `message`/`progress` in `rejected` so it can be resent after claiming. A live claim of another agent stays `403 NOT_OWNER`. Parent tasks (tasks with subtasks) cannot be newly claimed and are not gated: orchestrators may checkpoint them without a claim. Workflow endpoints (`handoff`, `delegate`) are not gated, nor is `PUT /tasks/:id` (T-526, ADR-0043)
 - Expired leases allow steal by other agents
 - Completing a subtask triggers parent status recalculation
 

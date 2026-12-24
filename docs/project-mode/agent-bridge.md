@@ -40,7 +40,7 @@ Agents should use the workflow endpoints for normal execution. The primitive end
 
 1. **Start or resume work**
    `POST /api/workflows/start` with `{ agent, project, lease?, resumePolicy?, sessionKey? }`.
-   This either refreshes/resumes the agent's in-progress task or claims the next eligible open/backlog task.
+   This either refreshes/resumes the agent's in-progress task or claims the next eligible open/backlog task. A task of yours that got subtasks is handled as a held parent (below).
    OpenClaw agents send this run's `sessionKey`: a start that holds a task binds that session to the project, so no separate activation is needed to work on a task. Agents without a session key omit it.
 2. **Checkpoint progress**
    `POST /api/projects/:name/tasks/:id/checkpoint` with `{ agent, message, progress? }`.
@@ -65,9 +65,12 @@ open/backlog → [workflow start] → in-progress → [checkpoint]* → [complet
 For concrete endpoint shapes and request bodies, see `tasks-api.md` § Coordination Primitives.
 
 - **Workflow start**: Default entry point. Resumes in-progress work for the agent or atomically claims the next eligible task.
+- **Held parent** (a task that got subtasks while you held it): it stays yours while your claim stands. `workflows/start` resumes your other running task first. Else, while the parent's `workState` is `working`, it claims its next open subtask, or returns the parent itself and names the other open tasks in `alternates`. A paused, waiting or blocked parent lets start claim the next eligible task and comes back only when there is none. `heldParents` lists the parents you still have a claim on. Claiming your held parent again returns its current assignment and renews the lease; nothing is claimed anew, and a held parent never makes start fail.
+- **Nothing to do on a parent yourself** (the subtasks are with others): set `workState: paused` on it (`PUT /api/projects/:name/tasks/:id`), and start moves on. Do not complete a parent while subtasks are open; it goes to review when the last one finishes.
+- **Released parent**: it is no longer yours, and start does not bring it back. One sent back from review, with every subtask in `review` or `done`, goes to its previous worker, also if it was paused; that agent completes it without claiming it again.
 - **Claim**: Primitive ownership operation. Only one agent at a time. Rejects if already claimed (409) unless lease expired. Rejects if routed to different agent (403). Rejects if dependencies incomplete.
 - **Checkpoint on commit (OpenClaw)**: a successful `git commit` whose subject contains the id of a task you hold (e.g. `(T-123)`) records a checkpoint automatically when the plugin option `commitCheckpoints` is on. Put the task id in commit subjects. This does not replace a closing checkpoint or `complete`.
-- **Claim before you work**: Claim the task (or get it from `POST /api/workflows/start`) before your first checkpoint. FlowBoard refuses `checkpoint` and `complete` on a task you have not claimed with `409 NOT_CLAIMED`. The refusal contains the exact claim call in `hint` and your refused checkpoint in `rejected`: claim, then resend it unchanged. Routing a task to you is not a claim. Exception: a parent task (one with subtasks) cannot be claimed, so orchestrators checkpoint it without a claim.
+- **Claim before you work**: Claim the task (or get it from `POST /api/workflows/start`) before your first checkpoint. FlowBoard refuses `checkpoint` and `complete` on a task you have not claimed with `409 NOT_CLAIMED`. The refusal contains the exact claim call in `hint` and your refused checkpoint in `rejected`: claim, then resend it unchanged. Routing a task to you is not a claim. Exception: a parent task (one with subtasks) cannot be newly claimed, so orchestrators checkpoint it without a claim.
 - **Checkpoint**: Only the claiming agent can checkpoint. Progress (0–100) updates the task. Checkpoints are append-only. A checkpoint on your own claim renews its lease, even after it expired. After `complete` you can still add a closing checkpoint.
 - **Complete**: Only the claiming agent. Triggers parent status recalculation for subtasks.
 - **Release**: Returns task to `ready`, clears agent and lease. Use when blocked or reassigning.
