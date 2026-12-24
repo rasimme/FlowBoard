@@ -30,6 +30,7 @@ const SECTIONS = [
   { name: 'hzl',             file: 'hzl.md',              label: 'HZL backend — event store, lease semantics, multi-agent state' },
   { name: 'canvas',          file: 'canvas-and-notes.md', label: 'Canvas — ideas, spatial notes, promote-to-task' },
   { name: 'files',           file: 'project-files.md',    label: 'Project file roles — PROJECT.md, SESSIONS.md, context/, specs/' },
+  { name: 'design',          file: 'design.md',           label: 'Design topics — what the result should be' },
   { name: 'specify',         file: 'specify-workflow.md', label: 'Specify workflow — spec generation lifecycle' },
   { name: 'agent-bridge',    file: 'agent-bridge.md',     label: 'Agent bridge — claim/checkpoint/complete, handoff, multi-agent' },
   { name: 'compliance',      file: 'compliance.md',       label: 'Compliance — stuck/stale + routed-unclaimed detection, health metrics' },
@@ -160,11 +161,12 @@ function buildRulesManifest(projectName) {
   lines.push('- Before working on, checkpointing or completing a task → `agent-bridge`: claim it (or `POST /api/workflows/start`) first; FlowBoard rejects checkpoints and completion on tasks you have not claimed (`409 NOT_CLAIMED`).');
   lines.push('- Before composing or editing a project overview layout → `overview`.');
   lines.push(`- Before creating or editing specs, or writing ANY file under the project dir → \`files\` and \`specify\`. **Spec files are never written by hand — \`POST /api/projects/${project}/specs/{taskId}\` creates, \`PUT\` changes.**`);
+  lines.push('- Before work on a task that names a design topic (`context/D-*.md`), or changing one → `design`.');
   lines.push('- Before canvas / promote operations → `canvas`.');
   lines.push('- On any API error or when blocked → `error-handling`.');
   lines.push('- For activate/deactivate/list project commands → `commands`.');
   lines.push('');
-  lines.push('Legacy reference: the old monolithic ruleset is archived in the source repo only, outside the install artifact. Prefer the lazy-load sections above for targeted context.');
+  lines.push('Legacy ruleset: source repo only.');
   return lines.join('\n');
 }
 
@@ -199,6 +201,7 @@ function buildRulesPointer(projectName) {
       + '`api-access` before creating/claiming/transitioning tasks; '
       + '`files` + `specify` before creating or editing specs or writing any project file '
       + '(spec files are never written by hand — use POST /api/projects/' + p + '/specs/{taskId} to create, PUT to change); '
+      + '`design` before work on a task that names a design topic (`D-001`, `context/D-*.md`) and before changing a topic; '
       + '`canvas` before promote; `error-handling` on any API error.',
   };
 }
