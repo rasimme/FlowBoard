@@ -144,7 +144,14 @@ const {
   normalizeStoredWorkState,
   resolveWorkStatePayload,
 } = require('./work-state.js');
-const { otherLinkers, replaceFileSynced } = require('./spec-links.js');
+const {
+  SPEC_FILE_MAX_BYTES,
+  advanceMtime,
+  fileVersion,
+  namesSpecsIndex,
+  otherLinkers,
+  replaceFileSynced,
+} = require('./spec-links.js');
 
 // Gateway webhook config (for project-switch wake events).
 // Resolution contract (docs/reference/env-vars.md): OPENCLAW_-prefixed vars
@@ -747,11 +754,14 @@ app.use('/api/', laneLimiter.middleware());
 // that route or it would consume the upload before the media/UTF-8 checks run.
 const globalJsonParser = express.json();
 const CONTEXT_UPLOAD_PATH = /^\/api\/projects\/[^/]+\/files\/context\/?$/i;
+const SPEC_UPDATE_PATH = /^\/api\/projects\/[^/]+\/specs\/[^/]+\/?$/i;
 app.use((req, res, next) => {
   if (req.method === 'POST' && /^\/api\/projects\/import(?:\/preview)?$/i.test(req.path)) return next();
   // The context upload route carries its own 5 MB parser (T-516). Parsing it
   // here first applied the default 100 KB limit and rejected larger files.
   if (req.method === 'POST' && CONTEXT_UPLOAD_PATH.test(req.path)) return next();
+  // So does the spec update (T-511).
+  if (req.method === 'PUT' && SPEC_UPDATE_PATH.test(req.path)) return next();
   return globalJsonParser(req, res, next);
 });
 
@@ -1832,7 +1842,11 @@ function isLinkedSpec(projectName, filePath) {
 function readTaskSpec(projectName, specFile) {
   const safe = resolveEditableProjectFile(path.join(PROJECTS_DIR, projectName), specFile, { forWrite: false });
   if (!safe.ok) return null;
-  try { return fs.readFileSync(safe.resolved, 'utf8'); } catch { return null; }
+  try {
+    // Too large to read: answer with the size, the assignment says so (T-511).
+    const { size } = fs.statSync(safe.resolved);
+    return size > SPEC_FILE_MAX_BYTES ? { bytes: size } : fs.readFileSync(safe.resolved, 'utf8');
+  } catch { return null; }
 }
 hzlService.configureProjectContent({ projectsDir: PROJECTS_DIR, readSpec: readTaskSpec });
 
@@ -3697,7 +3711,12 @@ function buildFileTree(projectName, { includeHidden = false } = {}) {
         const hidden = !isEditorVisible(relPath);
         if (hidden && !includeHidden) continue;
         const stat = fs.statSync(fullPath);
-        const version = `${stat.mtimeMs}:${stat.size}`;
+        // The same version the read route names, from a file it would serve.
+        const version = fileVersion(stat, () => {
+          const safe = resolveProjectFile(projectDir, relPath, { forWrite: false });
+          if (!safe.ok) throw new Error(safe.error);
+          return fs.readFileSync(safe.resolved);
+        });
         entries.push({
           name: item.name,
           path: relPath,
@@ -3826,6 +3845,17 @@ function lstatOrNull(p) {
   try { return fs.lstatSync(p); } catch { return null; }
 }
 
+// The version of the file at `filePath` right now, null when there is none.
+function currentVersion(filePath) {
+  const stat = lstatOrNull(filePath);
+  return stat?.isFile() ? fileVersion(stat, () => fs.readFileSync(filePath)) : null;
+}
+
+const SPEC_TOO_LARGE = Object.freeze({
+  error: `Spec too large: FlowBoard reads and writes specs up to ${SPEC_FILE_MAX_BYTES / 1024 / 1024} MB`,
+  code: 'SPEC_TOO_LARGE',
+});
+
 /**
  * Authorize a project-relative path for a write/delete in an editable area
  * (T-538). The area is checked on the RESOLVED path, not on the raw string:
@@ -3847,11 +3877,8 @@ function resolveEditableProjectFile(projectDir, filePath, { forWrite = true } = 
   const segments = filePath.split('/');
   if (segments.some(s => s === '' || s === '.' || s === '..')) return deny('Invalid file path');
   if (segments.length < 2 || !EDITABLE_AREAS.includes(segments[0])) return deny();
-  // The spec index is bookkeeping owned by the server, never a file target —
-  // under any spelling, since some volumes ignore letter case.
-  if (segments.length === 2 && segments[0] === 'specs' && segments[1].toLowerCase() === '_index.json') {
-    return deny('specs/_index.json is managed by the server');
-  }
+  // The spec index is bookkeeping owned by the server, never a file target.
+  if (namesSpecsIndex(projectDir, filePath)) return deny('specs/_index.json is managed by the server');
 
   const safe = resolveProjectFile(projectDir, filePath, { forWrite });
   if (!safe.ok) return safe;
@@ -3920,15 +3947,17 @@ app.get('/api/projects/:name/files/{*filePath}', (req, res) => {
 
   const stat = fs.statSync(resolved);
   // Same ceiling as the context upload, so a file that can be uploaded can
-  // also be opened (T-516). A spec a task links is served at any size: the note
-  // on a shortened spec names this address (T-511).
-  if (stat.size > 5 * 1024 * 1024 && !isLinkedSpec(req.params.name, filePath)) {
-    return res.status(413).json({ error: 'File too large (max 5MB)' });
+  // also be opened (T-516). A spec a task links goes up to the spec limit: the
+  // note on a shortened spec names this address (T-511).
+  if (stat.size > 5 * 1024 * 1024) {
+    if (!isLinkedSpec(req.params.name, filePath)) return res.status(413).json({ error: 'File too large (max 5MB)' });
+    if (stat.size > SPEC_FILE_MAX_BYTES) return res.status(413).json(SPEC_TOO_LARGE);
   }
 
   try {
-    const content = fs.readFileSync(resolved, 'utf8');
-    const version = `${stat.mtimeMs}:${stat.size}`;
+    const bytes = fs.readFileSync(resolved);
+    const content = bytes.toString('utf8');
+    const version = fileVersion(stat, () => bytes);
     res.json({
       path: filePath,
       content,
@@ -3956,7 +3985,7 @@ app.put('/api/projects/:name/files/{*filePath}', (req, res) => {
   if (!safe.ok) return res.status(safe.code).json({ error: safe.code === 403 && safe.error.startsWith('Only files') ? 'Only files in context/ and specs/ can be written' : safe.error });
   const resolved = safe.resolved;
 
-  const { content } = req.body;
+  const { content, expectedVersion } = req.body;
   if (content === undefined) return res.status(400).json({ error: 'Content required' });
   if (Buffer.byteLength(content, 'utf8') > 100 * 1024) return res.status(413).json({ error: 'Content too large (max 100KB)' });
 
@@ -3973,9 +4002,20 @@ app.put('/api/projects/:name/files/{*filePath}', (req, res) => {
       return res.status(409).json({ error: 'Path is a directory' });
     }
 
+    // Optional: with it, an edit made since the caller read the file is not
+    // overwritten (T-511). Without it the file is written as before.
+    if (expectedVersion !== undefined) {
+      const current = currentVersion(resolved);
+      if (expectedVersion !== current) {
+        return res.status(409).json({ error: 'The file has changed since that version; read it again', code: 'FILE_VERSION_CONFLICT', version: current });
+      }
+    }
+
+    const previous = lstatOrNull(resolved);
     fs.writeFileSync(resolved, content);
+    if (previous) advanceMtime(resolved, previous.mtimeMs);
     const stat = fs.statSync(resolved);
-    const version = `${stat.mtimeMs}:${stat.size}`;
+    const version = fileVersion(stat, () => fs.readFileSync(resolved));
     res.json({
       ok: true,
       path: filePath,
@@ -4027,7 +4067,7 @@ app.post('/api/projects/:name/files/context', express.json({ limit: '5mb' }), (r
     fs.mkdirSync(contextDir, { recursive: true });
     fs.writeFileSync(resolved, content, { flag: 'wx' });
     const stat = fs.statSync(resolved);
-    const version = `${stat.mtimeMs}:${stat.size}`;
+    const version = fileVersion(stat, () => fs.readFileSync(resolved));
     res.json({
       ok: true,
       path: `context/${filename}`,
@@ -4131,10 +4171,17 @@ app.post('/api/projects/:name/specs/:taskId', (req, res) => {
   return res.json({ ok: true, specFile: specFileRelPath, taskId, task: taskWithSpecStatus(req.params.name, updatedTask) });
 });
 
+// A spec that can be read can be changed: the body limit leaves room for the
+// largest one with its JSON escaping.
+const specUpdateParser = express.json({ limit: '32mb' });
+function parseSpecUpdate(req, res, next) {
+  specUpdateParser(req, res, err => (err?.type === 'entity.too.large' ? res.status(413).json(SPEC_TOO_LARGE) : next(err)));
+}
+
 // PUT /api/projects/:name/specs/:taskId — change the linked spec (T-511).
 // Link and file name stay. `expectedVersion` is the file API's `version`, so an
 // edit made since the caller read the spec is never overwritten.
-app.put('/api/projects/:name/specs/:taskId', (req, res) => {
+app.put('/api/projects/:name/specs/:taskId', parseSpecUpdate, (req, res) => {
   const { name, taskId } = req.params;
   if (!projectVisibleToFileApi(name) || !projectExists(name)) return res.status(404).json({ error: 'Project not found' });
   const task = hzlService.getTask(name, taskId);
@@ -4164,34 +4211,43 @@ app.put('/api/projects/:name/specs/:taskId', (req, res) => {
   if (!safe.relative.startsWith('specs/') || others.length) {
     const why = others.length ? `is also linked by ${others.join(', ')}` : 'is a context document';
     return res.status(409).json({
-      error: `${safe.relative} ${why}, so it is not this task's own spec. Edit the shared document with PUT /api/projects/${name}/files/${safe.relative}`,
+      error: `${safe.relative} ${why}, so it is not this task's own spec. Edit the shared document with PUT /api/projects/${name}/files/${safe.relative} and send expectedVersion, the version its GET returns`,
       code: 'SPEC_NOT_OWN',
     });
   }
 
   // Nothing below yields to the event loop, so no other request can change the
   // file between the version check and the write.
-  const fileVersion = current => `${current.mtimeMs}:${current.size}`;
-  const version = fileVersion(stat);
+  if (stat.size > SPEC_FILE_MAX_BYTES) return res.status(413).json(SPEC_TOO_LARGE);
+  const before = fs.readFileSync(safe.resolved);
+  const version = fileVersion(stat, () => before);
   const { content, expectedVersion } = req.body || {};
   if (expectedVersion === undefined || expectedVersion === null || expectedVersion === '') {
     return res.status(400).json({ error: 'expectedVersion is required', code: 'SPEC_VERSION_REQUIRED', version });
   }
-  if (expectedVersion !== version) {
-    return res.status(409).json({ error: 'The spec has changed since that version; read it again', code: 'SPEC_VERSION_CONFLICT', version });
-  }
+  const conflict = current => res.status(409).json({
+    error: 'The spec has changed since that version; read it again', code: 'SPEC_VERSION_CONFLICT', version: current,
+  });
+  if (expectedVersion !== version) return conflict(version);
   if (typeof content !== 'string' || !content.trim()) {
     return res.status(400).json({ error: 'content (non-empty string) is required', code: 'SPEC_CONTENT_REQUIRED', version });
   }
+  if (Buffer.byteLength(content, 'utf8') > SPEC_FILE_MAX_BYTES) return res.status(413).json(SPEC_TOO_LARGE);
 
+  // An edit made directly on disk is not held back by the above; look again
+  // right before the swap.
+  const unchanged = () => {
+    try { return fs.readFileSync(safe.resolved).equals(before); } catch { return false; }
+  };
   let written;
   try {
-    written = replaceFileSynced(safe.resolved, content);
+    written = replaceFileSynced(safe.resolved, content, unchanged);
   } catch (err) {
+    if (err.code === 'FILE_CHANGED') return conflict(currentVersion(safe.resolved));
     console.error('[spec] update failed:', err.message);
     return res.status(500).json({ error: 'The spec could not be written; it is unchanged', code: 'SPEC_WRITE_FAILED' });
   }
-  return res.json({ ok: true, specFile: task.specFile, taskId, version: fileVersion(written), task: taskWithSpecStatus(name, task) });
+  return res.json({ ok: true, specFile: task.specFile, taskId, version: fileVersion(written, () => Buffer.from(content, 'utf8')), task: taskWithSpecStatus(name, task) });
 });
 
 // POST /api/projects/:name/sessions — append a SESSIONS.md entry (T-375-3).

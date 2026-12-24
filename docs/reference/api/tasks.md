@@ -173,7 +173,8 @@ Replace the content of the task's spec. Link and file name stay.
 **Body:** `{"content": "<markdown>", "expectedVersion": "<version>"}`.
 `expectedVersion` is the `version` that
 `GET /api/projects/:name/files/<specFile>` returns, and that a previous `PUT`
-answered with. The text is stored as sent; the request body is limited to 100 KB.
+answered with. It is an opaque string: send it back unchanged. The text is stored
+as sent and may be up to 15 MB.
 
 **Response 200:** `{"ok": true, "specFile", "taskId", "version", "task"}`
 
@@ -182,17 +183,32 @@ Every refusal leaves the file unchanged:
 | Status | Code | Meaning |
 |---|---|---|
 | 400 | `SPEC_VERSION_REQUIRED` | `expectedVersion` is missing; the answer carries the current `version` |
-| 409 | `SPEC_VERSION_CONFLICT` | changed since that version; the answer carries the current `version` |
+| 409 | `SPEC_VERSION_CONFLICT` | changed since that version, also by an edit on disk while this request was writing; the answer carries the current `version` |
+| 413 | `SPEC_TOO_LARGE` | the new content or the stored file is over 15 MB |
 | 400 | `SPEC_CONTENT_REQUIRED` | `content` is missing, blank or not text |
 | 404 | `SPEC_NOT_FOUND` | no spec, or the linked file is gone — create it with `POST` |
-| 409 | `SPEC_NOT_OWN` | the link names a `context/` document or a file other tasks link too; edit it with the file API |
+| 409 | `SPEC_NOT_OWN` | the link names a `context/` document or a file other tasks link too; edit it with the file API and send `expectedVersion` |
 | 409 | `SPEC_INDEX_UNREADABLE` | `specs/_index.json` cannot be parsed |
 | 403 | — | the link does not pass the path rules of the file API |
 
-The file API serves a linked spec at any size, so the address named in a
-shortened spec delivers the whole text; other files keep the 5 MB limit. A
+The file API serves a linked spec up to 15 MB, so the address named in a
+shortened spec delivers the whole text; other files keep the 5 MB limit. A spec
+over 15 MB (possible only by writing the file outside the API) is answered with
+**413** `SPEC_TOO_LARGE`, and an assignment carries a note in its place
+(`tooLarge: true`) instead of the text. A
 damaged `specs/_index.json` is read again on the next request, so a repair takes
 effect without a restart.
+
+### `PUT /api/projects/:name/files/<path>`
+
+Write a file below `context/` or `specs/`.
+
+**Body:** `{"content": "...", "expectedVersion"?: "<version>"}`. Agents send
+`expectedVersion` whenever they change an existing file — the `version` its
+`GET` returned. When the file has changed since, the answer is **409**
+`FILE_VERSION_CONFLICT` with the current `version` (`null` when the file is
+gone) and nothing is written. Without the field the file is written as it always
+was.
 
 ## Lifecycle
 

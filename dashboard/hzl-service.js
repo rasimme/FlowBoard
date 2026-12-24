@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const { parseQuery, rankTasks } = require('./smart-search');
 const { DEFAULT_DASHBOARD_PORT } = require('./flowboard-url.cjs');
-const { buildAssignment, closeOpenFence, delimitParentBlock } = require('./task-assignment.js');
+const { buildAssignment, closeOpenFence, delimitParentBlock, oversizedSpecNote } = require('./task-assignment.js');
 const {
   DEFAULT_WORK_STATE,
   normalizeStoredWorkState,
@@ -499,7 +499,8 @@ function _loadSpecsIndex(project) {
   }
 }
 
-// The links of a repaired index reach the tasks already in memory.
+// Every task in memory shows the links of this index: after a repair, and after
+// each write, which may find the file changed on disk.
 function _adoptSpecsIndex(project, index) {
   _unreadableSpecsIndexes.delete(project);
   _specsIndex.set(project, index);
@@ -538,8 +539,7 @@ function _saveSpecsIndex(project, index) {
       status: 500,
     });
   }
-  if (_unreadableSpecsIndexes.has(project)) _adoptSpecsIndex(project, index);
-  else _specsIndex.set(project, index);
+  _adoptSpecsIndex(project, index);
   const synced = syncDirectory(specsDir);
   return madeDir ? syncDirectory(path.dirname(specsDir)) && synced : synced;
 }
@@ -4301,7 +4301,8 @@ function getHandoffContext(project, flowboardId) {
   let claudeMd = null;
   const constraints = [];
 
-  const spec = cached.specFile ? _readSpec(project, cached.specFile) : null;
+  let spec = cached.specFile ? _readSpec(project, cached.specFile) : null;
+  if (spec && typeof spec !== 'string') spec = oversizedSpecNote(cached.specFile, spec.bytes);
 
   // Read PROJECT.md for repo path
   const projectMdPath = path.join(projectDir, 'PROJECT.md');

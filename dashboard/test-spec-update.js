@@ -51,12 +51,12 @@ async function withRestartableDashboard(fn) {
     await exited;
     clearTimeout(force);
   };
-  const start = async () => {
+  const start = async (extraEnv = {}) => {
     child = spawn(process.execPath, ['server.js'], {
       cwd: ROOT,
       stdio: 'ignore',
       env: isolatedEnvironment(process.env, paths, port, {
-        NODE_OPTIONS: `--import ${preload}`, FLOWBOARD_TEST_FAULT_FILE: faultFile,
+        NODE_OPTIONS: `--import ${preload}`, FLOWBOARD_TEST_FAULT_FILE: faultFile, ...extraEnv,
       }),
     });
     for (let i = 0; i < 100; i++) {
@@ -78,14 +78,14 @@ async function withRestartableDashboard(fn) {
   };
   try {
     await start();
-    await fn({ ...paths, root, faultFile, api, restart: async (whileDown) => { await stop(); whileDown?.(); await start(); } });
+    await fn({ ...paths, root, base, faultFile, api, restart: async (whileDown, extraEnv) => { await stop(); whileDown?.(); await start(extraEnv); } });
   } finally {
     await stop();
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
 
-async function run({ api, restart, root, faultFile, projectsDir, workspace }) {
+async function run({ api, restart, root, base, faultFile, projectsDir, workspace }) {
   // Spec files live in the projects dir; the link index is read by the service
   // from the workspace. The harness keeps the two apart on purpose.
   const file = (project, rel) => path.join(projectsDir, project, rel);
@@ -216,7 +216,7 @@ async function run({ api, restart, root, faultFile, projectsDir, workspace }) {
       `a link to ${forbidden[i] === outsideFile ? 'an absolute path' : forbidden[i]} is refused (status ${r.status})`);
   }
 
-  console.log('# a repaired index counts without a restart (R1)');
+  console.log('# the spec index is recognised by the file, not by its name (S3)');
   // On a volume that ignores letter case, another spelling names the index too.
   await projects('case');
   const spelled = await create('case', { title: 'Spelled' });
@@ -225,6 +225,22 @@ async function run({ api, restart, root, faultFile, projectsDir, workspace }) {
   r = await put('case', spelled.id, { content: 'injected', expectedVersion: await version('case', 'specs/_index.json?includeHidden=true') });
   ok(r.status >= 400 && read('case', 'specs/_index.json') === '{}',
     `the spec index cannot be written under another spelling (status ${r.status})`);
+  await projects('ident', 'noidx');
+  write(file('ident', 'specs/_index.json'), '{}');
+  fs.linkSync(file('ident', 'specs/_index.json'), file('ident', 'specs/alias.md'));
+  const aliasTask = await create('ident', { title: 'Alias' });
+  // A long s folds to "s" on some volumes; the hard link is the same file under any volume.
+  for (const rel of ['specs/_index.j\u017fon', 'specs/_INDEX.json', 'specs/alias.md']) {
+    const url = `/projects/ident/files/${encodeURI(rel)}`;
+    const written = await api('PUT', url, { content: '{"T-001":"PROJECT.md"}' });
+    const removed = await api('DELETE', url);
+    const linked = await link('ident', aliasTask.id, rel);
+    ok(written.status === 403 && removed.status === 403 && linked.status >= 400
+      && read('ident', 'specs/_index.json') === '{}' && !(await get('ident', aliasTask.id)).specFile,
+    `${rel}: neither written, deleted nor linked (${written.status}/${removed.status}/${linked.status})`);
+  }
+  r = await api('PUT', `/projects/noidx/files/${encodeURI('specs/_index.j\u017fon')}`, { content: '{}' });
+  ok(r.status === 403 && listSpecs('noidx') === '', `nor can it be created under another spelling (status ${r.status})`);
 
   console.log('# a repaired index counts without a restart (R1)');
   await projects('r1-get', 'r1-post');
@@ -266,6 +282,148 @@ async function run({ api, restart, root, faultFile, projectsDir, workspace }) {
   r = await api('DELETE', '/projects/r2/tasks/trash', { confirmation: 'empty-trash' });
   ok(r.status === 200 && r.body.removed.includes(binned.id) && !(binned.id in index('r2'))
     && read('r2', binned.specFile) === 'old spec', 'once repaired the trash empties: link gone, file kept');
+
+  console.log('# the file API checks the version when it is given (M2)');
+  await projects('files');
+  const fileRoute = rel => `/projects/files/files/${rel}`;
+  r = await api('PUT', fileRoute('context/doc.md'), { content: 'one' });
+  ok(r.status === 200, 'without expectedVersion the file API writes as before');
+  const f1 = await version('files', 'context/doc.md');
+  r = await api('PUT', fileRoute('context/doc.md'), { content: 'two', expectedVersion: f1 });
+  const f2 = await version('files', 'context/doc.md');
+  ok(r.status === 200 && r.body.version === f2 && f2 !== f1, 'the current version writes and the new one is named');
+  r = await api('PUT', fileRoute('context/doc.md'), { content: 'lost', expectedVersion: f1 });
+  ok(r.status === 409 && r.body?.version === f2 && read('files', 'context/doc.md') === 'two',
+    `a stale version: 409 with the current one, file unchanged (status ${r.status})`);
+  for (const [label, expectedVersion] of [['empty', ''], ['null', null]]) {
+    r = await api('PUT', fileRoute('context/doc.md'), { content: 'lost', expectedVersion });
+    ok(r.status === 409 && read('files', 'context/doc.md') === 'two', `${label} expectedVersion is not a free pass (status ${r.status})`);
+  }
+  r = await api('PUT', fileRoute('context/none.md'), { content: 'x', expectedVersion: f2 });
+  ok(r.status === 409 && r.body?.version === null && read('files', 'context/none.md') === null,
+    `a version for a file that is gone does not create it (status ${r.status})`);
+  r = await api('PUT', fileRoute('context/doc.md'), { content: 'three' });
+  ok(r.status === 200 && read('files', 'context/doc.md') === 'three', 'and without the field an existing file is still replaced');
+  const sharedA = await create('files', { title: 'Shared', spec: 'for two' });
+  const sharedB = await create('files', { title: 'Sharer' });
+  await link('files', sharedB.id, sharedA.specFile);
+  r = await put('files', sharedB.id, { content: 'x', expectedVersion: '1:1' });
+  ok(r.status === 409 && r.body?.error.includes(`PUT /api/projects/files/files/${sharedA.specFile}`)
+    && r.body.error.includes('expectedVersion'), 'the hint for a shared file asks for expectedVersion');
+  const rules = await (await fetch(`${base}/api/projects/files/rules/files`)).text();
+  ok(rules.includes('SPEC_NOT_OWN') && /always send `?expectedVersion/i.test(rules),
+    'the file rules name the shared-file exception and require expectedVersion');
+
+  console.log('# an edit made while the spec is being written survives (S1)');
+  await projects('race');
+  const raced = await create('race', { title: 'Raced', spec: 'before' });
+  const racedVersion = await version('race', raced.specFile);
+  fs.writeFileSync(faultFile, `intrude:MY-EDIT|${file('race', raced.specFile)}`);
+  r = await put('race', raced.id, { content: 'MY-EDIT', expectedVersion: racedVersion });
+  ok(r.status === 409 && r.body?.version === await version('race', raced.specFile)
+    && read('race', raced.specFile) === 'edited meanwhile' && listSpecs('race') === path.basename(raced.specFile),
+  `the other writer's text stays (status ${r.status})`);
+
+  console.log('# what the replacement keeps (S9)');
+  await projects('keep');
+  const kept = await create('keep', { title: 'Kept', spec: 'aaaa' });
+  const keptFile = file('keep', kept.specFile);
+  fs.chmodSync(keptFile, 0o640);
+  const future = new Date(Date.now() + 3600_000);
+  fs.utimesSync(keptFile, future, future);
+  const held = fs.openSync(keptFile, 'r');
+  r = await put('keep', kept.id, { content: 'bbbb', expectedVersion: await version('keep', kept.specFile) });
+  ok(r.status === 200 && (fs.statSync(keptFile).mode & 0o777) === 0o640, 'the permissions stay');
+  ok(fs.statSync(keptFile).mtimeMs > future.getTime(), 'the modification time moves forward even from a later one');
+  ok(fs.readFileSync(held, 'utf8') === 'aaaa' && read('keep', kept.specFile) === 'bbbb',
+    'the file is replaced as a whole: a reader of the old one still sees it whole');
+  fs.closeSync(held);
+
+  console.log('# whatever can be read and created can be changed (S7)');
+  await projects('size');
+  const grown = await create('size', { title: 'Grown', spec: 'small' });
+  const large = 'x'.repeat(150 * 1024);
+  r = await put('size', grown.id, { content: large, expectedVersion: await version('size', grown.specFile) });
+  ok(r.status === 200 && read('size', grown.specFile) === large, `150 KB is accepted (status ${r.status})`);
+  const larger = 'line\n'.repeat(1_200_000); // about 6 MB
+  r = await put('size', grown.id, { content: larger, expectedVersion: r.body?.version });
+  const reread = await api('GET', `/projects/size/files/${grown.specFile}`);
+  ok(r.status === 200 && reread.body?.content === larger && reread.body.version === r.body.version,
+    `6 MB is accepted and read back with the same version (status ${r.status})`);
+  for (const [label, content] of [['16 MB', 'x'.repeat(16 * 1024 * 1024)], ['40 MB', 'x'.repeat(40 * 1024 * 1024)]]) {
+    r = await put('size', grown.id, { content, expectedVersion: reread.body?.version }).catch(e => ({ status: 0, body: { error: e.message } }));
+    ok(r.status === 413 && r.body?.code === 'SPEC_TOO_LARGE' && /15 MB/.test(r.body.error)
+      && read('size', grown.specFile) === larger, `${label}: refused with the limit in the message (status ${r.status})`);
+  }
+
+  console.log('# one upper limit for reading and handing out (S4)');
+  await projects('cap');
+  const capped = await create('cap', { title: 'Capped', spec: 'start' });
+  fs.writeFileSync(file('cap', capped.specFile), 'y'.repeat(16 * 1024 * 1024)); // written outside the API
+  r = await api('GET', `/projects/cap/files/${capped.specFile}`);
+  ok(r.status === 413 && r.body?.code === 'SPEC_TOO_LARGE' && /15 MB/.test(r.body.error), `the file API names the limit (status ${r.status})`);
+  r = await api('GET', `/projects/cap/tasks/${capped.id}/handoff?format=json`);
+  const note = r.body?.assignment?.spec;
+  ok(r.status === 200 && note?.tooLarge === true && /15 MB/.test(note.content) && note.content.includes(capped.specFile)
+    && note.content.length < 1000 && r.body.spec === note.content, 'the handoff says so instead of carrying the text');
+  const markdown = await (await fetch(`${base}/api/projects/cap/tasks/${capped.id}/handoff`)).text();
+  ok(markdown.includes(note?.content || '<missing>') && markdown.length < 100_000, 'so does the markdown package');
+  r = await api('POST', `/projects/cap/tasks/${capped.id}/claim`, { agent: 'tester' });
+  ok(r.status === 200 && r.body?.assignment?.spec?.tooLarge === true, `and the claim (status ${r.status})`);
+  r = await put('cap', capped.id, { content: 'smaller', expectedVersion: '1:1' });
+  ok(r.status === 413 && r.body?.code === 'SPEC_TOO_LARGE' && fs.statSync(file('cap', capped.specFile)).size === 16 * 1024 * 1024,
+    `the spec route does not read such a file either (status ${r.status})`);
+
+  console.log('# after a write every task shows what the index says (S5)');
+  await projects('s5');
+  const first = await create('s5', { title: 'First', spec: 'first' });
+  const other = await create('s5', { title: 'Other', spec: 'other' });
+  write(file('s5', 'specs/moved.md'), 'moved');
+  write(indexPath('s5'), '{ damaged'); // damaged while running, repaired differently
+  write(indexPath('s5'), JSON.stringify({ [other.id]: 'specs/moved.md' }));
+  await create('s5', { title: 'Writes the index', spec: 'third' });
+  ok((await get('s5', other.id)).specFile === 'specs/moved.md' && !(await get('s5', first.id)).specFile,
+    'single reads follow the index that was written');
+
+  console.log('# search and handoff see a repaired index too (S9)');
+  for (const [label, look] of [
+    ['search', async (project, task) => {
+      const found = await api('GET', `/search?q=has:spec&project=${project}`);
+      return found.body?.tasks?.some(t => t.id === task.id && t.specFile === task.specFile);
+    }],
+    ['handoff', async (project, task) => {
+      const found = await api('GET', `/projects/${project}/tasks/${task.id}/handoff?format=json`);
+      return found.body?.spec === 'seen text';
+    }],
+  ]) {
+    const project = `first-${label}`;
+    await projects(project);
+    const task = await create(project, { title: 'Seen', spec: 'seen text' });
+    const text = fs.readFileSync(indexPath(project), 'utf8');
+    await restart(() => fs.writeFileSync(indexPath(project), text.slice(0, -3)));
+    fs.writeFileSync(indexPath(project), text);
+    // The very first request after the repair.
+    ok(await look(project, task), `${label} re-reads the index on its own`);
+  }
+
+  console.log('# coarse file times never give two contents one version (S2)');
+  await restart(null, { FLOWBOARD_TEST_MTIME_STEP_MS: '3600000' });
+  await projects('coarse');
+  const tick = await create('coarse', { title: 'Tick', spec: 'aaaa' });
+  const c1 = await version('coarse', tick.specFile);
+  r = await put('coarse', tick.id, { content: 'bbbb', expectedVersion: c1 });
+  const c2 = await version('coarse', tick.specFile);
+  ok(r.status === 200 && r.body.version === c2 && c2 !== c1, 'same time, same length: the version still changes');
+  r = await put('coarse', tick.id, { content: 'cccc', expectedVersion: c1 });
+  ok(r.status === 409 && read('coarse', tick.specFile) === 'bbbb', `the old version is stale (status ${r.status})`);
+  const listed2 = (await api('GET', '/projects/coarse/files')).body;
+  ok(JSON.stringify(listed2).includes(`"version":"${c2}"`), 'the file list reports the same version as the read');
+  fs.writeFileSync(file('coarse', tick.specFile), 'dddd'); // edited outside the API
+  r = await put('coarse', tick.id, { content: 'eeee', expectedVersion: c2 });
+  ok(r.status === 409 && read('coarse', tick.specFile) === 'dddd', `an edit made on disk is seen too (status ${r.status})`);
+  r = await api('PUT', `/projects/coarse/files/${tick.specFile}`, { content: 'ffff', expectedVersion: c2 });
+  ok(r.status === 409 && read('coarse', tick.specFile) === 'dddd', `and by the file API (status ${r.status})`);
+  await restart();
 
   console.log('# the address of a shortened spec delivers all of it');
   await projects('big');

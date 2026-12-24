@@ -18,22 +18,34 @@ API. An agent that had to correct a spec therefore had no permitted way to do it
 ## Decision
 1. **A second verb on the same path.** `PUT` replaces the content of the linked
    spec. Link and file name stay; creating stays `POST`.
-2. **The version is mandatory.** `expectedVersion` is the file API's `version`
-   (`mtime:size`). Missing is `400`, stale is `409`; both report the current
-   version and leave the file as it is. There is no force flag.
+2. **The version is mandatory.** `expectedVersion` is the file API's `version`,
+   an opaque string: `mtime:size`, plus a digest of the content where the volume
+   keeps whole seconds only. Missing is `400`, stale is `409`; both report the
+   current version and leave the file as it is. There is no force flag. The file
+   is compared once more right before it is swapped, so an edit made on disk
+   during the write stays.
 3. **Only the task's own spec.** The target must be a file in `specs/` that no
    other task links, the same ownership rule task delete follows. A linked
    `context/` document or a shared file is a shared document and is edited
    through the file API.
 4. **The path rules of the file API.** The link is authorized by the same
-   resolved-path check before anything is written.
+   resolved-path check before anything is written. That check knows the spec
+   index by the file it is, not only by its name.
+5. **The file API takes the version too.** Its `PUT` accepts an optional
+   `expectedVersion` and answers `409` on a mismatch. The agent rules require it
+   for every change of an existing file, so the hand-over of a shared document
+   to the file API does not reopen the overwriting this decision closes.
+6. **One size limit.** Specs are read, handed out and written up to 15 MB.
 
 ## Consequences
 - Agents correct specs without bypassing the rules, and an edit made in the
   meantime is not lost.
 - A caller has to read a spec before changing it.
-- A spec that several tasks share cannot be changed through this route.
-- The file API `PUT`, used by the dashboard editor, is unchanged.
+- A spec that several tasks share cannot be changed through this route. The file
+  API writes up to 100 KB, so a larger shared document cannot be changed through
+  the API.
+- A file API caller that leaves `expectedVersion` out, such as the dashboard
+  editor, still overwrites as before.
 
 ## Alternatives considered
 - **Optional `expectedVersion`.** Rejected: a caller that leaves it out would

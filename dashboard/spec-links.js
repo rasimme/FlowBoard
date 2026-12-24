@@ -5,10 +5,15 @@
 // use. The path authorization is injected by the caller (`resolve`, the
 // server's editable-area check), so nothing here widens what a path may reach.
 
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
 const SPEC_PREFIX = 'specs/';
+
+// The largest spec FlowBoard reads, hands out or writes: more would stall or
+// crash the server, and the Control UI cannot carry it.
+const SPEC_FILE_MAX_BYTES = 15 * 1024 * 1024;
 
 /** lstat that tells "not there" apart from "cannot tell" (which throws). */
 function lstatIfPresent(filePath) {
@@ -109,6 +114,40 @@ function syncDirectory(dir) {
   }
 }
 
+/**
+ * True when `filePath` reaches the project's spec index: as the file that is
+ * there (another spelling, a hard link), or, before there is one, by a name a
+ * volume may fold to it.
+ */
+function namesSpecsIndex(projectDir, filePath) {
+  const folded = filePath.normalize('NFKC').replace(/\p{Cf}/gu, '').toUpperCase().toLowerCase();
+  if (folded === `${SPEC_PREFIX}_index.json`) return true;
+  const identity = fileIdentity(path.resolve(projectDir, filePath));
+  return identity !== null && identity === fileIdentity(path.join(projectDir, SPEC_PREFIX, '_index.json'));
+}
+
+/**
+ * The version of a file as the file API names it: `mtime:size`. A volume that
+ * only keeps whole seconds cannot tell two writes apart that way, so there a
+ * digest of the content is part of it.
+ */
+function fileVersion(stat, readBytes) {
+  const version = `${stat.mtimeMs}:${stat.size}`;
+  if (stat.mtimeMs % 1000 !== 0 || stat.size > SPEC_FILE_MAX_BYTES || !stat.isFile()) return version;
+  try {
+    return `${version}:${crypto.createHash('sha256').update(readBytes()).digest('hex').slice(0, 16)}`;
+  } catch {
+    return version; // unreadable: the caller has no content to compare either
+  }
+}
+
+/** A rewritten file never keeps or goes back to its earlier modification time. */
+function advanceMtime(filePath, previousMs) {
+  if (fs.statSync(filePath).mtimeMs > previousMs) return;
+  const later = new Date(previousMs + 1);
+  fs.utimesSync(filePath, later, later);
+}
+
 /** Write a file that must not exist yet and have its content on disk. */
 function writeNewFileSynced(filePath, content, onCreated) {
   const fd = fs.openSync(filePath, 'wx');
@@ -123,20 +162,20 @@ function writeNewFileSynced(filePath, content, onCreated) {
 
 /**
  * Replace the content of an existing file in one step: a failed write leaves
- * the old content. The new modification time is later than the old one even on
- * a coarse file system clock, so a `mtime:size` version never names two
- * contents. Returns the new stat.
+ * the old content. `isUnchanged` is asked once more right before the swap, so
+ * an edit made on disk meanwhile stays (code FILE_CHANGED). Returns the new
+ * stat.
  */
-function replaceFileSynced(filePath, content) {
+function replaceFileSynced(filePath, content, isUnchanged) {
   const before = fs.statSync(filePath);
   const tmpPath = path.join(path.dirname(filePath), `._spec.${process.pid}.tmp`);
   try {
     fs.rmSync(tmpPath, { force: true });
     writeNewFileSynced(tmpPath, content);
     fs.chmodSync(tmpPath, before.mode & 0o777);
-    if (fs.statSync(tmpPath).mtimeMs <= before.mtimeMs) {
-      const later = new Date(before.mtimeMs + 1);
-      fs.utimesSync(tmpPath, later, later);
+    advanceMtime(tmpPath, before.mtimeMs);
+    if (!isUnchanged()) {
+      throw Object.assign(new Error('The file changed while it was being written'), { code: 'FILE_CHANGED' });
     }
     fs.renameSync(tmpPath, filePath);
   } catch (err) {
@@ -266,7 +305,11 @@ function stageSpecTransfer({ fromDir, toDir, fromIndex, toIndex, tasks, resolve 
 }
 
 module.exports = {
+  SPEC_FILE_MAX_BYTES,
+  advanceMtime,
+  fileVersion,
   freeSpecPath,
+  namesSpecsIndex,
   otherLinkers,
   replaceFileSynced,
   soleSpecFile,

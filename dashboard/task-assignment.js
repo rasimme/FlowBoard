@@ -12,6 +12,7 @@
 
 const { isEditorVisible } = require('./file-visibility.js');
 const { contentNonce } = require('./project-knowledge.cjs');
+const { SPEC_FILE_MAX_BYTES } = require('./spec-links.js');
 
 const SPEC_MAX_CHARS = 10000;
 
@@ -67,11 +68,19 @@ function delimitParentBlock(parentId, lines) {
   return [`<<<${marker}>>>`, ...body.split('\n').map(defuseMarker), `<<<END_${marker}>>>`];
 }
 
+// Stands where the text of a spec too large to read would be (T-511).
+function oversizedSpecNote(file, bytes) {
+  const limit = SPEC_FILE_MAX_BYTES / 1024 / 1024;
+  return `[FlowBoard: this spec is not included. The file is ${(bytes / 1024 / 1024).toFixed(1)} MB, above the ${limit} MB that FlowBoard reads. Read ${file} in the project directory, or split it.]`;
+}
+
 function describeSpec(task, { project, readSpec, apiBase, maxSpecChars }) {
   const file = task.specFile;
   if (!file) return null;
   const content = readSpec(project, file);
   if (content === null) return { file, content: null, truncated: false, missing: true };
+  // The reader answers a file too large to read with its size alone.
+  if (typeof content !== 'string') return { file, content: oversizedSpecNote(file, content.bytes), truncated: false, tooLarge: true };
   if (!(maxSpecChars > 0) || content.length <= maxSpecChars) return { file, content, truncated: false };
   const head = cutAt(content, maxSpecChars);
   const fullTextUrl = specUrl(apiBase, project, file);
@@ -110,4 +119,4 @@ function buildAssignment({ project, task, parent = null, readSpec, apiBase, maxS
   };
 }
 
-module.exports = { SPEC_MAX_CHARS, buildAssignment, closeOpenFence, delimitParentBlock };
+module.exports = { SPEC_MAX_CHARS, buildAssignment, closeOpenFence, delimitParentBlock, oversizedSpecNote };

@@ -90,3 +90,34 @@ if (trace) {
     return unlinkSync(target);
   };
 }
+
+// Fault `intrude:<needle>|<path>`: right after a write whose text contains
+// <needle>, another writer changes <path>.
+if (flag) {
+  const { writeFileSync } = fs;
+  fs.writeFileSync = (target, data, ...rest) => {
+    writeFileSync(target, data, ...rest);
+    const other = /^intrude:([^|]+)\|(.+)$/.exec(armed());
+    if (other && typeof data === 'string' && data.includes(other[1])) {
+      fs.rmSync(flag);
+      writeFileSync(other[2], 'edited meanwhile');
+    }
+  };
+}
+
+// FLOWBOARD_TEST_MTIME_STEP_MS: modification times as a coarse volume reports
+// them, rounded down to that step.
+const step = Number(process.env.FLOWBOARD_TEST_MTIME_STEP_MS);
+if (step) {
+  for (const name of ['statSync', 'lstatSync', 'fstatSync']) {
+    const original = fs[name];
+    fs[name] = (...args) => {
+      const stat = original(...args);
+      if (stat) {
+        stat.mtimeMs = Math.floor(stat.mtimeMs / step) * step;
+        Object.defineProperty(stat, 'mtime', { value: new Date(stat.mtimeMs) });
+      }
+      return stat;
+    };
+  }
+}

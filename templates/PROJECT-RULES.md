@@ -57,6 +57,7 @@ Dashboard server manages all data. **Always use API for mutations:**
 | Delete task | `DELETE /api/projects/:name/tasks/:id[?mode=all\|keep-children]` — `?mode=all` needs body `{confirmation:"delete-task-cascade"}` |
 | Empty trash | `DELETE /api/projects/:name/tasks/trash` `{confirmation:"empty-trash"}` |
 | Create spec | `POST /api/projects/:name/specs/:taskId` `{content?}` |
+| Change spec | `PUT /api/projects/:name/specs/:taskId` `{content, expectedVersion}` — `expectedVersion` is the `version` of `GET /api/projects/:name/files/<specFile>` |
 | Read tasks | `GET /api/projects/:name/tasks` |
 | Canvas notes | `GET/POST/PUT/DELETE /api/projects/:name/canvas/notes[/:id]` |
 | Canvas connections | `GET/POST /api/projects/:name/canvas/connections`; `DELETE` needs `{from, to, confirmation:"delete-connections"}` |
