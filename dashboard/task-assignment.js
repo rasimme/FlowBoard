@@ -11,6 +11,7 @@
  */
 
 const { isEditorVisible } = require('./file-visibility.js');
+const { contentNonce } = require('./project-knowledge.cjs');
 
 const SPEC_MAX_CHARS = 10000;
 
@@ -29,6 +30,43 @@ function cutAt(text, maxChars) {
   return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
 }
 
+// A cut inside a fenced code block would swallow the truncation note and all
+// that follows it, so an open fence is closed with its own indent and marker.
+function closeOpenFence(text) {
+  let open = null;
+  for (const line of text.split(/\r\n|\r|\n/)) {
+    const match = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!match) continue;
+    const [, indent, fence, rest] = match;
+    if (!open) {
+      // Backticks after a backtick fence make it inline code, not a block.
+      if (fence[0] !== '`' || !rest.includes('`')) open = { indent, fence };
+    } else if (fence[0] === open.fence[0] && fence.length >= open.fence.length && !rest.trim()) {
+      open = null;
+    }
+  }
+  return open ? `${text}\n${open.indent}${open.fence}` : text;
+}
+
+// Imitations of the parent block markers, also with look-alike or invisible
+// characters.
+function defuseMarker(line) {
+  const folded = line.normalize('NFKC').replace(/\p{Cf}/gu, '');
+  if (!/parent[\s_-]*task/i.test(folded) || !/<<<|>>>/.test(folded)) return line;
+  return folded.replace(/<<</g, '< < <').replace(/>>>/g, '> > >');
+}
+
+/**
+ * Delimit the parent task's texts in a markdown package. Both markers carry a
+ * hash of the enclosed text, which that text cannot contain, so it cannot close
+ * the block itself (same scheme as project-knowledge.cjs).
+ */
+function delimitParentBlock(parentId, lines) {
+  const body = lines.join('\n');
+  const marker = `PARENT_TASK ${parentId} nonce=${contentNonce(body)}`;
+  return [`<<<${marker}>>>`, ...body.split('\n').map(defuseMarker), `<<<END_${marker}>>>`];
+}
+
 function describeSpec(task, { project, readSpec, apiBase, maxSpecChars }) {
   const file = task.specFile;
   if (!file) return null;
@@ -39,7 +77,7 @@ function describeSpec(task, { project, readSpec, apiBase, maxSpecChars }) {
   const fullTextUrl = specUrl(apiBase, project, file);
   return {
     file,
-    content: `${head}\n\n[FlowBoard: spec truncated after ${head.length} of ${content.length} characters. Full text: GET ${fullTextUrl} (JSON field "content")]`,
+    content: `${closeOpenFence(head)}\n\n[FlowBoard: spec truncated after ${head.length} of ${content.length} characters. Full text: GET ${fullTextUrl} (JSON field "content")]`,
     truncated: true,
     totalChars: content.length,
     fullTextUrl,
@@ -72,4 +110,4 @@ function buildAssignment({ project, task, parent = null, readSpec, apiBase, maxS
   };
 }
 
-module.exports = { SPEC_MAX_CHARS, buildAssignment };
+module.exports = { SPEC_MAX_CHARS, buildAssignment, closeOpenFence, delimitParentBlock };
