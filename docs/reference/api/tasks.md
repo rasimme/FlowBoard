@@ -377,14 +377,18 @@ With `sessionKey`, mode `resume` or `claim_next` binds that session to the proje
 
 `assignment` is present in the modes that hold a task. `alternates` entries are brief: `{id, title, status, priority}`; fetch `GET /api/projects/:name/tasks/:id` for the rest.
 
-A task the agent held when it got subtasks stays with that agent and never makes start fail (`409`). Such in-progress parents are listed as `heldParents` (same brief entries, only when there are any). Start picks, in this order:
+A task the agent held when it got subtasks stays with that agent while its claim stands, and never makes start fail (`409`). `heldParents` lists the parents with such a claim, also ones their subtasks have moved back to `open` or `backlog` (same brief entries, only when there are any).
+
+A parent without a claim no longer holds its former worker: after a release, start neither returns nor lists it. The exception is a parent sent back from review (`in-progress`, every subtask in `review` or `done`): it goes to its previous worker (`resume`, not claimed anew), though `heldParents` does not name it.
+
+Start picks, in this order:
 
 1. the agent's in-progress task without subtasks (`resume`), as before;
-2. while a held parent's `workState` is `working`: its next eligible subtask (`claim_next`), else the parent itself (`resume`);
-3. otherwise (no held parent, or every held parent is paused, waiting or blocked): the next eligible task (`claim_next`);
-4. with nothing eligible: the held parent (`resume`), also one its subtasks have moved back to `open` or `backlog`; else `none`.
+2. while a parent of the agent (held or sent back) has `workState` `working`: its next eligible subtask by priority, creation date and number (`claim_next`), else the parent itself (`resume`);
+3. otherwise: the next eligible task (`claim_next`);
+4. with nothing eligible: such a parent, also a paused one or one moved back to `open` or `backlog` (`resume`); else `none`.
 
-A returned parent is not claimed anew: owner and status stay, and a claim that is still set gets a fresh lease. A subtask another agent still holds is not handed out.
+A returned parent is not claimed anew: owner and status stay, and a claim that is still set gets a fresh lease. `alternates` then names the other eligible tasks too. An agent with nothing to do on a parent sets `workState: paused` on it, and start moves on; it does not complete a parent while subtasks are open. A subtask of a held parent that another agent still holds is not handed out.
 
 ### Assignment
 

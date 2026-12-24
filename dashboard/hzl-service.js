@@ -1100,7 +1100,9 @@ function _priorityRank(priority) {
 function _taskSortPriority(a, b) {
   const byPriority = _priorityRank(b.priority) - _priorityRank(a.priority);
   if (byPriority) return byPriority;
-  return String(a.created || '').localeCompare(String(b.created || '')) || String(a.id).localeCompare(String(b.id));
+  // Numeric, so that subtask 2 comes before subtask 10.
+  return String(a.created || '').localeCompare(String(b.created || ''))
+    || String(a.id).localeCompare(String(b.id), undefined, { numeric: true });
 }
 
 function _workflowOpKey(project, workflow, opId) {
@@ -1167,17 +1169,27 @@ function workflowStart(project, opts = {}) {
   if (!['priority', 'first', 'latest'].includes(resumePolicy)) throw new Error('Invalid resumePolicy');
 
   const tasks = listTasks(project, { includeArchived: false }).filter(t => !t.trashedAt);
-  const inProgress = tasks.filter(t => t.status === 'in-progress' && t.agent === agent);
+  // A task that got subtasks stays with its holder, but the work is now in the
+  // subtasks and it can never be newly claimed (T-546).
+  const isParent = t => t.subtaskIds && t.subtaskIds.length > 0;
+  // A released parent no longer holds its former owner. Without a claim it is
+  // still theirs only with every subtask finished: it was sent back from review.
+  const released = parent => isParent(parent) && !parent.claimedAt
+    && tasks.some(t => t.parentId === parent.id && !['review', 'done'].includes(t.status));
+  const inProgress = tasks.filter(t => t.status === 'in-progress' && t.agent === agent && !released(t));
   const orderedResume = [...inProgress].sort((a, b) => {
     if (resumePolicy === 'latest') return String(b.claimedAt || b.lastCheckpointAt || '').localeCompare(String(a.claimedAt || a.lastCheckpointAt || ''));
     if (resumePolicy === 'first') return String(a.claimedAt || a.lastCheckpointAt || '').localeCompare(String(b.claimedAt || b.lastCheckpointAt || ''));
     return _taskSortPriority(a, b);
   });
 
-  // A task that got subtasks stays with its holder, but the work is now in the
-  // subtasks and it can never be newly claimed (T-546).
-  const isParent = t => t.subtaskIds && t.subtaskIds.length > 0;
-  const heldParents = orderedResume.filter(isParent);
+  const sentBack = orderedResume.filter(t => isParent(t) && !t.claimedAt);
+  const claimedParents = orderedResume.filter(t => isParent(t) && t.claimedAt);
+  // Claims that still stand although the subtasks moved the parent back.
+  const reopened = tasks
+    .filter(t => isParent(t) && t.agent === agent && t.claimedAt && ['open', 'backlog'].includes(t.status))
+    .sort(_taskSortPriority);
+  const heldParents = [...claimedParents, ...reopened];
   const reply = (mode, fields, alternates) => ({
     workflow: 'start',
     mode,
@@ -1185,21 +1197,16 @@ function workflowStart(project, opts = {}) {
     ...(heldParents.length ? { heldParents: heldParents.map(_briefTask) } : {}),
     alternates: includeAlternates ? alternates.map(_briefTask) : [],
   });
-  const resume = task => reply(
+  const resume = (task, others = []) => reply(
     'resume',
     { resumed: _resumeOwnTask(project, task.id, { agent, lease }) },
-    orderedResume.filter(t => t.id !== task.id),
+    [...orderedResume.filter(t => t.id !== task.id), ...others],
   );
 
   const ownWork = orderedResume.find(t => !isParent(t));
   if (ownWork) return resume(ownWork);
 
-  // Parents the agent still has a claim on although their subtasks moved them
-  // back to open or backlog.
-  const reopened = tasks
-    .filter(t => isParent(t) && t.agent === agent && t.claimedAt && ['open', 'backlog'].includes(t.status))
-    .sort(_taskSortPriority);
-  const heldIds = new Set([...heldParents, ...reopened].map(t => t.id));
+  const heldIds = new Set(heldParents.map(t => t.id));
   const candidates = tasks
     .filter(t => ['open', 'backlog'].includes(t.status))
     .filter(t => t.workState !== 'blocked')
@@ -1209,10 +1216,10 @@ function workflowStart(project, opts = {}) {
     .filter(t => !(heldIds.has(t.parentId) && t.claimedAt && t.agent !== agent))
     .sort(_taskSortPriority);
 
-  // Running work comes first: a held parent in work state "working" is
-  // continued with its next subtask, or itself. A paused, waiting or blocked
-  // one does not keep the agent from the next eligible task.
-  const working = heldParents.filter(t => t.workState === 'working');
+  // Running work comes first: a parent in work state "working" is continued
+  // with its next subtask, or itself, a sent-back one before an idle one. A
+  // paused, waiting or blocked one does not keep the agent from the next task.
+  const working = [...sentBack, ...claimedParents].filter(t => t.workState === 'working');
   const queue = working.length
     ? working.flatMap(parent => candidates.filter(t => t.parentId === parent.id))
     : candidates;
@@ -1226,9 +1233,9 @@ function workflowStart(project, opts = {}) {
     }
   }
 
-  // Rather than nothing, hand a held parent back.
-  const parent = working[0] || heldParents[0] || reopened[0];
-  return parent ? resume(parent) : reply('none', {}, []);
+  // Rather than nothing, hand a parent back and name the other open tasks.
+  const parent = working[0] || claimedParents[0] || sentBack[0] || reopened[0];
+  return parent ? resume(parent, candidates) : reply('none', {}, []);
 }
 
 function workflowHandoff(project, opts = {}) {

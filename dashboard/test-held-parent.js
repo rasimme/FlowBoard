@@ -171,6 +171,56 @@ async function workGoesOnElsewhere() {
     'with nothing else to do the paused parent is handed back, not a 409');
 }
 
+async function releasedParentLetsGo() {
+  console.log('# 4b. a released parent no longer holds its former owner');
+  const project = 'released';
+  await newProject(project);
+  const parent = await newTask(project, { title: 'Given up', priority: 'high' });
+  await claim(project, parent.id, 'owner');
+  const child = (await delegate(project, parent.id, { agent: 'helper' })).body.delegatedTask;
+  await api('POST', `${tasksUrl(project)}/${parent.id}/release`, { agent: 'owner' });
+  await claim(project, child.id, 'helper');
+  const state = await read(project, parent.id);
+  ok(state.status === 'in-progress' && state.agent === 'owner' && !state.claimedAt,
+    'the helper pulls the released parent back to in-progress, without a claim');
+  const free = await newTask(project, { title: 'Free' });
+
+  const r = await start(project, 'owner');
+  ok(r.body?.mode === 'claim_next' && r.body.claimed?.id === free.id,
+    `start hands the former owner other work (${r.body?.mode} ${r.body?.resumed?.id || r.body?.claimed?.id})`);
+  ok(!('heldParents' in r.body) && !r.body.alternates.some(t => t.id === parent.id), 'and does not name the released parent');
+  ok((await claim(project, parent.id, 'owner')).status === 409, 'the former holder cannot claim it again');
+
+  await api('POST', `${tasksUrl(project)}/${free.id}/complete`, { agent: 'owner' });
+  const empty = await start(project, 'owner');
+  ok(empty.body?.mode === 'none' && !('heldParents' in empty.body), `with nothing else, start answers none (${empty.body?.mode})`);
+}
+
+async function idleParentNamesOtherWork() {
+  console.log('# 4c. an idle parent comes with the other open tasks and a way out');
+  const project = 'idle';
+  await newProject(project);
+  const parent = await newTask(project, { title: 'All delegated', priority: 'high' });
+  await claim(project, parent.id, 'owner');
+  const child = (await delegate(project, parent.id, { agent: 'helper' })).body.delegatedTask;
+  await claim(project, child.id, 'helper');
+  const other = await newTask(project, { title: 'Waiting for someone' });
+
+  const r = await start(project, 'owner');
+  ok(r.body?.resumed?.id === parent.id && r.body.alternates.length === 1 && r.body.alternates[0].id === other.id,
+    'the handed-back parent lists the other open tasks as alternates');
+  const quiet = await api('POST', '/api/workflows/start', { agent: 'owner', project, includeAlternates: false });
+  ok(quiet.body?.alternates?.length === 0, 'includeAlternates=false still lists none');
+
+  const paused = await api('PUT', `${tasksUrl(project)}/${parent.id}`, { workState: 'paused' });
+  const next = await start(project, 'owner');
+  ok(paused.status === 200 && next.body?.claimed?.id === other.id, 'pausing the parent is the way to the next task');
+
+  const bridge = fs.readFileSync(path.join(REPO, 'docs/project-mode/agent-bridge.md'), 'utf8');
+  ok(/workState: "?paused/.test(bridge) && /do not complete a parent while subtasks are open/i.test(bridge),
+    'the rule text names that way out');
+}
+
 // Service level: states that need a clock or a history of several steps.
 let P; // one project per scenario
 const get = id => hzl.getTask(P, id);
@@ -255,15 +305,111 @@ function parentFinishes() {
   ok(begin('solo').mode === 'none' && attempt(() => hzl.claimTask(P, parent.id, { agent: 'solo' })).code === 'PARENT_NOT_CLAIMABLE',
     'a finished parent is neither resumed nor claimable');
 
-  // A rejected subtask puts the parent back in progress without a live claim.
+  // A rejected subtask pulls the parent along; the claim ended at review.
   hzl.rejectTask(P, parts[0].id, { actor: 'human', reason: 'again' });
   hzl.claimTask(P, parts[0].id, { agent: 'peer' });
   hzl.recalcParentStatus(P, parent.id);
   const before = owners([parent.id, parts[0].id]);
   const r = begin('solo');
-  ok(r.mode === 'resume' && r.resumed?.id === parent.id && !get(parent.id).claimedAt,
-    `a reopened parent is handed back without a new claim (${r.error || r.mode})`);
+  ok(r.mode === 'none' && !r.heldParents,
+    `while a subtask is open again the parent does not hold its former worker (${r.error || r.mode})`);
   ok(owners([parent.id, parts[0].id]) === before, 'owners and statuses stay');
+}
+
+function rejectedParentReturns() {
+  console.log('# 8b. a parent sent back from review goes to its previous worker');
+  P = 'sent-back';
+  const parent = add('Sent back');
+  hzl.claimTask(P, parent.id, { agent: 'first' });
+  const part = add('Done by a helper', { parentId: parent.id });
+  hzl.claimTask(P, part.id, { agent: 'helper' });
+  hzl.completeTask(P, part.id, { agent: 'helper' });
+  hzl.recalcParentStatus(P, parent.id);
+  const other = add('New work', { priority: 'high' });
+  hzl.rejectTask(P, parent.id, { actor: 'human', reason: 'not what was asked' });
+  const before = owners([parent.id, part.id, other.id]);
+
+  const r = begin('first');
+  ok(r.mode === 'resume' && r.resumed?.id === parent.id, `the rework comes before new work (${r.error || r.mode} ${r.claimed?.id || ''})`);
+  ok(!r.heldParents, 'heldParents names only parents with a claim');
+  ok(r.alternates?.some(t => t.id === other.id), 'the other open task is named');
+  ok(!get(parent.id).claimedAt && owners([parent.id, part.id, other.id]) === before, 'nothing is claimed anew');
+  ok(begin('stranger').claimed?.id === other.id, 'nobody else is handed the parent');
+
+  hzl.updateTask(P, parent.id, { workState: 'blocked' });
+  add('Next one');
+  ok(begin('first').mode === 'claim_next', 'a blocked one lets the next eligible task through');
+  ok(hzl.completeTask(P, parent.id, { agent: 'first' }).status === 'review', 'the previous worker can finish it again');
+}
+
+function subtasksInNumberOrder() {
+  console.log('# 8c. subtasks are handed out in number order');
+  P = 'order';
+  const parent = add('Many steps');
+  hzl.claimTask(P, parent.id, { agent: 'stepper' });
+  const parts = [];
+  for (let n = 1; n <= 11; n++) parts.push(add(`Step ${n}`, { parentId: parent.id }));
+  const ids = parts.map(t => t.id);
+  const r = begin('stepper');
+  ok(r.claimed?.id === ids[0] && JSON.stringify(r.alternates.map(t => t.id)) === JSON.stringify(ids.slice(1)),
+    `2 comes before 10 (${r.alternates?.slice(0, 3).map(t => t.id)})`);
+  hzl.completeTask(P, ids[0], { agent: 'stepper' });
+  hzl.recalcParentStatus(P, parent.id);
+  ok(begin('stepper').claimed?.id === ids[1], 'the second step follows the first');
+}
+
+// Two subtasks with one stored id, as earlier versions could leave them (T-545).
+async function duplicateIdsKeepTheOrder(dbPath) {
+  console.log('# 8d. also with listed .dup_ ids');
+  P = 'order-dup';
+  const parent = add('Doubled');
+  hzl.claimTask(P, parent.id, { agent: 'stepper' });
+  for (let n = 1; n <= 10; n++) add(`Twin ${n}`, { parentId: parent.id });
+  const Database = require('libsql');
+  const db = new Database(dbPath.replace(/\.db$/, '-cache.db'));
+  db.prepare("UPDATE tasks_current SET metadata = json_set(metadata, '$.flowboard.id', ?) WHERE project = ? AND title = ?")
+    .run(`${parent.id}-2`, P, 'Twin 3');
+  db.close();
+  await hzl.init(dbPath);
+  const r = begin('stepper');
+  const order = [r.claimed?.id, ...(r.alternates || []).map(t => t.id)];
+  const number = id => Number(/-(\d+)(?:\.dup_\w+)?$/.exec(id)?.[1]);
+  ok(order.length === 10 && order.some(id => id.includes('.dup_'))
+    && JSON.stringify(order.map(number)) === JSON.stringify([1, 2, 2, 4, 5, 6, 7, 8, 9, 10]), `numeric order (${order.map(number)})`);
+}
+
+function twoHeldParents() {
+  console.log('# 8e. two held parents');
+  P = 'two';
+  const first = add('First', { priority: 'high' });
+  const second = add('Second', { priority: 'medium' });
+  hzl.claimTask(P, first.id, { agent: 'pair' });
+  hzl.claimTask(P, second.id, { agent: 'pair' });
+  add('Delegated', { parentId: first.id, routedAgent: 'helper' });
+  hzl.routeTask(P, `${first.id}-1`, 'helper');
+  const part = add('Still to do', { parentId: second.id });
+  add('Unrelated', { priority: 'high' });
+  const r = begin('pair');
+  ok(r.claimed?.id === part.id, `the second parent's subtask comes before new work (${r.claimed?.id || r.resumed?.id})`);
+  ok(JSON.stringify(r.heldParents?.map(t => t.id)) === JSON.stringify([first.id, second.id]), 'both held parents are named');
+}
+
+async function renewalKeepsHistory() {
+  console.log('# 8f. what a repeated claim of a held parent does and keeps');
+  P = 'renewal';
+  const parent = add('From the backlog', { status: 'backlog' });
+  hzl.claimTask(P, parent.id, { agent: 'holder', lease: 5 });
+  add('Part', { parentId: parent.id });
+  hzl.reevaluateStuckIndicator(P, parent.id, { now: new Date(Date.now() + 3600 * 1000).toISOString() });
+  const before = get(parent.id);
+  await new Promise(resolve => setTimeout(resolve, 15));
+  hzl.claimTask(P, parent.id, { agent: 'holder', lease: 60 });
+  const after = get(parent.id);
+  ok(!!before.stuckIndicator && after.stuckIndicator === null, 'the reminder is cleared');
+  ok(after.lastCheckpointAt > before.lastCheckpointAt && after.leaseUntil > before.leaseUntil && after.claimedAt === before.claimedAt,
+    'stale timer and lease start over, claimedAt stays');
+  hzl.releaseTask(P, parent.id, { agent: 'holder' });
+  ok(get(parent.id).status === 'backlog', `a release still returns it to where it came from (${get(parent.id).status})`);
 }
 
 function parentMovedBackByItsSubtasks() {
@@ -281,6 +427,7 @@ function parentMovedBackByItsSubtasks() {
   const r = begin('keeper');
   ok(r.mode === 'resume' && r.resumed?.id === parent.id, `start hands it back rather than nothing (${r.error || r.mode})`);
   ok(owners([parent.id]) === before, 'its status is not changed');
+  ok(r.heldParents?.[0]?.id === parent.id, 'it is named among the held parents');
 
   P = 'moved-back-claimed';
   const top = add('Moved back too');
@@ -336,10 +483,14 @@ async function main() {
   };
   try {
     await waitForServer(child);
-    for (const section of [reportedCase, parentAssignmentAnyTime, parentsAreNeverNewlyClaimed, workGoesOnElsewhere]) await run(section);
-    await hzl.init(path.join(tmp, 'service.db'));
-    for (const section of [severalRunningTasks, expiredLease, subtasksOfOthers, parentFinishes,
-      parentMovedBackByItsSubtasks, onlyTrashedSubtasks, textsDescribeTheBehaviour]) await run(section);
+    for (const section of [reportedCase, parentAssignmentAnyTime, parentsAreNeverNewlyClaimed, workGoesOnElsewhere,
+      releasedParentLetsGo, idleParentNamesOtherWork]) await run(section);
+    const dbPath = path.join(tmp, 'service.db');
+    await hzl.init(dbPath);
+    for (const section of [severalRunningTasks, expiredLease, subtasksOfOthers, parentFinishes, rejectedParentReturns,
+      subtasksInNumberOrder, twoHeldParents, renewalKeepsHistory, parentMovedBackByItsSubtasks, onlyTrashedSubtasks,
+      textsDescribeTheBehaviour]) await run(section);
+    await run(function duplicateIds() { return duplicateIdsKeepTheOrder(dbPath); });
   } catch (e) {
     ok(false, `${e.message}\n${log.slice(-2000)}`);
   } finally {
