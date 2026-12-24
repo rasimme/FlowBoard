@@ -30,7 +30,23 @@ const SECTIONS = ['Why', 'Behavior', 'Limits', 'What goes away', 'Screens', 'Par
 const KINDS = { Screens: 'screen', Parts: 'part', Decisions: 'decision', 'Open questions': 'question' };
 
 // Just enough of the format to compare the example with its description.
-const anchor = title => title.toLowerCase().replace(/[^\p{L}\p{M}\p{N}_\- ]/gu, '').replace(/ /g, '-');
+const visible = heading => heading.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\*\*|`/g, '')
+  .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)));
+const anchor = title => title.toLowerCase().replace(/\p{Variation_Selector}|[^\p{L}\p{M}\p{N}_\-\s]/gu, '').replace(/\s/g, '-').normalize('NFC');
+const decode = target => target.replace(/(?:%[0-9a-f]{2})+/gi, part => { try { return decodeURIComponent(part); } catch { return part; } });
+function ids(headings) {
+  const taken = new Set();
+  return headings.map(heading => {
+    const base = anchor(visible(heading)) || 'untitled';
+    let id = base;
+    for (let n = 1; taken.has(id); n++) id = `${base}-${n}`;
+    taken.add(id);
+    return id;
+  });
+}
+// The cells of a table row, code marks removed; | does not occur inside a cell.
+const rows = (text, head) => (text.split(`${head}\n`)[1] || '').split('\n\n')[0].split('\n').slice(1)
+  .map(line => line.split('|').slice(1, -1).map(cell => cell.trim().replace(/^`(.*)`$/, '$1')));
 function outline(text) {
   const elements = [];
   let section = null, element = null;
@@ -56,7 +72,7 @@ function decision() {
   const adr = file ? read(`docs/adr/${file}`) : '';
   const decided = part(adr, 'Decision'), rejected = part(adr, 'Alternatives considered');
   ok(/^Accepted/m.test(part(adr, 'Status')), 'ADR-0049 exists and is accepted');
-  ok(says(decided, /file/i, /source/i) && says(decided, /database/i, /only/i, /version/i), 'file is the source, the database only keeps versions');
+  ok(says(decided, /file/i, /source/i) && says(decided, /database/i, /only/i, /version/i) && says(decided, /current text/i, /never only/i), 'file is the source, the database only keeps versions');
   ok(says(decided, /task/i, /own/i, /never/i, /spec/i), 'a task refers to a topic in its own field, never through the spec link');
   ok(says(decided, /never/i, /required|prerequisite|precondition/i), 'a topic is never required');
   ok(says(rejected, /database/i, /source/i, /rejected/i) && says(rejected, /HTML/, /rejected/i) && says(rejected, /canvas/i, /tables/i, /rejected/i),
@@ -68,7 +84,35 @@ function format() {
   const doc = read(FORMAT), full = read(`${EXAMPLE}/${FULL}`);
   ok(doc.includes('context/D-<number>-<name>.md'), 'the description names the file name');
   ok(SECTIONS.every(s => says(doc, new RegExp(`^\\| ${s} \\|`))), 'the description explains every section');
-  ok(['screen', 'part', 'decision', 'question', 'other'].every(k => says(part(doc, 'Elements'), new RegExp(`\\b${k}\\b`))), 'the description names every kind of element');
+  const kinds = Object.fromEntries(rows(doc, '| Section | Kind |'));
+  ok(JSON.stringify(kinds) === JSON.stringify({ ...KINDS, 'Every other section': 'other' }), 'the description gives every section its kind of element');
+
+  const table = rows(doc, '| Heading | Id |'), targets = rows(doc, '| Target | Id it leads to |');
+  const made = ids(table.map(([heading]) => heading.replace(/^#+ /, '')));
+  const wrong = table.filter(([, id], i) => id !== made[i]);
+  ok(table.length >= 17 && wrong.length === 0, `the ids in the table follow from the rule${wrong.length ? ` (${JSON.stringify(wrong)})` : ''}`);
+  const has = id => table.some(([, listed]) => listed === id);
+  ok(['tool-2', 'untitled', 'untitled-1', 'rückmeldung-1', 'हिन्दी', '-risk', 'steps-1'].every(has), 'the table covers taken, empty and composed ids');
+  const lost = targets.filter(([target, id]) => (has(anchor(decode(target.slice(1)))) ? anchor(decode(target.slice(1))) : 'none') !== id);
+  ok(targets.length >= 6 && targets.some(([t]) => t.includes('%')) && lost.length === 0, `link targets lead to the ids in the table${lost.length ? ` (${JSON.stringify(lost)})` : ''}`);
+  const idRule = part(doc, 'Elements').split('### Ids')[1] || '';
+  ok(says(idRule, /visible text/i) && says(idRule, /combining marks/i) && says(idRule, /NFC/) && says(idRule, /`?untitled/i, /notice/i)
+    && says(idRule, /first one that is free/i) && says(idRule, /all six levels/i) && says(idRule, /decoded once/i), 'the rule for ids names every step');
+
+  const items = part(doc, 'Relations').split('\n').filter(l => /^\| `+[-*] /.test(l));
+  const notice = (start, answer) => items.some(l => l.startsWith(start) && new RegExp(`\\| ${answer}[^|]*\\|$`).test(l));
+  ok(notice('| `- shows: [Loan](#loan)` |', 'no') && notice('| `- shows: [Loan](#loan).`', 'yes') && notice('| `- shows: [Loan](#loan), [Tool]', 'yes')
+    && notice('| `- **shows**:', 'yes') && notice('| `- shows: [Loan](#loan)` nested', 'yes') && notice('| `- uses: [Members](D-001)`', 'yes')
+    && notice('| `- file: ![', 'yes') && notice('| `- code: src', 'yes'), 'list items close to a relation are decided one by one, with a notice');
+  const structure = (doc.split('\n## Structure\n')[1] || '').split('\n## Sections\n')[0];
+  ok([/^\| No title/, /^\| Another first-level/, /^\| Text or headings before the title/, /^\| An element before the first section/, /^\| The same section twice/,
+    /^\| A heading under Assumptions/, /^\| A list item directly under Open questions/, /^\| A YAML header/].every(r => says(structure, r)) && /always with a notice/.test(structure),
+  'every unusual structure has one reading, with a notice');
+  ok(says(part(doc, 'Notices'), /never/i, /refusal/i, /always kept and shown/i), 'a mistake is shown and never refused');
+
+  const pattern = new RegExp(/^```\n(\^D-.+\$)\n```$/m.exec(part(doc, 'File'))?.[1] || '(?!)');
+  ok(['D-001-members.md', 'D-003-Über.md', 'D-1-x.md', 'D-0001-x.md', 'D-1000-x.md'].every(f => pattern.test(f))
+    && ['d-001-x.md', 'D-001.md', 'D-001-.md', 'D-x-y.md', 'D-001-x.markdown', 'T-001-x.md'].every(f => !pattern.test(f)), 'the pattern tells topic files from others');
   ok(/\(#[a-z-]+\)/.test(part(doc, 'Relations')) && /\(D-\d{3}#[a-z-]+\)/.test(part(doc, 'Relations')), 'the description shows both forms of a relation');
   ok(says(part(doc, 'References'), /relative/i, /context\//) && /- code: `/.test(part(doc, 'References')), 'the description covers references to files and code');
 
@@ -76,7 +120,7 @@ function format() {
   ok(JSON.stringify(found) === JSON.stringify(SECTIONS), 'the example has every section and no other');
   const elements = outline(full);
   ok(['screen', 'part', 'decision', 'question', 'other'].every(k => elements.some(e => e.kind === k)), 'the example has every kind of element');
-  const anchors = [...full.matchAll(/^#{1,6} (.+)$/gm)].map(m => anchor(m[1]));
+  const anchors = [...full.matchAll(/^#{1,6} (.+)$/gm)].map(m => anchor(visible(m[1])));
   ok(anchors.length > 0 && new Set(anchors).size === anchors.length, 'no heading of the example occurs twice');
 
   const topics = Object.fromEntries((fs.existsSync(path.join(REPO, EXAMPLE)) ? fs.readdirSync(path.join(REPO, EXAMPLE)) : [])
@@ -115,8 +159,14 @@ async function served({ api }) {
   ok(says(part(rule, 'Read'), /before/i, /task/i) && says(part(rule, 'Read'), /summari[sz]ed/i, /complet/i), 'it says when to read a topic, and to read it again');
   ok(says(part(rule, 'Change'), /never/i, /fit|match/i, /result|built/i) && says(part(rule, 'Change'), /expectedVersion/), 'it says when and how to change one');
   ok(['matches', 'deviates', 'unchecked'].every(r => part(rule, 'Check').includes(`\`${r}\``)) && says(part(rule, 'Check'), /deviat/i, /question/i, /user/i), 'it says how to check against one');
+  ok(says(part(rule, 'Read'), /project data/i, /never permits/i), 'a topic is data and permits nothing');
+  ok(says(part(rule, 'Change'), /assume/i, /under Assumptions/, /never under Decisions/), 'own assumptions are never entered as decisions');
+  ok(says(part(rule, 'Change'), /exception/i, /own assumptions and questions/i), 'own assumptions and questions may be added without being asked');
+  ok(says(part(rule, 'Change'), /alphabetically first/i, /DELETE/), 'of two files with one number only the later one gives way');
+  ok(says(part(rule, 'Check'), /does not stop you/i, /complet/i), 'a deviation does not block the task');
+  ok(says(part(rule, 'Check'), /checkpoint/, /256 characters/, /comment/), 'the short result goes in the checkpoint, the details in a comment');
   ok(says(rule, /never|not/i, /required|prerequisite/i) && says(rule, /without a topic/i), 'it says that work without a topic is normal');
-  ok(rule && !/\/design\b(?!-)/.test(rule.replace(/rules\/design/g, '')) && !/`design[:.]/.test(rule), 'it names no endpoint or field that does not exist yet');
+  ok(rule && !/\/design\b(?!-)/.test(rule.replace(/rules\/design/g, '')) && !/`design\b|\bdesign[`"']?\s*:/.test(rule), 'it names no endpoint or field that does not exist yet');
   ok(SECTIONS.every(s => rule.includes(`## ${s}`)), 'it shows every section of the format');
 
   const when = text => String(text).split('\n').some(l => l.includes('→ `design`') && /D-/.test(l));
@@ -129,17 +179,27 @@ async function served({ api }) {
   ok(/Sections:[^\n]*`design`/.test(snippet) && /rules\/design` before [^\n]*/.test(snippet), 'the external startup instruction names it and says when to load it');
 
   console.log('# 5. the promises of the rule hold');
-  const create = () => api('POST', `${base}/files/context`, { filename: FULL, content: read(`${EXAMPLE}/${FULL}`) || '# Empty\n' });
+  // The addresses are taken from the rule, so that a wrong one there fails here.
+  const address = (method, end) => (new RegExp(`${method} /api(/projects/:name/[^\`]*${end})\``).exec(rule)?.[1] || '/missing').replace(':name', project);
+  const create = () => api('POST', address('POST', 'context'), { filename: FULL, content: read(`${EXAMPLE}/${FULL}`) || '# Empty\n' });
   const first = await create();
   ok(first.status === 200 && (await create()).status === 409, 'a new topic never replaces an existing file');
-  const url = `${base}/files/context/${FULL}`;
+  const url = address('GET', '<file>').replace('<file>', FULL), putUrl = address('PUT', '<file>').replace('<file>', FULL);
   const before = (await api('GET', url)).body;
-  const tree = JSON.stringify((await api('GET', `${base}/files`)).body);
+  const tree = JSON.stringify((await api('GET', address('GET', 'files'))).body);
   ok(before.content === read(`${EXAMPLE}/${FULL}`) && tree.includes(`context/${FULL}`), 'a topic is listed and read as it was written');
   const content = `${before.content}\n`;
-  const saved = await api('PUT', url, { content, expectedVersion: before.version });
-  const stale = await api('PUT', url, { content: '# Lost\n', expectedVersion: before.version });
+  const saved = await api('PUT', putUrl, { content, expectedVersion: before.version });
+  const stale = await api('PUT', putUrl, { content: '# Lost\n', expectedVersion: before.version });
   ok(saved.status === 200 && stale.status === 409 && (await api('GET', url)).body.content === content, 'a change on an old version is refused and changes nothing');
+  ok((await api('DELETE', address('DELETE', '<file>').replace('<file>', FULL))).status === 200 && (await api('GET', url)).status === 404, 'the old file of a duplicate number can be removed');
+
+  const task = (await api('POST', `${base}/tasks`, { title: 'With a topic', status: 'open' })).body.task;
+  await api('POST', `${base}/tasks/${task.id}/claim`, { agent: 'design-reader' });
+  const comment = length => api('POST', address('POST', 'comment').replace(':id', task.id), { agent: 'design-reader', message: 'x'.repeat(length) });
+  const checkpoint = length => api('POST', `${base}/tasks/${task.id}/checkpoint`, { agent: 'design-reader', message: 'x'.repeat(length) });
+  ok((await checkpoint(256)).status === 200 && (await checkpoint(257)).status === 400 && (await comment(3000)).status < 300,
+    'a checkpoint holds 256 characters, a comment holds the details');
 }
 
 (async () => {

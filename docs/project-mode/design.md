@@ -17,20 +17,22 @@ Topics are never required. Work without a topic is normal: do not ask for one, a
 
 ## Change
 
-- Change a topic when the user decides something about it, or asks for the change. **Never change it to fit your result.**
+- Change a topic when the user decides something about it, or asks for the change. The one exception: you may add your own assumptions and questions. **Never change it to fit your result.**
 - A decision of the user goes under Decisions with date and who decided, and you adjust the rest of the text to it. Remove the question or assumption it settles.
 - What you had to assume goes under Assumptions with date and your `agentId`, never under Decisions. What only the user can answer goes under Open questions.
 - No status, progress or task lists. Keep headings as they are where you can: links point to them.
 - Save with `PUT /api/projects/:name/files/context/<file>` and `{ content, expectedVersion }`. On `409` read it again and redo your edit on the new text.
-- New topic: take the highest number plus one and create it with `POST /api/projects/:name/files/context` and `{ filename, content }`. It never replaces a file. Two topics can still get the same number: list the files afterwards and rename yours if so.
+- New topic: take the highest number plus one and create it with `POST /api/projects/:name/files/context` and `{ filename, content }`. It never replaces a file. List the files afterwards: if two have your number, the alphabetically first keeps it. If yours is the other one, create it again with the next number and remove your old file with `DELETE /api/projects/:name/files/context/<file>`.
 
 ## Check
 
-Before you complete a task that has a topic, compare your result with every point the task touches. Write the outcome in your last checkpoint:
+Before you complete a task that has a topic, compare your result with every point the task touches. The outcome is one of:
 
 - `matches`, with the evidence: a test, a screenshot, a file,
 - `deviates`, with the place in the topic and what is different,
 - `unchecked`, with the reason.
+
+Put the short version in your last checkpoint, whose `message` holds at most 256 characters. Put details and evidence in a comment: `POST /api/projects/:name/tasks/:id/comment` with `{ agent, message }`.
 
 A deviation is a question to the user: post it as in `agent-bridge` § Asking the human. It does not stop you from completing the task. Finished tasks do not mean that the whole topic was checked.
 
@@ -75,4 +77,4 @@ What the image decides.
 ### Who may extend a loan?
 ```
 
-Section names are fixed and English, all are optional, leave out empty ones. Every third-level heading is an element and occurs once. `- label: [Name](#element)` relates it to another element, `D-001#element` to one in another topic. File paths are relative to `context/`. A new state of an image gets a new file name. The full description is `docs/reference/design-topics.md` in the FlowBoard installation.
+Section names are fixed and English, all are optional, leave out empty ones. Every third-level heading is an element and occurs once. `- label: [Name](#element)` relates it to another element, `D-001#element` to one in another topic: one link per list item, nothing after it. Refer to images the same way, not with `![…](…)`. File paths are relative to `context/`. A new state of an image gets a new file name. The full description is `docs/reference/design-topics.md` in the FlowBoard installation.

@@ -21,8 +21,8 @@ fill the gap: it belongs to one task and is finished with it.
    `context/D-<number>-<name>.md` in the project. The dashboard, a map and agents
    all read this one file, and editing it by hand is a normal way to change it.
 2. **The database only keeps versions.** It stores earlier texts of a topic, so
-   that a task can say which one it was built from. If they are missing, the topic
-   can still be read. Nothing about a topic is kept only there.
+   that a task can say which one it was built from. The current text is never only
+   there: if the versions are missing, the topic can still be read.
 3. **A task has its own reference to a topic.** It names topic, version and, if
    wanted, an element. It is never the spec link: a task can have both, and a spec
    belongs to one task while many tasks share a topic.

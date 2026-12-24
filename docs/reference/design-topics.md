@@ -8,11 +8,18 @@ A complete example lies next to this page: [`D-002-loans.md`](design-topic-examp
 
 ## File
 
-`context/D-<number>-<name>.md` in the project directory, directly in `context/`, not in a subdirectory.
+`context/D-<number>-<name>.md` in the project directory. A file directly in `context/` is a topic if its name matches this pattern, upper and lower case included:
 
-- **Number:** at least three digits, unique in the project, never used again. A new topic takes the highest number plus one. `D-` and the number are the id of the topic: `D-002-loans.md` is `D-002`.
-- **Name:** for people. Lower-case ASCII letters, digits and hyphens. Renaming the file keeps the topic, as long as the number stays.
-- **Text:** UTF-8, read as CommonMark. Headings and list items inside a code block are plain text.
+```
+^D-([0-9]+)-(.+)\.md$
+```
+
+- **Number:** three digits, more only from 1000 on. Leading zeros do not count: `D-1-…` and `D-0001-…` are read as `D-001`, with a notice about the spelling.
+- **Id:** `D-` and the number with at least three digits. `D-002-loans.md` is `D-002`. Links are read the same way, so `D-2#loan` is `D-002#loan`.
+- A number is used by one topic and never again. A new topic takes the highest number plus one. If two files have the same number, the first file name counts, compared by Unicode code points. The other one is only named in the notice.
+- **Name:** for people, any characters. Lower-case ASCII letters, digits and hyphens cause the least trouble. Renaming the file keeps the topic, as long as the number stays.
+- Every other file is no topic and gets no notice, for example `d-001-loans.md`, `D-001.md`, or a file in a subdirectory.
+- **Text:** UTF-8, read as CommonMark. A byte order mark at the start is skipped. Bytes that are not UTF-8 become replacement characters, with a notice.
 
 ## Structure
 
@@ -30,15 +37,32 @@ A complete example lies next to this page: [`D-002-loans.md`](design-topic-examp
 - <label>: [<name>](#<element>)
 ```
 
-- The **title** is the only heading of the first level.
-- The **goal** is the text between the title and the first section.
-- **Sections** are headings of the second level, **elements** headings of the third level. Deeper headings belong to the text of their element.
+- The **title** is the first heading of the first level.
+- **Sections** are headings of the second level, **elements** headings of the third level. Deeper headings belong to the text around them.
+- The **goal** is all text that is in no section and no element, normally the text between the title and the first section.
 
 Only the title is needed for a valid topic. What is missing is left out: no empty sections, no placeholders.
 
+Headings inside code, quotations and list items are plain text: they structure nothing and get no id.
+
+Unusual structure is read like this, always with a notice:
+
+| Case | Read as |
+|---|---|
+| No title, or an empty one | The name in the file name stands in for it. |
+| Another first-level heading | A section with that name. |
+| Text or headings before the title | Text belongs to the goal, headings count as usual. The title ends the section before it. |
+| An element before the first section | An element of kind `other`. It ends the goal. |
+| The same section twice | One section, with the content in the order of the file. |
+| A heading under Assumptions | An element of kind `other`. List items below it are its text, not assumptions. |
+| A list item directly under Open questions | Text of the section. A question needs a heading. |
+| A YAML header | Kept in the file, not interpreted. The topic starts after it. |
+
+A YAML header starts with `---` in the first line and ends with the next line `---`. No line between them is blank or starts with `#`; otherwise it is ordinary text.
+
 ## Sections
 
-Every section is optional. The names are fixed and English, whatever language the text is in; upper and lower case do not matter. This is the usual order, but the order has no meaning.
+Every section is optional. The names are fixed and English, whatever language the text is in; upper and lower case do not matter, anything else does. This is the usual order, but the order has no meaning.
 
 | Section | What it says |
 |---|---|
@@ -54,12 +78,12 @@ Every section is optional. The names are fixed and English, whatever language th
 
 - An answered question moves to Decisions. So does an assumption once a person confirms it.
 - Dates are written `YYYY-MM-DD`. An entry without date or name still counts.
-- Assumptions are the one section made of list items. They have no heading and nothing can link to them.
+- Assumptions are the one section made of list items. Each top-level item is one assumption, with everything nested in it. Assumptions have no heading and nothing can link to them.
 - Only headings under Open questions count as questions. A sentence such as "None at the moment." is plain text.
 - Images decide the look, text decides behavior and limits.
 - A topic says nothing about progress: no status, no task list, no check marks. That comes from the tasks.
 
-Any other section is kept and shown, with a notice.
+Any other section is kept and shown, with a notice. Its elements are of kind `other`.
 
 ## Elements
 
@@ -73,36 +97,111 @@ An element is a third-level heading with everything below it up to the next head
 | Open questions | `question` |
 | Every other section | `other` |
 
-The id of an element comes from its heading, the way Markdown viewers build anchors: lower case, spaces become hyphens, letters and digits of every language, `-` and `_` stay, everything else is dropped. "Who may extend a loan?" becomes `who-may-extend-a-loan`.
+### Ids
 
-Use every heading only once in a file, the title and the section names included. If one repeats, the later ones get `-1`, `-2` and so on, and a notice.
+The id of an element is made from its heading:
 
-A new heading is a new id: links to the old one then only reach the topic. Change the links in the same edit, or keep the heading.
+1. Take the visible text: formatting is dropped, a link or code counts with its text, images and HTML tags count as nothing.
+2. Change it to lower case, independent of the language.
+3. Keep letters, combining marks and digits of every language (Unicode categories L, M and N), `-` and `_`. Every white-space character becomes one `-`. Everything else is dropped, invisible variation selectors too.
+4. Bring the result into Unicode form NFC.
+5. If nothing is left, the id is `untitled`, with a notice.
+6. If the id is taken, append `-1`, `-2` and so on, and use the first one that is free.
+
+Step 6 goes through the file from top to bottom and counts the headings of **all six levels**, title and section names included. So use every heading only once. A title, section or element whose id was taken gets a notice; deeper headings may repeat.
+
+These headings in one file, in this order, get these ids:
+
+| Heading | Id |
+|---|---|
+| `# Tool loans` | `tool-loans` |
+| `## Parts` | `parts` |
+| `### Who may extend a loan?` | `who-may-extend-a-loan` |
+| `### Search & replace` | `search--replace` |
+| `### The **new** list of [tools](#tool)` | `the-new-list-of-tools` |
+| `### snake_case and re-use` | `snake_case-and-re-use` |
+| `### Rückmeldung` | `rückmeldung` |
+| `### Ru&#x308;ckmeldung` | `rückmeldung-1` |
+| `### हिन्दी` | `हिन्दी` |
+| `### &#x26A0;&#xFE0F; Risk` | `-risk` |
+| `### Tool` | `tool` |
+| `### Tool 1` | `tool-1` |
+| `### Tool` | `tool-2` |
+| `### ???` | `untitled` |
+| `### !!!` | `untitled-1` |
+| `#### Steps` | `steps` |
+| `### Steps` | `steps-1` |
+
+A link target goes through the same steps before it is compared, without 5 and 6: first `%` sequences are decoded once (one that is not valid stays as it is), then steps 2 to 4. In the file above:
+
+| Target | Id it leads to |
+|---|---|
+| `#rückmeldung` | `rückmeldung` |
+| `#Rückmeldung` | `rückmeldung` |
+| `#r%C3%BCckmeldung` | `rückmeldung` |
+| `#ru%CC%88ckmeldung` | `rückmeldung` |
+| `#tool-2` | `tool-2` |
+| `#???` | none |
+
+A new heading is a new id: links to the old one then only reach the topic, with a notice. Change the links in the same edit, or keep the heading.
 
 ## Relations
 
-A relation is a list item inside an element that consists of a label, a colon and one link to an element:
+A relation is a list item inside an element, made of a label, a colon and one link to an element:
 
 ```markdown
 - contains: [Tool](#tool)
 - belongs to: [Member](D-001#member)
 ```
 
-- `#tool` is an element of the same topic, `D-001#member` one of another topic in the same project. There are no other forms.
+- `#tool` is an element of the same topic, `D-001#member` one of another topic in the same project.
 - The label is free. It reads as a sentence from this element to the target: "Loan contains Tool". Common ones are `contains`, `belongs to`, `shows`, `creates` and `concerns`.
 - One link per item. For two targets write two items, also with the same label.
-- A link inside a sentence, or outside an element, is a link and no relation.
+
+The form is exact: a top-level item of a list in the element, whatever its marker; a label in plain text without a colon; a colon; one link written `[name](target)`; nothing else. White space around the colon, formatting inside the name and a link title do not matter. An item that comes close is never guessed at. It stays text, with a notice, if
+
+- it is inside an element, has a colon before its first link or image, and at least one of its links or images leads to something other than a web address, or
+- it has the exact form but is not inside an element. Assumptions are excepted: there a colon follows the name.
+
+A sentence with a link and no colon before it is ordinary text. In the element of a topic `D-002` that contains `#loan` and `#tool`:
+
+| Markdown | Read as | Notice |
+|---|---|---|
+| `- shows: [Loan](#loan)` | relation to `#loan` | no |
+| `* shows: [Loan](#loan)` | relation to `#loan` | no |
+| `- shows: [Loan](D-002#loan)` | relation to `#loan` | no |
+| `- uses: [Members](D-001)` | relation to the whole topic `D-001` | yes, names no element |
+| `- shows: [Gone](#gone)` | relation without a target | yes |
+| `- shows: [Gone](D-099#gone)`, no such topic | relation without a target | yes |
+| `- shows: [Gone](D-001#gone)` | relation to the whole topic `D-001` | yes |
+| `- shows: [Loan](#loan).` | text | yes |
+| `- shows: [Loan](#loan), [Tool](#tool)` | text | yes |
+| `- **shows**: [Loan](#loan)` | text | yes |
+| `- shows: the [Loan](#loan)` | text | yes |
+| `- shows: [Loan][loan]` with a link definition | text | yes |
+| `- shows: [Loan](#loan)` nested in another item | text | yes |
+| `- shows: [Loan](#loan)` with an item nested in it | text | yes |
+| `- see [Loan](#loan) for more` | text | no |
+| `- source: [Manual](https://example.org)` | text | no |
+| `- file: [List](design-assets/D-002/loan-list.png)` | reference, `image` | no |
+| `- file: [Topic](D-001-members.md#member)` | reference, `file` | yes, a topic is linked as `D-001#member` |
+| `- file: ![List](design-assets/D-002/loan-list.png)` | text | yes |
+| ``- code: `src/loans/`, `POST /loans` `` | two references, `code` | no |
+| `- code: src/loans/` | text | yes |
 
 ## References
 
-A reference has the same form as a relation, but leads to a file:
+A reference has the same exact form as a relation, but its target is a file:
 
 ```markdown
 - file: [loan-list.png](design-assets/D-002/loan-list.png)
 ```
 
-- The path is relative to the topic, so it starts in `context/`, and must stay there. Write spaces as `%20`.
-- PNG, JPEG and WebP are images. Other files, such as an HTML draft, can be referred to but are not displayed.
+The target decides, as it is written, before anything is decoded. It makes a relation if it starts with `#`, or is `D-<number>` with or without `#` and an id. It is a web address if it starts with `//` or with a scheme of at least two letters and a colon, such as `https:` or `mailto:`. Every other target is a path.
+
+- The path is relative to the topic, so it starts in `context/`, and must stay there, also after symbolic links are followed. `%` sequences are decoded once; write spaces as `%20`. Everything from the first `#` on is not part of the path.
+- Files ending in `.png`, `.jpg`, `.jpeg` or `.webp`, in upper or lower case, are of kind `image`. All others are of kind `file`: an HTML draft, for example, can be referred to but is not displayed.
+- **An image written as `![…](…)` is no reference, anywhere in a topic.** It stays in the text and gets a notice. Use `- file: […](…)`.
 - Keep the images of a topic in `context/design-assets/D-<number>/`. Never replace an image: a new state gets a new file name, so that older versions of the topic keep theirs.
 
 Places in the code are written as code, not as links, separated by commas:
@@ -111,14 +210,16 @@ Places in the code are written as code, not as links, separated by commas:
 - code: `src/loans/`, `POST /loans`
 ```
 
-They lie outside the project directory, so nothing checks them. A web address is an ordinary link: it is neither loaded nor checked.
+Each entry is one reference of kind `code`. They lie outside the project directory, so nothing checks them. An item that starts with `code:` and has no link, but does not have this form or is not at the top level of a list in an element, is text, with a notice. A web address is an ordinary link: it is neither loaded nor checked.
 
 ## Notices
 
-Nothing in this format is enforced. A mistake leads to a notice next to the topic, never to a refusal, and the text is always shown. There is a notice for:
+Nothing in this format is enforced. A mistake leads to a notice next to the topic, never to a refusal, and the text is always kept and shown. There is a notice for:
 
-- a number used by two files: the first file name in alphabetical order counts, the other one is only named,
-- a heading that occurs twice,
-- a link to a topic, element or file that does not exist, or to a file outside `context/`,
-- an unknown section,
-- a missing title, or a file that is empty or not readable as text.
+- a number used by two files, or not written with three digits,
+- a file that is empty or not readable as text, and a missing title,
+- every case in the table under *Structure*, and an unknown section,
+- a title, section or element whose id was taken, and an element without a usable id,
+- a relation without an element as its target, and a reference to a file that does not exist or lies outside `context/`,
+- a link to the file of a topic, and an image written as `![…](…)`,
+- a list item that comes close to a relation, a reference or a code entry.
