@@ -190,7 +190,7 @@ Every refusal leaves the file unchanged:
 | 413 | `SPEC_TOO_LARGE` | the new content or the stored file is over 15 MB |
 | 400 | `SPEC_CONTENT_REQUIRED` | `content` is missing, blank or not text |
 | 404 | `SPEC_NOT_FOUND` | no spec, or the linked file is gone — create it with `POST` |
-| 409 | `SPEC_NOT_OWN` | the link names a `context/` document or a file other tasks link too; edit it with the file API and send `expectedVersion` |
+| 409 | `SPEC_NOT_OWN` | the link names a `context/` document, a file other tasks link too, or a spec that may belong to another task with the same stored id ([Duplicate task ids](#duplicate-task-ids)); edit it with the file API and send `expectedVersion` |
 | 409 | `SPEC_INDEX_UNREADABLE` | `specs/_index.json` cannot be parsed |
 | 403 | — | the link does not pass the path rules of the file API |
 

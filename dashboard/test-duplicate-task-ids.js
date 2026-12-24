@@ -440,6 +440,46 @@ async function sharedIdsKeepSpecs(d) {
   ok(r.status === 200 && !d.spec('confirm', first.confirm.specFile), 'after linking it again the spec is deleted with its task');
 }
 
+async function sharedIdsAndSpecRoutes(d) {
+  console.log('# (4b) a shared id also holds back the spec update, and a damaged index stops emptying the trash');
+  const first = { edit: await twins(d, 'edit'), damaged: await twins(d, 'damaged') };
+  await d.projects('sink');
+  await d.restart(() => { for (const name of Object.keys(first)) share(d, name, first[name]); });
+
+  // After a status change and a restart the second task holds the plain id and shows the first one's spec.
+  await d.archive('edit', first.edit.id);
+  await d.restart();
+  const id = await listed(d, 'edit', 'Second');
+  const { specFile } = first.edit;
+  const read = async () => (await d.api('GET', `/projects/edit/files/${specFile}`)).body;
+  const before = await read();
+  const update = (taskId, version) => d.api('PUT', `/projects/edit/specs/${taskId}`, { content: 'rewritten', expectedVersion: version });
+  let r = await update(id, before.version);
+  ok(id === first.edit.id && r.status === 409 && r.body.code === 'SPEC_NOT_OWN' && (await read()).content === before.content,
+    `a spec that may belong to another task is not rewritten (status ${r.status})`);
+  ok(/share/.test(r.body.error) && r.body.error.includes('expectedVersion'), 'the answer says why and names the way that remains');
+
+  // The other task leaves, the link is confirmed: now it is this task's own spec.
+  await d.move('edit', await listed(d, 'edit', 'First'), 'sink');
+  await d.api('PUT', `/projects/edit/tasks/${id}`, { specFile });
+  r = await update(id, (await read()).version);
+  ok(r.status === 200 && (await read()).content === 'rewritten', `once that is settled the update works (status ${r.status})`);
+
+  // An unreadable index: nothing is removed and no mark is written. After the repair the shared link stays.
+  await d.trash('damaged', first.damaged.id);
+  const indexFile = path.join(d.workspace, 'projects', 'damaged', 'specs', '_index.json');
+  const index = fs.readFileSync(indexFile, 'utf8');
+  fs.writeFileSync(indexFile, '{ damaged');
+  const untouched = d.snapshot('damaged');
+  r = await d.emptyTrash('damaged');
+  ok(r.status === 409 && r.body.code === 'SPEC_INDEX_UNREADABLE' && d.snapshot('damaged') === untouched,
+    `an unreadable index stops emptying the trash before anything changes (status ${r.status})`);
+  fs.writeFileSync(indexFile, index);
+  r = await d.emptyTrash('damaged');
+  ok(r.status === 200 && d.spec('damaged', first.damaged.specFile) && d.links('damaged')[first.damaged.id] === first.damaged.specFile
+    && r.body.keptSpecs?.join() === first.damaged.specFile, 'after the repair the link of the shared id still stays');
+}
+
 async function listedIdsStayWithTheirTask(d) {
   console.log('# (5) a listed id never comes to mean another task');
   await d.projects('three', 'filed', 'sink', 'real', 'order', 'sub', 'reserve', 'reserve-dst');
@@ -562,6 +602,7 @@ async function survivesHardCrash(d, fault, label) {
     moveRenumbersEverything,
     startsWithDuplicates,
     sharedIdsKeepSpecs,
+    sharedIdsAndSpecRoutes,
     listedIdsStayWithTheirTask,
     d => survivesHardCrash(d, 'crash:moveWithSubtasks', 'before any new id'),
     d => survivesHardCrash(d, 'crash:metadata:2', 'after the main task has its new id'),

@@ -4214,10 +4214,14 @@ app.put('/api/projects/:name/specs/:taskId', parseSpecUpdate, (req, res) => {
   if (!stat?.isFile()) return noSpec();
 
   // Only the task's own spec, by the rule task delete follows: a context
-  // document or a file other tasks link is not this task's to overwrite.
+  // document or a file other tasks link is not this task's to overwrite, nor is
+  // one linked under an id that several tasks share (T-545).
   const others = otherLinkers(projectDir, hzlService.getSpecsIndex(name), safe.resolved, new Set([taskId]));
-  if (!safe.relative.startsWith('specs/') || others.length) {
-    const why = others.length ? `is also linked by ${others.join(', ')}` : 'is a context document';
+  const inDoubt = hzlService.isSpecLinkInDoubt(name, taskId);
+  if (!safe.relative.startsWith('specs/') || others.length || inDoubt) {
+    const why = others.length ? `is also linked by ${others.join(', ')}`
+      : inDoubt ? `may belong to another task that shares or shared the id ${taskId}`
+        : 'is a context document';
     return res.status(409).json({
       error: `${safe.relative} ${why}, so it is not this task's own spec. Edit the shared document with PUT /api/projects/${name}/files/${safe.relative} and send expectedVersion, the version its GET returns`,
       code: 'SPEC_NOT_OWN',
