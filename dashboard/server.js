@@ -2025,6 +2025,7 @@ const ERROR_CODE_STATUS = {
   HAS_SUBTASKS: 409,
   SPEC_TRANSFER_FAILED: 409,
   SPEC_INDEX_UNREADABLE: 409,
+  DUPLICATE_TASK_ID: 409,
   SPEC_INDEX_WRITE_FAILED: 500,
   STRUCTURE_REVIEW_IMMUTABLE: 409,
 };
@@ -3323,8 +3324,10 @@ app.put('/api/projects/:name/tasks/:id', (req, res) => {
 
   if (Object.prototype.hasOwnProperty.call(updates, 'specFile')) {
     // The link is written after the task; refuse up front when it cannot be.
-    try { hzlService.assertSpecsIndexReadable(req.params.name); }
-    catch (err) { return res.status(err.status).json({ error: err.message, code: err.code }); }
+    try {
+      hzlService.assertSpecsIndexReadable(req.params.name);
+      if (updates.specFile !== null) hzlService.assertOwnId(req.params.name, req.params.id);
+    } catch (err) { return res.status(err.status).json({ error: err.message, code: err.code }); }
     const nextSpec = updates.specFile;
     if (nextSpec !== null) {
       if (typeof nextSpec !== 'string' || !nextSpec.trim()) {
@@ -4112,7 +4115,7 @@ app.post('/api/projects/:name/specs/:taskId', (req, res) => {
   try {
     specFileRelPath = writeSpecFileForTask(req.params.name, task, template);
   } catch (err) {
-    if (!String(err.code).startsWith('SPEC_INDEX_')) throw err;
+    if (!String(err.code).startsWith('SPEC_INDEX_') && err.code !== 'DUPLICATE_TASK_ID') throw err;
     return res.status(err.status).json({ error: err.message, code: err.code });
   }
   // T-458: the task was flagged for having no spec and now has one — that
