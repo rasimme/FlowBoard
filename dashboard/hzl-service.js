@@ -5211,8 +5211,8 @@ function listClaimedTasks() {
 // Relational, last-write-wins storage for canvas notes/connections, replacing
 // the per-project canvas.json files (ADR-0014 → ADR-0025). The tables live in
 // the EVENTS DB FILE (flowboard.db) as plain tables — NOT in the cache DB,
-// which is documented as disposable (docs/project-mode/hzl.md: deleting
-// flowboard-cache.db* forces a projection rebuild), and NOT as events
+// which holds what FlowBoard reads and is not the canonical file (deleting it
+// is not repaired by a rebuild, see docs/project-mode/hzl.md), and NOT as events
 // (ADR-0014's case against event-sourcing canvas data still holds). See the
 // m008 migration in migrations.js for the full decision rationale.
 //
