@@ -1377,6 +1377,7 @@ function createTaskWithPolicy(project, opts = {}, context = {}) {
         _purgeTaskForCreationRollback(project, task);
       } catch (rollbackError) {
         error.rollbackError = rollbackError.message;
+        error.leftoverTaskId = task.id;
       }
     }
     throw error;

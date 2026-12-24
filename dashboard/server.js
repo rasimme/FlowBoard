@@ -139,7 +139,7 @@ const projectBundleImporter = createProjectBundleImporter({
   lifecycle: projectLifecycle,
 });
 const { formatSessionEntry, insertEntry } = require('./session-log.js');
-const { freeSpecPath, soleSpecFile, writeNewFileSynced } = require('./spec-links.js');
+const { freeSpecPath, moveToNewName, soleSpecFile, writeNewFileSynced } = require('./spec-links.js');
 const {
   normalizeStoredWorkState,
   resolveWorkStatePayload,
@@ -3181,20 +3181,21 @@ app.post('/api/projects/:name/tasks', (req, res) => {
     }
     try {
       const discipline = getProjectDiscipline(req.params.name);
-      const [parent, ...subtasks] = createTasksWithSpecs(req.params.name, (create) => {
+      const specs = [batchParent, ...batchChildren].map(item => item.spec);
+      const [parent, ...subtasks] = createTasksWithSpecs(req.params.name, specs, (create) => {
         const createBatchItem = (item, parentId = null) => {
           const reasons = taskDiscipline.reasonsFor({ discipline, title: item.title.trim(), description: item.description });
           const priority = item.priority !== undefined
             ? normalizePriority(item.priority)
             : (parentId ? normalizePriority(batchParent.priority) : 'medium');
-          return create({ title: item.title.trim(), priority: priority || 'medium', parentId, status: item.status || 'backlog', description: item.description || '', ...(item.tags !== undefined ? { tags: item.tags } : {}), ...(reasons.length ? { structureReview: taskDiscipline.review(reasons) } : {}) }, { origin: 'tasks-api', principal: governance.resolvePrincipal(req), governanceMode: 'compat', taskDiscipline: discipline }, item.spec);
+          return create({ title: item.title.trim(), priority: priority || 'medium', parentId, status: item.status || 'backlog', description: item.description || '', ...(item.tags !== undefined ? { tags: item.tags } : {}), ...(reasons.length ? { structureReview: taskDiscipline.review(reasons) } : {}) }, { origin: 'tasks-api', principal: governance.resolvePrincipal(req), governanceMode: 'compat', taskDiscipline: discipline });
         };
         const { id } = createBatchItem(batchParent, null);
         for (const item of batchChildren) createBatchItem(item, id);
       });
       return res.json({ ok: true, batch: true, parent: taskWithSpecStatus(req.params.name, parent), subtasks: subtasks.map(t => taskWithSpecStatus(req.params.name, t)) });
     } catch (err) {
-      return res.status(err.status || 400).json({ error: err.message, code: err.code || 'BATCH_CREATE_FAILED' });
+      return res.status(err.status || 400).json({ error: err.message, code: err.code || 'BATCH_CREATE_FAILED', leftoverTaskIds: err.leftoverTaskIds });
     }
   }
   const { title, priority, parentId } = req.body;
@@ -3272,7 +3273,7 @@ app.post('/api/projects/:name/tasks', (req, res) => {
     description: req.body.description,
   });
   try {
-    const [created] = createTasksWithSpecs(req.params.name, create => create({
+    const [created] = createTasksWithSpecs(req.params.name, [req.body.spec], create => create({
       title: cleanTitle,
       priority: effectivePriority,
       parentId: parentId || null,
@@ -3292,7 +3293,7 @@ app.post('/api/projects/:name/tasks', (req, res) => {
       taskDiscipline: discipline,
       sourceContext: req.body.sourceContext,
       structuredDecisions: req.body.structuredDecisions,
-    }, req.body.spec));
+    }));
     const response = { ok: true, task: taskWithSpecStatus(req.params.name, created) };
     try {
       const r = getTaskReminder(created, 'create', null, null, structureReasons, req.params.name);
@@ -3300,7 +3301,9 @@ app.post('/api/projects/:name/tasks', (req, res) => {
     } catch (e) { console.warn('[reminder]', e); }
     return res.json(response);
   } catch (err) {
-    if (err?.status) return res.status(err.status).json({ error: err.message, code: err.code });
+    if (err?.status || err?.leftoverTaskIds) {
+      return res.status(err.status || 500).json({ error: err.message, code: err.code, leftoverTaskIds: err.leftoverTaskIds });
+    }
     console.error('[api]', err); return res.status(500).json({ error: 'Internal server error' });
   }
 });
@@ -4229,6 +4232,12 @@ app.post('/api/projects/:name/sessions', (req, res) => {
  * and by Specify persistence; never duplicate this logic.
  */
 function writeSpecFileForTask(projectName, task, content) {
+  return addSpecFile(projectName, task, (target, created) => writeNewFileSynced(target, content, created));
+}
+
+// Name a new spec file after its task and link it. `place(path, created)` puts
+// the file there without replacing one and calls `created` once it exists.
+function addSpecFile(projectName, task, place) {
   const slug = task.title.toLowerCase()
     .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue')
     .replace(/ß/g, 'ss')
@@ -4252,7 +4261,7 @@ function writeSpecFileForTask(projectName, task, content) {
 
   let created = false;
   try {
-    writeNewFileSynced(safe.resolved, content, () => { created = true; });
+    place(safe.resolved, () => { created = true; });
     hzlService.setSpecLink(projectName, task.id, specFileRelPath);
   } catch (err) {
     // Nothing links the file just written (possibly in part); do not leave it
@@ -4272,40 +4281,85 @@ function inlineSpecError(spec) {
 }
 
 /**
- * Tasks and their specs are created as one unit, for a single task and for a
- * parent with subtasks alike (T-492). `build` makes them through
- * `create(opts, context, spec)`; when anything in it fails, no task and no spec
- * file of the request remains. Returns the tasks in the order of creation.
+ * Write the text of a spec whose task does not exist yet, under a hidden name in
+ * specs/. Returns that path; nothing is left behind when writing fails.
  */
-function createTasksWithSpecs(projectName, build) {
-  const taskIds = [];
-  const written = [];
-  const create = (opts, context, spec) => {
-    const task = hzlService.createTaskWithPolicy(projectName, opts, context);
-    taskIds.push(task.id);
-    if (spec?.trim()) {
-      try {
-        written.push({ taskId: task.id, specFile: writeSpecFileForTask(projectName, task, spec) });
-      } catch (err) {
-        throw Object.assign(new Error(`Task rolled back — the spec could not be written: ${err.message}`), {
-          status: 500,
-          code: 'SPEC_WRITE_FAILED',
-        });
-      }
-    }
-    return task;
-  };
+function writeSpecDraft(projectName, content) {
+  const projectDir = path.join(PROJECTS_DIR, projectName);
+  const safe = resolveEditableProjectFile(projectDir, `specs/._draft.${crypto.randomUUID()}.tmp`, { forWrite: true });
+  if (!safe.ok) throw new Error(`Refusing to write a spec: ${safe.error}`);
+  fs.mkdirSync(path.dirname(safe.resolved), { recursive: true });
+  let created = false;
   try {
-    build(create);
+    writeNewFileSynced(safe.resolved, content, () => { created = true; });
   } catch (err) {
-    discardCreatedTasks(projectName, taskIds, written);
+    if (created) fs.rmSync(safe.resolved, { force: true });
     throw err;
   }
+  return safe.resolved;
+}
+
+/**
+ * Tasks and their specs are created as one unit, for a single task and for a
+ * parent with subtasks alike (T-492). `specs[i]` belongs to the i-th task that
+ * `build` makes through `create(opts, context)`. The texts reach the disk before
+ * any task exists, so what a full disk cannot take fails with nothing to undo.
+ * On a failure no task and no spec file of the request remains; tasks that
+ * cannot be removed are named on the error (`leftoverTaskIds`). Returns the
+ * tasks in the order of creation.
+ */
+function createTasksWithSpecs(projectName, specs, build) {
+  const drafts = [];
+  const taskIds = [];
+  const written = [];
+  const writing = (step) => {
+    try {
+      return step();
+    } catch (err) {
+      throw Object.assign(new Error(`the spec could not be written: ${err.message}`), { status: 500, code: 'SPEC_WRITE_FAILED' });
+    }
+  };
+  const dropDrafts = () => {
+    for (const draft of drafts.filter(Boolean)) {
+      try { fs.rmSync(draft, { force: true }); } catch (e) { console.warn('[spec] draft left behind:', e.message); }
+    }
+  };
+  try {
+    specs.forEach((spec, i) => {
+      if (spec?.trim()) drafts[i] = writing(() => writeSpecDraft(projectName, spec));
+    });
+    build((opts, context) => {
+      const draft = drafts[taskIds.length];
+      const task = hzlService.createTaskWithPolicy(projectName, opts, context);
+      taskIds.push(task.id);
+      if (draft) {
+        const specFile = writing(() => addSpecFile(projectName, task, (target, created) => {
+          moveToNewName(draft, target);
+          created();
+        }));
+        written.push({ taskId: task.id, specFile });
+      }
+      return task;
+    });
+  } catch (err) {
+    dropDrafts(); // first: that frees space which removing the tasks may need
+    const left = discardCreatedTasks(projectName, taskIds, written);
+    if (err.leftoverTaskId) left.push(err.leftoverTaskId);
+    if (left.length) {
+      err.leftoverTaskIds = left;
+      err.message = `Creation failed (${err.message}) and was not fully undone. These tasks remain, remove them before retrying: ${left.join(', ')}`;
+    } else if (err.code === 'SPEC_WRITE_FAILED') {
+      err.message = `No task was created — ${err.message}`;
+    }
+    throw err;
+  }
+  dropDrafts();
   // Read again: the specs were linked after the tasks were returned.
   return taskIds.map(id => hzlService.getTask(projectName, id, { includeArchived: true }));
 }
 
 // Tasks are purged, not archived: a failed request leaves no record behind.
+// Returns the ids of those that could not be removed.
 function discardCreatedTasks(projectName, taskIds, written) {
   const projectDir = path.join(PROJECTS_DIR, projectName);
   for (const { taskId, specFile } of written) {
@@ -4316,12 +4370,17 @@ function discardCreatedTasks(projectName, taskIds, written) {
       hzlService.setSpecLink(projectName, taskId, null);
     } catch (e) { console.warn(`[create rollback] spec ${specFile} not fully removed:`, e.message); }
   }
+  const left = [];
   for (const id of [...taskIds].reverse()) {
     try {
       const task = hzlService.getTask(projectName, id, { includeArchived: true });
       if (task) hzlService.purgeTaskForCreationRollback(projectName, task);
-    } catch (e) { console.error(`[create rollback] task ${id} left behind:`, e.message); }
+    } catch (e) {
+      console.error(`[create rollback] task ${id} left behind:`, e.message);
+      left.unshift(id);
+    }
   }
+  return left;
 }
 
 

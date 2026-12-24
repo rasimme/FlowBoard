@@ -61,6 +61,17 @@ if (flag) {
 }
 
 const trace = process.env.FLOWBOARD_TEST_FS_TRACE;
+
+// While FLOWBOARD_TEST_PURGE_FAULT names an existing file, removing task
+// records fails, as it does on a full disk.
+const purgeFault = process.env.FLOWBOARD_TEST_PURGE_FAULT;
+if (purgeFault) {
+  const remove = TaskService.prototype.deleteTasksFromEvents;
+  TaskService.prototype.deleteTasksFromEvents = function faultableRemove(...args) {
+    if (fs.existsSync(purgeFault)) throw Object.assign(new Error('injected fault: disk full'), { code: 'SQLITE_FULL' });
+    return remove.apply(this, args);
+  };
+}
 if (trace) {
   const { openSync, fsyncSync, unlinkSync, appendFileSync } = fs;
   const opened = new Map();

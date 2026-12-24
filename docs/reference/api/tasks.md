@@ -43,7 +43,14 @@ Create a task.
 `spec` (string, optional) is written as `specs/<taskId>-<title>.md` and linked
 in the same call; a blank or `null` value means no spec, any other type is
 refused with **400**. If the spec cannot be written the request answers
-**500** `SPEC_WRITE_FAILED` and leaves neither a task nor a file.
+**500** `SPEC_WRITE_FAILED` and leaves neither a task nor a file. Should a task
+not be removable again (a full disk, for example), the answer says so and lists
+it in `leftoverTaskIds`; remove it before retrying.
+
+Creating is not protected against a hard stop: if the server process is killed
+or the machine loses power during the request, some of its tasks can remain,
+also without their spec, together with unlinked files in `specs/` (spec drafts
+are named `._draft.*.tmp`). Check the project before repeating the call.
 
 #### Structured batch creation (T-449-4)
 

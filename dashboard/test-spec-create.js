@@ -26,9 +26,10 @@ function ok(condition, message) {
 
 const faultDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-fault-'));
 const faultFile = path.join(faultDir, 'armed');
+const purgeFile = path.join(faultDir, 'no-purge');
 const preload = pathToFileURL(path.join(__dirname, 'test-support', 'hzl-fault-preload.mjs')).href;
 
-async function run({ api, projectsDir, workspace, cacheDbPath }) {
+async function run({ api, projectsDir, workspace, cacheDbPath, policyDir }) {
   // Spec files live in the projects dir; the link index is read by the service
   // from the workspace. The harness keeps the two apart on purpose.
   const indexPath = project => path.join(workspace, 'projects', project, 'specs', '_index.json');
@@ -129,6 +130,54 @@ async function run({ api, projectsDir, workspace, cacheDbPath }) {
   r = await create('types', { parent: { title: 'Epic', spec: '  ' }, subtasks: [{ title: 'Child', spec: null }] });
   ok(r.status === 200 && !r.body.parent.specFile && !r.body.subtasks[0].specFile && specFiles('types').length === 0,
     'a blank or null spec means no spec, as before');
+
+  // Everything below specs/, hidden drafts included; the index lives elsewhere here.
+  const leftovers = project => {
+    try { return fs.readdirSync(path.join(projectsDir, project, 'specs')); } catch { return []; }
+  };
+
+  console.log('# a full disk: the spec texts are written before any task exists (M1)');
+  await projects('full');
+  fs.writeFileSync(purgeFile, ''); // removing task records fails as well
+  fs.writeFileSync(faultFile, 'write:FAIL-HERE');
+  r = await create('full', { title: 'Alone', spec: 'FAIL-HERE' });
+  ok(r.status === 500 && r.body?.code === 'SPEC_WRITE_FAILED' && !r.body.leftoverTaskIds && records('full') === 0
+    && leftovers('full').length === 0, `single: nothing to remove, nothing remains (${records('full')} records)`);
+  fs.writeFileSync(faultFile, 'write:FAIL-HERE');
+  r = await create('full', { parent: { title: 'Epic', spec: 'fine' }, subtasks: [{ title: 'Child', spec: 'FAIL-HERE' }] });
+  ok(r.status === 500 && !r.body.leftoverTaskIds && records('full') === 0 && leftovers('full').length === 0,
+    `batch: nothing to remove, nothing remains (${records('full')} records)`);
+  r = await create('full', { parent: { title: 'Epic', spec: 'p' }, subtasks: [{ title: 'Child', spec: 'c' }] });
+  ok(r.status === 200 && leftovers('full').length === 2, 'a successful create leaves only the two spec files');
+  fs.rmSync(purgeFile);
+
+  console.log('# a rollback that fails is not reported as done (M1)');
+  const stuck = async (project, body, ids, label) => {
+    await projects(project);
+    fs.mkdirSync(path.dirname(indexPath(project)), { recursive: true });
+    fs.writeFileSync(indexPath(project), '{ damaged'); // linking fails once the tasks exist
+    fs.writeFileSync(purgeFile, '');
+    r = await create(project, body);
+    fs.rmSync(purgeFile);
+    ok(r.status === 500 && JSON.stringify(r.body?.leftoverTaskIds) === JSON.stringify(ids)
+      && ids.every(id => r.body.error.includes(id)) && !/rolled back|no task was created/i.test(r.body.error),
+    `${label}: the answer names what remains (${r.body?.error})`);
+    ok(records(project) === ids.length && leftovers(project).length === 0,
+      `${label}: exactly those tasks remain, no spec file does`);
+  };
+  await stuck('stuck-batch', { parent: { title: 'Epic' }, subtasks: [{ title: 'Child', spec: 'c' }] }, ['T-001', 'T-001-1'], 'batch');
+  await stuck('stuck-single', { title: 'Alone', spec: 'x' }, ['T-001'], 'single');
+
+  // The creation boundary writes the policy ledger itself; its rollback counts too.
+  await projects('ledger');
+  const ledger = path.join(policyDir, 'policy-ledger.jsonl');
+  fs.chmodSync(ledger, 0o400);
+  fs.writeFileSync(purgeFile, '');
+  r = await create('ledger', { title: 'Alone' });
+  fs.rmSync(purgeFile);
+  fs.chmodSync(ledger, 0o600);
+  ok(r.status === 500 && JSON.stringify(r.body?.leftoverTaskIds) === '["T-001"]' && records('ledger') === 1,
+    `a task the creation itself could not remove is named too (status ${r.status})`);
 }
 
 (async () => {
@@ -136,7 +185,10 @@ async function run({ api, projectsDir, workspace, cacheDbPath }) {
   try {
     await withIsolatedDashboard(run, {
       prefix: 'flowboard-spec-create-',
-      env: { NODE_OPTIONS: `--import ${preload}`, FLOWBOARD_TEST_FAULT_FILE: faultFile },
+      env: {
+        NODE_OPTIONS: `--import ${preload}`, FLOWBOARD_TEST_FAULT_FILE: faultFile,
+        FLOWBOARD_TEST_PURGE_FAULT: purgeFile,
+      },
     });
   } catch (err) {
     failures.push(err.stack || err.message);

@@ -76,6 +76,19 @@ function freeSpecPath({ projectDir, index, taskId, relPath }) {
   }
 }
 
+/** Give a written file its name without ever replacing one. */
+function moveToNewName(fromPath, toPath) {
+  try {
+    fs.linkSync(fromPath, toPath);
+  } catch (err) {
+    // Volumes without hard links: rename, after making sure the name is free.
+    if (err.code === 'EEXIST' || lstatIfPresent(toPath)) throw err;
+    fs.renameSync(fromPath, toPath);
+    return;
+  }
+  try { fs.unlinkSync(fromPath); } catch (e) { console.warn('[spec] draft left behind:', e.message); }
+}
+
 /**
  * fsync a directory so that new or renamed entries survive a power loss.
  * False when that failed; platforms that cannot sync directories count as done,
@@ -260,4 +273,5 @@ module.exports = {
   stageSpecTransfer,
   syncDirectory,
   writeNewFileSynced,
+  moveToNewName,
 };
