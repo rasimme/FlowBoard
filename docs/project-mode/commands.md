@@ -24,6 +24,8 @@ Branch by HTTP status and `Content-Type` before parsing:
 - 2xx + `text/markdown` or `text/plain` → read text; never JSON.parse this body.
 - non-2xx + JSON/text → read the error body and report the blocker.
 
+Call the localhost API with a local-capable tool (shell, curl, node), never an external web-fetch or browser tool.
+
 Status, file and rules-manifest (`/rules`) endpoints return JSON; file reads expose text in `content`. `/rules/<section>`, `/bootstrap` and `/tasks/:id/handoff` (without `?format=json`) return Markdown on success.
 
 ## Passive startup / before project-related work
@@ -54,7 +56,7 @@ swallow an explicit command from the current user request.
 
 ### Semantics
 
-- **Active project = context loading, not access control.** Cross-project reads and quick task creation need no switch.
+- **Active project = context loading, not access control.** Cross-project reads and quick task creation need no switch; switch only when the main focus of work changes.
 - **Creation and activation are separate actions.**
 - **Scope.** Resolution is **session → agent → null**; the status answer names the layer in `binding`. Send `sessionKey` on both `PUT` and the verifying `GET`, or on neither. It is context, not authorization; use the key OpenClaw gave this run and never invent one. Details: `api-access` § Project & Agent State.
 
@@ -68,12 +70,12 @@ When reporting a blocker, stop the activation/context-loading flow and do not re
 
 ## Task workflow (API-first — MANDATORY protocol)
 
-Details and rules are in `agent-bridge`; load it before working on a task.
+Follow these steps in order for every task. Details and rules are in `agent-bridge`; load it before working on a task.
 
 1. **Start:** `POST /api/workflows/start` with `{ agent, project, sessionKey? }`. It returns your task with its full `assignment` (description, spec, parent task). `claim` is for one specific task.
-2. **Work + checkpoint:** `POST /api/projects/:name/tasks/:id/checkpoint` with `{ agent, message, progress? }` after every significant action (file change, test run, decision, sub-agent result).
+2. **Work + checkpoint:** `POST /api/projects/:name/tasks/:id/checkpoint` with `{ agent, message, progress? }` after every significant action (file change, test run, decision, sub-agent result); it keeps the task from going stale.
 3. **Re-read the assignment** after your conversation was summarized and before you complete.
-4. **Complete → review:** `POST /api/projects/:name/tasks/:id/complete` with `{ agent }`. For follow-on or child work use `workflows/handoff` or `workflows/delegate`.
+4. **Complete → review:** `POST /api/projects/:name/tasks/:id/complete` with `{ agent }`. The task then waits for the user: never approve your own work. For follow-on or child work use `workflows/handoff` or `workflows/delegate`.
 
 Task fields, status changes, trash and delete: `api-access`.
 
@@ -99,6 +101,6 @@ Act only on tasks you actively claim; a historical `agent` value is not ownershi
 
 - Stale: review progress, then write a checkpoint or complete the task.
 - Legitimately paused: set `workState: paused` (`PUT` on the task).
-- Truly stuck: release it, or set `workState: blocked` and ask on the task.
+- Truly stuck: release it, or set `workState: blocked` and ask on the task. Set `working` again when you continue.
 
 Report what you handled. Do not ignore stuck reminders while a project is active. Fallback query: `GET /api/tasks/stuck?staleThreshold=30`.
