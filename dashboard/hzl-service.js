@@ -978,7 +978,8 @@ function _readStoredIds(project) {
 // The mark outlives the sharing: a task leaving does not settle whose link it is.
 function _specLinkInDoubt(stored, ulid) {
   const { id, mark } = stored.of(ulid);
-  return Boolean(id) && (mark === id || stored.holdersOf(id).length > 1);
+  // Any other holder counts, also when this task itself is held elsewhere.
+  return Boolean(id) && (mark === id || stored.holdersOf(id).some(other => other !== ulid));
 }
 
 // The same question for the ids of one project, read once however many are asked.
@@ -2592,8 +2593,11 @@ function moveTaskToProject(project, flowboardId, toProject) {
 
   for (const t of moving) {
     _aliasIds.delete(t.ulid); // the new id is its own
-    const listed = _cache.delete(`${project}:${t.oldId}`);
-    _fbToUlid.delete(`${project}:${t.oldId}`);
+    // The old id can be another task's here, when a subtask was held elsewhere.
+    const oldKey = `${project}:${t.oldId}`;
+    const ownKey = _fbToUlid.get(oldKey) === t.ulid;
+    const listed = ownKey ? _cache.delete(oldKey) : _ulidToFb.has(t.ulid);
+    if (ownKey) _fbToUlid.delete(oldKey);
     _fbToUlid.set(`${toProject}:${t.newId}`, t.ulid); // the id is taken either way
     if (listed) _ulidToFb.set(t.ulid, `${toProject}:${t.newId}`); // a deleted one stays unlisted
   }

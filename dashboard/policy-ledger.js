@@ -70,8 +70,15 @@ function appendPolicyRecord(project, record = {}, options = {}) {
   };
 
   const file = ledgerPath(options);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const fd = fs.openSync(file, fs.constants.O_APPEND | fs.constants.O_CREAT | fs.constants.O_WRONLY, 0o600);
+  let fd;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fd = fs.openSync(file, fs.constants.O_APPEND | fs.constants.O_CREAT | fs.constants.O_WRONLY, 0o600);
+  } catch (error) {
+    // API answers carry this message: it names the ledger, the log its path.
+    console.error('[policy-ledger]', error.message);
+    throw Object.assign(new Error(`Policy ledger cannot be opened (${error.code || 'unknown error'})`), { code: error.code });
+  }
   const previousSize = fs.fstatSync(fd).size;
   try {
     const encodedRecord = `${JSON.stringify(entry)}\n`;

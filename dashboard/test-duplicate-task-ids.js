@@ -115,6 +115,8 @@ async function withDashboard(fn) {
         }
       });
     },
+    /** Rows as no API call writes them, for data damaged elsewhere. */
+    sql: (statement, ...values) => query(cacheDbPath, db => db.prepare(statement).run(...values)),
     async restart(whileDown) {
       await stop();
       const result = whileDown?.();
@@ -590,6 +592,27 @@ async function sharedIdsAndSpecRoutes(d) {
     && r.body.keptSpecs?.join() === first.damaged.specFile, 'after the repair the link of the shared id still stays');
 }
 
+async function straySubtaskTakesNothingAlong(d) {
+  console.log('# (4c) a subtask held in another project does not take the spec of a task with the same id along');
+  await d.projects('home', 'away', 'goal');
+  const parent = await d.create('home', { title: 'Parent' });
+  const owner = await d.create('home', { title: 'Owner', parentId: parent.id, spec: 'owner spec' });
+  await d.create('home', { title: 'Stray', parentId: parent.id });
+  await d.restart(() => {
+    d.setStored('home', 'Owner', { parentId: null });
+    d.sql("UPDATE tasks_current SET parent_id = NULL WHERE project = 'home' AND title = 'Owner'");
+    d.setStored('home', 'Stray', { id: owner.id });
+    d.sql("UPDATE tasks_current SET project = 'away' WHERE project = 'home' AND title = 'Stray'");
+  });
+
+  const r = await d.move('home', parent.id, 'goal');
+  ok(r.status === 200 && d.spec('home', owner.specFile) && d.links('home')[owner.id] === owner.specFile,
+    `file and link stay with their task (status ${r.status})`);
+  ok((await d.get('home', owner.id))?.title === 'Owner', 'and that task stays listed without a restart');
+  const goal = await d.list('goal');
+  ok(byTitle(goal, 'Stray') && goal.every(t => !t.specFile), 'the subtask moved along, without a spec that is not its own');
+}
+
 async function listedIdsStayWithTheirTask(d) {
   console.log('# (5) a listed id never comes to mean another task');
   await d.projects('three', 'filed', 'sink', 'real', 'order', 'sub', 'reserve', 'reserve-dst');
@@ -713,6 +736,7 @@ async function survivesHardCrash(d, fault, label) {
     startsWithDuplicates,
     sharedIdsKeepSpecs,
     sharedIdsAndSpecRoutes,
+    straySubtaskTakesNothingAlong,
     listedIdsStayWithTheirTask,
     storedIdsAreReadOnce,
     assignmentsSayWhenASpecIsInDoubt,
