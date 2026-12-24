@@ -13,7 +13,7 @@ A project needs durable, human-readable knowledge that survives every session �
 - **`PROJECT.md`** — stable project map (goal, scope, background, important files) and the canonical home for project-specific **development rules** ([ADR-0027](../adr/0027-agent-doc-separation.md)); served to every agent via bootstrap. **Task-neutral** — never current task state.
 - **`SESSIONS.md`** — append-only session log (what was done, outcomes, next step); one entry per session.
 - **`DECISIONS.md`** — durable decision records (what/why/when), written when a decision is made.
-- **`context/`** — lazy-loaded reference docs; **`specs/`** — task specs, created only via `POST /api/projects/:name/specs/:taskId`, never hand-written.
+- **`context/`** — lazy-loaded reference docs; **`specs/`** — task specs, created via `POST /api/projects/:name/specs/:taskId` (or with the task), changed via `PUT` on the same path against the version the caller read ([ADR-0047](../adr/0047-spec-changes-through-the-spec-route.md)), never hand-written.
 - **DB-canonical:** task and canvas state live in HZL / DB tables ([HZL Event Sourcing](hzl-event-sourcing.md), ADR-0007); files like `tasks.json`/`canvas.json`/`ACTIVE-PROJECT.md` are legacy fallbacks, not authoritative when the API is reachable.
 
 The agent-facing operational version of these rules is `docs/project-mode/project-files.md`; this concept doc is the *why*.

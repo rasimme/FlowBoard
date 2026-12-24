@@ -140,7 +140,52 @@ removed; the files stay.
 A new spec never replaces an existing file: if `specs/<taskId>-<title>.md` is
 taken (for example by a file left behind here), the new one gets a numeric suffix.
 
+While `specs/_index.json` cannot be read, the trash is not emptied (**409**
+`SPEC_INDEX_UNREADABLE`): the links could not be removed, and a task that later
+gets a freed id would inherit them.
+
 **Response 200:** `{"ok": true, "purged": <n>}`
+
+## Specs
+
+A spec is the markdown file a task links as `specFile`. It is created with the
+task (`spec` field) or with `POST`, and changed with `PUT`.
+
+### `POST /api/projects/:name/specs/:taskId`
+
+Create the spec of a task that has none, as `specs/<taskId>-<title>.md`.
+
+**Body:** `{"content"?: "<markdown>"}` — without `content` a template is written.
+**Response 200:** `{"ok": true, "specFile": "specs/...", "taskId": "...", "task": {...}}`
+**409** `SPEC_EXISTS` when the task already has a spec (change it with `PUT`).
+
+### `PUT /api/projects/:name/specs/:taskId`
+
+Replace the content of the task's spec. Link and file name stay.
+
+**Body:** `{"content": "<markdown>", "expectedVersion": "<version>"}`.
+`expectedVersion` is the `version` that
+`GET /api/projects/:name/files/<specFile>` returns, and that a previous `PUT`
+answered with. The text is stored as sent; the request body is limited to 100 KB.
+
+**Response 200:** `{"ok": true, "specFile", "taskId", "version", "task"}`
+
+Every refusal leaves the file unchanged:
+
+| Status | Code | Meaning |
+|---|---|---|
+| 400 | `SPEC_VERSION_REQUIRED` | `expectedVersion` is missing; the answer carries the current `version` |
+| 409 | `SPEC_VERSION_CONFLICT` | changed since that version; the answer carries the current `version` |
+| 400 | `SPEC_CONTENT_REQUIRED` | `content` is missing, blank or not text |
+| 404 | `SPEC_NOT_FOUND` | no spec, or the linked file is gone — create it with `POST` |
+| 409 | `SPEC_NOT_OWN` | the link names a `context/` document or a file other tasks link too; edit it with the file API |
+| 409 | `SPEC_INDEX_UNREADABLE` | `specs/_index.json` cannot be parsed |
+| 403 | — | the link does not pass the path rules of the file API |
+
+The file API serves a linked spec at any size, so the address named in a
+shortened spec delivers the whole text; other files keep the 5 MB limit. A
+damaged `specs/_index.json` is read again on the next request, so a repair takes
+effect without a restart.
 
 ## Lifecycle
 
@@ -444,7 +489,7 @@ Error codes are surfaced as HTTP status:
 | `AGENT_REQUIRED`        | 403 | Operation needs an `agent` field |
 | `NOT_IN_REVIEW`         | 409 | `/approve` or `/reject` called on a task not in `review` |
 | `REASON_REQUIRED`       | 400 | `/reject` body lacked a non-empty `reason` |
-| `SPEC_INDEX_UNREADABLE` | 409 | `specs/_index.json` cannot be parsed; it is left as it is until repaired, so linking or writing a spec, moving and re-parenting are refused |
+| `SPEC_INDEX_UNREADABLE` | 409 | `specs/_index.json` cannot be parsed; it is left as it is until repaired, so linking or writing a spec, moving, re-parenting and emptying the trash are refused |
 | `not found` (substring) | 404 | Task does not exist |
 
 ## See also

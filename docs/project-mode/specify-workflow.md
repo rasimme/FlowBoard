@@ -101,7 +101,7 @@ Enforced server-side for the dashboard path (`specify-policy.js`) and mirrored i
 
 ## Spec Storage
 
-Specs are created via `POST /api/projects/:name/specs/:taskId` (canonical name `specs/{taskId}-{slug}.md`) under `~/.openclaw/projects/<project>/specs/` and indexed in `specs/_index.json` with FlowBoard task ID mappings. Agents must never write spec files by hand — always use the endpoint so naming and the task link stay canonical.
+Specs are created via `POST /api/projects/:name/specs/:taskId` (canonical name `specs/{taskId}-{slug}.md`) under `~/.openclaw/projects/<project>/specs/` and indexed in `specs/_index.json` with FlowBoard task ID mappings. An existing spec is changed with `PUT` on the same path, carrying `content` and `expectedVersion` (see [Project files](project-files.md)). Agents must never write spec files by hand — always use these endpoints so naming and the task link stay canonical.
 
 ## Integration with Tasks API
 

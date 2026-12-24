@@ -80,6 +80,9 @@ const _ulidToFb  = new Map(); // ULID → "T-042"
 
 // specs/_index.json cache: projectName → { "T-042": "specs/T-042-foo.md" }
 const _specsIndex = new Map();
+// Projects whose index could not be loaded. It is read again on the next
+// access, so a repair counts without a restart (T-511).
+const _unreadableSpecsIndexes = new Set();
 
 // Where spec files live and how a path in them is authorized — injected by the
 // server (setSpecFileAccess), which owns both.
@@ -440,9 +443,7 @@ function _resyncCachedTask(ulid) {
     return null;
   }
 
-  if (!_specsIndex.has(project)) _loadSpecsIndex(project);
-  const specsIdx = _specsIndex.get(project) || {};
-  fbTask.specFile = specsIdx[fbId] || null;
+  fbTask.specFile = _cachedSpecsIndex(project)[fbId] || null;
 
   // T-295: _toFbTask hardcodes subtaskIds: []. Re-derive children here so a
   // single-task resync (every PUT goes through this) returns the real list
@@ -483,17 +484,35 @@ function _alignProjectionToCache(ulid, cached) {
 
 // Load specs/_index.json for a project
 function _loadSpecsIndex(project) {
-  const indexPath = path.join(PROJECTS_DIR, project, 'specs', '_index.json');
   try {
-    const raw = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
-    _specsIndex.set(project, raw);
-    return raw;
+    const index = _readSpecsIndex(project);
+    _unreadableSpecsIndexes.delete(project);
+    _specsIndex.set(project, index);
+    return index;
   } catch (e) {
     // Reading goes on without links; every write re-reads strictly, so the
     // file is left for repair instead of being replaced.
-    if (e.code !== 'ENOENT') console.warn(`[hzl-service] unreadable spec index of project "${project}":`, e.message);
+    console.warn('[hzl-service]', e.message);
+    _unreadableSpecsIndexes.add(project);
     _specsIndex.set(project, {});
     return {};
+  }
+}
+
+// The links of a repaired index reach the tasks already in memory.
+function _adoptSpecsIndex(project, index) {
+  _unreadableSpecsIndexes.delete(project);
+  _specsIndex.set(project, index);
+  for (const task of _cache.values()) {
+    if (task._project === project) task.specFile = index[task.id] || null;
+  }
+}
+
+function _retryUnreadableSpecsIndexes() {
+  for (const project of _unreadableSpecsIndexes) {
+    let index;
+    try { index = _readSpecsIndex(project); } catch { continue; }
+    _adoptSpecsIndex(project, index);
   }
 }
 
@@ -519,7 +538,8 @@ function _saveSpecsIndex(project, index) {
       status: 500,
     });
   }
-  _specsIndex.set(project, index);
+  if (_unreadableSpecsIndexes.has(project)) _adoptSpecsIndex(project, index);
+  else _specsIndex.set(project, index);
   const synced = syncDirectory(specsDir);
   return madeDir ? syncDirectory(path.dirname(specsDir)) && synced : synced;
 }
@@ -544,6 +564,7 @@ function _readSpecsIndex(project) {
 }
 
 function _cachedSpecsIndex(project) {
+  _retryUnreadableSpecsIndexes();
   if (!_specsIndex.has(project)) _loadSpecsIndex(project);
   return _specsIndex.get(project) || {};
 }
@@ -932,6 +953,7 @@ function migrateLegacyBlockedBoolean() {
  * Returns FlowBoard-format objects (without _ulid/_project internals).
  */
 function listTasks(project, opts = {}) {
+  _retryUnreadableSpecsIndexes();
   const tasks = [];
   for (const [key, task] of _cache) {
     if (!key.startsWith(`${project}:`)) continue;
@@ -951,6 +973,7 @@ function listTasks(project, opts = {}) {
  * Get a single task by FlowBoard ID.
  */
 function getTask(project, flowboardId, opts = {}) {
+  _retryUnreadableSpecsIndexes();
   const task = _cache.get(`${project}:${flowboardId}`);
   if (!task) return null;
   // Archived tasks are kept in cache for ID-reuse prevention but hidden by default
@@ -1885,6 +1908,11 @@ function emptyTrash(project) {
   }
   if (victims.length === 0) return { removed, failed };
 
+  // The links go with the tasks, or a task that later gets a freed id inherits
+  // them once the index is repaired. So an unreadable index stops this before
+  // anything is removed (T-511).
+  _readSpecsIndex(project);
+
   const taskIds = victims.map(v => v.ulid);
   const cacheDb = _taskService.db;
   const eventsDb = _taskService.eventsDb;
@@ -2479,6 +2507,7 @@ function setTaskParent(project, flowboardId, newParentId) {
  */
 function searchTasks(query, opts = {}) {
   if (!_searchService) throw new Error('[hzl-service] Not initialized — call init() first');
+  _retryUnreadableSpecsIndexes();
   const raw = String(query || '').trim();
   if (!raw) return { tasks: [], total: 0 };
   // Build a safe FTS5 prefix query: strip everything but word characters
@@ -2519,6 +2548,7 @@ function smartSearchTasks(query, opts = {}) {
   const { project, limit = 20, offset = 0 } = opts;
   const cap = Math.min(Math.max(1, limit), 50);
 
+  _retryUnreadableSpecsIndexes();
   // Candidate set from the in-memory cache — same exclusions as the FTS path.
   const originals = [];
   for (const task of _cache.values()) {
@@ -4261,6 +4291,7 @@ function getComplianceStatus(opts = {}) {
  * Assembles spec, repo path, CLAUDE.md, constraints, and recent checkpoints.
  */
 function getHandoffContext(project, flowboardId) {
+  _retryUnreadableSpecsIndexes();
   const cached = _cache.get(`${project}:${flowboardId}`);
   if (!cached) throw new Error(`Task not found: ${flowboardId}`);
 
@@ -4453,7 +4484,7 @@ function buildHandoffMarkdown(project, flowboardId, options = {}) {
   lines.push('Use a local-capable tool for the FlowBoard localhost API, such as shell/curl/node. Do not use external web-fetch/browser tools for `127.0.0.1` or `localhost` calls.');
   lines.push('');
   lines.push('1. Activate/check this project for your own agent id.');
-  lines.push('2. Fetch the FlowBoard bootstrap and load the rule sections the manifest\'s "When to load what" block names for your actions — at minimum `api-access` before any task mutation, and `files` + `specify` before touching specs (spec files are never written by hand — use `POST /api/projects/:name/specs/:taskId`).');
+  lines.push('2. Fetch the FlowBoard bootstrap and load the rule sections the manifest\'s "When to load what" block names for your actions — at minimum `api-access` before any task mutation, and `files` + `specify` before touching specs (spec files are never written by hand — use `POST /api/projects/:name/specs/:taskId` to create one and `PUT` on the same path to change it).');
   lines.push('3. Claim this exact task.');
   lines.push('4. Write a first checkpoint.');
   lines.push('5. Only then start implementation or review work.');

@@ -170,7 +170,7 @@ The retired top-level `blocked` Boolean is neither accepted nor returned.
 A task can carry two kinds of detail — use both deliberately:
 
 - **`description`** — a short inline paragraph stored on the task itself: what it is, why, key context. Always visible in the detail panel and full-text searchable. **Most non-trivial tasks should have one.** Set it on create (`POST`) or edit it later (`PUT`).
-- **`specFile`** — a detailed `specs/<taskId>-*.md` document (Goal, Done-When checklist, approach) for substantial or complex work only. Pass `spec` to the create call to write it in the same request, or `POST /projects/:name/specs/:taskId` afterwards. Never written by hand. See [Project files](project-files.md).
+- **`specFile`** — a detailed `specs/<taskId>-*.md` document (Goal, Done-When checklist, approach) for substantial or complex work only. Pass `spec` to the create call to write it in the same request, or `POST /projects/:name/specs/:taskId` afterwards. Change an existing one with `PUT` on the same path (`content` + `expectedVersion`). Never written by hand. See [Project files](project-files.md).
 
 Rule of thumb: every non-trivial task gets a one-paragraph `description`; only complex or multi-step tasks additionally get a spec. The description is the quick "what is this", the spec is the detailed plan.
 

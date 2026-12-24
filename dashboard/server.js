@@ -144,6 +144,7 @@ const {
   normalizeStoredWorkState,
   resolveWorkStatePayload,
 } = require('./work-state.js');
+const { otherLinkers, replaceFileSynced } = require('./spec-links.js');
 
 // Gateway webhook config (for project-switch wake events).
 // Resolution contract (docs/reference/env-vars.md): OPENCLAW_-prefixed vars
@@ -1819,6 +1820,11 @@ function specTargetExists(projectName, specFile) {
   const safe = resolveEditableProjectFile(path.join(PROJECTS_DIR, projectName), specFile, { forWrite: false });
   if (!safe.ok) return false;
   try { return fs.statSync(safe.resolved).isFile(); } catch { return false; }
+}
+
+// A file some task links as its spec, inside the editable areas.
+function isLinkedSpec(projectName, filePath) {
+  return Object.values(hzlService.getSpecsIndex(projectName)).includes(filePath) && specTargetExists(projectName, filePath);
 }
 
 // The handoff and claim paths hand out spec text through the same guard that
@@ -3581,6 +3587,7 @@ app.delete('/api/projects/:name/tasks/trash', (req, res) => {
     audit({ action: 'trash.empty', project: req.params.name, target: `removed:${result.removed}` }, req);
     return res.json({ ok: true, removed: result.removed, failed: result.failed });
   } catch (err) {
+    if (err.code === 'SPEC_INDEX_UNREADABLE') return res.status(err.status).json({ error: err.message, code: err.code });
     console.error('[api]', err);
     return res.status(500).json({ error: 'Internal server error' });
   }
@@ -3837,8 +3844,9 @@ function resolveEditableProjectFile(projectDir, filePath, { forWrite = true } = 
   const segments = filePath.split('/');
   if (segments.some(s => s === '' || s === '.' || s === '..')) return deny('Invalid file path');
   if (segments.length < 2 || !EDITABLE_AREAS.includes(segments[0])) return deny();
-  // The spec index is bookkeeping owned by the server, never a file target.
-  if (segments.length === 2 && segments[0] === 'specs' && segments[1] === '_index.json') {
+  // The spec index is bookkeeping owned by the server, never a file target —
+  // under any spelling, since some volumes ignore letter case.
+  if (segments.length === 2 && segments[0] === 'specs' && segments[1].toLowerCase() === '_index.json') {
     return deny('specs/_index.json is managed by the server');
   }
 
@@ -3909,8 +3917,9 @@ app.get('/api/projects/:name/files/{*filePath}', (req, res) => {
 
   const stat = fs.statSync(resolved);
   // Same ceiling as the context upload, so a file that can be uploaded can
-  // also be opened (T-516).
-  if (stat.size > 5 * 1024 * 1024) {
+  // also be opened (T-516). A spec a task links is served at any size: the note
+  // on a shortened spec names this address (T-511).
+  if (stat.size > 5 * 1024 * 1024 && !isLinkedSpec(req.params.name, filePath)) {
     return res.status(413).json({ error: 'File too large (max 5MB)' });
   }
 
@@ -4087,7 +4096,11 @@ app.post('/api/projects/:name/specs/:taskId', (req, res) => {
 
   if (task.specFile) {
     if (specTargetExists(req.params.name, task.specFile)) {
-      return res.status(409).json({ error: 'Task already has a spec file', specFile: task.specFile });
+      return res.status(409).json({
+        error: `Task already has a spec file — change it with PUT /api/projects/${req.params.name}/specs/${taskId}`,
+        code: 'SPEC_EXISTS',
+        specFile: task.specFile,
+      });
     }
     // stale link — allow recreation
   }
@@ -4113,6 +4126,69 @@ app.post('/api/projects/:name/specs/:taskId', (req, res) => {
   // rule stated twice.
   const updatedTask = hzlService.getTask(req.params.name, task.id);
   return res.json({ ok: true, specFile: specFileRelPath, taskId, task: taskWithSpecStatus(req.params.name, updatedTask) });
+});
+
+// PUT /api/projects/:name/specs/:taskId — change the linked spec (T-511).
+// Link and file name stay. `expectedVersion` is the file API's `version`, so an
+// edit made since the caller read the spec is never overwritten.
+app.put('/api/projects/:name/specs/:taskId', (req, res) => {
+  const { name, taskId } = req.params;
+  if (!projectVisibleToFileApi(name) || !projectExists(name)) return res.status(404).json({ error: 'Project not found' });
+  const task = hzlService.getTask(name, taskId);
+  if (!task) return res.status(404).json({ error: `Task ${taskId} not found` });
+  try {
+    // With an unreadable index a linked task looks like one without a spec.
+    hzlService.assertSpecsIndexReadable(name);
+  } catch (err) {
+    return res.status(err.status).json({ error: err.message, code: err.code });
+  }
+  const noSpec = () => res.status(404).json({
+    error: `Task ${taskId} has no spec file — create one with POST /api/projects/${name}/specs/${taskId}`,
+    code: 'SPEC_NOT_FOUND',
+  });
+  if (!task.specFile) return noSpec();
+
+  // Same resolved-path authorization as the file API (T-538).
+  const projectDir = path.join(PROJECTS_DIR, name);
+  const safe = resolveEditableProjectFile(projectDir, task.specFile, { forWrite: true });
+  if (!safe.ok) return res.status(safe.code).json({ error: safe.error });
+  const stat = lstatOrNull(safe.resolved);
+  if (!stat?.isFile()) return noSpec();
+
+  // Only the task's own spec, by the rule task delete follows: a context
+  // document or a file other tasks link is not this task's to overwrite.
+  const others = otherLinkers(projectDir, hzlService.getSpecsIndex(name), safe.resolved, new Set([taskId]));
+  if (!safe.relative.startsWith('specs/') || others.length) {
+    const why = others.length ? `is also linked by ${others.join(', ')}` : 'is a context document';
+    return res.status(409).json({
+      error: `${safe.relative} ${why}, so it is not this task's own spec. Edit the shared document with PUT /api/projects/${name}/files/${safe.relative}`,
+      code: 'SPEC_NOT_OWN',
+    });
+  }
+
+  // Nothing below yields to the event loop, so no other request can change the
+  // file between the version check and the write.
+  const fileVersion = current => `${current.mtimeMs}:${current.size}`;
+  const version = fileVersion(stat);
+  const { content, expectedVersion } = req.body || {};
+  if (expectedVersion === undefined || expectedVersion === null || expectedVersion === '') {
+    return res.status(400).json({ error: 'expectedVersion is required', code: 'SPEC_VERSION_REQUIRED', version });
+  }
+  if (expectedVersion !== version) {
+    return res.status(409).json({ error: 'The spec has changed since that version; read it again', code: 'SPEC_VERSION_CONFLICT', version });
+  }
+  if (typeof content !== 'string' || !content.trim()) {
+    return res.status(400).json({ error: 'content (non-empty string) is required', code: 'SPEC_CONTENT_REQUIRED', version });
+  }
+
+  let written;
+  try {
+    written = replaceFileSynced(safe.resolved, content);
+  } catch (err) {
+    console.error('[spec] update failed:', err.message);
+    return res.status(500).json({ error: 'The spec could not be written; it is unchanged', code: 'SPEC_WRITE_FAILED' });
+  }
+  return res.json({ ok: true, specFile: task.specFile, taskId, version: fileVersion(written), task: taskWithSpecStatus(name, task) });
 });
 
 // POST /api/projects/:name/sessions — append a SESSIONS.md entry (T-375-3).

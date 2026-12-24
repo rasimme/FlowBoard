@@ -108,6 +108,32 @@ function writeNewFileSynced(filePath, content, onCreated) {
   }
 }
 
+/**
+ * Replace the content of an existing file in one step: a failed write leaves
+ * the old content. The new modification time is later than the old one even on
+ * a coarse file system clock, so a `mtime:size` version never names two
+ * contents. Returns the new stat.
+ */
+function replaceFileSynced(filePath, content) {
+  const before = fs.statSync(filePath);
+  const tmpPath = path.join(path.dirname(filePath), `._spec.${process.pid}.tmp`);
+  try {
+    fs.rmSync(tmpPath, { force: true });
+    writeNewFileSynced(tmpPath, content);
+    fs.chmodSync(tmpPath, before.mode & 0o777);
+    if (fs.statSync(tmpPath).mtimeMs <= before.mtimeMs) {
+      const later = new Date(before.mtimeMs + 1);
+      fs.utimesSync(tmpPath, later, later);
+    }
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try { fs.rmSync(tmpPath, { force: true }); } catch { /* nothing to clean up */ }
+    throw err;
+  }
+  syncDirectory(path.dirname(filePath));
+  return fs.statSync(filePath);
+}
+
 // `specs/T-001-foo.md` of a task that becomes T-007 is named after T-007.
 function renameForTask(relPath, oldId, newId) {
   if (!relPath.startsWith(SPEC_PREFIX)) return relPath;
@@ -228,6 +254,8 @@ function stageSpecTransfer({ fromDir, toDir, fromIndex, toIndex, tasks, resolve 
 
 module.exports = {
   freeSpecPath,
+  otherLinkers,
+  replaceFileSynced,
   soleSpecFile,
   stageSpecTransfer,
   syncDirectory,
