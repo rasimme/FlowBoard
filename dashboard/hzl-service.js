@@ -15,7 +15,7 @@ const taskCreationPolicy = require('./task-creation-policy.js');
 const taskDiscipline = require('./task-discipline.js');
 const policyLedger = require('./policy-ledger.js');
 const { stuckIndicatorMateriallyEqual } = require('./hzl-compaction.js');
-const { stageSpecTransfer } = require('./spec-links.js');
+const { stageSpecTransfer, syncDirectory, writeNewFileSynced } = require('./spec-links.js');
 
 // =============================================================================
 // T-248: Stuck-Task Notification Contract
@@ -463,42 +463,57 @@ function _loadSpecsIndex(project) {
     const raw = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
     _specsIndex.set(project, raw);
     return raw;
-  } catch {
+  } catch (e) {
+    // Reading goes on without links; every write re-reads strictly, so the
+    // file is left for repair instead of being replaced.
+    if (e.code !== 'ENOENT') console.warn(`[hzl-service] unreadable spec index of project "${project}":`, e.message);
     _specsIndex.set(project, {});
     return {};
   }
 }
 
-// Written through a temp file: a failed write leaves the previous links intact.
+// Written through a synced temp file: a failed write leaves the previous links
+// intact. Returns false when the new entry may not survive a power loss.
 function _saveSpecsIndex(project, index) {
   const specsDir = path.join(PROJECTS_DIR, project, 'specs');
   const indexPath = path.join(specsDir, '_index.json');
   const tmpPath = path.join(specsDir, `._index.${process.pid}.tmp`);
+  let madeDir = false;
   try {
-    if (!fs.existsSync(specsDir)) fs.mkdirSync(specsDir, { recursive: true });
+    if (!fs.existsSync(specsDir)) {
+      fs.mkdirSync(specsDir, { recursive: true });
+      madeDir = true;
+    }
     fs.rmSync(tmpPath, { force: true });
-    fs.writeFileSync(tmpPath, JSON.stringify(index, null, 2), { flag: 'wx' });
+    writeNewFileSynced(tmpPath, JSON.stringify(index, null, 2));
     fs.renameSync(tmpPath, indexPath);
   } catch (e) {
     try { fs.rmSync(tmpPath, { force: true }); } catch { /* nothing to clean up */ }
     throw Object.assign(new Error(`Could not write the spec index of project "${project}" (${e.code || e.message})`), {
       code: 'SPEC_INDEX_WRITE_FAILED',
+      status: 500,
     });
   }
   _specsIndex.set(project, index);
+  const synced = syncDirectory(specsDir);
+  return madeDir ? syncDirectory(path.dirname(specsDir)) && synced : synced;
 }
 
 // Strict read for operations that rewrite an index: an unreadable one stops the
-// operation instead of being replaced by an empty one.
+// operation instead of being replaced by an empty one. An empty file holds no
+// links.
 function _readSpecsIndex(project) {
   try {
-    const index = JSON.parse(fs.readFileSync(path.join(PROJECTS_DIR, project, 'specs', '_index.json'), 'utf8'));
+    const raw = fs.readFileSync(path.join(PROJECTS_DIR, project, 'specs', '_index.json'), 'utf8');
+    if (!raw.trim()) return {};
+    const index = JSON.parse(raw);
     if (!_isJsonObject(index)) throw new Error('not an object');
     return index;
   } catch (e) {
     if (e.code === 'ENOENT') return {};
-    throw Object.assign(new Error(`Could not read the spec index of project "${project}" (${e.code || 'invalid JSON'}); nothing was changed`), {
+    throw Object.assign(new Error(`Could not read the spec index of project "${project}" (${e.code || 'invalid JSON'}); it was left as it is`), {
       code: 'SPEC_INDEX_UNREADABLE',
+      status: 409,
     });
   }
 }
@@ -514,7 +529,14 @@ function _dropLeftoverSpecLink(project, flowboardId) {
   const link = _cachedSpecsIndex(project)[flowboardId];
   if (!link) return;
   console.warn(`[hzl-service] dropping leftover spec link ${project}:${flowboardId} -> ${link}`);
-  setSpecLink(project, flowboardId, null);
+  try {
+    setSpecLink(project, flowboardId, null);
+  } catch (e) {
+    if (e.code !== 'SPEC_INDEX_UNREADABLE') throw e;
+    // Damaged since it was loaded: forget the entry in memory, keep the file.
+    delete _cachedSpecsIndex(project)[flowboardId];
+    console.warn('[hzl-service]', e.message);
+  }
 }
 
 // --- Metadata update helper ---
@@ -1866,12 +1888,14 @@ function emptyTrash(project) {
 
   // The tasks are gone for good: their links go, so a reused id cannot inherit
   // them. The spec files stay (T-542-2).
-  const index = { ..._cachedSpecsIndex(project) };
-  const linked = removed.filter(id => id in index);
-  if (linked.length > 0) {
-    for (const id of linked) delete index[id];
-    try { _saveSpecsIndex(project, index); } catch (err) { console.warn('[emptyTrash]', err.message); }
-  }
+  try {
+    const index = _readSpecsIndex(project);
+    const linked = removed.filter(id => id in index);
+    if (linked.length > 0) {
+      for (const id of linked) delete index[id];
+      _saveSpecsIndex(project, index);
+    }
+  } catch (err) { console.warn('[emptyTrash]', err.message); }
 
   return { removed, failed };
 }
@@ -2090,7 +2114,9 @@ function _nextSubtaskId(project, parentId) {
  * Update specs/_index.json for a project (called by spec route in server.js).
  */
 function setSpecLink(project, flowboardId, specFile) {
-  const index = { ..._cachedSpecsIndex(project) };
+  // From disk, not from the cache: an index that could not be loaded is empty
+  // there, and writing that would delete every other link.
+  const index = _readSpecsIndex(project);
   if (specFile === null) {
     delete index[flowboardId];
   } else {
@@ -2108,6 +2134,11 @@ function setSpecLink(project, flowboardId, specFile) {
  */
 function getSpecsIndex(project) {
   return { ..._cachedSpecsIndex(project) };
+}
+
+/** Throws SPEC_INDEX_UNREADABLE when a link could not be recorded right now. */
+function assertSpecsIndexReadable(project) {
+  _readSpecsIndex(project);
 }
 
 function setSpecFileAccess(access) {
@@ -2169,7 +2200,7 @@ function _stageSpecMove(project, toProject, moving) {
   const fromIndex = _readSpecsIndex(project);
   const toIndex = _readSpecsIndex(toProject);
   const linked = moving.some(t => fromIndex[t.oldId]);
-  let transfer = { links: {}, carried: [], retire: [], skipped: [], discard() {} };
+  let transfer = { links: {}, carried: [], retire: [], skipped: [], durable: true, discard() {} };
   if (linked) {
     if (!_specFiles) {
       throw Object.assign(new Error('Spec file access is not configured; nothing was moved'), { code: 'SPEC_TRANSFER_FAILED' });
@@ -2188,8 +2219,9 @@ function _stageSpecMove(project, toProject, moving) {
   for (const { newId } of moving) delete nextIndex[newId];
   Object.assign(nextIndex, transfer.links);
   const targetChanged = JSON.stringify(nextIndex) !== JSON.stringify(toIndex);
+  let targetDurable = true;
   try {
-    if (targetChanged) _saveSpecsIndex(toProject, nextIndex);
+    if (targetChanged) targetDurable = _saveSpecsIndex(toProject, nextIndex);
   } catch (err) {
     transfer.discard();
     throw err;
@@ -2211,6 +2243,11 @@ function _stageSpecMove(project, toProject, moving) {
         _saveSpecsIndex(project, remaining);
       } catch (e) {
         console.warn('[move] source spec index not updated, originals kept:', e.message);
+        return;
+      }
+      // An original goes only once its copy and the link to it are on disk.
+      if (!transfer.durable || !targetDurable) {
+        console.warn('[move] copies not confirmed on disk, originals kept');
         return;
       }
       for (const filePath of transfer.retire) {
@@ -5195,6 +5232,7 @@ module.exports = {
   getProjectStats,
   setSpecLink,
   getSpecsIndex,
+  assertSpecsIndexReadable,
   setSpecFileAccess,
   recalcParentStatus,
   ensureProject,

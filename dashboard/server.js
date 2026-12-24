@@ -139,7 +139,7 @@ const projectBundleImporter = createProjectBundleImporter({
   lifecycle: projectLifecycle,
 });
 const { formatSessionEntry, insertEntry } = require('./session-log.js');
-const { soleSpecFile, unclaimedSpecPath } = require('./spec-links.js');
+const { freeSpecPath, soleSpecFile } = require('./spec-links.js');
 const {
   normalizeStoredWorkState,
   resolveWorkStatePayload,
@@ -3322,6 +3322,9 @@ app.put('/api/projects/:name/tasks/:id', (req, res) => {
   }
 
   if (Object.prototype.hasOwnProperty.call(updates, 'specFile')) {
+    // The link is written after the task; refuse up front when it cannot be.
+    try { hzlService.assertSpecsIndexReadable(req.params.name); }
+    catch (err) { return res.status(err.status).json({ error: err.message, code: err.code }); }
     const nextSpec = updates.specFile;
     if (nextSpec !== null) {
       if (typeof nextSpec !== 'string' || !nextSpec.trim()) {
@@ -4067,7 +4070,9 @@ app.delete('/api/projects/:name/files/{*filePath}', (req, res) => {
     if (filePath !== 'specs/_index.json') {
       const index = hzlService.getSpecsIndex(req.params.name);
       const taskId = Object.keys(index).find(id => index[id] === filePath);
-      if (taskId) hzlService.setSpecLink(req.params.name, taskId, null);
+      try {
+        if (taskId) hzlService.setSpecLink(req.params.name, taskId, null);
+      } catch (e) { console.warn('[delete-file] spec link kept:', e.message); } // the file is gone either way
     }
 
     res.json({ ok: true, deleted: filePath });
@@ -4103,7 +4108,13 @@ app.post('/api/projects/:name/specs/:taskId', (req, res) => {
   }
   const template = customContent || `# ${taskId}: ${task.title}\n\n## Goal\n\n\n## Done When\n- [ ] \n\n## Approach\n\n\n## Log\n- ${date}: Spec created\n`;
 
-  const specFileRelPath = writeSpecFileForTask(req.params.name, task, template);
+  let specFileRelPath;
+  try {
+    specFileRelPath = writeSpecFileForTask(req.params.name, task, template);
+  } catch (err) {
+    if (!String(err.code).startsWith('SPEC_INDEX_')) throw err;
+    return res.status(err.status).json({ error: err.message, code: err.code });
+  }
   // T-458: the task was flagged for having no spec and now has one — that
   // The flag is retired inside writeSpecFileForTask above — every path that
   // writes a spec, not just this one. Clearing it here too would be the same
@@ -4160,7 +4171,7 @@ function writeSpecFileForTask(projectName, task, content) {
     .replace(/-$/, '');
 
   const projectDir = path.join(PROJECTS_DIR, projectName);
-  const specFileRelPath = unclaimedSpecPath({
+  const specFileRelPath = freeSpecPath({
     projectDir,
     index: hzlService.getSpecsIndex(projectName),
     taskId: task.id,
@@ -4170,9 +4181,15 @@ function writeSpecFileForTask(projectName, task, content) {
   const safe = resolveEditableProjectFile(projectDir, specFileRelPath, { forWrite: true });
   if (!safe.ok) throw new Error(`Refusing to write spec ${specFileRelPath}: ${safe.error}`);
   fs.mkdirSync(path.dirname(safe.resolved), { recursive: true });
-  fs.writeFileSync(safe.resolved, content);
+  fs.writeFileSync(safe.resolved, content, { flag: 'wx' });
 
-  hzlService.setSpecLink(projectName, task.id, specFileRelPath);
+  try {
+    hzlService.setSpecLink(projectName, task.id, specFileRelPath);
+  } catch (err) {
+    // Nothing links the file just written; do not leave it behind.
+    try { fs.unlinkSync(safe.resolved); } catch (e) { console.warn('[spec] unlinked spec left behind:', e.message); }
+    throw err;
+  }
   return specFileRelPath;
 }
 

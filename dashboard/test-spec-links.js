@@ -9,7 +9,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const Database = require('libsql');
-const { withIsolatedDashboard } = require('./test-support/server-harness.js');
+const { spawn } = require('node:child_process');
+const { isolatedEnvironment, reservePort, withIsolatedDashboard, ROOT } = require('./test-support/server-harness.js');
 
 let pass = 0;
 const failures = [];
@@ -26,17 +27,10 @@ function ok(condition, message) {
 
 const faultDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-fault-'));
 const faultFile = path.join(faultDir, 'armed');
+const traceFile = path.join(faultDir, 'trace');
 const preload = pathToFileURL(path.join(__dirname, 'test-support', 'hzl-fault-preload.mjs')).href;
 
-async function run({ api, projectsDir, workspace, cacheDbPath }) {
-  // The API answers from a read model; a half-done database write only shows
-  // in the database itself.
-  const rows = (sql, ...params) => {
-    const db = new Database(cacheDbPath, { readonly: true });
-    try { return db.prepare(sql).all(...params); } finally { db.close(); }
-  };
-  const stored = project => rows('SELECT metadata, parent_id FROM tasks_current WHERE project = ?', project)
-    .map(row => ({ ...JSON.parse(row.metadata).flowboard, parentUlid: row.parent_id }));
+function helpers({ api, projectsDir, workspace }) {
   // Spec files live in the projects dir; the link index is read by the service
   // from the workspace. The harness keeps the two apart on purpose.
   const file = (project, rel) => path.join(projectsDir, project, rel);
@@ -81,6 +75,21 @@ async function run({ api, projectsDir, workspace, cacheDbPath }) {
       && index(project)[id] === task.specFile;
   };
 
+  return { file, indexPath, index, read, exists, specFiles, write, projects, create, get, link, reparent, move, remove, comments, carries };
+}
+
+async function run(context) {
+  const { api, workspace, cacheDbPath } = context;
+  const { file, indexPath, index, read, exists, specFiles, write, projects, create, get, link, reparent, move, remove,
+    comments, carries } = helpers(context);
+  // The API answers from a read model; a half-done database write only shows
+  // in the database itself.
+  const rows = (sql, ...params) => {
+    const db = new Database(cacheDbPath, { readonly: true });
+    try { return db.prepare(sql).all(...params); } finally { db.close(); }
+  };
+  const stored = project => rows('SELECT metadata, parent_id FROM tasks_current WHERE project = ?', project)
+    .map(row => ({ ...JSON.parse(row.metadata).flowboard, parentUlid: row.parent_id }));
   console.log('# (1) re-parent keeps the spec');
   await projects('re');
   const main = await create('re', { title: 'Main', spec: 'main spec' });           // T-001
@@ -315,6 +324,31 @@ async function run({ api, projectsDir, workspace, cacheDbPath }) {
     && stored('db-dst').length === 0 && stored('db-src').map(t => t.id).sort().join() === `${f.parent.id},${f.child.id}`,
     'database fails mid-move: tasks, links and files are back where they were');
 
+  // The same, one step later: the main task is already renumbered when it fails.
+  f = await family2('ids');
+  fs.writeFileSync(faultFile, 'metadata:2');
+  r = await move('ids-src', f.parent.id, 'ids-dst');
+  ok(r.status >= 400 && !fs.existsSync(faultFile), `database fails while renumbering: the move reports it (status ${r.status})`);
+  const back = stored('ids-src');
+  ok(stored('ids-dst').length === 0 && back.map(t => t.id).sort().join() === `${f.parent.id},${f.child.id}`
+    && back.find(t => t.id === f.child.id)?.parentId === f.parent.id && back.every(t => !t.movedFrom)
+    && await untouched('ids-src', f.pair, 'ids-dst'), 'database fails while renumbering: the old ids are written back');
+
+  // Copies and target index are on disk before an original is removed (S4).
+  f = await family2('dur');
+  fs.writeFileSync(traceFile, '');
+  r = await move('dur-src', f.parent.id, 'dur-dst');
+  const events = fs.readFileSync(traceFile, 'utf8').split('\n');
+  const removedAt = events.indexOf(`unlink ${file('dur-src', f.parent.specFile)}`);
+  const before = line => events.indexOf(line) > -1 && events.indexOf(line) < removedAt;
+  const copy = (await get('dur-dst', r.body.task.id)).specFile;
+  const targetSpecs = path.dirname(indexPath('dur-dst'));
+  const tmpSync = events.findIndex(line => line.startsWith(`fsync ${path.join(targetSpecs, '._index.')}`));
+  ok(removedAt > -1 && before(`fsync ${file('dur-dst', copy)}`) && before(`fsync ${file('dur-dst', 'specs')}`),
+    'the copy and its directory are synced before the original goes');
+  ok(tmpSync > -1 && tmpSync < removedAt && events.lastIndexOf(`fsync ${targetSpecs}`, removedAt) > tmpSync,
+    'the target index and its directory are synced before the original goes');
+
   await projects('rp');
   const target = await create('rp', { title: 'Target' });
   const subject = await create('rp', { title: 'Subject', spec: 'subject' });
@@ -338,13 +372,137 @@ async function run({ api, projectsDir, workspace, cacheDbPath }) {
     'a spec that cannot be removed keeps its link');
 }
 
+/** An isolated dashboard that can be stopped and started again on the same data. */
+async function withRestartableDashboard(fn) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-spec-restart-'));
+  const paths = {
+    workspace: path.join(root, 'workspace'),
+    projectsDir: path.join(root, 'projects'),
+    dbPath: path.join(root, 'flowboard.db'),
+    policyDir: path.join(root, 'policy'),
+  };
+  for (const dir of [path.join(paths.workspace, 'projects'), paths.projectsDir, paths.policyDir]) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  const port = await reservePort();
+  const base = `http://127.0.0.1:${port}`;
+  let child = null;
+  const running = () => child && child.exitCode === null && child.signalCode === null;
+  const stop = async () => {
+    if (!running()) return;
+    const exited = new Promise(resolve => child.once('exit', resolve));
+    const force = setTimeout(() => child.kill('SIGKILL'), 2000);
+    child.kill('SIGTERM');
+    await exited;
+    clearTimeout(force);
+  };
+  const start = async () => {
+    child = spawn(process.execPath, ['server.js'], {
+      cwd: ROOT, stdio: 'ignore', env: isolatedEnvironment(process.env, paths, port),
+    });
+    for (let i = 0; i < 100; i++) {
+      try {
+        if ((await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(300) })).ok) return;
+      } catch { /* not up yet */ }
+      if (!running()) break;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    throw new Error('isolated dashboard did not become ready');
+  };
+  const api = async (method, requestPath, body) => {
+    const response = await fetch(`${base}/api${requestPath}`, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: response.status, body: await response.json().catch(() => null) };
+  };
+  try {
+    await start();
+    await fn({ ...paths, api, restart: async (whileDown) => { await stop(); whileDown?.(); await start(); } });
+  } finally {
+    await stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+async function runRestarts(context) {
+  const { api, restart } = context;
+  const { file, indexPath, index, read, specFiles, write, projects, create, link, remove, carries } = helpers(context);
+
+  console.log('# a new spec never overwrites a file (M1)');
+  await projects('bin', 'cleared');
+  const binned = await create('bin', { title: 'Same title', spec: 'old content' });
+  await api('PUT', `/projects/bin/tasks/${binned.id}`, { trashedAt: new Date().toISOString() });
+  await api('DELETE', '/projects/bin/tasks/trash', { confirmation: 'empty-trash' });
+  await restart();
+  const again = await create('bin', { title: 'Same title', spec: 'new content' });
+  ok(again.id === binned.id && read('bin', binned.specFile) === 'old content',
+    'emptied trash, restart, same id and title: the leftover file is not overwritten');
+  ok(again.specFile !== binned.specFile && await carries('bin', again.id, 'new content'),
+    'the new spec gets a free name');
+
+  const unlinked = await create('cleared', { title: 'Cleared', spec: 'kept content' });
+  await link('cleared', unlinked.id, null);
+  let r = await api('POST', `/projects/cleared/specs/${unlinked.id}`, { content: 'second' });
+  ok(r.status === 200 && read('cleared', unlinked.specFile) === 'kept content' && await carries('cleared', unlinked.id, 'second'),
+    'link cleared, spec scaffolded again: the earlier file stays');
+
+  console.log('# an unreadable index is never replaced (S1)');
+  await projects('dmg');
+  const one = await create('dmg', { title: 'One', spec: 'one' });
+  const two = await create('dmg', { title: 'Two', spec: 'two' });
+  const three = await create('dmg', { title: 'Three' });
+  write(file('dmg', 'context/notes.md'), 'notes');
+  const good = fs.readFileSync(indexPath('dmg'), 'utf8');
+  const damaged = good.slice(0, -5);
+  await restart(() => fs.writeFileSync(indexPath('dmg'), damaged));
+  const intact = () => fs.readFileSync(indexPath('dmg'), 'utf8') === damaged;
+  const files = specFiles('dmg').join();
+
+  r = await api('POST', `/projects/dmg/specs/${three.id}`, {});
+  ok(r.status === 409 && r.body?.code === 'SPEC_INDEX_UNREADABLE' && intact() && specFiles('dmg').join() === files,
+    `scaffolding a spec is refused and leaves no file (status ${r.status})`);
+  r = await api('POST', '/projects/dmg/tasks', { title: 'Four', spec: 'four' });
+  ok(r.status >= 400 && intact() && specFiles('dmg').join() === files, `creating a task with a spec is refused (status ${r.status})`);
+  r = await api('PUT', `/projects/dmg/tasks/${three.id}`, { specFile: 'context/notes.md', priority: 'high' });
+  const unchanged = (await api('GET', `/projects/dmg/tasks/${three.id}`)).body.task;
+  ok(r.status === 409 && r.body?.code === 'SPEC_INDEX_UNREADABLE' && intact() && unchanged.priority === three.priority,
+    `linking a spec is refused before anything changes (status ${r.status})`);
+  r = await api('DELETE', '/projects/dmg/files/context/notes.md');
+  ok(r.status === 200 && intact(), 'deleting a file succeeds and does not rewrite the index');
+  await remove('dmg', three.id);
+  ok(intact() && read('dmg', one.specFile) === 'one' && read('dmg', two.specFile) === 'two', 'deleting a task does not rewrite it');
+
+  fs.writeFileSync(indexPath('dmg'), good);
+  const five = await create('dmg', { title: 'Five', spec: 'five' });
+  ok(index('dmg')[one.id] === one.specFile && index('dmg')[two.id] === two.specFile && index('dmg')[five.id] === five.specFile,
+    'once repaired, a write keeps the other links');
+
+  // Damaged while running, with a leftover entry for the next id in memory.
+  await projects('mid');
+  write(indexPath('mid'), JSON.stringify({ 'T-002': 'specs/earlier.md' }));
+  await create('mid', { title: 'First' });
+  fs.writeFileSync(indexPath('mid'), '{ damaged');
+  r = await api('POST', '/projects/mid/tasks', { title: 'Second' });
+  ok(r.status === 200 && !r.body.task.specFile && fs.readFileSync(indexPath('mid'), 'utf8') === '{ damaged',
+    'creating a task without spec is not blocked');
+
+  // An empty index holds no links and is simply written.
+  await projects('void');
+  write(indexPath('void'), '');
+  const filled = await create('void', { title: 'Filled', spec: 'filled' });
+  ok(await carries('void', filled.id, 'filled'), 'an empty index file does not block anything');
+}
+
 (async () => {
   console.log('# Spec links: re-parent, move, delete (T-542-2)');
   try {
     await withIsolatedDashboard(run, {
       prefix: 'flowboard-spec-links-',
-      env: { NODE_OPTIONS: `--import ${preload}`, FLOWBOARD_TEST_FAULT_FILE: faultFile },
+      env: { NODE_OPTIONS: `--import ${preload}`, FLOWBOARD_TEST_FAULT_FILE: faultFile, FLOWBOARD_TEST_FS_TRACE: traceFile },
     });
+    await withRestartableDashboard(runRestarts);
   } catch (err) {
     failures.push(err.stack || err.message);
     console.log(`  not ok - ${err.stack || err.message}`);

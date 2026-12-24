@@ -64,13 +64,47 @@ function soleSpecFile({ projectDir, index, taskId, resolve }) {
 }
 
 /**
- * `relPath`, suffixed until no other task links it. After a task changed its id,
- * its file keeps the old name, which a later task with that id would reuse.
+ * `relPath`, suffixed until no file is there and no other task links it. A new
+ * spec never replaces a file: not a leftover without a link (emptied trash,
+ * cleared link), and not the file of a task that has since changed its id.
  */
-function unclaimedSpecPath({ projectDir, index, taskId, relPath }) {
+function freeSpecPath({ projectDir, index, taskId, relPath }) {
   for (let n = 1; ; n++) {
     const candidate = withSuffix(relPath, n);
-    if (!otherLinkers(projectDir, index, path.join(projectDir, candidate), new Set([taskId])).length) return candidate;
+    const absolute = path.join(projectDir, candidate);
+    if (!lstatIfPresent(absolute) && !otherLinkers(projectDir, index, absolute, new Set([taskId])).length) return candidate;
+  }
+}
+
+/**
+ * fsync a directory so that new or renamed entries survive a power loss.
+ * False when that failed; platforms that cannot sync directories count as done,
+ * there is nothing more to do on them.
+ */
+function syncDirectory(dir) {
+  let fd = null;
+  try {
+    fd = fs.openSync(dir, 'r');
+    fs.fsyncSync(fd);
+    return true;
+  } catch (err) {
+    if (['EISDIR', 'EPERM', 'EINVAL', 'ENOTSUP', 'EBADF'].includes(err.code)) return true;
+    console.warn('[spec] directory not synced:', err.message);
+    return false;
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
+}
+
+/** Write a file that must not exist yet and have its content on disk. */
+function writeNewFileSynced(filePath, content, onCreated) {
+  const fd = fs.openSync(filePath, 'wx');
+  try {
+    onCreated?.();
+    fs.writeFileSync(fd, content);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
   }
 }
 
@@ -88,7 +122,7 @@ function renameForTask(relPath, oldId, newId) {
  * copies made so far are removed and the error is thrown.
  *
  * @param {{oldId: string, newId: string}[]} tasks
- * @returns {{ links: object, carried: string[], retire: string[], skipped: object[], discard: Function }}
+ * @returns {{ links: object, carried: string[], retire: string[], skipped: object[], durable: boolean, discard: Function }}
  *   links   — newId -> link for the target index
  *   carried — old ids whose link is now in `links`
  *   retire  — source files to remove once the move and both indexes are written
@@ -101,6 +135,7 @@ function stageSpecTransfer({ fromDir, toDir, fromIndex, toIndex, tasks, resolve 
   const retire = new Set();
   const skipped = [];
   const created = [];
+  let durable = true; // every copy's directory entry is on disk
   const copies = new Map(); // source file identity -> target link
   const movingIds = new Set(tasks.map(t => t.oldId));
   const newIds = new Set(tasks.map(t => t.newId));
@@ -136,9 +171,12 @@ function stageSpecTransfer({ fromDir, toDir, fromIndex, toIndex, tasks, resolve 
     fs.mkdirSync(path.dirname(safe.resolved), { recursive: true });
     safe = resolve(toDir, link, { forWrite: true }); // re-authorize after mkdir
     if (!safe.ok) throw new Error(safe.error);
-    const fd = fs.openSync(safe.resolved, 'wx');
-    created.push(safe.resolved);
-    try { fs.writeFileSync(fd, content); } finally { fs.closeSync(fd); }
+    writeNewFileSynced(safe.resolved, content, () => created.push(safe.resolved));
+    // Up to the project: mkdir may just have created the directories.
+    for (let dir = path.dirname(safe.resolved); ; dir = path.dirname(dir)) {
+      if (!syncDirectory(dir)) durable = false;
+      if (dir === path.resolve(toDir) || dir === path.dirname(dir)) break;
+    }
   };
 
   for (const { oldId, newId } of tasks) {
@@ -185,11 +223,13 @@ function stageSpecTransfer({ fromDir, toDir, fromIndex, toIndex, tasks, resolve 
     }
   }
 
-  return { links, carried, retire: [...retire], skipped, discard };
+  return { links, carried, retire: [...retire], skipped, durable, discard };
 }
 
 module.exports = {
+  freeSpecPath,
   soleSpecFile,
   stageSpecTransfer,
-  unclaimedSpecPath,
+  syncDirectory,
+  writeNewFileSynced,
 };
