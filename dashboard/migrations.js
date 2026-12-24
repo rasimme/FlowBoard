@@ -346,16 +346,12 @@ const migrations = [
       // The canvas tables live in the EVENTS DB FILE (flowboard.db), NOT in
       // flowboard-cache.db — as plain relational tables, not as events.
       //
-      // Why: no code path ever drops the cache DB (hzl-integrity.js only
-      // reads/writes hzl_local_meta watermark keys; hzl-core's
-      // rebuildAllProjections resets projection tables only; datastore.js
-      // never deletes files) — BUT the cache DB is *documented* as disposable:
-      // docs/project-mode/hzl.md ("Cache rebuild: deleting flowboard-cache.db*
-      // forces the server to rebuild projections from the event store on next
-      // start"). Canonical canvas data is NOT derivable from events, so it
-      // must not live in a file whose operational contract is "safe to
-      // delete". flowboard.db is the canonical, watermark-protected file
-      // (ADR-0018) — canonical data belongs there. The append-only triggers
+      // Why: the events file is the canonical, watermark-protected one
+      // (ADR-0018), and canvas data is NOT derivable from events. The cache DB
+      // is for what FlowBoard reads and for operational state. Deleting it does
+      // not rebuild it: the board comes up empty (docs/project-mode/hzl.md,
+      // "Storage layout"). Canonical data belongs in flowboard.db, never only
+      // in the cache. The append-only triggers
       // only guard the `events` table; plain tables alongside it (like
       // hzl_global_meta) are fine. Single-writer (ADR-0008) holds: all canvas
       // access goes through the canvas store in hzl-service.js.
