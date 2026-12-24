@@ -137,6 +137,9 @@ const RULE_HEADING_PATTERNS = Object.freeze([
 
 const ATX_HEADING_RE = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/;
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+// A code block opened on a list item's own line may close at any indentation.
+const LISTED_FENCE_RE = /^ {0,3}(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)+(`{3,}|~{3,})(.*)$/;
+const INDENTED_FENCE_RE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
 const UNDERLINE_RE = /^ {0,3}(=+|-+)[ \t]*$/;
 const THEMATIC_BREAK_RE = /^ {0,3}((\*[ \t]*){3,}|(-[ \t]*){3,}|(_[ \t]*){3,})$/;
 // Lines that open a list, quote or table; a following `---` is no heading.
@@ -152,27 +155,31 @@ function closingSequenceRemoved(text) {
 function findHeadings(lines) {
   const headings = [];
   let start = 0;
-  if (lines[0] === '---') {
+  // A blank second line means a thematic break rather than front matter.
+  if (lines[0] === '---' && lines[1]?.trim()) {
     const end = lines.findIndex((line, i) => i > 0 && (line === '---' || line === '...'));
     if (end > 0) start = end + 1;
   }
-  let fence = null;
+  let fence = null; // { marker, listed }
   let comment = false;
   let paragraph = -1; // first line of the open paragraph; -2: inside a list, quote or table
   for (let i = start; i < lines.length; i++) {
     const line = lines[i];
+    // An unindented line ends the list item, and with it the item's code block.
+    if (fence?.listed && /^[^ \t]/.test(line)) fence = null;
     if (fence) {
-      const close = FENCE_RE.exec(line);
-      if (close && close[1].startsWith(fence) && !close[2].trim()) fence = null;
+      const close = (fence.listed ? INDENTED_FENCE_RE : FENCE_RE).exec(line);
+      if (close && close[1].startsWith(fence.marker) && !close[2].trim()) fence = null;
       continue;
     }
     if (comment) {
       if (line.includes('-->')) comment = false;
       continue;
     }
-    const open = FENCE_RE.exec(line);
+    const listed = LISTED_FENCE_RE.exec(line);
+    const open = listed || FENCE_RE.exec(line);
     if (open && !(open[1].startsWith('`') && open[2].includes('`'))) {
-      fence = open[1];
+      fence = { marker: open[1], listed: Boolean(listed) };
       paragraph = -1;
       continue;
     }
@@ -197,7 +204,7 @@ function findHeadings(lines) {
     else if (NOT_A_PARAGRAPH_RE.test(line)) paragraph = -2;
     else if (paragraph === -1 && !/^( {4}|\t)/.test(line)) paragraph = i;
   }
-  return { headings, openFence: fence };
+  return { headings, openFence: fence && !fence.listed ? fence.marker : null };
 }
 
 function isRuleTitle(title) {
@@ -353,13 +360,28 @@ function renderUntrustedProjectMdSections(raw, { maxChars }) {
   // enough once fewer names had to be listed.
   const order = [...sections.keys()].sort((a, b) => Number(sections[b].rule) - Number(sections[a].rule) || a - b);
   for (let pass = 0; pass < 2; pass++) {
-    for (const i of order) {
-      // Cheap lower bound first: adding a section removes at most its own note.
-      if (kept[i] || best.body.length + sections[i].size - sections[i].label.length - 120 > room) continue;
-      kept[i] = true;
-      const next = assembleSections(sections, kept, nameBudget);
-      if (next.body.length <= room) best = next;
-      else kept[i] = false;
+    let tooBig = Infinity; // smallest section that did not fit
+    let step = 1; // sections tried at once, so that thousands of small ones stay cheap
+    for (let at = 0; at < order.length;) {
+      // The second test is a cheap lower bound: adding a section removes at
+      // most its own note.
+      const batch = order.slice(at, at + step).filter(i => !kept[i] && sections[i].size < tooBig
+        && best.body.length + sections[i].size - sections[i].label.length - 120 <= room);
+      if (batch.length) {
+        for (const i of batch) kept[i] = true;
+        const next = assembleSections(sections, kept, nameBudget);
+        if (next.body.length <= room) best = next;
+        else {
+          for (const i of batch) kept[i] = false;
+          if (step > 1) {
+            step >>= 1;
+            continue;
+          }
+          tooBig = sections[batch[0]].size;
+        }
+      }
+      at += step;
+      step *= 2;
     }
   }
   return { block: frame(best.body), omittedCount: best.omittedCount, sectionCount: sections.length };

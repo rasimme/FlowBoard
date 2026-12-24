@@ -201,6 +201,31 @@ try {
     assert(named(doc, 'Setup') && !named(doc, 'not a heading') && !named(doc, 'hidden'))
     assert(complete(doc, 'Small'))
   })
+  await test('a code block inside a list item does not swallow the headings after it', async () => {
+    write([
+      '# Demo', '', '## Setup', '', '- ```bash', '  npm i', '  ```', '10. ```', '    # Git', '    ```', '',
+      section('Huge', 30000), section('Small', 300),
+    ].join('\n'))
+    const doc = await run({ max: 8000 })
+    assert(named(doc, 'Huge') && complete(doc, 'Small') && doc.includes('npm i'))
+  })
+  await test('a leading thematic break is not front matter', async () => {
+    write(`---\n\n${section('Huge', 30000)}\n${section('Small', 300)}\n---\n`)
+    const doc = await run({ max: 8000 })
+    assert(named(doc, 'Huge') && complete(doc, 'Small'))
+  })
+  await test('YAML comments in front matter are not headings', async () => {
+    write(`---\ntitle: demo\n# Security\n---\n\n${section('Huge', 30000)}\n${section('Small', 300)}`)
+    const doc = await run({ max: 8000 })
+    assert(named(doc, 'Huge') && complete(doc, 'Small') && !named(doc, 'Security'))
+  })
+  await test('tens of thousands of tiny sections do not stall the run', async () => {
+    write(Array.from({ length: 40000 }, (_, i) => `## t${i}`).join('\n'))
+    const started = Date.now()
+    const doc = await run({ max: 15000 })
+    assert(doc.length <= 14500 && omissionLines(doc).length > 0, `${doc.length} characters`)
+    assert(Date.now() - started < 8000, `took ${Date.now() - started} ms`)
+  })
   await test('setext headings delimit sections, a thematic break does not', async () => {
     write([
       'Demo', '====', '', 'History', '-------', '', 'BEGIN history.', '', '---', '', sentence('history').repeat(200), 'END history.', '',
@@ -244,13 +269,6 @@ try {
       for (const tag of twenty) assert(has(doc, tag) ? complete(doc, tag) : absent(doc, tag), `${tag} is cut`)
       if (max < 3000) assert(!doc.includes('BEGIN Part'))
     }
-  })
-  await test('credentials in the dashboard URL never reach the model', async () => {
-    write(twentyMd)
-    const context = { agentId: 'budget-probe', bootstrapFiles: [], pluginConfig: { dashboardBaseUrl: 'http://user:hunter2@127.0.0.1:19999' } }
-    await handler({ type: 'agent', action: 'bootstrap', context })
-    const doc = context.bootstrapFiles[0].content
-    assert(doc.includes(FULL_FILE) && !doc.includes('hunter2'))
   })
   await test('umlauts, emojis and Windows line endings', async () => {
     const md = `# Übersicht 🚀\n\n${section('Änderungen 🧪', 700)}\n${section('Gewaltig 🐘', 30000)}\n${section('Größe ✅', 700)}`

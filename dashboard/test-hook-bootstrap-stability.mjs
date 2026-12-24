@@ -77,7 +77,7 @@ try {
   activeProject = 'twin'
   mkdirSync(join(root, activeProject))
   writeFileSync(join(root, activeProject, 'PROJECT.md'), 'y'.repeat(30000))
-  assert((await run()).includes('1 of 1 `PROJECT.md` sections are omitted'))
+  assert((await run()).includes('1 of 1 `PROJECT.md` sections left out'))
 
   activeProject = project
   writeFileSync(projectMd, '')
