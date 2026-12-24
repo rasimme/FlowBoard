@@ -29,6 +29,7 @@
 - [In-App Update](docs/concepts/app-update.md) — version detection; service-preserving rebuild/restart; launchd/systemd autostart
 - [Stuck Detection & Notifications](docs/concepts/stuck-notifications.md) — canonical work state; one transient indicator; retry/clear; backoff and session-safe routing
 - [Telegram Mini App](docs/concepts/telegram-mini-app.md) — ordered multi-bot HMAC auth; secure sessions; tunnel access
+- [Design Topics](docs/concepts/design-topics.md) — what an area should be in the end, as a Markdown file; how it differs from spec, `DECISIONS.md`, `PROJECT.md` and ADR
 - [OpenClaw Integration](docs/concepts/openclaw-integration.md) — hook, standalone dashboard, and the native Control UI page (the React dashboard behind a Gateway API passthrough); host compatibility; what the unsandboxed native bundle is trusted with
 
 ## Decisions (ADRs)
@@ -83,12 +84,14 @@
 - [ADR-0046](docs/adr/0046-host-allowlist-for-loopback-admission.md) — Host allowlist for loopback admission: the dashboard answers only for loopback names, IP literals and configured host names (`421` otherwise), closing DNS-rebinding reads without credentials for local agents
 - [ADR-0047](docs/adr/0047-spec-changes-through-the-spec-route.md) — Specs are changed through the spec route with a mandatory file version; only the task's own spec, under the path rules of the file API
 - [ADR-0048](docs/adr/0048-bootstrap-names-rules-instead-of-embedding-them.md) — The bootstrap names the rules instead of embedding them: task state, `PROJECT.md`, rules list and when to load which; `?rules=full` returns the former full document
+- [ADR-0049](docs/adr/0049-design-topics-are-files.md) — Design topics are Markdown files in the project; the database only keeps their versions, a task has its own reference to a topic, and a topic is never required
 
 ## Reference
 
 <!-- Reference docs land here once written. -->
 
 - [Environment Variables](docs/reference/env-vars.md) — server + hook env vars, defaults, purpose
+- [Design topic format](docs/reference/design-topics.md) — file name, sections, elements, relations and references, with a complete example
 - [API manifest](docs/reference/api-manifest.json) — machine-readable endpoint list (authoritative)
 - [API endpoint docs (Discovery)](docs/reference/api/discovery.md) — `/api/health`, `/api/info`
 - [API endpoint docs (Agents)](docs/reference/api/agents.md) — `/api/agents`, `/api/status`
