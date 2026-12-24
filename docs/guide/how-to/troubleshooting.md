@@ -120,11 +120,11 @@ FLOWBOARD_ALLOWED_HOSTS=flowboard.lan node scripts/setup.mjs --update --override
 The dashboard log names each refused host once (`[host-guard]`). See
 [`FLOWBOARD_ALLOWED_HOSTS`](../../reference/env-vars.md).
 
-## A task id ends in `.dup1`
+## A task id ends in `.dup_…`
 
 Two tasks of that project are stored with the same id, left over from an
 earlier version. Nothing is lost: one is shown under the id, the others with
-the `.dup` suffix, and the dashboard log names each case on start
+a `.dup_…` suffix, and the dashboard log names each case on start
 (`DUPLICATE flowboard.id`). Move the `.dup` task to another project (and back,
 if you like) or make it a subtask of another task; it then gets an ordinary id.
 Details: [Duplicate task ids](../../reference/api/tasks.md#duplicate-task-ids).
