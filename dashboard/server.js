@@ -3106,7 +3106,7 @@ app.get('/api/projects/:name/tasks', (req, res) => {
 
   // Task status nudge
   try {
-    const topLevel = result.filter(t => !t.parentId);
+    const topLevel = result.filter(t => !t.parentId && !t.trashedAt);
     const inProgress = topLevel.filter(t => t.status === 'in-progress');
     const review = topLevel.filter(t => t.status === 'review');
     const open = topLevel.filter(t => t.status === 'open');
@@ -3114,8 +3114,8 @@ app.get('/api/projects/:name/tasks', (req, res) => {
     if (inProgress.length > 0) {
       const t = inProgress[0];
       const subInfo = t.progress ? ` (${t.progress.done}/${t.progress.total} subtasks done)` : '';
-      const mine = t.agent ? ` (claimed by ${t.agent})` : '';
-      response.taskContext = `\u26A1 Currently in-progress: ${t.id}${subInfo}${mine} \u2014 ${t.title}. Complete it when done; it then goes to review.`;
+      const holder = t.agent ? ` (claimed by ${t.agent})` : '';
+      response.taskContext = `\u26A1 Currently in-progress: ${t.id}${subInfo}${holder} \u2014 ${t.title}. If it is yours, complete it when done; leave other agents' tasks alone.`;
     } else if (review.length > 0) {
       const titles = review.map(t => `${t.id}`).join(', ');
       response.taskContext = `\uD83D\uDD0D ${review.length} task(s) in review (${titles}). They wait for the user's decision; do not approve them yourself. ${open.length} open task(s) available.`;
@@ -4781,7 +4781,7 @@ Dashboard API: http://localhost:${PORT}/api
 Source Note IDs: ${JSON.stringify(sourceNoteIds)}
 
 If user cancels: persist nothing, notes stay. Call POST /api/specify/sessions/${session.id}/abort
-If confirm fails with an error: inform user. Do not call confirm again: a session that was confirmed once accepts no second confirm, and a failed one accepts nothing more. Its notes stay. To try again, call POST /api/specify/sessions with ${JSON.stringify({ project: projectName, agentId: triggerAgentId, origin: 'canvas', sourceNoteIds })} and repeat steps 3 to 5 with the id it returns. If confirm answered 200, the tasks exist: do not repeat steps 3 to 5.`;
+If confirm answers with an error, or its answer is lost: do not call confirm again. Read GET /api/specify/sessions/${session.id} first. Status "done" means the tasks exist: do not repeat steps 3 to 5. Status "error" means nothing was written and the notes stay: inform user, and to try again call POST /api/specify/sessions with ${JSON.stringify({ project: projectName, agentId: triggerAgentId, origin: 'canvas', sourceNoteIds })} and repeat steps 3 to 5 with the id it returns. If the session is gone (404), look for the tasks in the project before you try again.`;
 
   // Send immediately, don't await
   res.json({ ok: true, message: 'Idea sent to session', sessionId: session.id });

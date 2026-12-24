@@ -367,6 +367,15 @@ function pausedParentReturnsAfterRejection() {
   hzl.updateTask(P, parent.id, { workState: 'paused' });
   hzl.rejectTask(P, parent.id, { actor: 'human', reason: 'needs an answer first', target: 'blocked' });
   ok(hzl.getTask(P, parent.id).workState === 'blocked', 'a rejection to blocked still blocks');
+
+  for (const state of ['waiting', 'blocked']) {
+    hzl.completeTask(P, parent.id, { agent: 'owner' });
+    hzl.updateTask(P, parent.id, { workState: state, workStateDetails: { reason: 'from before the review' } });
+    hzl.rejectTask(P, parent.id, { actor: 'human', reason: 'once more' });
+    const again = hzl.getTask(P, parent.id);
+    ok(again.workState === 'working' && !again.workStateDetails.reason && hzl.workflowStart(P, { agent: 'owner' }).resumed?.id === parent.id,
+      `an earlier ${state} does not hide the rework from start (${again.workState})`);
+  }
 }
 
 function subtasksInNumberOrder() {

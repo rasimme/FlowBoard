@@ -162,6 +162,11 @@ function textsStayTrue() {
     !/Nothing was kept/.test(server),
     /second confirm|do not call confirm again|Do not call confirm again/i.test(server),
     !/Remember to set to review/i.test(server));
+
+  guard('after a lost or failed confirm the session is read first, so that no tasks are created twice',
+    /If confirm answers with an error[^\n]*lost[^\n]*GET \/api\/specify\/sessions\//i.test(server),
+    /"done"[^\n]*tasks exist/i.test(server),
+    saysInBlock('specify-workflow', /confirm/i, /lost/i, /GET \/specify\/sessions\/:id/, /done/));
 }
 
 async function behaviour() {
@@ -177,6 +182,23 @@ async function behaviour() {
     const count = await withIsolatedDashboard(async ({ api, dbPath, workspace, projectsDir }) => {
       dir = path.dirname(dbPath);
       await api('POST', '/projects', { name: project });
+
+      const hints = '/projects/rule-hints/tasks';
+      await api('POST', '/projects', { name: 'rule-hints' });
+      const hint = async () => (await api('GET', hints)).body.taskContext || '';
+      const add = async title => (await api('POST', hints, { title, status: 'open' })).body.task.id;
+      const [thrown, reviewed, foreign] = [await add('Thrown away'), await add('Reviewed'), await add('Foreign')];
+      const trash = id => api('PUT', `${hints}/${id}`, { trashedAt: new Date().toISOString() });
+      for (const id of [thrown, reviewed, foreign]) await api('POST', `${hints}/${id}/claim`, { agent: 'worker-one' });
+      await trash(thrown);
+      const running = await hint();
+      ok(!running.includes(thrown) && /worker-one/.test(running) && /if it is yours/i.test(running) && /leave/i.test(running),
+        'the task list hint skips the trash and leaves other agents\' tasks alone');
+      for (const id of [reviewed, foreign]) await api('POST', `${hints}/${id}/complete`, { agent: 'worker-one' });
+      await trash(foreign);
+      const waiting = await hint();
+      ok(waiting.includes(reviewed) && !waiting.includes(foreign), 'a trashed task does not count as in review');
+
       const parent = (await api('POST', tasks, { title: 'Parent', priority: 'high' })).body.task;
       const child = (await api('POST', tasks, { title: 'Child', parentId: parent.id, priority: 'low' })).body.task;
       ok(child.priority === 'high', 'a subtask created alone takes the priority of its parent');
