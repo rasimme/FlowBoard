@@ -172,7 +172,7 @@ A sentence with a link and no colon before it is ordinary text. In the element o
 | `- shows: [Loan](D-002#loan)` | relation to `#loan` | no |
 | `- uses: [Members](D-001)` | relation to the whole topic `D-001` | yes, names no element |
 | `- shows: [Gone](#gone)` | relation without a target | yes |
-| `- shows: [Gone](D-099#gone)`, no such topic | relation without a target | yes |
+| `- shows: [Gone](D-099#gone)` without such a topic | relation without a target | yes |
 | `- shows: [Gone](D-001#gone)` | relation to the whole topic `D-001` | yes |
 | `- shows: [Loan](#loan).` | text | yes |
 | `- shows: [Loan](#loan), [Tool](#tool)` | text | yes |
