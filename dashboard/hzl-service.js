@@ -2310,25 +2310,29 @@ function moveTaskToProject(project, flowboardId, toProject) {
   try { _projectService.requireProject(toProject); }
   catch { try { _projectService.createProject(toProject); } catch (e) { console.warn('[move] createProject:', e.message); } }
 
-  // Derive children from the cache by parentId rather than cached.subtaskIds:
-  // moveWithSubtasks physically moves whatever children the DB holds, so a
-  // stale/incomplete subtaskIds read-model would leave a moved child with a
-  // dangling old-project map entry (unreachable task). Scanning by parentId
-  // matches what the DB actually moves. NOTE: do NOT filter trashedAt —
-  // trashed subtasks keep their parent_id and move with the parent, so the
-  // FB id-map must follow them too or they orphan.
-  const subUlids = [];
+  // moveWithSubtasks takes every child the database holds, so each of them
+  // needs a new id: also deleted ones, which the cache no longer lists
+  // (T-545), and trashed ones. The cache adds children linked by parentId only.
+  const children = new Map(); // ulid -> current id
+  for (const child of _taskService.getSubtasks(ulid)) {
+    const childId = child.metadata?.flowboard?.id;
+    if (childId) children.set(child.task_id, childId);
+  }
   for (const [k, c] of _cache) {
     if (c._project === project && c.parentId === flowboardId) {
       const u = _fbToUlid.get(k);
-      if (u) subUlids.push({ id: c.id, ulid: u });
+      if (u) children.set(u, c.id);
     }
   }
+  const subtaskNumber = id => parseInt(id.split('-').pop(), 10) || 0;
+  const subtasks = [...children].sort(([, a], [, b]) => subtaskNumber(a) - subtaskNumber(b));
 
   const newId = _nextTaskId(toProject);
+  // Numbers the target already uses under this id are skipped.
+  const firstNumber = subtaskNumber(_nextSubtaskId(toProject, newId));
   const moving = [
     { ulid, oldId: flowboardId, newId, parentId: null },
-    ...subUlids.map((sub, i) => ({ ulid: sub.ulid, oldId: sub.id, newId: `${newId}-${i + 1}`, parentId: newId })),
+    ...subtasks.map(([subUlid, oldId], i) => ({ ulid: subUlid, oldId, newId: `${newId}-${firstNumber + i}`, parentId: newId })),
   ];
 
   const specs = _stageSpecMove(project, toProject, moving);
@@ -2341,10 +2345,10 @@ function moveTaskToProject(project, flowboardId, toProject) {
   }
 
   for (const t of moving) {
-    _cache.delete(`${project}:${t.oldId}`);
+    const listed = _cache.delete(`${project}:${t.oldId}`);
     _fbToUlid.delete(`${project}:${t.oldId}`);
-    _fbToUlid.set(`${toProject}:${t.newId}`, t.ulid);
-    _ulidToFb.set(t.ulid, `${toProject}:${t.newId}`);
+    _fbToUlid.set(`${toProject}:${t.newId}`, t.ulid); // the id is taken either way
+    if (listed) _ulidToFb.set(t.ulid, `${toProject}:${t.newId}`); // a deleted one stays unlisted
   }
   specs.commit();
   // Subtasks first, so the parent's subtaskIds are derived from the cache.
