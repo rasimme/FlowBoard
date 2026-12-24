@@ -21,11 +21,20 @@
  *     (`GET /api/projects/:name/bootstrap`),
  *   - `renderUntrustedProjectMdSections` fits a given size by leaving out whole
  *     sections and naming them (project-context hook, T-510).
+ *
+ * The file is outside input and the hook renders it synchronously before every
+ * run, so every step here has to stay linear in its size: regular expressions
+ * that cannot backtrack across a whole line, and normalization in pieces.
  */
 
 const crypto = require('node:crypto');
 
 const PROJECT_MD_MAX_CHARS = 12000;
+// Above either limit the section renderer gives no content at all, only the
+// caller's pointer to the file: that is no project description any more, and
+// picking sections from it would be felt at every start.
+const PROJECT_MD_SOURCE_MAX_CHARS = 200000;
+const PROJECT_MD_MAX_SECTIONS = 5000;
 
 // Heading texts the hook or the bootstrap document use as control structure.
 const CONTROL_HEADINGS = Object.freeze([
@@ -38,15 +47,40 @@ const CONTROL_HEADINGS = Object.freeze([
   'project knowledge',
 ]);
 
-const HEADING_RE = /^[\s>*+\-]*(#{1,6})[ \t]*(.*)$/;
+// `s` on every `(.*)$`: without it `.` stops at U+2028, the match fails and
+// backtracks across the line, and a heading carrying one goes unrecognised.
+const HEADING_RE = /^[\s>*+\-]*(#{1,6})[ \t]*(.*)$/s;
 const SETEXT_UNDERLINE_RE = /^[ \t>]*(?:=+|-+)[ \t]*$/;
 const DELIMITER_PREFIX = 'FLOWBOARD_UNTRUSTED_PROJECT_MD';
+
+// Unicode puts combining marks into canonical order in quadratic time, so a long
+// line is normalized piece by piece.
+const NORMALIZE_PIECE_CHARS = 256;
+const ASCII_RE = /^[\x00-\x7f]*$/;
+const CONTINUES_RE = /[\p{M}\udc00-\udfff]/u;
+
+function normalizeInPieces(text, form) {
+  if (ASCII_RE.test(text)) return text;
+  if (text.length <= NORMALIZE_PIECE_CHARS) return text.normalize(form);
+  let out = '';
+  for (let start = 0; start < text.length;) {
+    let end = Math.min(start + NORMALIZE_PIECE_CHARS, text.length);
+    // Cut before a character that starts something new, where one is near.
+    let cut = end;
+    while (cut > end - 64 && CONTINUES_RE.test(text.charAt(cut))) cut--;
+    if (cut > end - 64) end = cut;
+    else if (/[\udc00-\udfff]/u.test(text.charAt(end))) end--;
+    out += text.slice(start, end).normalize(form);
+    start = end;
+  }
+  return out;
+}
 
 // Defense in depth: match on an NFKC-normalized form without invisible
 // format characters (zero-width, bidi, soft hyphen), so NBSP, fullwidth "＃"
 // and similar look-alikes are caught. Deterministic for identical input.
 function foldForMatch(line) {
-  return String(line).normalize('NFKC').replace(/\p{Cf}/gu, '');
+  return normalizeInPieces(String(line), 'NFKC').replace(/\p{Cf}/gu, '');
 }
 
 function matchesControlText(rawText) {
@@ -89,7 +123,7 @@ function neutralizeLine(line, nextLine) {
   if (folded.includes(DELIMITER_PREFIX)) {
     // Delimiters are unforgeable (content-hash nonce); still defuse look-alikes.
     out = folded.replace(/<<</g, '< < <').replace(/>>>/g, '> > >');
-  } else if (folded !== line.normalize('NFC') && /<!--|\[\[\s*openclaw/i.test(folded)) {
+  } else if (folded !== normalizeInPieces(line, 'NFC') && /<!--|\[\[\s*openclaw/i.test(folded)) {
     out = folded;
   }
   return escapeSequences(out);
@@ -104,6 +138,13 @@ function truncate(text, maxChars) {
   return { text: cut, truncated: true };
 }
 
+// Not `/\n+$/`: that rescans every run of empty lines from each of its positions.
+function withoutTrailingNewlines(text) {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === '\n') end--;
+  return text.slice(0, end);
+}
+
 function contentNonce(raw) {
   return crypto.createHash('sha256').update(String(raw), 'utf8').digest('hex').slice(0, 16);
 }
@@ -111,6 +152,13 @@ function contentNonce(raw) {
 // One line in, one line out: callers may address the result by line number.
 function neutralizeLines(lines) {
   return lines.map((line, i) => neutralizeLine(line, lines[i + 1]));
+}
+
+// The omission notes are FlowBoard's words; the same form inside the file is not.
+const NOTE_LOOKALIKE_RE = /^[\s>*+\-]*\[\s*flowboard\s*:/i;
+
+function markNoteLookalike(line) {
+  return NOTE_LOOKALIKE_RE.test(foldForMatch(line)) ? `[PROJECT.md text, not a FlowBoard note] ${line.trim()}` : line;
 }
 
 const openingMarker = nonce => `<<<${DELIMITER_PREFIX} nonce=${nonce}>>>`;
@@ -124,27 +172,32 @@ const closingMarker = nonce => `<<<END_${DELIMITER_PREFIX} nonce=${nonce}>>>`;
 // completely or not at all.
 // ---------------------------------------------------------------------------
 
-// Heading texts that mark development, Git or security rules. Those sections,
-// and their subsections, are left out last. A heuristic over English and German
-// wording: a heading it does not recognise is simply treated like any other.
+// Heading texts that mark rules: development, Git, security, release,
+// deployment, approval and safety. Those sections, and their subsections, are
+// left out last. A heuristic over English and German wording: a heading it does
+// not recognise is simply treated like any other.
 const RULE_HEADING_PATTERNS = Object.freeze([
   /\bgit\b/, /\bcommit(s|ting)?\b/, /\bbranch(es|ing)?\b/,
   /\bsecurity\b/, /\bprivacy\b/, /\bsecrets?\b/, /\bcredentials?\b/,
   /\brules?\b/, /\bguidelines?\b/, /\bconventions?\b/, /\bcontributing\b/,
   /\b(development|developer|coding|dev) (workflow|process|standards?)\b/,
+  /\breleases?\b(?![- ](notes?|notizen|history|historie|log)\b)/,
+  /\bdeploy(s|ed|ing|ments?)?\b/, /\bapprovals?\b/, /freigabe/, /\bsafety\b/,
   /regeln?\b/, /richtlinien?\b/, /\bsicherheit/, /\bdatenschutz/,
 ]);
 
-const ATX_HEADING_RE = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/;
-const FENCE_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const ATX_HEADING_RE = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/s;
+const FENCE_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/s;
 // A code block opened on a list item's own line may close at any indentation.
-const LISTED_FENCE_RE = /^ {0,3}(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)+(`{3,}|~{3,})(.*)$/;
-const INDENTED_FENCE_RE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
+const LISTED_FENCE_RE = /^ {0,3}(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)+(`{3,}|~{3,})(.*)$/s;
+const INDENTED_FENCE_RE = /^[ \t]*(`{3,}|~{3,})(.*)$/s;
 const UNDERLINE_RE = /^ {0,3}(=+|-+)[ \t]*$/;
 const THEMATIC_BREAK_RE = /^ {0,3}((\*[ \t]*){3,}|(-[ \t]*){3,}|(_[ \t]*){3,})$/;
 // Lines that open a list, quote or table; a following `---` is no heading.
 const NOT_A_PARAGRAPH_RE = /^ {0,3}([-*+]([ \t]|$)|\d{1,9}[.)]([ \t]|$)|>|\|)/;
 const SECTION_NAME_MAX_CHARS = 80;
+// A longer heading of an omitted section is not repeated above its subsections.
+const HEADING_REPEAT_MAX_CHARS = 300;
 
 function closingSequenceRemoved(text) {
   return text.trim().replace(/(^|[ \t])#+$/, '').trim();
@@ -229,8 +282,7 @@ function sectionName(title) {
  * @param {string[]} lines  original lines, used to find the structure
  * @param {string[]} safe   the same lines neutralized, used as content
  */
-function splitSections(lines, safe) {
-  const { headings, openFence } = findHeadings(lines);
+function splitSections(lines, safe, { headings, openFence }) {
   const sections = headings.map((heading, i) => ({ ...heading, end: headings[i + 1]?.start ?? lines.length }));
   const preambleEnd = headings[0]?.start ?? lines.length;
   if (lines.slice(0, preambleEnd).some(line => line.trim())) {
@@ -252,6 +304,7 @@ function splitSections(lines, safe) {
     section.name = section.title !== null ? sectionName(section.title)
       : headings.length ? 'text before the first heading' : 'the whole file (it has no headings)';
     section.heading = safe.slice(section.start, section.bodyStart);
+    section.headingSize = section.heading.reduce((sum, line) => sum + line.length + 1, 0);
     section.lines = safe.slice(section.start, section.end);
     section.hasBody = safe.slice(section.bodyStart, section.end).some(line => line.trim());
     // Close a code block left open at the end, so that a note after it stays outside.
@@ -269,8 +322,9 @@ function splitSections(lines, safe) {
 }
 
 // The block body for one selection: kept sections verbatim and, where sections
-// are missing, a note naming them.
-function assembleSections(sections, kept, nameBudget) {
+// are missing, a note naming them. Rule sections are named even when the general
+// allowance for names is used up.
+function assembleSections(sections, kept, { nameBudget, nameRules }) {
   const keptBelow = new Array(sections.length).fill(false);
   for (let i = sections.length - 1; i >= 0; i--) {
     const { parent } = sections[i];
@@ -286,19 +340,27 @@ function assembleSections(sections, kept, nameBudget) {
   };
   const flush = () => {
     if (!run.length) return;
-    // A missing subtree is named once, by its top section.
+    // A missing subtree is named by its top section; rule sections inside it are
+    // named as well. The suffix says that something below is not named itself.
     const inRun = new Set(run);
-    const withChildren = new Set(run.map(i => sections[i].parent).filter(parent => inRun.has(parent)));
+    const isTop = i => !inRun.has(sections[i].parent);
+    const always = i => nameRules && sections[i].rule;
+    const hides = new Set();
+    let top = -1;
+    for (const i of run) {
+      if (isTop(i)) top = i;
+      else if (!always(i)) hides.add(top);
+    }
     const names = [];
     let unnamed = 0;
     for (const i of run) {
-      if (inRun.has(sections[i].parent)) continue;
-      const name = `"${sections[i].label}"${withChildren.has(i) ? ' (with its subsections)' : ''}`;
-      if (namesUsed + name.length > nameBudget) unnamed++;
-      else {
+      if (!isTop(i) && !always(i)) continue;
+      const name = `"${sections[i].label}"${hides.has(i) ? ' (with its subsections)' : ''}`;
+      if (always(i)) names.push(name);
+      else if (namesUsed + name.length <= nameBudget) {
         names.push(name);
         namesUsed += name.length;
-      }
+      } else unnamed++;
     }
     if (!names.length) note(`${run.length} section(s) omitted here`);
     else note(`omitted here: ${names.join('; ')}${unnamed ? `; and ${unnamed} more` : ''}`);
@@ -314,9 +376,13 @@ function assembleSections(sections, kept, nameBudget) {
       // The heading stays, so that kept subsections are not read as part of the
       // section before.
       flush();
-      if (out.length && out[out.length - 1].trim()) out.push('');
-      out.push(...section.heading, '');
-      if (section.hasBody) {
+      const repeat = section.headingSize <= HEADING_REPEAT_MAX_CHARS;
+      if (repeat) {
+        if (out.length && out[out.length - 1].trim()) out.push('');
+        for (const line of section.heading) out.push(line);
+        out.push('');
+      }
+      if (section.hasBody || !repeat) {
         omittedCount++;
         note(`omitted here: the text of "${section.label}"`);
       }
@@ -326,35 +392,20 @@ function assembleSections(sections, kept, nameBudget) {
     }
   });
   flush();
-  return { body: out.join('\n').replace(/\n+$/, ''), omittedCount };
+  return { body: withoutTrailingNewlines(out.join('\n')), omittedCount };
 }
 
-/**
- * PROJECT.md as an untrusted block of at most `maxChars` characters. A file
- * that does not fit loses whole sections, never parts of one: rule sections go
- * last, otherwise earlier sections are preferred over later ones.
- *
- * @param {string} raw  PROJECT.md content as read from disk
- * @param {object} options
- * @param {number} options.maxChars  size limit of the block including its markers
- * @returns {{ block: string|null, omittedCount: number, sectionCount: number }}
- *   `block` is null when not even the omission notes fit.
- */
-function renderUntrustedProjectMdSections(raw, { maxChars }) {
-  const source = String(raw ?? '');
-  const nonce = contentNonce(source);
-  const lines = source.replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '').split('\n');
-  const safe = neutralizeLines(lines);
-  const frame = body => `${openingMarker(nonce)}\n${body}\n${closingMarker(nonce)}`;
-  const whole = frame(safe.join('\n').replace(/\n+$/, ''));
-  const sections = splitSections(lines, safe);
-  if (whole.length <= maxChars) return { block: whole, omittedCount: 0, sectionCount: sections.length };
-
-  const room = maxChars - frame('').length;
-  const nameBudget = Math.max(120, Math.min(3000, Math.floor(maxChars * 0.4)));
+// Which sections go into `room` characters; null when not even the notes fit.
+function selectSections(sections, room, maxChars) {
+  // Rule names are always given, unless they alone would take half the room.
+  const ruleNameChars = sections.reduce((sum, section) => sum + (section.rule ? section.label.length + 4 : 0), 0);
+  const naming = {
+    nameBudget: Math.max(120, Math.min(3000, Math.floor(maxChars * 0.4))),
+    nameRules: ruleNameChars <= room / 2,
+  };
   const kept = new Array(sections.length).fill(false);
-  let best = assembleSections(sections, kept, nameBudget);
-  if (best.body.length > room) return { block: null, omittedCount: sections.length, sectionCount: sections.length };
+  let best = assembleSections(sections, kept, naming);
+  if (best.body.length > room) return null;
 
   // First fit in order of importance. A second pass picks up what became small
   // enough once fewer names had to be listed.
@@ -369,7 +420,7 @@ function renderUntrustedProjectMdSections(raw, { maxChars }) {
         && best.body.length + sections[i].size - sections[i].label.length - 120 <= room);
       if (batch.length) {
         for (const i of batch) kept[i] = true;
-        const next = assembleSections(sections, kept, nameBudget);
+        const next = assembleSections(sections, kept, naming);
         if (next.body.length <= room) best = next;
         else {
           for (const i of batch) kept[i] = false;
@@ -384,7 +435,51 @@ function renderUntrustedProjectMdSections(raw, { maxChars }) {
       step *= 2;
     }
   }
-  return { block: frame(best.body), omittedCount: best.omittedCount, sectionCount: sections.length };
+  return best;
+}
+
+/**
+ * PROJECT.md prepared for rendering at one or more sizes: an untrusted block of
+ * limited length. A file that does not fit loses whole sections, never parts of
+ * one: rule sections go last, otherwise earlier sections are preferred.
+ *
+ * `render({ maxChars })` limits the block including its markers,
+ * `render({ maxBodyChars })` what stands between them. It returns
+ * `{ block, omittedCount, sectionCount }`; `block` is null when not even the
+ * omission notes fit, or when the file is too large to be processed at all
+ * (`tooLarge`). `wholeLength` is the length of the block with the whole file.
+ *
+ * @param {string} raw  PROJECT.md content as read from disk
+ */
+function prepareUntrustedProjectMd(raw) {
+  const source = String(raw ?? '');
+  const tooLarge = { block: null, tooLarge: true, omittedCount: 1, sectionCount: 1 };
+  if (source.length > PROJECT_MD_SOURCE_MAX_CHARS) return { wholeLength: Infinity, render: () => tooLarge };
+
+  const nonce = contentNonce(source);
+  const lines = source.replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '').split('\n');
+  const safe = neutralizeLines(lines).map(markNoteLookalike);
+  const frame = body => `${openingMarker(nonce)}\n${body}\n${closingMarker(nonce)}`;
+  const whole = frame(withoutTrailingNewlines(safe.join('\n')));
+  let structure = null;
+  let sections = null;
+
+  function render({ maxChars, maxBodyChars }) {
+    const limit = maxBodyChars === undefined ? maxChars : maxBodyChars + frame('').length;
+    if (whole.length <= limit) return { block: whole, omittedCount: 0, sectionCount: 0 };
+    structure ??= findHeadings(lines);
+    if (structure.headings.length > PROJECT_MD_MAX_SECTIONS) return tooLarge;
+    sections ??= splitSections(lines, safe, structure);
+    const selected = selectSections(sections, limit - frame('').length, limit);
+    return selected
+      ? { block: frame(selected.body), omittedCount: selected.omittedCount, sectionCount: sections.length }
+      : { block: null, omittedCount: sections.length, sectionCount: sections.length };
+  }
+  return { wholeLength: whole.length, render };
+}
+
+function renderUntrustedProjectMdSections(raw, limits) {
+  return prepareUntrustedProjectMd(raw).render(limits);
 }
 
 /**
@@ -399,7 +494,7 @@ function renderUntrustedProjectMd(raw, { projectName = null, maxChars = PROJECT_
   const nonce = contentNonce(source);
   const normalized = source.replace(/\r\n?/g, '\n');
   const { text, truncated } = truncate(normalized, maxChars);
-  const body = neutralizeLines(text.split('\n')).join('\n').replace(/\n+$/, '');
+  const body = withoutTrailingNewlines(neutralizeLines(text.split('\n')).join('\n'));
   const lines = [
     openingMarker(nonce),
     body,
@@ -418,8 +513,10 @@ module.exports = {
   CONTROL_HEADINGS,
   DELIMITER_PREFIX,
   PROJECT_MD_MAX_CHARS,
+  PROJECT_MD_SOURCE_MAX_CHARS,
   contentNonce,
   isControlHeading,
+  prepareUntrustedProjectMd,
   renderUntrustedProjectMd,
   renderUntrustedProjectMdSections,
 };

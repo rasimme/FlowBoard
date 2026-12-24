@@ -109,13 +109,30 @@ limit, so the hook builds `FLOWBOARD.md` to fit.
   `FLOWBOARD.md` count against the total. Nothing else is read from the config.
 - **Reserve.** The document stays 5 percent, at most 500 characters, below the
   effective limit.
+- **Ceiling.** `FLOWBOARD.md` is never longer than **20000** characters, also
+  when the configured limit is higher. OpenClaw appends some files after it that
+  the hook never sees, such as the `AGENTS.md` of a session's working directory;
+  a limit raised for one of those must not let `FLOWBOARD.md` grow and take their
+  room in the total. 20000 is OpenClaw's own default per file.
+- **`USER.md`.** From OpenClaw 2026.8.1 on, at most 4000 characters of it count.
+  The hook applies that only when it knows the running version, which the plugin
+  registration passes on (`api.runtime.version`). Otherwise, and for
+  pre-releases, the file counts in full: the document may then be shorter than
+  necessary, never too long.
 - **Whole sections.** `PROJECT.md` is injected completely when it fits. Otherwise
   whole sections are left out, never parts of one. A section runs from one
   heading (`#` or underlined) to the next; text before the first heading is a
   section too. Headings inside code blocks, HTML comments and front matter do
   not count. Each missing section is named where it is missing, and the text
   above the untrusted block gives the count and the address of the whole file.
-  A file that is one large section is therefore left out completely.
+  A file that is one large section is therefore left out completely. An omitted
+  heading longer than 300 characters is not repeated above its kept subsections.
+- **Names.** Every omitted rule section is named, also inside an omitted section.
+  Other missing sections are named up to 40 percent of the limit (at most 3000
+  characters of names); below a section that is named, "(with its subsections)"
+  stands for them. What exceeds that is only counted ("and 12 more"). If the
+  names of the rule sections alone would take half of the space for
+  `PROJECT.md`, they are counted like the others.
 - **Order.** Sections with development, Git or security rules are left out last;
   otherwise earlier sections are preferred over later ones. A section that is
   too large is skipped, so smaller ones after it can still be included.
@@ -123,14 +140,23 @@ limit, so the hook builds `FLOWBOARD.md` to fit.
   German: `git`, `commit`, `branch`, `security`, `privacy`, `secrets`,
   `credentials`, `rules`, `guidelines`, `conventions`, `contributing`,
   `development`/`developer`/`coding`/`dev` followed by `workflow`, `process` or
-  `standards`, words ending in `regel(n)` or `richtlinie(n)`, and words starting
-  with `sicherheit` or `datenschutz`. Subsections inherit it, except from the
-  document title. A heading that is not recognised is treated like any other
+  `standards`, `release` (not "release notes", "history" or "log"), `deploy`,
+  `deployment`, `approval`, `safety`, words containing `freigabe`, words ending
+  in `regel(n)` or `richtlinie(n)`, and words starting with `sicherheit` or
+  `datenschutz`. Subsections inherit it, except from the document title. A heading that is not recognised is treated like any other
   section; nothing else changes.
 - **Very small limits.** When nothing of `PROJECT.md` fits beside the full
   header, the rules manifest and the other header texts shrink to their
   addresses. Below roughly 1000 characters even that does not fit and OpenClaw
   truncates.
+- **Very large files.** Above 200,000 characters or 5,000 headings (the latter
+  only if the file does not fit anyway) no content and no names are given, only
+  the address. The files API serves up to 5 MB.
+- **Look-alikes.** A line in `PROJECT.md` that starts like a note of FlowBoard's
+  (`[FlowBoard: …`) is marked as file text.
+- **Run time.** The hook renders synchronously before every run, so the work is
+  linear in the size of the file, also for hostile input.
+
 
 The hook warns once per process when it leaves sections out, with counts and
 limit only, never content.

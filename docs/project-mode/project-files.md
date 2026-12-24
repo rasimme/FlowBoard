@@ -29,8 +29,10 @@ Stable project knowledge. Should be readable in isolation and explain what the p
   the repo's public agent file. The scaffold seeds the section stub.
 - Injected context carries `PROJECT.md` inside a delimited untrusted-data block;
   headings that look like FlowBoard's own context headers are neutralized there.
-  A file that does not fit OpenClaw's bootstrap limit loses whole sections
-  (development, Git and security rules last), and the missing ones are named.
+  A file that does not fit (OpenClaw's bootstrap limit, at most 20,000
+  characters for the whole document) loses whole sections, rule sections
+  (development, Git, security, release, deployment, approval, safety) last, and
+  the missing ones are named.
   Keep the file short and its sections small; read the full file via
   `files/PROJECT.md` when the injected copy says it is incomplete. The
   compatibility bootstrap carries at most the first 12,000 characters.

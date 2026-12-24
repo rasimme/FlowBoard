@@ -111,6 +111,16 @@ export function featureLayerStatus() {
     : { active: false, reason: featureUnavailableReason };
 }
 
+// The documented plugin runtime field. A host that does not offer it, or does not
+// during this kind of registration, counts as unknown.
+function readHostVersion(api) {
+  try {
+    return api.runtime?.version;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The baseline registration: FlowBoard's oldest and only required contract.
  *
@@ -118,7 +128,8 @@ export function featureLayerStatus() {
  * host — it is never re-implemented for the new path.
  */
 export function registerBaseline(api) {
-  api.registerHook('agent:bootstrap', createProjectContextHandler(api.pluginConfig || {}), {
+  const hook = createProjectContextHandler(api.pluginConfig || {}, { hostVersion: readHostVersion(api) });
+  api.registerHook('agent:bootstrap', hook, {
     name: 'project-context',
     description: 'Live-injects active FlowBoard project context before every agent run',
   });
