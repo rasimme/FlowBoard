@@ -10,120 +10,19 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { fork } = require('node:child_process');
+const { createParserHost } = require('./design-parse-host.js');
 
 const LIMITS = Object.freeze({
   readBytes: 5 * 1024 * 1024,    // larger files are not read
   parseBytes: 512 * 1024,        // larger texts are delivered, not interpreted
   parseMs: 3000,                 // the same for a text that takes this long
-  parseHeapMb: 256,
+  parseRssMb: 450,               // the parser ends itself above this
+  parseHeapMb: 512,              // hard stop, should the above be too late
   retryMs: 5 * 60 * 1000,        // a failed text is tried again after this
   idleMs: 60 * 1000,             // the parser process ends after this
   cacheBytes: 16 * 1024 * 1024,
   cacheEntries: 500,
 });
-
-// ---------------------------------------------------------------------------
-// The parser host: one child process, one text at a time.
-// ---------------------------------------------------------------------------
-
-function createParserHost({ parseMs, parseHeapMb, idleMs }) {
-  const queue = [];
-  let child = null;
-  let ready = false;
-  let current = null;
-  let idle = null;
-  let jobs = 0;
-
-  function finish(error, parsed) {
-    const job = current;
-    current = null;
-    if (!job) return;
-    clearTimeout(job.timer);
-    if (error) job.reject(error);
-    else job.resolve(parsed);
-    pump();
-  }
-
-  function stop() {
-    const old = child;
-    child = null;
-    ready = false;
-    clearTimeout(idle);
-    old?.kill('SIGKILL');
-  }
-
-  function discard(error) {
-    stop();
-    finish(error);
-  }
-
-  function start() {
-    const next = fork(path.join(__dirname, 'design-parse-process.mjs'), [], {
-      execArgv: [`--max-old-space-size=${parseHeapMb}`],
-      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-    });
-    const failed = (code, signal) => {
-      if (child !== next) return;
-      // V8 aborts the process when its heap limit is reached.
-      const memory = signal === 'SIGABRT' || code === 134;
-      if (!memory) console.error('[design] parser process stopped:', signal || code);
-      discard(Object.assign(new Error('parser process stopped'), { code: memory ? 'PARSE_MEMORY' : 'PARSE_FAILED' }));
-    };
-    next.on('message', message => {
-      if (child !== next) return;
-      if (message.ready) { ready = true; send(); return; }
-      if (!current || message.job !== current.job) return;
-      if (message.failed) finish(new Error(message.failed));
-      else finish(null, message.parsed);
-    });
-    next.on('exit', failed);
-    next.on('error', error => failed(error.code || error.message, null));
-    child = next;
-    ready = false;
-  }
-
-  // The time budget starts when the process has the text, not while it boots.
-  function send() {
-    if (!current || !ready || current.timer) return;
-    current.timer = setTimeout(() => discard(Object.assign(new Error('parser timed out'), { code: 'PARSE_TIMEOUT' })), parseMs);
-    child.send({ job: current.job, text: current.text }, error => { if (error) discard(error); });
-  }
-
-  // An idle parser must not keep this process alive, and gives its memory back.
-  function rest() {
-    if (!child) return;
-    child.unref();
-    child.channel?.unref();
-    idle = setTimeout(stop, idleMs);
-    idle.unref();
-  }
-
-  function pump() {
-    if (current) return;
-    current = queue.shift() || null;
-    if (!current) return rest();
-    try {
-      clearTimeout(idle);
-      if (!child) start();
-      child.ref();
-      child.channel?.ref();
-      send();
-    } catch (error) {
-      discard(error);
-    }
-  }
-
-  return {
-    parse(text) {
-      return new Promise((resolve, reject) => {
-        queue.push({ job: ++jobs, text, resolve, reject, timer: null });
-        pump();
-      });
-    },
-    close: stop,
-  };
-}
 
 // ---------------------------------------------------------------------------
 // Files

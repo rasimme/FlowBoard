@@ -36,7 +36,8 @@ Without a fixed place, the intended result is spread over chats, tasks, specs an
 
 - `docs/project-mode/design.md` — the rule section, registered in `dashboard/rules-api.js`.
 - `dashboard/design-format.mjs` — the format as pure functions, without file access.
-- `dashboard/design-reader.js`, `design-parse-process.mjs` — finds and reads the files, parses them in a process of their own and checks links and references.
+- `dashboard/design-reader.js` — finds and reads the files and checks links and references.
+- `dashboard/design-parse-host.js`, `design-parse-process.mjs` — parse in a process of their own, with a time and memory budget.
 - `dashboard/design-routes.js` — the endpoints.
 - `dashboard/test-design-format.js` checks format, example and rule against each other; `test-design-topics.js`, `test-design-api.js` and `test-design-limits.js` check the reading.
 - Related: [Project File Structure](project-file-structure.md), [Lazy Loading](lazy-loading.md).
