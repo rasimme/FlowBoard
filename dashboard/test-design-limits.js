@@ -3,7 +3,7 @@
 /**
  * T-543-2: hostile topic files must neither stall nor crash the server.
  * CommonMark parsing is quadratic for some inputs, so the reader interprets
- * only up to 512 KB, off the main thread, with a time and memory budget.
+ * only up to 512 KB, in a process of its own, with a time and memory budget.
  * While each file is read, /api/health is polled: the longest answer is how
  * long the server was blocked. Prints what it measured.
  *
@@ -11,6 +11,7 @@
  */
 
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { LIMITS } = require('./design-reader.js');
@@ -142,8 +143,40 @@ async function run({ api, base, projectsDir, child }) {
   });
 }
 
+// The parser process must not stay behind, busy, when the server is killed.
+async function orphan({ api, projectsDir, child }) {
+  await api('POST', '/projects', { name: 'limits' });
+  const dir = path.join(projectsDir, 'limits', 'context');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'D-001-x.md'), '>'.repeat(500 * 1024));
+  // pgrep -P prints process ids only, no command lines.
+  const parsers = () => {
+    try { return execFileSync('pgrep', ['-P', String(child.pid)], { encoding: 'utf8' }).split('\n').filter(Boolean).map(Number); }
+    catch { return []; }
+  };
+  const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const pending = api('GET', '/projects/limits/design/D-001').catch(() => null);
+  await check('a killed server leaves no parser process behind', async () => {
+    let found = [];
+    for (let i = 0; i < 100 && !found.length; i++) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+      found = parsers();
+    }
+    assert.equal(found.length, 1, 'one parser process is at work');
+    // Long enough for its watchdog to be running, shorter than the time budget.
+    await new Promise(resolve => setTimeout(resolve, 800));
+    child.kill('SIGKILL');
+    for (let i = 0; i < 40 && alive(found[0]); i++) await new Promise(resolve => setTimeout(resolve, 100));
+    const left = alive(found[0]);
+    if (left) process.kill(found[0], 'SIGKILL');
+    assert.ok(!left, 'the parser process is gone');
+  });
+  await pending;
+}
+
 (async () => {
   await withIsolatedDashboard(run, { prefix: 'flowboard-design-limits-' });
+  if (process.platform !== 'win32') await withIsolatedDashboard(orphan, { prefix: 'flowboard-design-orphan-' });
 })().catch(error => { failed += 1; console.error(error.stack || error); }).finally(() => {
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

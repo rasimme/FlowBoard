@@ -7,8 +7,8 @@
  *   resolveTopic(parsed, …)   links and references checked against the project
  *
  * Topic text is untrusted and may be built to be expensive: CommonMark parsing
- * is quadratic for some inputs, so a server runs parseTopic off its main thread
- * (design-reader.js). Everything here walks the tree without recursion.
+ * is quadratic for some inputs, so a server runs parseTopic in a process of its
+ * own (design-reader.js). Everything here walks the tree without recursion.
  */
 
 import { fromMarkdown } from 'mdast-util-from-markdown'
@@ -190,7 +190,7 @@ function yamlHeader(text) {
 
 /**
  * What one topic text says on its own. Link targets are not checked yet; see
- * resolveTopic. The result is plain data (it crosses a worker boundary).
+ * resolveTopic. The result is plain data (it crosses a process boundary).
  */
 export function parseTopic(text) {
   const notices = noticeList()

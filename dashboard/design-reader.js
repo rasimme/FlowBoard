@@ -10,7 +10,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { Worker } = require('node:worker_threads');
+const { fork } = require('node:child_process');
 
 const LIMITS = Object.freeze({
   readBytes: 5 * 1024 * 1024,    // larger files are not read
@@ -18,19 +18,21 @@ const LIMITS = Object.freeze({
   parseMs: 3000,                 // the same for a text that takes this long
   parseHeapMb: 256,
   retryMs: 5 * 60 * 1000,        // a failed text is tried again after this
+  idleMs: 60 * 1000,             // the parser process ends after this
   cacheBytes: 16 * 1024 * 1024,
   cacheEntries: 500,
 });
 
 // ---------------------------------------------------------------------------
-// The parser host: one worker, one text at a time.
+// The parser host: one child process, one text at a time.
 // ---------------------------------------------------------------------------
 
-function createParserHost({ parseMs, parseHeapMb }) {
+function createParserHost({ parseMs, parseHeapMb, idleMs }) {
   const queue = [];
-  let worker = null;
+  let child = null;
   let ready = false;
   let current = null;
+  let idle = null;
   let jobs = 0;
 
   function finish(error, parsed) {
@@ -43,55 +45,69 @@ function createParserHost({ parseMs, parseHeapMb }) {
     pump();
   }
 
-  function discard(error) {
-    const old = worker;
-    worker = null;
+  function stop() {
+    const old = child;
+    child = null;
     ready = false;
-    if (old) old.terminate().catch(() => {});
+    clearTimeout(idle);
+    old?.kill('SIGKILL');
+  }
+
+  function discard(error) {
+    stop();
     finish(error);
   }
 
   function start() {
-    const next = new Worker(path.join(__dirname, 'design-parse-worker.mjs'), {
-      resourceLimits: { maxOldGenerationSizeMb: parseHeapMb },
+    const next = fork(path.join(__dirname, 'design-parse-process.mjs'), [], {
+      execArgv: [`--max-old-space-size=${parseHeapMb}`],
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     });
+    const failed = (code, signal) => {
+      if (child !== next) return;
+      // V8 aborts the process when its heap limit is reached.
+      const memory = signal === 'SIGABRT' || code === 134;
+      if (!memory) console.error('[design] parser process stopped:', signal || code);
+      discard(Object.assign(new Error('parser process stopped'), { code: memory ? 'PARSE_MEMORY' : 'PARSE_FAILED' }));
+    };
     next.on('message', message => {
-      if (worker !== next) return;
+      if (child !== next) return;
       if (message.ready) { ready = true; send(); return; }
       if (!current || message.job !== current.job) return;
       if (message.failed) finish(new Error(message.failed));
       else finish(null, message.parsed);
     });
-    next.on('error', error => {
-      if (worker !== next) return;
-      console.error('[design] parser worker failed:', error.code || error.message);
-      discard(error);
-    });
-    next.on('exit', code => {
-      if (worker === next) discard(new Error(`parser worker stopped (${code})`));
-    });
-    worker = next;
+    next.on('exit', failed);
+    next.on('error', error => failed(error.code || error.message, null));
+    child = next;
     ready = false;
   }
 
-  // The time budget starts when the worker has the text, not while it boots.
+  // The time budget starts when the process has the text, not while it boots.
   function send() {
     if (!current || !ready || current.timer) return;
     current.timer = setTimeout(() => discard(Object.assign(new Error('parser timed out'), { code: 'PARSE_TIMEOUT' })), parseMs);
-    worker.postMessage({ job: current.job, text: current.text });
+    child.send({ job: current.job, text: current.text }, error => { if (error) discard(error); });
+  }
+
+  // An idle parser must not keep this process alive, and gives its memory back.
+  function rest() {
+    if (!child) return;
+    child.unref();
+    child.channel?.unref();
+    idle = setTimeout(stop, idleMs);
+    idle.unref();
   }
 
   function pump() {
     if (current) return;
     current = queue.shift() || null;
-    if (!current) {
-      // An idle worker must not keep the process alive.
-      worker?.unref();
-      return;
-    }
+    if (!current) return rest();
     try {
-      if (!worker) start();
-      worker.ref();
+      clearTimeout(idle);
+      if (!child) start();
+      child.ref();
+      child.channel?.ref();
       send();
     } catch (error) {
       discard(error);
@@ -105,12 +121,7 @@ function createParserHost({ parseMs, parseHeapMb }) {
         pump();
       });
     },
-    async close() {
-      const old = worker;
-      worker = null;
-      ready = false;
-      if (old) await old.terminate();
-    },
+    close: stop,
   };
 }
 
@@ -161,7 +172,7 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
       parsed => ({ parsed }),
       error => {
         entry.failedAt = Date.now();
-        const reason = { PARSE_TIMEOUT: 'it takes too long to interpret', ERR_WORKER_OUT_OF_MEMORY: 'it needs too much memory to interpret' };
+        const reason = { PARSE_TIMEOUT: 'it takes too long to interpret', PARSE_MEMORY: 'it needs too much memory to interpret' };
         return { reason: reason[error.code] || 'it cannot be interpreted' };
       },
     );
