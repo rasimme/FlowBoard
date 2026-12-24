@@ -120,11 +120,15 @@ rewrite `workStateDetails`.
 
 Soft-delete (tombstones with `trashedAt`).
 
+The linked spec file is removed only when it is a file in `specs/` that no other
+task links. Shared specs and `context/` documents stay; only the link goes.
+
 **Response 200:** `{"ok": true}`
 
 ### `DELETE /api/projects/:name/tasks/trash`
 
-Permanently purge all soft-deleted tasks for the project.
+Permanently purge all soft-deleted tasks for the project. Their spec links are
+removed; the files stay.
 
 **Response 200:** `{"ok": true, "purged": <n>}`
 
@@ -435,17 +439,26 @@ notes: [{ project, id, text, color }], projects: [{ name, displayName }] }`
 Move a top-level task and its subtasks to another project (T-302). FlowBoard
 ids are project-scoped — the task and its subtasks receive fresh ids; the old
 reference is kept in `metadata.flowboard.movedFrom` and as an audit comment.
-The spec file is not moved.
+
+Linked specs move along (T-542-2): the file is copied into the target project,
+a `specs/<oldId>-…` name takes the new id, and no existing target file is
+overwritten (a numeric suffix is added instead). The original is removed only
+when it is a file in `specs/` that no other task links; shared specs and
+`context/` documents stay. A link to a missing file stays a dangling link. A
+link that cannot be followed (outside `specs/` and `context/`, or a symlink
+leaving them) is not carried over; the audit comment names it.
 
 Body: `{ toProject }`.
-**200** `{ ok, task }` — **400** subtask/invalid target — **404** task or target project not found.
+**200** `{ ok, task }` — **400** subtask/invalid target — **404** task or target project not found —
+**409** `SPEC_TRANSFER_FAILED` / `SPEC_INDEX_UNREADABLE`, **500** `SPEC_INDEX_WRITE_FAILED` (nothing was moved).
 
 ## POST /api/projects/:name/tasks/:id/parent
 
 Re-parent a task within its project (T-302): make it a subtask (`parentId`)
 or promote it to top-level (`parentId: null`). Max nesting depth stays 1;
 the task receives a fresh id matching its new position, old and new parent
-statuses are recalculated (ADR-0022).
+statuses are recalculated (ADR-0022). The spec link follows the new id; the file
+stays where it is.
 
 Body: `{ parentId: string | null }`.
 **200** `{ ok, task }` — **404** task or parent not found — **409** `HAS_SUBTASKS`.
