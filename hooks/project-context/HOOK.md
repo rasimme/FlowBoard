@@ -133,7 +133,7 @@ limit, so the hook builds `FLOWBOARD.md` to fit.
   stands for them. What exceeds that is only counted ("and 12 more"). If the
   names of the rule sections alone would take half of the space for
   `PROJECT.md`, they are counted like the others.
-- **Order.** Sections with development, Git or security rules are left out last;
+- **Order.** Rule sections (next point) are left out last;
   otherwise earlier sections are preferred over later ones. A section that is
   too large is skipped, so smaller ones after it can still be included.
 - **What counts as a rule section.** A heuristic on the heading text, English and

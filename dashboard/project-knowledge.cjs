@@ -457,7 +457,9 @@ function prepareUntrustedProjectMd(raw) {
   if (source.length > PROJECT_MD_SOURCE_MAX_CHARS) return { wholeLength: Infinity, render: () => tooLarge };
 
   const nonce = contentNonce(source);
-  const lines = source.replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '').split('\n');
+  // U+2028 and U+2029 count as line ends too: what stands behind one is checked
+  // like any other line.
+  const lines = source.replace(/\r\n?|[\u2028\u2029]/g, '\n').replace(/^\uFEFF/, '').split('\n');
   const safe = neutralizeLines(lines).map(markNoteLookalike);
   const frame = body => `${openingMarker(nonce)}\n${body}\n${closingMarker(nonce)}`;
   const whole = frame(withoutTrailingNewlines(safe.join('\n')));
