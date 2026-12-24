@@ -12,7 +12,7 @@ Canvas state is stored in DB tables (`canvas_notes`, `canvas_connections`, `canv
 {
   "notes": [
     {
-      "id": "n1",
+      "id": "N-001",
       "text": "User auth flow",
       "x": 100, "y": 200,
       "color": "yellow",
@@ -21,22 +21,22 @@ Canvas state is stored in DB tables (`canvas_notes`, `canvas_connections`, `canv
     }
   ],
   "connections": [
-    { "from": "n1", "to": "n2", "fromPort": "right", "toPort": "left" }
+    { "from": "N-001", "to": "N-002", "fromPort": "right", "toPort": "left" }
   ]
 }
 ```
 
-Legacy projects that still have a `~/.openclaw/projects/<project>/canvas.json` keep working off that file (per-project dual-read) until the operator runs the gated migration (`GET/POST /api/migrations/canvas/status|run`); the migration renames the file to `canvas.json.pre-db.bak`. New projects are DB-native — no `canvas.json` is created anymore. A literal `canvas.json` re-appearing next to a migrated project is a conflict: the DB stays authoritative, the file is ignored, and resolution is an operator decision (never auto-merge).
+Legacy projects that still have a `~/.openclaw/projects/<project>/canvas.json` keep working off that file (per-project dual-read) until the operator runs the gated migration (`GET /api/migrations/canvas/status`, `POST /api/migrations/canvas/run`); the migration renames the file to `canvas.json.pre-db.bak`. New projects are DB-native — no `canvas.json` is created anymore. A literal `canvas.json` re-appearing next to a migrated project is a conflict: the DB stays authoritative, the file is ignored, and resolution is an operator decision (never auto-merge).
 
 ### Note Properties
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `id` | string | Auto-generated, unique within project |
+| `id` | string | `N-001`, assigned by the server |
 | `text` | string | Content, max 50KB |
 | `x`, `y` | number | Position on canvas |
-| `color` | string | `grey`, `yellow`, `blue`, `green`, `red`, `teal` |
-| `size` | string | `small`, `medium`, `large` |
+| `color` | string | Use `grey`, `yellow`, `blue`, `green`, `red` or `teal` |
+| `size` | string | Use `small`, `medium` or `large` |
 | `created` | date string | Creation date |
 
 ### Connection Properties
@@ -48,7 +48,7 @@ Legacy projects that still have a `~/.openclaw/projects/<project>/canvas.json` k
 
 ## API Endpoints
 
-Base: `http://localhost:18700/api`
+Base: `http://localhost:18700/api`. Notes and connections are read only through `GET /projects/:name/canvas`; creating or updating a note answers `{ ok, note }`.
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -62,21 +62,9 @@ Base: `http://localhost:18700/api`
 
 ## Promote (Canvas → Specify)
 
-| Method | Path | Description |
-|--------|------|-------------|
-| `POST` | `/projects/:name/canvas/promote` | Send selected notes to agent for Specify |
+`POST /projects/:name/canvas/promote` with `{ "notes": ["N-001", "N-002"], "mode": "single", "agentId": "<optional>" }`. Notes are named by id (at most 50); their text and connections are read from the canvas, not from the request.
 
-Body:
-```json
-{
-  "notes": [{ "id": "n1", "text": "...", "color": "yellow" }],
-  "connections": [{ "from": "n1", "to": "n2" }],
-  "mode": "single",
-  "agentId": "dev-botti"
-}
-```
-
-Promote supports two paths. **Dashboard path (default, no `agentId`):** creates a Specify session for the `human` agent and the dashboard opens the Specify Stepper — clarification, proposal review, and confirmation happen in the browser, with no webhook configuration required. **Chat-agent path (explicit `agentId`):** the session is routed to that specific chat-bound agent via the gateway webhook (`OPENCLAW_HOOKS_TOKEN` required); if the `agentId` is invalid or dispatch fails, the session is not left active and the endpoint returns an error. Do not broadcast canvas promote to arbitrary project-active agents; chat-based Specify clarification must happen in a user-visible agent chat.
+Without `agentId` this is the dashboard path: a Specify session whose clarification, review and confirmation happen in the Specify Stepper; no webhook configuration needed. With `agentId` the session is routed to that chat-bound agent through the gateway webhook (`OPENCLAW_HOOKS_TOKEN` required, else `503`; unknown ids are `400`). The call answers before the webhook is delivered: if delivery fails, the session stays active until aborted. Do not broadcast promote to arbitrary project-active agents: chat clarification must happen in a user-visible agent chat. A note or agent that already has an active session is `409`.
 
 ## Behavior Notes
 

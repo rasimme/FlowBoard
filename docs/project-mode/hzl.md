@@ -8,7 +8,7 @@ How FlowBoard uses HZL (Hazel) as its event-sourced coordination backend. This d
 
 - **Event-sourced SQLite store**, shipped as the `hzl-core` npm package.
 - **Canonical truth** for task state, claims, leases, checkpoints, and comments. All task mutations append events; the current task state is a projection over that event log.
-- **Scoped by `project` field**, not by HZL-native projects. HZL itself has no concept of FlowBoard projects — FlowBoard assigns each task a `project` string (the FlowBoard project name) at creation time.
+- **Scoped by `project`**: each task carries its FlowBoard project name.
 - **Append-only**. History is reconstructable by replaying events. Checkpoints and comments are first-class events, not mutable fields.
 
 ## Integration boundary
@@ -28,33 +28,27 @@ Search, backup, pruning, dependency validation, and hook observability are integ
 
 | File | Role |
 |------|------|
-| `~/.openclaw/workspace/.hzl/flowboard.db` | HZL event store (canonical) |
-| `~/.openclaw/workspace/.hzl/flowboard-cache.db` | Cache DB — read-side projections derived from the event store, plus non-rebuildable operational state (`hook_outbox`, `workflow_ops`) |
+| `~/.openclaw/workspace/.hzl/flowboard.db` | HZL event store (canonical record), plus the canvas tables |
+| `~/.openclaw/workspace/.hzl/flowboard-cache.db` | What FlowBoard reads from: task projections, project registry, agent and session bindings, settings, queued hook deliveries |
 
-The projection tables in the cache DB are regenerable from the event store; `hook_outbox` (pending hook deliveries) and `workflow_ops` (workflow idempotency) are not. If projections and event store disagree, the event store wins.
+**Do not delete `flowboard-cache.db*`.** FlowBoard does not rebuild it from the events. After a start without it the board is empty (no projects, no tasks), although the events are still in `flowboard.db`. Restoring the old file brings everything back. If it is gone, stop the dashboard and restore it (with `-wal`/`-shm`) from a backup; create nothing on the empty board, since that would not be in the restored file.
 
 ## Lease semantics
 
-- A claim records `agent` + `lease_until` (ISO timestamp).
-- **Only the claiming agent** may checkpoint, complete, or release — unless `force: true` is passed.
-- **Expired lease → steal allowed.** Another agent may claim the task without the original agent's cooperation. The original agent loses ownership at that point.
-- **Dependencies** (`depends_on`) block claiming until all referenced tasks are `done`.
+- A claim records `agent` + `lease_until` (default 30 minutes).
+- **Only the claiming agent** may checkpoint or complete; `release` alone accepts `force: true`.
+- **Expired lease → steal allowed.** Another agent may claim the task; the original agent loses ownership.
+- `depends_on` is stored, but FlowBoard does not enforce it.
 
-The lease is a soft coordination primitive, not a hard lock. Agents must read recent checkpoints/comments before resuming long-running work in case another agent left steering context.
+The lease is a soft coordination primitive, not a lock. Read recent checkpoints and comments before resuming long-running work.
 
 ## Workflow semantics
 
-HZL's workflow layer combines primitive task operations into safer multi-step actions. FlowBoard exposes these as API endpoints:
-
-- `POST /api/workflows/start` — resume an agent's in-progress work for a project or claim the next eligible task.
-- `POST /api/workflows/handoff` — complete the source task and create follow-on work with carried context.
-- `POST /api/workflows/delegate` — create child work, optionally route it and pause the parent.
-
-These workflows are the preferred agent-facing path. Primitive claim/release/complete endpoints remain available for UI actions, debugging, and edge cases.
+`POST /api/workflows/start`, `handoff` and `delegate` are the preferred agent-facing path (`agent-bridge`); claim, release and complete serve UI actions and edge cases. An `opId` sent to `handoff` or `delegate` is remembered until the server restarts.
 
 ## Multi-agent state isolation
 
-FlowBoard layers two metadata tables on top of HZL:
+FlowBoard layers its own metadata tables on top of HZL:
 
 | Table | Purpose |
 |-------|---------|
@@ -77,9 +71,8 @@ If you find code treating any of these as derivable from HZL events, that is a b
 
 ## Operational pointers
 
-- **Migrations**: `dashboard/migrations.js` holds idempotent migrations m001–m012 (tasks.json → HZL, `_index.md` → `flowboard_projects`, `ACTIVE-PROJECT.md` → `flowboard_agents`, project-path move, session-log consolidation, …, m008 canvas schema, m012 session-scoped project binding). Run via `node dashboard/migrate-tasks.js` or auto-run on server startup. The canvas *data* import is separate and user-gated — see `GET/POST /api/migrations/canvas/status|run`.
+- **Migrations**: `dashboard/migrations.js` holds the idempotent migrations m001–m012; they run on server startup. `node dashboard/migrate-tasks.js` is a separate one-shot `tasks.json` import (dry run unless `--execute`; stop the dashboard first). The canvas *data* import is user-gated: `GET /api/migrations/canvas/status`, `POST /api/migrations/canvas/run`.
 - **Env flags**: HZL is always enabled (the `HZL_ENABLED` flag was removed in T-129-1); `HZL_DB_PATH` overrides the default database path.
-- **Cache rebuild**: deleting `flowboard-cache.db*` forces the server to rebuild projections from the event store on next start, but it also drops queued hook deliveries and workflow idempotency records. Back it up first and only delete it when that loss is acceptable.
 - **Maintenance / DB size** (ADR-0045): `node dashboard/scripts/hzl-maintenance.mjs --db <events DB>` inspects the events DB (dry run by default). Compaction runs with the dashboard service **stopped via your service manager** (for example `launchctl bootout`; killing the process lets a keep-alive policy restart it into a lock crash-loop): `--apply --backup-dir <dir> --archive-dir <dir>` backs up both DB files (including `-wal`/`-shm`) and integrity-checks both copies, archives transient stuck-indicator noise events (no actor attribution) and identical no-op metadata rewrites (`--skip-identical` to keep the latter) as gzip'ed JSONL plus a manifest, deletes them in one transaction (append-only trigger restored), updates the integrity watermark and runs `VACUUM`. Keep a few GB free for the WAL during the delete and keep the backup on other storage than the live volume (copy it off before restarting). The tool refuses (exit 3) while another connection holds the DB. `--verify-against <backup>/<events DB name>` proves the projections are unchanged. If `--apply` did not exit 0 after the delete, run `--repair-watermark --archive <archive> --apply` **before** starting the service (it re-stores the watermark once the manifest checks pass; after the service has appended events its max-id check can no longer pass). After starting the service, check the boot log for `REGRESSION`. **Restore path:** only the file backup (DB + `-wal` + `-shm` of both files, as a pair). The archive is audit-only and must never be re-imported with `BackupService.importEvents` (new ids above the maximum and replay would overwrite current metadata with stale snapshots). `--checkpoint-only --apply` runs a `PASSIVE` checkpoint while the service is running (never blocks its writers) and `TRUNCATE` + `VACUUM` (freelist above `--vacuum-threshold`, default 20 %) only when idle.
 
 ## Related

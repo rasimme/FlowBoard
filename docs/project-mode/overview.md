@@ -127,7 +127,7 @@ frame, accent tick) — use it to mark what needs the human first.
 materializes a named layout:
 
 - **default** — standard daily driver: momentum + timeline on top,
-  knowledge (context, notes, quick-drop) at hand, stats and board below.
+  knowledge (context, notes, quick-drop) at hand, milestones and stats below.
 - **coding** — repo-first: `repo-status`, `gh-ci`, `gh-pulls` on top,
   focus/blocked/approvals, releases & issues, board preview.
 - **knowledge** — document-first: large `file-viewer`, context index,
@@ -162,8 +162,8 @@ non-default fit to offer; apply it with a preset/flow write or ignore it.
 
 ## Editing rules for agents
 
-1. **Read before write**: `GET` the current config, modify, `PUT` the whole
-   document back (it is one file, not a patch API).
+1. **Read before write**: `GET` the current config, then change it with
+   patch-ops or `PUT` the whole document back.
 2. Typical commands map directly:
    - "add a decisions widget" → append `{ id, type: "recent-decisions", grid: {...} }` in a free slot
    - "make the activity widget bigger" → increase that widget's `grid.w`/`grid.h`
