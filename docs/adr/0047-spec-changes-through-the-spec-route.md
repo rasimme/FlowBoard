@@ -20,7 +20,8 @@ API. An agent that had to correct a spec therefore had no permitted way to do it
    spec. Link and file name stay; creating stays `POST`.
 2. **The version is mandatory.** `expectedVersion` is the file API's `version`,
    an opaque string: `mtime:size`, plus a digest of the content where the volume
-   keeps whole seconds only. Missing is `400`, stale is `409`; both report the
+   keeps its file times, the change time included, in steps of 10 ms or coarser
+   (exFAT, HFS+, FAT32). Missing is `400`, stale is `409`; both report the
    current version and leave the file as it is. There is no force flag. The file
    is compared once more right before it is swapped, so an edit made on disk
    during the write stays.

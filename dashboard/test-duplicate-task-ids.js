@@ -40,6 +40,7 @@ async function withDashboard(fn) {
   }
   const cacheDbPath = path.join(root, 'flowboard-cache.db');
   const faultFile = path.join(root, 'armed');
+  const scanFile = path.join(root, 'scans');
   const port = await reservePort();
   const base = `http://127.0.0.1:${port}`;
   let child = null;
@@ -62,6 +63,7 @@ async function withDashboard(fn) {
       env: isolatedEnvironment(process.env, paths, port, {
         NODE_OPTIONS: `--import ${preload}`,
         FLOWBOARD_TEST_FAULT_FILE: faultFile,
+        FLOWBOARD_TEST_SCAN_TRACE: scanFile,
       }),
     });
     exited = new Promise(resolve => child.once('close', (code, signal) => resolve(signal || code)));
@@ -99,6 +101,7 @@ async function withDashboard(fn) {
 
   const helpers = {
     ...paths,
+    base,
     api,
     stored,
     snapshot,
@@ -144,6 +147,12 @@ async function withDashboard(fn) {
         const r = await api('POST', '/projects', { name });
         if (r.status >= 300) throw new Error(`create project ${name}: ${r.status}`);
       }
+    },
+    /** Sends a request and counts the queries that read through the tasks table. */
+    async counted(request) {
+      fs.writeFileSync(scanFile, '');
+      const r = await request();
+      return { r, scans: fs.readFileSync(scanFile, 'utf8').split('\n').filter(Boolean).length };
     },
     async create(project, body) {
       const r = await api('POST', `/projects/${project}/tasks`, body);
@@ -355,6 +364,88 @@ async function startsWithDuplicates(d) {
   ok(unique(d.stored('out').map(t => t.id)) && d.stored('family').length === 2, 'and the deleted one gets an id of its own');
 }
 
+async function storedIdsAreReadOnce(d) {
+  console.log('# (6) shared ids are asked for once, however many tasks an operation takes');
+  await d.projects('few', 'many', 'sink');
+  const run = async (project, count) => {
+    for (let i = 0; i < count; i++) {
+      const gone = await d.create(project, { title: `Gone ${i}`, ...(i % 2 ? { spec: 'x' } : {}) });
+      await d.trash(project, gone.id);
+    }
+    const emptied = await d.counted(() => d.emptyTrash(project));
+    const family = async title => {
+      const main = await d.create(project, { title, spec: 'main' });
+      for (let i = 0; i < count; i++) await d.create(project, { title: `${title} ${i}`, parentId: main.id, spec: 'sub' });
+      return main;
+    };
+    const mover = await family('Mover');
+    const moved = await d.counted(() => d.move(project, mover.id, 'sink'));
+    const doomed = await family('Doomed');
+    const cascade = await d.counted(() => d.api('DELETE', `/projects/${project}/tasks/${doomed.id}?mode=all`, { confirmation: 'delete-task-cascade' }));
+    return { emptied, moved, cascade };
+  };
+  const few = await run('few', 2);
+  const many = await run('many', 8);
+  for (const [name, label] of [['emptied', 'emptying the trash'], ['moved', 'moving'], ['cascade', 'deleting with subtasks']]) {
+    ok(few[name].r.status === 200 && many[name].r.status === 200 && few[name].scans > 0 && many[name].scans === few[name].scans,
+      `${label} reads through the tasks as often for 8 as for 2 (${few[name].scans} and ${many[name].scans})`);
+  }
+}
+
+// Is the spec of an assignment marked as possibly another task's, and does the
+// text say so where it stands?
+const flagged = spec => spec?.mayBelongToAnotherTask === true && spec.content.startsWith('[FlowBoard: this spec may belong to another task');
+
+async function assignmentsSayWhenASpecIsInDoubt(d) {
+  console.log('# (7) claim, start and handoff say at the spec when it may be another task\'s');
+  const told = await twins(d, 'told');
+  const clean = await twins(d, 'clean');
+  const left = await twins(d, 'left');
+  const kin = await twins(d, 'kin');
+  const sub = await d.create('kin', { title: 'Sub', parentId: kin.id, spec: 'own spec' });
+  await d.projects('sink');
+  await d.restart(() => {
+    share(d, 'told', told);
+    share(d, 'left', left);
+    share(d, 'kin', kin);
+  });
+  // The task with the spec leaves; the other one shows its spec.
+  await d.archive('told', told.id);
+  await d.move('left', left.id, 'sink');
+  await d.restart();
+
+  const claim = async (project, id) => (await d.api('POST', `/projects/${project}/tasks/${id}/claim`, { agent: `agent-${project}` })).body?.assignment;
+  const start = async project => (await d.api('POST', '/workflows/start', { agent: `agent-${project}`, project })).body?.assignment;
+  const handoff = async (project, id) => (await d.api('GET', `/projects/${project}/tasks/${id}/handoff?format=json`)).body;
+  const markdown = async (project, id) => (await fetch(`${d.base}/api/projects/${project}/tasks/${id}/handoff`)).text();
+
+  const id = await listed(d, 'told', 'Second');
+  const claimed = await claim('told', id);
+  ok(id === told.id && flagged(claimed?.spec) && claimed.spec.content.endsWith('told spec'), 'claim says it above the spec text');
+  const started = await start('told');
+  ok(started?.id === id && flagged(started.spec), 'start says it too');
+  const json = await handoff('told', id);
+  ok(flagged(json.assignment?.spec) && json.spec === json.assignment.spec.content, 'the handoff says it in both spec fields');
+  ok((await markdown('told', id)).includes(json.assignment?.spec?.content || '<missing>'), 'and in the markdown package');
+
+  ok(flagged((await handoff('left', await listed(d, 'left', 'Second'))).assignment?.spec),
+    'a task that is alone with a formerly shared id is told as well');
+
+  const child = await claim('kin', sub.id);
+  ok(flagged(child?.parent?.spec) && child.spec.content === 'own spec' && !('mayBelongToAnotherTask' in child.spec),
+    'a subtask is told about its parent\'s spec, not about its own');
+
+  const plain = await claim('clean', clean.id);
+  ok(plain?.spec?.content === 'clean spec' && !('mayBelongToAnotherTask' in plain.spec),
+    'without a shared id the spec is delivered as it is');
+
+  // Once one task is left, linking the spec again settles whose it is.
+  const alone = await listed(d, 'left', 'Second');
+  await d.api('PUT', `/projects/left/tasks/${alone}`, { specFile: left.specFile });
+  const settled = (await handoff('left', alone)).assignment?.spec;
+  ok(settled?.content === 'left spec' && !('mayBelongToAnotherTask' in settled), 'linking the spec again removes the note');
+}
+
 // Two tasks of a project with one stored id: the first one has the spec.
 async function twins(d, project) {
   await d.projects(project);
@@ -367,7 +458,7 @@ const listed = async (d, project, title) => byTitle(await d.list(project), title
 
 async function sharedIdsKeepSpecs(d) {
   console.log('# (4) while an id is shared, delete and move leave spec files and links alone');
-  const names = ['arch', 'archmove', 'bin', 'emptied', 'undone', 'gone', 'under', 'confirm'];
+  const names = ['arch', 'archmove', 'bin', 'emptied', 'undone', 'gone', 'under', 'confirm', 'now', 'mark'];
   const first = {};
   for (const name of names) first[name] = await twins(d, name);
   await d.projects('sink', 'casc');
@@ -432,6 +523,25 @@ async function sharedIdsKeepSpecs(d) {
   r = await d.api('DELETE', `/projects/casc/tasks/${parent.id}?mode=all`, { confirmation: 'delete-task-cascade' });
   ok(r.status === 200 && d.spec('casc', sub.specFile) && d.links('casc')[sub.id] === sub.specFile
     && !d.spec('casc', parent.specFile), 'cascade delete: only the spec under the shared id stays');
+
+  // No restart between trashing and emptying: the link is decided while all
+  // holders still exist.
+  await d.trash('now', first.now.id);
+  r = await d.emptyTrash('now');
+  ok(r.status === 200 && kept('now') && r.body.keptSpecs?.join() === first.now.specFile,
+    'emptying the trash right away keeps the link of a shared id');
+  await d.restart();
+  await d.remove('now', await listed(d, 'now', 'Second'));
+  ok(kept('now'), 'and the task that stayed does not delete that file');
+
+  // Re-parenting one holder leaves the other alone with the id: it is marked.
+  const above = await d.create('mark', { title: 'Above' });
+  r = await d.api('POST', `/projects/mark/tasks/${first.mark.id}/parent`, { parentId: above.id });
+  ok(r.status === 200 && byTitle(d.stored('mark'), 'Second').sharedId === first.mark.id,
+    're-parenting marks the task that stays with the id');
+  await d.restart();
+  await d.remove('mark', await listed(d, 'mark', 'Second'));
+  ok(kept('mark'), 'so it does not delete the spec of the re-parented task later');
 
   // Once one task is left, linking its spec again settles whose it is.
   await d.move('confirm', await listed(d, 'confirm', 'Second'), 'sink');
@@ -604,6 +714,8 @@ async function survivesHardCrash(d, fault, label) {
     sharedIdsKeepSpecs,
     sharedIdsAndSpecRoutes,
     listedIdsStayWithTheirTask,
+    storedIdsAreReadOnce,
+    assignmentsSayWhenASpecIsInDoubt,
     d => survivesHardCrash(d, 'crash:moveWithSubtasks', 'before any new id'),
     d => survivesHardCrash(d, 'crash:metadata:2', 'after the main task has its new id'),
   ];

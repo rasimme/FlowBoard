@@ -479,7 +479,7 @@ Claim, `workflows/start` and the handoff deliver the task's content in one shape
 
 The assignment can be re-read at any time, always in its current version, with `GET /api/projects/:name/tasks/:id/handoff?format=json`: it has no side effect and works in every status, also once the task has subtasks. Claiming the held task again, or `workflows/start` resuming it, returns it too, also once it has subtasks: nothing is claimed anew (an agent that does not hold such a task still gets `409`).
 
-`parent` is `null` for a top-level task, `spec` is `null` without a spec link. A linked spec that cannot be read has `content: null` and `missing: true`; nothing is blocked by either. A spec over 10,000 characters is shortened: `content` ends with a note naming the URL of the whole file, and the object adds `truncated: true`, `totalChars` and `fullTextUrl`.
+`parent` is `null` for a top-level task, `spec` is `null` without a spec link. A linked spec that cannot be read has `content: null` and `missing: true`; nothing is blocked by either. A spec over 10,000 characters is shortened: `content` ends with a note naming the URL of the whole file, and the object adds `truncated: true`, `totalChars` and `fullTextUrl`. A spec whose link is in doubt because the task id is or was shared (see *Specs of a shared id*) has `mayBelongToAnotherTask: true`, and its `content` starts with a note saying so; so does `spec` in the JSON handoff.
 
 ### `POST /api/workflows/handoff`
 
@@ -620,7 +620,9 @@ leave that link and its file where they are. A delete names the kept files in
 `keptSpecs`; a move or re-parent says so in the task's audit comment; both are
 logged. A task that stays behind after the others moved away or were purged
 keeps this protection until its spec is linked or unlinked by hand
-(`PUT` with `specFile`), which settles that the link is its own.
+(`PUT` with `specFile`), which settles that the link is its own. Until then,
+claim, `workflows/start` and the handoff say at the spec that it may belong to
+another task.
 
 **Export and import.** An export carries `.dup` ids as they are listed. In the
 imported project they are ordinary stored ids: nothing is logged about them and

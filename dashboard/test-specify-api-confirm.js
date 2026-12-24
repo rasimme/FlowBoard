@@ -164,6 +164,18 @@ async function runTests() {
     ok(spoofConfirm.statusCode === 200, 'Agent-originated confirmation is not blocked by a human gate');
     ok(spoofConfirm.body?.session?.status === 'done', 'Agent-originated confirmation completes normally');
 
+    // A spec that cannot be written: neither the answer nor the session names
+    // where the server keeps its files.
+    const locked = path.join(WORKSPACE, 'projects', TEST_PROJECT, 'specs');
+    const blocked = await createProposalSession('test-agent-6', {}, 'dashboard');
+    fs.chmodSync(locked, 0o555);
+    const failed = await makeRequest('POST', `/api/specify/sessions/${blocked}/confirm`, { approved: true });
+    fs.chmodSync(locked, 0o755);
+    ok(failed.statusCode === 400 && /EACCES|EPERM/.test(failed.body?.error),
+      `a spec that cannot be written fails the confirmation (${failed.statusCode} ${failed.body?.error})`);
+    const kept = await makeRequest('GET', `/api/specify/sessions/${blocked}`);
+    ok(!JSON.stringify([failed.body, kept.body]).includes(__dirname), 'the message names no path of the server');
+
     if (fail === 0) console.log(`\n✅ All ${pass} tests passed`);
     else {
       console.log(`\n❌ ${fail} failed, ${pass} passed`);

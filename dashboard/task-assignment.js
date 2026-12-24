@@ -7,7 +7,7 @@
  * Claim, workflows/start and the handoff package all deliver this one shape, so
  * what an agent knows does not depend on the route it came in by. The only
  * shortening is a long spec; it says so in place and names a URL that returns
- * the whole file.
+ * the whole file. A spec that may be another task's says that in place, too.
  */
 
 const { isEditorVisible } = require('./file-visibility.js');
@@ -89,6 +89,11 @@ function oversizedSpecNote(file, bytes) {
   return `[FlowBoard: this spec is not included. The file is ${(bytes / 1024 / 1024).toFixed(1)} MB, above the ${limit} MB that FlowBoard reads. Read ${file} in the project directory, or split it.]`;
 }
 
+// Stands above a spec whose link is in doubt because the id was shared (T-545).
+function doubtfulSpecNote(taskId) {
+  return `[FlowBoard: this spec may belong to another task, because ${taskId} shares or shared its id with one. Check that it fits this task's title and description before you follow or change it.]`;
+}
+
 function describeSpec(task, { project, readSpec, apiBase, maxSpecChars }) {
   const file = task.specFile;
   if (!file) return null;
@@ -109,11 +114,16 @@ function describeSpec(task, { project, readSpec, apiBase, maxSpecChars }) {
 }
 
 function describeTask(task, options) {
+  let spec = describeSpec(task, options);
+  if (spec && options.specInDoubt?.(task.id)) {
+    const content = spec.content === null ? null : `${doubtfulSpecNote(task.id)}\n\n${spec.content}`;
+    spec = { ...spec, content, mayBelongToAnotherTask: true };
+  }
   return {
     id: task.id,
     title: task.title,
     description: task.description || '',
-    spec: describeSpec(task, options),
+    spec,
   };
 }
 
@@ -125,13 +135,14 @@ function describeTask(task, options) {
  * @param {(project: string, specFile: string) => string|null} input.readSpec
  * @param {string} input.apiBase           base of the full-text URL
  * @param {number} [input.maxSpecChars]    per spec; 0 = never truncate
+ * @param {(taskId: string) => boolean} [input.specInDoubt]
  */
-function buildAssignment({ project, task, parent = null, readSpec, apiBase, maxSpecChars = SPEC_MAX_CHARS }) {
-  const options = { project, readSpec, apiBase, maxSpecChars };
+function buildAssignment({ project, task, parent = null, readSpec, apiBase, maxSpecChars = SPEC_MAX_CHARS, specInDoubt }) {
+  const options = { project, readSpec, apiBase, maxSpecChars, specInDoubt };
   return {
     ...describeTask(task, options),
     parent: parent ? describeTask(parent, options) : null,
   };
 }
 
-module.exports = { SPEC_MAX_CHARS, buildAssignment, closeOpenFence, delimitParentBlock, oversizedSpecNote };
+module.exports = { SPEC_MAX_CHARS, buildAssignment, closeOpenFence, delimitParentBlock, doubtfulSpecNote, oversizedSpecNote };

@@ -14,10 +14,32 @@
 //
 // Write order: FLOWBOARD_TEST_FS_TRACE names a file that receives one line per
 // fsync and unlink of the dashboard process.
+//
+// Queries: FLOWBOARD_TEST_SCAN_TRACE names a file that receives one line per
+// query that reads through the tasks table instead of looking tasks up.
 import fs from 'node:fs';
+import Database from 'libsql';
 import { EventStore } from 'hzl-core/events/store.js';
 import { EventType } from 'hzl-core/events/types.js';
 import { TaskService } from 'hzl-core/services/task-service.js';
+
+const scanTrace = process.env.FLOWBOARD_TEST_SCAN_TRACE;
+if (scanTrace) {
+  const prepare = Database.prototype.prepare;
+  Database.prototype.prepare = function tracedPrepare(sql) {
+    const statement = prepare.call(this, sql);
+    if (/^\s*SELECT\b[\s\S]*\btasks_current\b/i.test(sql) && !/\b(task_id|parent_id)\s*(=|IN\b)/i.test(sql)) {
+      for (const name of ['all', 'get', 'iterate']) {
+        const run = statement[name];
+        statement[name] = function traced(...args) {
+          fs.appendFileSync(scanTrace, `${sql.replace(/\s+/g, ' ')}\n`);
+          return run.apply(this, args);
+        };
+      }
+    }
+    return statement;
+  };
+}
 
 const flag = process.env.FLOWBOARD_TEST_FAULT_FILE;
 const armed = () => {
@@ -114,8 +136,23 @@ if (flag) {
   };
 }
 
-// FLOWBOARD_TEST_MTIME_STEP_MS: modification times as a coarse volume reports
-// them, rounded down to that step.
+// Fault `draft-name`, while armed: a spec draft cannot be given its name, with
+// the message Node has for it, absolute paths included.
+if (flag) {
+  for (const name of ['linkSync', 'renameSync']) {
+    const original = fs[name];
+    fs[name] = (from, to) => {
+      if (armed() === 'draft-name' && String(from).includes('._draft.')) {
+        const syscall = name.slice(0, -4);
+        throw Object.assign(new Error(`EIO: i/o error, ${syscall} '${from}' -> '${to}'`), { code: 'EIO', syscall, path: from, dest: to });
+      }
+      return original(from, to);
+    };
+  }
+}
+
+// FLOWBOARD_TEST_MTIME_STEP_MS: file times as a coarse volume reports them,
+// modification and change time rounded down to that step.
 const step = Number(process.env.FLOWBOARD_TEST_MTIME_STEP_MS);
 if (step) {
   for (const name of ['statSync', 'lstatSync', 'fstatSync']) {
@@ -124,6 +161,7 @@ if (step) {
       const stat = original(...args);
       if (stat) {
         stat.mtimeMs = Math.floor(stat.mtimeMs / step) * step;
+        stat.ctimeMs = Math.floor(stat.ctimeMs / step) * step;
         Object.defineProperty(stat, 'mtime', { value: new Date(stat.mtimeMs) });
       }
       return stat;
