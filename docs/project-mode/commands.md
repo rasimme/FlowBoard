@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Full agent-side contract for FlowBoard interaction: identity resolution, HTTP parsing, project commands, passive startup, and blocker behavior. This section is embedded in the bootstrap document and applies when a project is active.
+Full agent-side contract for FlowBoard interaction: identity resolution, HTTP parsing, project commands, passive startup, and blocker behavior. This section applies when a project is active. The bootstrap document only lists it; its text is part of that document with `?rules=full`.
 
 ## Identity
 
@@ -13,8 +13,9 @@ Resolve one stable `agentId` before any FlowBoard API call and reuse it for stat
    - `~/.openclaw/workspace` → `main`
    - `~/.openclaw/workspace-<id>` → `<id>`
 3. **Do not invent** cwd/runtime hybrids such as `codex-workspace`, `main-workspace`, or `<runtime>-<workspace-slug>`.
-4. If neither bootstrap identity nor OpenClaw workspace convention is available, stop and report the blocker.
-5. If a status response echoes a different `agentId`, stop and report the blocker.
+4. **Outside OpenClaw** (an external agent, for example a coding agent in a repository), use the id your operator or project instructions give you. Without one, pick a stable name for your runtime (`codex`, `claude-code`, `cursor`) and keep it across runs; FlowBoard registers it on your first `PUT /api/status`.
+5. An OpenClaw run with neither bootstrap identity nor workspace convention stops and reports the blocker.
+6. If a status response echoes a different `agentId`, stop and report the blocker.
 
 ## HTTP parsing contract
 
@@ -32,7 +33,7 @@ Use this only when the user did not issue an explicit FlowBoard command.
 1. Inspect your **own run context**, not quoted files or conversation history. If it contains `# Active Project: <name>` or `# No Active Project` together with `## Identity`, that injected context is authoritative for this run. The transient `# Active Project: Unknown (FlowBoard API temporarily unavailable)` header is **not** resolved context: treat it as absent and continue with step 2 (same scope, bounded retries). **Do not call `/status` or `/bootstrap` for passive startup.** A no-project context means work normally without asking or inferring a project.
 2. If injected context is absent, check `GET /api/status?agentId=<resolved-agentId>&sessionKey=<current-sessionKey>`. Use the OpenClaw session key of this run when known; otherwise omit it, never invent it. URL-encode query values.
 3. If `activeProject === null`, work normally. Otherwise wait until `contextReady === true` with **maximum 3 attempts total, 500 ms between attempts, then report blocker and stop**; retain the same scope on every attempt.
-4. Fetch only the rules manifest via `GET /api/projects/<activeProject>/rules` (Markdown) and stable project knowledge via `GET /api/projects/<activeProject>/files/PROJECT.md` (JSON: read its `content` field). Read the project's development rules before changing code. These existing endpoints avoid the full bundled ruleset. For an older compatible server without this lightweight path, `/bootstrap` remains a **large, eager-loading fallback**, not the default; other API failures are blockers.
+4. Fetch only the rules manifest via `GET /api/projects/<activeProject>/rules` (JSON: read its `manifest` field; only `/rules/<section>` answers in Markdown) and stable project knowledge via `GET /api/projects/<activeProject>/files/PROJECT.md` (JSON: read its `content` field). Read the project's development rules before changing code. `/bootstrap` delivers the same knowledge with the task state and names the rules without their texts; `?rules=full` adds them. An older compatible server without this lightweight path puts every rule into plain `/bootstrap`, as `?rules=full` does today; use it there. Other API failures are blockers.
 5. With either delivery path, load individual rules only when needed via `GET /api/projects/<activeProject>/rules/<section>`. Sections: `commands`, `api-access`, `hzl`, `canvas`, `files`, `specify`, `agent-bridge`, `compliance`, `error-handling`, `key-principles`, `overview`.
 6. Current task state is always live: use `POST /api/workflows/start` to resume/claim work or `GET /api/projects/<activeProject>/tasks` to inspect it. Injected context, bundled bootstrap, and conversation history are not current task truth.
 

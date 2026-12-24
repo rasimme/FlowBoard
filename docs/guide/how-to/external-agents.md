@@ -11,7 +11,12 @@ agent list, and use the same task workflow as OpenClaw agents.
 What's different for external agents: there is no live-injected
 `FLOWBOARD.md` in your run context (that mechanism is OpenClaw-runtime
 specific). Instead, fetch the project context on demand via
-`GET /api/projects/<project>/bootstrap`.
+`GET /api/projects/<project>/bootstrap`. It carries the task state, the
+project's `PROJECT.md` and the list of rule sections with when to load each;
+the rule texts come from `GET /api/projects/<project>/rules/<section>`. A
+client that cannot make follow-up requests adds `?rules=full` to get every
+section in one response. If your repository still carries an older trigger
+block, re-run the installer below to update it.
 
 ## Install the trigger snippet in your project repo
 

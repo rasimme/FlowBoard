@@ -132,11 +132,14 @@ Reverses a hard-delete: untombstones the project and moves its folder back from 
 
 ## `GET /api/projects/:name/bootstrap`
 
-Returns the **full** bootstrap document for a project — active-project header, identity stub (caller fills in their own), embedded rule sections, the project's `PROJECT.md`. Used by external agents that prefer eager loading.
+Returns the start document for a project: active-project header, the rules manifest with when to load which section, task state, and the project's `PROJECT.md`. Used by external agents. The rule texts are not in it; fetch them per section from `/rules/:section` (ADR-0048).
 
-**Response 200:** `text/markdown` (not JSON). Body is the bundled markdown document.
+**Query:** `rules=full` (optional) embeds every rule section, for a client that cannot make follow-up requests. Any other value gives the default.
 
-The hook for OpenClaw-managed agents does *not* call this endpoint — it uses `buildRulesManifest()` directly from `dashboard/rules-api.js` and only injects the manifest, not the full bundle. See ADR-0001, the [Lazy Loading concept](../../concepts/lazy-loading.md).
+**Response 200:** `text/markdown` (not JSON).
+**503** `{"contextReady": false, "missingSections": [...]}` when `PROJECT.md` or a rule section cannot be read, with or without the parameter.
+
+The hook for OpenClaw-managed agents does *not* call this endpoint — it uses `buildRulesManifest()` directly from `dashboard/rules-api.js`. See ADR-0001, the [Lazy Loading concept](../../concepts/lazy-loading.md).
 
 ## `GET /api/projects/:name/rules`
 
