@@ -15,6 +15,7 @@ const taskCreationPolicy = require('./task-creation-policy.js');
 const taskDiscipline = require('./task-discipline.js');
 const policyLedger = require('./policy-ledger.js');
 const { stuckIndicatorMateriallyEqual } = require('./hzl-compaction.js');
+const { stageSpecTransfer } = require('./spec-links.js');
 
 // =============================================================================
 // T-248: Stuck-Task Notification Contract
@@ -77,6 +78,10 @@ const _ulidToFb  = new Map(); // ULID → "T-042"
 
 // specs/_index.json cache: projectName → { "T-042": "specs/T-042-foo.md" }
 const _specsIndex = new Map();
+
+// Where spec files live and how a path in them is authorized — injected by the
+// server (setSpecFileAccess), which owns both.
+let _specFiles = null; // { projectDir(project), resolve(projectDir, relPath, opts) }
 
 const WORKSPACE = process.env.OPENCLAW_WORKSPACE || path.resolve(__dirname, '..');
 const PROJECTS_DIR = path.join(WORKSPACE, 'projects');
@@ -464,12 +469,52 @@ function _loadSpecsIndex(project) {
   }
 }
 
+// Written through a temp file: a failed write leaves the previous links intact.
 function _saveSpecsIndex(project, index) {
   const specsDir = path.join(PROJECTS_DIR, project, 'specs');
-  if (!fs.existsSync(specsDir)) fs.mkdirSync(specsDir, { recursive: true });
   const indexPath = path.join(specsDir, '_index.json');
-  fs.writeFileSync(indexPath, JSON.stringify(index, null, 2));
+  const tmpPath = path.join(specsDir, `._index.${process.pid}.tmp`);
+  try {
+    if (!fs.existsSync(specsDir)) fs.mkdirSync(specsDir, { recursive: true });
+    fs.rmSync(tmpPath, { force: true });
+    fs.writeFileSync(tmpPath, JSON.stringify(index, null, 2), { flag: 'wx' });
+    fs.renameSync(tmpPath, indexPath);
+  } catch (e) {
+    try { fs.rmSync(tmpPath, { force: true }); } catch { /* nothing to clean up */ }
+    throw Object.assign(new Error(`Could not write the spec index of project "${project}" (${e.code || e.message})`), {
+      code: 'SPEC_INDEX_WRITE_FAILED',
+    });
+  }
   _specsIndex.set(project, index);
+}
+
+// Strict read for operations that rewrite an index: an unreadable one stops the
+// operation instead of being replaced by an empty one.
+function _readSpecsIndex(project) {
+  try {
+    const index = JSON.parse(fs.readFileSync(path.join(PROJECTS_DIR, project, 'specs', '_index.json'), 'utf8'));
+    if (!_isJsonObject(index)) throw new Error('not an object');
+    return index;
+  } catch (e) {
+    if (e.code === 'ENOENT') return {};
+    throw Object.assign(new Error(`Could not read the spec index of project "${project}" (${e.code || 'invalid JSON'}); nothing was changed`), {
+      code: 'SPEC_INDEX_UNREADABLE',
+    });
+  }
+}
+
+function _cachedSpecsIndex(project) {
+  if (!_specsIndex.has(project)) _loadSpecsIndex(project);
+  return _specsIndex.get(project) || {};
+}
+
+// An id that was just allocated has no spec yet: a leftover entry belongs to a
+// task that no longer carries this id and must not be inherited.
+function _dropLeftoverSpecLink(project, flowboardId) {
+  const link = _cachedSpecsIndex(project)[flowboardId];
+  if (!link) return;
+  console.warn(`[hzl-service] dropping leftover spec link ${project}:${flowboardId} -> ${link}`);
+  setSpecLink(project, flowboardId, null);
 }
 
 // --- Metadata update helper ---
@@ -1376,6 +1421,8 @@ function createTaskRaw(project, opts) {
   } else {
     newId = _nextTaskId(project);
   }
+  // forceId (import, migration) restores links itself; a fresh id has none.
+  if (!forceId) _dropLeftoverSpecLink(project, newId);
 
   const hzlStatus = FB_TO_HZL[status] || 'ready';
   const created = typeof requestedCreated === 'string' && requestedCreated ? requestedCreated : new Date().toISOString().slice(0, 10);
@@ -1817,6 +1864,15 @@ function emptyTrash(project) {
     failed.push({ error: err.message });
   }
 
+  // The tasks are gone for good: their links go, so a reused id cannot inherit
+  // them. The spec files stay (T-542-2).
+  const index = { ..._cachedSpecsIndex(project) };
+  const linked = removed.filter(id => id in index);
+  if (linked.length > 0) {
+    for (const id of linked) delete index[id];
+    try { _saveSpecsIndex(project, index); } catch (err) { console.warn('[emptyTrash]', err.message); }
+  }
+
   return { removed, failed };
 }
 
@@ -2034,7 +2090,7 @@ function _nextSubtaskId(project, parentId) {
  * Update specs/_index.json for a project (called by spec route in server.js).
  */
 function setSpecLink(project, flowboardId, specFile) {
-  const index = { ...(_specsIndex.get(project) || {}) };
+  const index = { ..._cachedSpecsIndex(project) };
   if (specFile === null) {
     delete index[flowboardId];
   } else {
@@ -2051,7 +2107,11 @@ function setSpecLink(project, flowboardId, specFile) {
  * Get the specs index for a project.
  */
 function getSpecsIndex(project) {
-  return { ...(_specsIndex.get(project) || {}) };
+  return { ..._cachedSpecsIndex(project) };
+}
+
+function setSpecFileAccess(access) {
+  _specFiles = access;
 }
 
 /**
@@ -2101,11 +2161,104 @@ function recalcParentStatus(project, parentId) {
 }
 
 /**
+ * First half of carrying specs along a project move: copy the files and record
+ * the links in the target index. Throws with nothing changed. `commit` removes
+ * them from the source once the tasks have moved; `abort` undoes the first half.
+ */
+function _stageSpecMove(project, toProject, moving) {
+  const fromIndex = _readSpecsIndex(project);
+  const toIndex = _readSpecsIndex(toProject);
+  const linked = moving.some(t => fromIndex[t.oldId]);
+  let transfer = { links: {}, carried: [], retire: [], skipped: [], discard() {} };
+  if (linked) {
+    if (!_specFiles) {
+      throw Object.assign(new Error('Spec file access is not configured; nothing was moved'), { code: 'SPEC_TRANSFER_FAILED' });
+    }
+    transfer = stageSpecTransfer({
+      fromDir: _specFiles.projectDir(project),
+      toDir: _specFiles.projectDir(toProject),
+      resolve: _specFiles.resolve,
+      fromIndex,
+      toIndex,
+      tasks: moving,
+    });
+  }
+
+  const nextIndex = { ...toIndex };
+  for (const { newId } of moving) delete nextIndex[newId];
+  Object.assign(nextIndex, transfer.links);
+  const targetChanged = JSON.stringify(nextIndex) !== JSON.stringify(toIndex);
+  try {
+    if (targetChanged) _saveSpecsIndex(toProject, nextIndex);
+  } catch (err) {
+    transfer.discard();
+    throw err;
+  }
+
+  return {
+    skipped: transfer.skipped,
+    abort() {
+      try {
+        if (targetChanged) _saveSpecsIndex(toProject, toIndex);
+        transfer.discard(); // only once no link points at the copies
+      } catch (e) { console.warn('[move] could not undo the spec copies:', e.message); }
+    },
+    commit() {
+      if (transfer.carried.length === 0) return;
+      try {
+        const remaining = { ...fromIndex };
+        for (const id of transfer.carried) delete remaining[id];
+        _saveSpecsIndex(project, remaining);
+      } catch (e) {
+        console.warn('[move] source spec index not updated, originals kept:', e.message);
+        return;
+      }
+      for (const filePath of transfer.retire) {
+        try { fs.unlinkSync(filePath); } catch (e) { console.warn('[move] original spec kept:', e.message); }
+      }
+    },
+  };
+}
+
+// Move the task records and renumber them. All or nothing: a failure half way
+// puts them back before it is reported, and marks the error `notRolledBack`
+// when even that failed.
+function _moveTaskRecords(project, toProject, moving) {
+  const rootUlid = moving[0].ulid;
+  const originals = moving.map(t => ({
+    ulid: t.ulid,
+    flowboard: _cloneJson(_taskService.getTaskById(t.ulid)?.metadata?.flowboard || {}),
+  }));
+  try {
+    _taskService.moveWithSubtasks(rootUlid, toProject);
+    for (const t of moving) {
+      const current = _taskService.getTaskById(t.ulid);
+      _updateMetadata(t.ulid, { flowboard: {
+        ...(current.metadata?.flowboard || {}),
+        id: t.newId,
+        parentId: t.parentId,
+        movedFrom: `${project}:${t.oldId}`,
+      } });
+    }
+  } catch (err) {
+    try {
+      if (_taskService.getTaskById(rootUlid).project !== project) _taskService.moveWithSubtasks(rootUlid, project);
+      for (const { ulid, flowboard } of originals) {
+        _updateMetadata(ulid, { flowboard: { ...flowboard, movedFrom: flowboard.movedFrom } });
+      }
+    } catch (undoErr) {
+      console.warn('[move] could not undo a partial move:', undoErr.message);
+      err.notRolledBack = true;
+    }
+    throw err;
+  }
+}
+
+/**
  * T-302: move a top-level task (with its subtasks) to another project.
  * FlowBoard ids are project-scoped, so the task and its subtasks receive
  * fresh ids in the target project; the old reference is kept in metadata
- * (movedFrom) and as an audit comment. The spec file is NOT moved — it
- * lives in the source project's workspace.
+ * (movedFrom) and as an audit comment. Linked specs move along (T-542-2).
  */
 function moveTaskToProject(project, flowboardId, toProject) {
   const key = `${project}:${flowboardId}`;
@@ -2135,42 +2288,34 @@ function moveTaskToProject(project, flowboardId, toProject) {
     }
   }
 
-  _taskService.moveWithSubtasks(ulid, toProject);
-
   const newId = _nextTaskId(toProject);
-  const hzlParent = _taskService.getTaskById(ulid);
-  _updateMetadata(ulid, { flowboard: {
-    ...(hzlParent.metadata?.flowboard || {}),
-    id: newId,
-    parentId: null,
-    movedFrom: `${project}:${flowboardId}`,
-  } });
-  _cache.delete(key);
-  _fbToUlid.delete(key);
-  _fbToUlid.set(`${toProject}:${newId}`, ulid);
-  _ulidToFb.set(ulid, `${toProject}:${newId}`);
+  const moving = [
+    { ulid, oldId: flowboardId, newId, parentId: null },
+    ...subUlids.map((sub, i) => ({ ulid: sub.ulid, oldId: sub.id, newId: `${newId}-${i + 1}`, parentId: newId })),
+  ];
 
-  let n = 1;
-  for (const sub of subUlids) {
-    const oldSubKey = `${project}:${sub.id}`;
-    const subNewId = `${newId}-${n++}`;
-    const hzlSub = _taskService.getTaskById(sub.ulid);
-    _updateMetadata(sub.ulid, { flowboard: {
-      ...(hzlSub.metadata?.flowboard || {}),
-      id: subNewId,
-      parentId: newId,
-      movedFrom: oldSubKey,
-    } });
-    _cache.delete(oldSubKey);
-    _fbToUlid.delete(oldSubKey);
-    _fbToUlid.set(`${toProject}:${subNewId}`, sub.ulid);
-    _ulidToFb.set(sub.ulid, `${toProject}:${subNewId}`);
-    _resyncCachedTask(sub.ulid);
+  const specs = _stageSpecMove(project, toProject, moving);
+  try {
+    _moveTaskRecords(project, toProject, moving);
+  } catch (err) {
+    // If the records could not be put back, both sides keep files and links.
+    if (!err.notRolledBack) specs.abort();
+    throw err;
   }
-  _resyncCachedTask(ulid);
+
+  for (const t of moving) {
+    _cache.delete(`${project}:${t.oldId}`);
+    _fbToUlid.delete(`${project}:${t.oldId}`);
+    _fbToUlid.set(`${toProject}:${t.newId}`, t.ulid);
+    _ulidToFb.set(t.ulid, `${toProject}:${t.newId}`);
+  }
+  specs.commit();
+  // Subtasks first, so the parent's subtaskIds are derived from the cache.
+  for (const t of [...moving.slice(1), moving[0]]) _resyncCachedTask(t.ulid);
 
   try {
-    addComment(toProject, newId, { message: `Moved from project "${project}" (was ${flowboardId})`, author: 'system' });
+    const lost = specs.skipped.map(s => ` Spec link "${s.link}" of ${s.oldId} was not carried over (${s.reason}).`).join('');
+    addComment(toProject, newId, { message: `Moved from project "${project}" (was ${flowboardId}).${lost}`, author: 'system' });
   } catch (e) { console.warn('[move] audit comment failed:', e.message); }
 
   return _publicTask(_cache.get(`${toProject}:${newId}`));
@@ -2203,19 +2348,43 @@ function setTaskParent(project, flowboardId, newParentId) {
   }
 
   const oldParentId = cached.parentId || null;
-  _taskService.setParent(ulid, parentUlid);
-
   const newId = target ? _nextSubtaskId(project, target) : _nextTaskId(project);
-  const hzlTask = _taskService.getTaskById(ulid);
-  _updateMetadata(ulid, { flowboard: {
-    ...(hzlTask.metadata?.flowboard || {}),
-    id: newId,
-    parentId: target,
-  } });
+
+  // The spec link is keyed by task id (T-542-2): record it under the new id
+  // first and drop the old key only once the task really carries the new one.
+  const index = _readSpecsIndex(project);
+  const link = index[flowboardId];
+  const staged = { ...index };
+  if (link) staged[newId] = link; else delete staged[newId];
+  const indexChanged = Boolean(link) || newId in index;
+  if (indexChanged) _saveSpecsIndex(project, staged);
+
+  const previous = _cloneJson(_taskService.getTaskById(ulid)?.metadata?.flowboard || {});
+  try {
+    _taskService.setParent(ulid, parentUlid);
+    const hzlTask = _taskService.getTaskById(ulid);
+    _updateMetadata(ulid, { flowboard: {
+      ...(hzlTask.metadata?.flowboard || {}),
+      id: newId,
+      parentId: target,
+    } });
+  } catch (err) {
+    try {
+      _taskService.setParent(ulid, oldParentId ? _fbToUlid.get(`${project}:${oldParentId}`) : null);
+      _updateMetadata(ulid, { flowboard: { ...previous, parentId: oldParentId } });
+      if (indexChanged) _saveSpecsIndex(project, index);
+    } catch (undoErr) { console.warn('[reparent] could not undo a partial re-parent:', undoErr.message); }
+    throw err;
+  }
   _cache.delete(key);
   _fbToUlid.delete(key);
   _fbToUlid.set(`${project}:${newId}`, ulid);
   _ulidToFb.set(ulid, `${project}:${newId}`);
+  if (link) {
+    const settled = { ...staged };
+    delete settled[flowboardId];
+    try { _saveSpecsIndex(project, settled); } catch (e) { console.warn('[reparent] old spec link left behind:', e.message); }
+  }
   _resyncCachedTask(ulid);
 
   for (const pid of [oldParentId, target]) {
@@ -5026,6 +5195,7 @@ module.exports = {
   getProjectStats,
   setSpecLink,
   getSpecsIndex,
+  setSpecFileAccess,
   recalcParentStatus,
   ensureProject,
   createProject,

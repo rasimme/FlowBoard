@@ -139,6 +139,7 @@ const projectBundleImporter = createProjectBundleImporter({
   lifecycle: projectLifecycle,
 });
 const { formatSessionEntry, insertEntry } = require('./session-log.js');
+const { soleSpecFile, unclaimedSpecPath } = require('./spec-links.js');
 const {
   normalizeStoredWorkState,
   resolveWorkStatePayload,
@@ -2022,6 +2023,9 @@ const ERROR_CODE_STATUS = {
   REASON_REQUIRED: 400,
   IS_SUBTASK: 400,
   HAS_SUBTASKS: 409,
+  SPEC_TRANSFER_FAILED: 409,
+  SPEC_INDEX_UNREADABLE: 409,
+  SPEC_INDEX_WRITE_FAILED: 500,
   STRUCTURE_REVIEW_IMMUTABLE: 409,
 };
 function httpStatusForError(err, fallback = 400) {
@@ -3602,16 +3606,12 @@ app.delete('/api/projects/:name/tasks/:id', (req, res) => {
     });
   }
 
-  // Collect spec info before deletion (task will disappear from cache after delete)
   const idsToDeleteSpecs = task.subtaskIds && req.query.mode === 'all'
     ? [task.id, ...task.subtaskIds]
     : [task.id];
-  const specsToClean = [];
-  for (const id of idsToDeleteSpecs) {
-    const t = hzlService.getTask(req.params.name, id);
-    if (t && t.specFile) specsToClean.push({ id, specFile: t.specFile });
-    else specsToClean.push({ id, specFile: null });
-  }
+  // Links as they were before the delete: a file that several tasks link is
+  // nobody's own, also when all of them go at once (T-542-2).
+  const specIndex = hzlService.getSpecsIndex(req.params.name);
 
   try {
     hzlService.deleteTask(req.params.name, req.params.id, req.query.mode);
@@ -3621,17 +3621,20 @@ app.delete('/api/projects/:name/tasks/:id', (req, res) => {
   }
 
   // Delete spec files/links only after successful task deletion
-  for (const { id, specFile } of specsToClean) {
-    if (specFile) {
-      try {
-        // A spec link may point at any contained file (PUT task specFile), so
-        // only a file in an editable area is deleted with the task (T-538);
-        // control files such as PROJECT.md are never removed here.
-        const safe = resolveEditableProjectFile(path.join(PROJECTS_DIR, req.params.name), specFile, { forWrite: true });
-        if (safe.ok && fs.existsSync(safe.resolved) && !fs.statSync(safe.resolved).isDirectory()) fs.unlinkSync(safe.resolved);
-      } catch (e) { console.warn('[delete-spec]', e); }
-    }
-    hzlService.setSpecLink(req.params.name, id, null);
+  for (const id of idsToDeleteSpecs) {
+    if (!specIndex[id]) continue;
+    try {
+      // Only the task's own spec goes with it: context documents, shared specs
+      // and control files such as PROJECT.md (T-538) lose just the link.
+      const own = soleSpecFile({
+        projectDir: path.join(PROJECTS_DIR, req.params.name),
+        index: specIndex,
+        taskId: id,
+        resolve: resolveEditableProjectFile,
+      });
+      if (own) fs.unlinkSync(own);
+      hzlService.setSpecLink(req.params.name, id, null);
+    } catch (e) { console.warn('[delete-spec] link kept:', e.message); }
   }
 
   audit({ action: req.query.mode === 'all' ? 'task.hard-delete-cascade' : 'task.hard-delete', project: req.params.name, target: req.params.id }, req);
@@ -3877,6 +3880,12 @@ function resolveEditableProjectFile(projectDir, filePath, { forWrite = true } = 
   }
   return { ok: true, resolved: safe.resolved, relative: parts.join('/') };
 }
+
+// T-542-2: project moves copy spec files with the same authorization as here.
+hzlService.setSpecFileAccess({
+  projectDir: projectName => path.join(PROJECTS_DIR, projectName),
+  resolve: resolveEditableProjectFile,
+});
 
 // GET /api/projects/:name/files/{*filePath} — read file content
 app.get('/api/projects/:name/files/{*filePath}', (req, res) => {
@@ -4151,8 +4160,12 @@ function writeSpecFileForTask(projectName, task, content) {
     .replace(/-$/, '');
 
   const projectDir = path.join(PROJECTS_DIR, projectName);
-  const specFilename = `${task.id}-${slug}.md`;
-  const specFileRelPath = `specs/${specFilename}`;
+  const specFileRelPath = unclaimedSpecPath({
+    projectDir,
+    index: hzlService.getSpecsIndex(projectName),
+    taskId: task.id,
+    relPath: `specs/${task.id}-${slug}.md`,
+  });
   // Same resolved-path authorization as the file API (T-538).
   const safe = resolveEditableProjectFile(projectDir, specFileRelPath, { forWrite: true });
   if (!safe.ok) throw new Error(`Refusing to write spec ${specFileRelPath}: ${safe.error}`);
@@ -5335,7 +5348,7 @@ app.post('/api/projects/:name/tasks/:id/move', (req, res) => {
     res.json({ ok: true, task });
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message });
+    res.status(status).json({ error: err.message, ...(typeof err.code === 'string' ? { code: err.code } : {}) });
   }
 });
 
@@ -5350,7 +5363,7 @@ app.post('/api/projects/:name/tasks/:id/parent', (req, res) => {
     res.json({ ok: true, task });
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message });
+    res.status(status).json({ error: err.message, ...(typeof err.code === 'string' ? { code: err.code } : {}) });
   }
 });
 
