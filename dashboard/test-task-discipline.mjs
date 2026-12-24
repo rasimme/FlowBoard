@@ -34,6 +34,20 @@ await check('failed, dry-run and non-commit calls are ignored', () => {
   assert.equal(readCommit({ params: {}, result: OUT }), null);
 });
 await check('task ids are deduplicated and bounded', () => assert.deepEqual(taskIdsIn('T-1 T-1 T-2-3 T-4 T-5 XT-9'), ['T-1', 'T-2-3', 'T-4']));
+await check('a listed duplicate id is read whole, never as the plain id (T-545)', () => {
+  const alias = 'T-001.dup_7ZK3QWE9RTY2PAS4';
+  assert.deepEqual(taskIdsIn(`fix: thing (${alias})`), [alias]);
+  assert.deepEqual(taskIdsIn(`${alias}: thing.`), [alias]);
+  assert.deepEqual(taskIdsIn('T-12-3.dup_7ZK3QWE9RTY2PAS4X, T-001.'), ['T-12-3.dup_7ZK3QWE9RTY2PAS4X', 'T-001']);
+  assert.deepEqual(taskIdsIn('T-001.dup_7ZK3 (cut short)'), ['T-001.dup_7ZK3']);
+});
+await check('a commit naming a listed duplicate checkpoints that task only', async () => {
+  const alias = 'T-001.dup_7ZK3QWE9RTY2PAS4';
+  const adapter = fakeAdapter();
+  const command = `git commit -q -m "fix: thing (${alias})"`;
+  await createTaskDiscipline({ adapter }).onAfterToolCall({ toolName: 'exec', params: { command }, result: { exitCode: 0 } }, ctx);
+  assert.deepEqual(adapter.calls.filter((c) => c[0] !== 'status').map((c) => c[2]), [alias, alias]);
+});
 await check('agent id falls back to the session key', () => {
   assert.equal(agentIdFrom({}, 'agent:main:telegram:1'), 'main');
   assert.equal(agentIdFrom({}, 'weird'), null);
