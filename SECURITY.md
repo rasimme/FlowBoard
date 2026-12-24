@@ -340,7 +340,8 @@ run) is treated as **data, not instructions**:
   names stay inside the block). Above 200,000 characters only the address of the
   file is given, and the rendering is linear in the file size, so that a prepared
   file cannot stall the Gateway. Lines imitating FlowBoard's notes are marked.
-  `/bootstrap` caps the content at 12,000 characters with a truncation note.
+  `/bootstrap` allows 12,000 characters for the content, in whole sections by
+  default and as a cut with a truncation note under `?rules=full`.
 - A project bundle import never publishes the bundle's `PROJECT.md` as agent
   context unless the import request opts in (`importProjectMd=true`); without it
   the file is kept as `context/imported-PROJECT.md`. The import preview lists

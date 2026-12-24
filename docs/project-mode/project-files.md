@@ -35,7 +35,8 @@ Stable project knowledge. Should be readable in isolation and explain what the p
   the missing ones are named.
   Keep the file short and its sections small; read the full file via
   `files/PROJECT.md` when the injected copy says it is incomplete. The
-  compatibility bootstrap carries at most the first 12,000 characters.
+  compatibility bootstrap carries up to 12,000 characters of it, also in whole
+  sections (with `?rules=full`: the first 12,000 characters).
 - A project bundle import keeps the bundle's `PROJECT.md` as
   `context/imported-PROJECT.md` unless the import explicitly opts in
   (`importProjectMd=true`); review it before moving content into `PROJECT.md`.

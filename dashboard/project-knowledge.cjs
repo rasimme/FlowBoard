@@ -18,9 +18,9 @@
  *
  * Two renderers share that framing:
  *   - `renderUntrustedProjectMd` cuts after a fixed number of characters
- *     (`GET /api/projects/:name/bootstrap`),
+ *     (`GET /api/projects/:name/bootstrap?rules=full`),
  *   - `renderUntrustedProjectMdSections` fits a given size by leaving out whole
- *     sections and naming them (project-context hook, T-510).
+ *     sections and naming them (project-context hook and `/bootstrap`, T-510).
  *
  * The file is outside input and the hook renders it synchronously before every
  * run, so every step here has to stay linear in its size: regular expressions

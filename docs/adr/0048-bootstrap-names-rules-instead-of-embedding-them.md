@@ -29,6 +29,12 @@ task handoff told agents to fetch it.
 4. **Same path, changed default.** The endpoint, its status codes and its
    content type are unchanged, and it still answers `503` when `PROJECT.md` or a
    rule section cannot be read.
+5. **A long `PROJECT.md` loses whole sections (T-510).** The default answer
+   allows it 12,000 characters. A longer file is no longer cut in the middle of
+   a section: whole sections are left out, rule sections last, each named where
+   it is missing, with the count and the address of the file above the block.
+   The project-context hook uses the same selection. `?rules=full` keeps the cut
+   after 12,000 characters.
 
 ## Consequences
 - A start through the bootstrap costs a fraction of the former size.

@@ -136,6 +136,8 @@ Returns the start document for a project: active-project header, the rules manif
 
 **Query:** `rules=full` (optional) embeds every rule section, for a client that cannot make follow-up requests. Any other value gives the default.
 
+**`PROJECT.md`** stands in a delimited block of untrusted data. By default at most 12,000 characters of it are included, in whole sections: a file that is longer loses sections, rule sections (development, Git, security, release, deployment, approval, safety) last. Each missing section is named where it is missing, and the text above the block gives the count and `GET /api/projects/:name/files/PROJECT.md`, which returns the whole file. Above 200,000 characters or 5,000 sections only that address is given. With `rules=full` the document is as before: the text is cut after 12,000 characters, possibly inside a section, with a note naming the same address.
+
 **Response 200:** `text/markdown` (not JSON).
 **503** `{"contextReady": false, "missingSections": [...]}` when `PROJECT.md` or a rule section cannot be read, with or without the parameter.
 
