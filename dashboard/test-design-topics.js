@@ -1,0 +1,317 @@
+'use strict';
+
+/**
+ * T-543-2: the format of docs/reference/design-topics.md as FlowBoard reads it.
+ * The example and every table (ids, link targets, relations, unusual
+ * structure) are taken from that page and from its example files, so a change
+ * there is checked against the code.
+ *
+ * Run: node test-design-topics.js
+ */
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const { createDesignReader } = require('./design-reader.js');
+
+const REPO = path.resolve(__dirname, '..');
+const DOC = fs.readFileSync(path.join(REPO, 'docs/reference/design-topics.md'), 'utf8');
+const EXAMPLE = path.join(REPO, 'docs/reference/design-topic-example/context');
+const example = file => fs.readFileSync(path.join(EXAMPLE, file), 'utf8');
+
+let passed = 0, failed = 0;
+async function check(name, fn) {
+  try { await fn(); passed += 1; console.log(`  ok - ${name}`); }
+  catch (error) { failed += 1; console.error(`  not ok - ${name}\n     ${error.message}`); }
+}
+
+// The cells of a table row; | does not occur inside a cell.
+const rows = head => (DOC.split(`${head}\n`)[1] || '').split('\n\n')[0].split('\n').slice(1)
+  .map(line => line.split('|').slice(1, -1).map(cell => cell.trim()));
+// A cell that starts with a code span: the code, and what follows it.
+function codeCell(cell) {
+  const match = /^(`+) ?(.*?) ?\1(.*)$/.exec(cell);
+  assert.ok(match, `no code span in ${cell}`);
+  return { code: match[2], rest: match[3].trim() };
+}
+const code = cell => codeCell(cell).code;
+
+// A reader over throwaway projects; the path guard is the one rule the reader
+// relies on from the server: the real file lies in the area it was asked for.
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-design-topics-'));
+function resolveFile(projectDir, filePath) {
+  let real;
+  try { real = fs.realpathSync(path.join(projectDir, filePath)); } catch { return { ok: false, code: 404 }; }
+  const area = path.join(fs.realpathSync(projectDir), filePath.split('/')[0]);
+  return real.startsWith(area + path.sep) ? { ok: true, resolved: real } : { ok: false, code: 403 };
+}
+const reader = createDesignReader({ projectsDir: root, resolveFile });
+
+let projects = 0;
+function project(files) {
+  const name = `p${++projects}`;
+  for (const [file, content] of Object.entries(files)) {
+    const target = path.join(root, name, 'context', file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, content);
+  }
+  return name;
+}
+const read = async (content, others = {}) => reader.getTopic(project({ 'D-002-probe.md': content, ...others }), 'D-002');
+const relations = topic => topic.elements.flatMap(element => element.relations);
+const references = topic => topic.elements.flatMap(element => element.references);
+const element = (topic, id) => topic.elements.find(e => e.id === id);
+
+async function ids() {
+  console.log('# 1. ids and link targets, from the tables');
+  const headings = rows('| Heading | Id |').map(([heading, id]) => [code(heading), code(id)]);
+  const targets = rows('| Target | Id it leads to |').map(([target, id]) => [code(target), id === 'none' ? null : code(id)]);
+  const text = headings.map(([heading]) => heading).join('\n\n');
+
+  await check(`the ${headings.length} headings of the table get the listed ids`, async () => {
+    const { parseTopic } = await import('./design-format.mjs');
+    assert.ok(headings.length >= 17);
+    assert.deepEqual(parseTopic(text).headings.map(h => h.id), headings.map(([, id]) => id));
+  });
+  await check('title, section and element whose id was taken get a notice, deeper headings do not', async () => {
+    const topic = await read(text);
+    const about = id => topic.warnings.filter(w => w.includes(`"${id}"`));
+    // `### Steps` is an element whose id the `####` heading above it had taken.
+    for (const id of ['rückmeldung-1', 'tool-2', 'untitled-1', 'steps-1']) assert.equal(about(id).length, 1, id);
+    assert.equal(about('untitled').length, 1, 'an element without a usable id');
+    const repeated = await read('# T\n\n#### Steps\n\n#### Steps\n');
+    assert.deepEqual(repeated.warnings, []);
+  });
+  await check(`the ${targets.length} link targets of the table lead where it says`, async () => {
+    assert.ok(targets.length >= 6);
+    const items = targets.map(([target]) => `- to: [x](${target})`).join('\n');
+    const topic = await read(`${text}\n\n## Behavior\n\n### Probe of targets\n\n${items}\n`);
+    const found = element(topic, 'probe-of-targets').relations.map(r => r.target);
+    assert.deepEqual(found, targets.map(([, id]) => id && `#${id}`));
+    const unmatched = targets.filter(([, id]) => !id).length;
+    assert.equal(topic.warnings.filter(w => /leads to no element/.test(w)).length, unmatched);
+  });
+}
+
+async function relationRows() {
+  console.log('# 2. list items, one topic per row of the relation table');
+  const table = rows('| Markdown | Read as | Notice |');
+  const image = fs.readFileSync(path.join(EXAMPLE, 'design-assets/D-002/loan-list.png'));
+  await check(`the table has its rows (${table.length})`, () => assert.ok(table.length >= 20));
+
+  for (const [markdown, readAs, notice] of table) {
+    await check(`${markdown} → ${readAs}; notice: ${notice}`, async () => {
+      const { code: item, rest: how } = codeCell(markdown);
+      const variants = {
+        '': [item, ''],
+        'without such a topic': [item, ''],
+        'with a link definition': [item, '\n[loan]: #loan\n'],
+        'nested in another item': [`- parent\n  ${item}`, ''],
+        'with an item nested in it': [`${item}\n  - more`, ''],
+      };
+      assert.ok(how in variants, `the test does not know "${how}"`);
+      const [list, after] = variants[how];
+      const topic = await read(`# Probe\n\n## Parts\n\n### Loan\n\nText.\n\n### Tool\n\nText.\n\n### Probe element\n\n${list}\n${after}`, {
+        'D-001-members.md': example('D-001-members.md'),
+        'design-assets/D-002/loan-list.png': image,
+      });
+      const probe = element(topic, 'probe-element');
+      const label = /^[-*] ([^:]+):/.exec(item)?.[1];
+      const plain = probe.relations.length === 0 && probe.references.length === 0;
+      let match;
+      if ((match = /^relation to (?:the whole topic )?`([^`]+)`$/.exec(readAs))) {
+        assert.deepEqual(probe.relations, [{ label, target: match[1] }]);
+        assert.equal(probe.references.length, 0);
+      } else if (readAs === 'relation without a target') {
+        assert.deepEqual(probe.relations, [{ label, target: null }]);
+      } else if (readAs === 'text') {
+        assert.ok(plain, JSON.stringify(probe));
+        assert.ok(probe.text.includes(item), 'the item stays in the text');
+      } else if ((match = /^(reference|two references), `(\w+)`$/.exec(readAs))) {
+        assert.equal(probe.relations.length, 0);
+        assert.deepEqual(probe.references.map(r => [r.label, r.kind]), Array(match[1] === 'reference' ? 1 : 2).fill([label, match[2]]));
+      } else assert.fail(`the test does not know "${readAs}"`);
+      if (/^no$/.test(notice)) assert.deepEqual(topic.warnings, []);
+      else {
+        assert.ok(/^yes/.test(notice), `the test does not know the notice "${notice}"`);
+        assert.ok(topic.warnings.length > 0, 'a notice');
+        assert.ok(topic.warnings.every(w => /^Line \d+: /.test(w)), 'the notice names the line');
+      }
+    });
+  }
+}
+
+async function structureRows() {
+  console.log('# 3. unusual structure, one topic per row of its table');
+  // What each row describes, written as a topic. A new row needs a case here.
+  const cases = {
+    'No title, or an empty one': async () => {
+      for (const content of ['Goal.\n\n## Why\n\nBecause.\n', '#\n\nGoal.\n']) {
+        const topic = await read(content);
+        assert.equal(topic.title, 'probe');
+        assert.equal(topic.goal, 'Goal.');
+        assert.equal(topic.warnings.length, 1);
+      }
+    },
+    'Another first-level heading': async () => {
+      const topic = await read('# T\n\nGoal.\n\n# Parts\n\n### A\n\n# Other\n\nText.\n\n### B\n');
+      assert.equal(topic.goal, 'Goal.');
+      assert.deepEqual(topic.elements.map(e => [e.id, e.kind]), [['a', 'part'], ['b', 'other']]);
+      assert.equal(topic.warnings.filter(w => /another first-level heading/.test(w)).length, 2);
+    },
+    'Text or headings before the title': async () => {
+      const topic = await read('Before.\n\n## Parts\n\n### A\n\nOf A.\n\n# T\n\nAfter.\n\n### B\n');
+      assert.equal(topic.goal, 'Before.\n\nAfter.');
+      assert.equal(topic.title, 'T');
+      assert.equal(element(topic, 'a').kind, 'part');
+      assert.equal(element(topic, 'a').text, 'Of A.');
+      assert.equal(element(topic, 'b').kind, 'other', 'the title ends the section before it');
+      assert.equal(topic.warnings.filter(w => /before the title/.test(w)).length, 1);
+    },
+    'An element before the first section': async () => {
+      const topic = await read('# T\n\nGoal.\n\n### Early\n\nOf it.\n\n## Why\n\nBecause.\n');
+      assert.equal(topic.goal, 'Goal.');
+      assert.deepEqual(topic.elements.map(e => [e.id, e.kind, e.text]), [['early', 'other', 'Of it.']]);
+      assert.equal(topic.warnings.length, 1);
+    },
+    'The same section twice': async () => {
+      const content = '# T\n\n## Parts\n\n### A\n\n## Why\n\nOne.\n\n## parts\n\n### B\n';
+      const topic = await read(content);
+      assert.deepEqual(topic.elements.map(e => [e.id, e.kind]), [['a', 'part'], ['b', 'part']]);
+      assert.equal(topic.warnings.filter(w => /occurs twice/.test(w)).length, 1);
+      const { parseTopic } = await import('./design-format.mjs');
+      assert.deepEqual(parseTopic(content).sections.map(s => [s.name, s.text]), [['Parts', '### A\n\n### B'], ['Why', 'One.']]);
+    },
+    'A heading under Assumptions': async () => {
+      const topic = await read('# T\n\n## Assumptions\n\n- Kept.\n\n### Detail\n\n- not an assumption\n');
+      assert.deepEqual(topic.assumptions.map(a => a.text), ['Kept.']);
+      assert.deepEqual(topic.elements.map(e => [e.id, e.kind, e.text]), [['detail', 'other', '- not an assumption']]);
+      assert.equal(topic.warnings.length, 1);
+    },
+    'A list item directly under Open questions': async () => {
+      const topic = await read('# T\n\n## Open questions\n\n- really?\n\n### Why so?\n\nText.\n');
+      assert.deepEqual(topic.openQuestions, [{ id: 'why-so', text: 'Why so?' }]);
+      assert.equal(topic.warnings.length, 1);
+    },
+    'A YAML header': async () => {
+      const content = '---\nowner: someone\n---\n# T\n\nGoal.\n';
+      const topic = await read(content);
+      assert.deepEqual([topic.title, topic.goal, topic.content], ['T', 'Goal.', content]);
+      assert.equal(topic.warnings.length, 1);
+      // With a blank line or a "#" line between, it is ordinary text.
+      for (const ordinary of ['---\n\nowner: someone\n---\n# T\n', '---\n# owner\n---\n# T\n']) {
+        assert.ok(!(await read(ordinary)).warnings.some(w => /YAML/.test(w)), ordinary);
+      }
+    },
+  };
+  const table = rows('| Case | Read as |').map(([name]) => name);
+  await check('every row of the table has a case', () => assert.deepEqual(table, Object.keys(cases)));
+  for (const name of table) await check(name, cases[name] || (() => assert.fail('no case')));
+
+  await check('headings in code, quotations and list items structure nothing and get no id', async () => {
+    const topic = await read('# T\n\n## Parts\n\n```\n### A\n```\n\n> ### A\n\n- ### A\n\n### A\n\n#### Deeper\n\nx\n');
+    assert.deepEqual(topic.elements.map(e => e.id), ['a']);
+    assert.ok(element(topic, 'a').text.includes('#### Deeper'));
+    assert.deepEqual(topic.warnings, []);
+  });
+  await check('section names ignore case and nothing else; an unknown one gets a notice', async () => {
+    const topic = await read('# T\n\n## OPEN QUESTIONS\n\n### Q?\n\n## Part\n\n### A\n');
+    assert.deepEqual(topic.elements.map(e => e.kind), ['question', 'other']);
+    assert.equal(topic.warnings.filter(w => /Unknown section "Part"/.test(w)).length, 1);
+  });
+}
+
+// What the text of the example says, read line by line and independently of the
+// code under test.
+function outline(text) {
+  const KINDS = { Screens: 'screen', Parts: 'part', Decisions: 'decision', 'Open questions': 'question' };
+  const slug = title => title.toLowerCase().replace(/[^\p{L}\p{N}\- ]/gu, '').replace(/ /g, '-');
+  const found = { title: /^# (.+)$/m.exec(text)[1], goal: /^# .+\n\n([\s\S]*?)\n\n## /m.exec(text)[1], elements: [], assumptions: [] };
+  let section = null, current = null;
+  for (const line of text.split('\n')) {
+    let match;
+    if ((match = /^## (.+)$/.exec(line))) { section = match[1]; current = null; continue; }
+    if ((match = /^### (.+)$/.exec(line))) {
+      current = { id: slug(match[1]), kind: KINDS[section] || 'other', title: match[1], relations: [], references: [] };
+      found.elements.push(current);
+      continue;
+    }
+    if (section === 'Assumptions') {
+      if (/^- /.test(line)) found.assumptions.push(line.slice(2));
+      else if (/^ {2}\S/.test(line)) found.assumptions.push(`${found.assumptions.pop()}\n${line.slice(2)}`);
+      continue;
+    }
+    if (current && (match = /^- code: (.+)$/.exec(line))) {
+      for (const entry of match[1].match(/`[^`]+`/g)) current.references.push({ label: 'code', path: entry.slice(1, -1), kind: 'code' });
+    } else if (current && (match = /^- ([^:]+): \[[^\]]+\]\(([^)]+)\)$/.exec(line))) {
+      const [, label, target] = match;
+      if (/^(D-\d{3})?#/.test(target)) current.relations.push({ label, target });
+      else current.references.push({ label, path: target, kind: /\.png$/.test(target) ? 'image' : 'file' });
+    }
+  }
+  return found;
+}
+
+async function theExample() {
+  console.log('# 4. the example');
+  const files = {};
+  for (const file of fs.readdirSync(EXAMPLE, { recursive: true })) {
+    if (fs.statSync(path.join(EXAMPLE, file)).isFile()) files[file] = fs.readFileSync(path.join(EXAMPLE, file));
+  }
+  const name = project(files);
+  for (const [id, file] of [['D-001', 'D-001-members.md'], ['D-002', 'D-002-loans.md']]) {
+    const expected = outline(example(file));
+    const topic = await reader.getTopic(name, id);
+    await check(`${id}: title, goal and no notice`, () => {
+      assert.deepEqual([topic.id, topic.title, topic.goal, topic.file, topic.warnings], [id, expected.title, expected.goal, `context/${file}`, []]);
+      assert.equal(topic.content, example(file));
+    });
+    await check(`${id}: exactly the elements, relations and references of the text (${expected.elements.length})`, () => {
+      const got = topic.elements.map(({ text, ...rest }) => rest);
+      assert.deepEqual(got, expected.elements);
+      for (const item of topic.elements) assert.ok(example(file).includes(`### ${item.title}\n\n${item.text}`), `text of ${item.id}`);
+    });
+    await check(`${id}: open questions and assumptions`, () => {
+      assert.deepEqual(topic.assumptions.map(a => a.text), expected.assumptions);
+      assert.ok(topic.assumptions.every(a => /^assumption-[0-9a-f]{12}$/.test(a.id)));
+      assert.deepEqual(topic.openQuestions, expected.elements.filter(e => e.kind === 'question').map(e => ({ id: e.id, text: e.title })));
+    });
+  }
+}
+
+async function assumptionIds() {
+  console.log('# 5. assumption ids');
+  const list = async items => (await read(`# T\n\n## Assumptions\n\n${items}\n`)).assumptions;
+  const first = await list('- One thing\n  on two lines.\n- Another thing.');
+  await check('the id stays when the order or the line breaks change', async () => {
+    const moved = await list('- Another thing.\n- One thing on two\n  lines.');
+    assert.deepEqual(moved.map(a => a.id), [first[1].id, first[0].id]);
+  });
+  await check('another text has another id, and the same text twice two ids', async () => {
+    const changed = await list('- One thing on two lines!\n- Another thing.\n- Another thing.');
+    assert.notEqual(changed[0].id, first[0].id);
+    assert.equal(changed[1].id, first[1].id);
+    assert.equal(changed[2].id, `${first[1].id}-1`);
+  });
+  await check('an assumption keeps everything nested in it', async () => {
+    const [assumption] = await list('1. Top\n\n   More of it.\n\n   - nested: [x](#y)');
+    assert.equal(assumption.text, 'Top\n\nMore of it.\n\n- nested: [x](#y)');
+  });
+}
+
+(async () => {
+  try {
+    await ids();
+    await relationRows();
+    await structureRows();
+    await theExample();
+    await assumptionIds();
+  } finally {
+    await reader.close();
+    fs.rmSync(root, { recursive: true, force: true });
+    console.log(`\n${passed} passed, ${failed} failed`);
+    process.exit(failed ? 1 : 0);
+  }
+})().catch(error => { console.error(error); process.exit(1); });
