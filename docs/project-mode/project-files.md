@@ -27,10 +27,16 @@ Stable project knowledge. Should be readable in isolation and explain what the p
   steps). Because runtime injection and `GET /api/projects/:name/files/PROJECT.md`
   (JSON `content`, or the compatibility bootstrap) deliver `PROJECT.md`, these rules reach anyone working on the project without living in
   the repo's public agent file. The scaffold seeds the section stub.
-- Injected context carries at most the first 12,000 characters of `PROJECT.md`,
-  inside a delimited untrusted-data block; headings that look like FlowBoard's
-  own context headers are neutralized there. Keep the file short; read the full
-  file via `files/PROJECT.md` when the injected copy says it was truncated.
+- Injected context carries `PROJECT.md` inside a delimited untrusted-data block;
+  headings that look like FlowBoard's own context headers are neutralized there.
+  A file that does not fit (OpenClaw's bootstrap limit, at most 20,000
+  characters for the whole document) loses whole sections, rule sections
+  (development, Git, security, release, deployment, approval, safety) last, and
+  the missing ones are named.
+  Keep the file short and its sections small; read the full file via
+  `files/PROJECT.md` when the injected copy says it is incomplete. The
+  compatibility bootstrap carries up to 12,000 characters of it, also in whole
+  sections (with `?rules=full`: the first 12,000 characters).
 - A project bundle import keeps the bundle's `PROJECT.md` as
   `context/imported-PROJECT.md` unless the import explicitly opts in
   (`importProjectMd=true`); review it before moving content into `PROJECT.md`.

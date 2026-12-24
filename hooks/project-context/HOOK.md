@@ -34,7 +34,8 @@ the local API.
    - Rules manifest (lazy-load index — see `dashboard/rules-api.js`)
    - Static Task State directive: fetch tasks live via the workflow or Tasks API;
      history and earlier tool results are stale, and Markdown is never a task source
-   - Embedded `PROJECT.md` from `~/.openclaw/projects/<name>/` as task-neutral project knowledge
+   - Embedded `PROJECT.md` from `~/.openclaw/projects/<name>/` as task-neutral project knowledge,
+     fitted to OpenClaw's bootstrap limit (see **Size**)
 5. Puts a `FLOWBOARD.md` entry (path `<workspaceDir>/FLOWBOARD.md`) into
    `event.context.bootstrapFiles`. An entry that already has that name or
    path is replaced; otherwise one is appended. No other entry is touched —
@@ -53,6 +54,7 @@ From `event.context` (all optional unless noted):
 | `workspaceDir` | Canonical `agentId` source (`workspace-<id>` → `<id>`), and the path of the injected entry. |
 | `agentId` | Fallback identity when no id can be derived from the workspace; `main` if neither is available (T-168 precedence, unchanged). |
 | `sessionKey` | Forwarded to `GET /api/status` as `&sessionKey=` so a session-scoped binding answers this run (ADR-0039). Dropped when empty, non-string, over 256 characters, or containing control characters. It is context, never authorization, and is never rendered into the bootstrap text. |
+| `cfg` | Only `bootstrapMaxChars` and `bootstrapTotalMaxChars` are read (see **Size**). |
 | `pluginConfig` | Merged over the plugin defaults (`dashboardBaseUrl`, `projectsDir`). |
 
 `sessionId` is not consumed.
@@ -96,16 +98,72 @@ and cron runs keep only `AGENTS.md`, `SOUL.md`, `IDENTITY.md` and `USER.md`.
 receive their FlowBoard work through the handoff package instead. On older
 hosts the allowlists run before the hooks, so every run type sees it.
 
-**Size.** The hook does not trim the document. OpenClaw applies its own
-per-file limit (`bootstrapMaxChars`, default 20000 characters) and total
-limit (`bootstrapTotalMaxChars`, default 60000) and truncates beyond them.
-Very large `PROJECT.md` files are the usual reason to hit the per-file limit.
-Above 18000 characters the hook warns with the size and
-`agents.defaults.bootstrapMaxChars` setting (default 20000), without logging
-content. Warnings are deduplicated per process by agent, project, and size.
+**Size.** OpenClaw cuts the middle out of a context file that is over its
+limit, so the hook builds `FLOWBOARD.md` to fit.
+
+- **Limit.** `bootstrapMaxChars` and `bootstrapTotalMaxChars` are read from
+  `event.context.cfg`, resolved as OpenClaw does: the agent's own entry
+  (`agents.entries.<id>`, older `agents.list[]`) before `agents.defaults`.
+  Without a usable value the documented defaults apply, which are OpenClaw's
+  own: **20000** per file, **60000** in total. The files loaded before
+  `FLOWBOARD.md` count against the total. Nothing else is read from the config.
+- **Reserve.** The document stays 5 percent, at most 500 characters, below the
+  effective limit.
+- **Ceiling.** `FLOWBOARD.md` is never longer than **20000** characters, also
+  when the configured limit is higher. OpenClaw appends some files after it that
+  the hook never sees, such as the `AGENTS.md` of a session's working directory;
+  a limit raised for one of those must not let `FLOWBOARD.md` grow and take their
+  room in the total. 20000 is OpenClaw's own default per file.
+- **`USER.md`.** From OpenClaw 2026.8.1 on, at most 4000 characters of it count.
+  The hook applies that only when it knows the running version, which the plugin
+  registration passes on (`api.runtime.version`). Otherwise, and for
+  pre-releases, the file counts in full: the document may then be shorter than
+  necessary, never too long.
+- **Whole sections.** `PROJECT.md` is injected completely when it fits. Otherwise
+  whole sections are left out, never parts of one. A section runs from one
+  heading (`#` or underlined) to the next; text before the first heading is a
+  section too. Headings inside code blocks, HTML comments and front matter do
+  not count. Each missing section is named where it is missing, and the text
+  above the untrusted block gives the count and the address of the whole file.
+  A file that is one large section is therefore left out completely. An omitted
+  heading longer than 300 characters is not repeated above its kept subsections.
+- **Names.** Every omitted rule section is named, also inside an omitted section.
+  Other missing sections are named up to 40 percent of the limit (at most 3000
+  characters of names); below a section that is named, "(with its subsections)"
+  stands for them. What exceeds that is only counted ("and 12 more"). If the
+  names of the rule sections alone would take half of the space for
+  `PROJECT.md`, they are counted like the others.
+- **Order.** Sections with development, Git or security rules are left out last;
+  otherwise earlier sections are preferred over later ones. A section that is
+  too large is skipped, so smaller ones after it can still be included.
+- **What counts as a rule section.** A heuristic on the heading text, English and
+  German: `git`, `commit`, `branch`, `security`, `privacy`, `secrets`,
+  `credentials`, `rules`, `guidelines`, `conventions`, `contributing`,
+  `development`/`developer`/`coding`/`dev` followed by `workflow`, `process` or
+  `standards`, `release` (not "release notes", "history" or "log"), `deploy`,
+  `deployment`, `approval`, `safety`, words containing `freigabe`, words ending
+  in `regel(n)` or `richtlinie(n)`, and words starting with `sicherheit` or
+  `datenschutz`. Subsections inherit it, except from the document title. A heading that is not recognised is treated like any other
+  section; nothing else changes.
+- **Very small limits.** When nothing of `PROJECT.md` fits beside the full
+  header, the rules manifest and the other header texts shrink to their
+  addresses. Below roughly 1000 characters even that does not fit and OpenClaw
+  truncates.
+- **Very large files.** Above 200,000 characters or 5,000 headings (the latter
+  only if the file does not fit anyway) no content and no names are given, only
+  the address. The files API serves up to 5 MB.
+- **Look-alikes.** A line in `PROJECT.md` that starts like a note of FlowBoard's
+  (`[FlowBoard: …`) is marked as file text.
+- **Run time.** The hook renders synchronously before every run, so the work is
+  linear in the size of the file, also for hostile input.
+
+
+The hook warns once per process when it leaves sections out, with counts and
+limit only, never content.
 
 **Prompt-cache stability.** With unchanged agent id, active project, binding,
-rules manifest, and `PROJECT.md`, the document is byte-identical across runs.
+rules manifest, limits, and `PROJECT.md`, the document is byte-identical across
+runs. Other bootstrap files only matter when the total limit is what binds.
 The hook never requests the Tasks API, and task changes cannot change the
 bootstrap text. No timestamps or task counters are embedded; there is no
 last-good context cache. The `/bootstrap` API remains a separate surface.

@@ -54,10 +54,10 @@ try {
   console.log(`Empty PROJECT.md FLOWBOARD.md: ${first.length} characters`)
   assert.equal(warnings.length, 0)
 
-  // T-540: PROJECT.md is capped and delimited. An unchanged PROJECT.md keeps
+  // T-540: PROJECT.md is bounded and delimited. An unchanged PROJECT.md keeps
   // the document byte-identical (deterministic content-hash nonce), a changed
-  // one changes the nonce, and an oversized one is truncated with a note so
-  // FLOWBOARD.md stays below the bootstrap budget.
+  // one changes the nonce, and an oversized section is left out with a note so
+  // FLOWBOARD.md stays below the bootstrap budget (T-510).
   writeFileSync(projectMd, '# Demo\n\nStable knowledge.\n')
   const stableA = await run()
   const stableB = await run()
@@ -69,15 +69,15 @@ try {
   assert.notEqual(nonceOf(changed), nonceOf(stableA), 'content change changes the delimiter nonce')
   writeFileSync(projectMd, 'x'.repeat(50000))
   const capped = await run()
-  assert(capped.includes('PROJECT.md truncated to 12000 of 50000 characters'), 'truncation note present')
-  assert(!capped.includes('x'.repeat(12001)), 'content is capped at 12000 characters')
-  assert(capped.length < 18000, `capped document stays below the warning threshold (${capped.length})`)
+  assert(capped.includes('omitted here: "the whole file (it has no headings)"'), 'omission note present')
+  assert(!capped.includes('x'.repeat(100)), 'no part of an oversized section is injected')
+  assert(capped.length < 20000, `document stays below the default limit (${capped.length})`)
   assert.equal(await run(), capped, 'capped document is deterministic')
-  assert.equal(warnings.length, 0, 'no oversize warning for a capped PROJECT.md')
+  assert.equal(warnings.length, 1, 'the omission is warned once')
   activeProject = 'twin'
   mkdirSync(join(root, activeProject))
   writeFileSync(join(root, activeProject, 'PROJECT.md'), 'y'.repeat(30000))
-  assert((await run()).includes('PROJECT.md truncated to 12000 of 30000 characters'))
+  assert((await run()).includes('1 of 1 `PROJECT.md` sections left out'))
 
   activeProject = project
   writeFileSync(projectMd, '')

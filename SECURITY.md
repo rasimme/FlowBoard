@@ -334,8 +334,14 @@ run) is treated as **data, not instructions**:
   wrapped in a delimited block whose marker nonce is derived from the content
   hash (unforgeable from inside the content, byte-stable for an unchanged file),
   headings that imitate the hook's control headers (`# Active Project`,
-  `# No Active Project`, `## Identity`, …) are neutralized, and the content is
-  capped at 12,000 characters with a truncation note.
+  `# No Active Project`, `## Identity`, …) are neutralized, and the size is
+  bounded: the hook fits the block into OpenClaw's bootstrap limit, never beyond
+  20,000 characters for the whole document, by leaving out whole sections (their
+  names stay inside the block). Above 200,000 characters only the address of the
+  file is given, and the rendering is linear in the file size, so that a prepared
+  file cannot stall the Gateway. Lines imitating FlowBoard's notes are marked.
+  `/bootstrap` allows 12,000 characters for the content, in whole sections by
+  default and as a cut with a truncation note under `?rules=full`.
 - A project bundle import never publishes the bundle's `PROJECT.md` as agent
   context unless the import request opts in (`importProjectMd=true`); without it
   the file is kept as `context/imported-PROJECT.md`. The import preview lists
