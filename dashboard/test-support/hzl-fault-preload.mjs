@@ -136,8 +136,23 @@ if (flag) {
   };
 }
 
-// FLOWBOARD_TEST_MTIME_STEP_MS: modification times as a coarse volume reports
-// them, rounded down to that step.
+// Fault `draft-name`, while armed: a spec draft cannot be given its name, with
+// the message Node has for it, absolute paths included.
+if (flag) {
+  for (const name of ['linkSync', 'renameSync']) {
+    const original = fs[name];
+    fs[name] = (from, to) => {
+      if (armed() === 'draft-name' && String(from).includes('._draft.')) {
+        const syscall = name.slice(0, -4);
+        throw Object.assign(new Error(`EIO: i/o error, ${syscall} '${from}' -> '${to}'`), { code: 'EIO', syscall, path: from, dest: to });
+      }
+      return original(from, to);
+    };
+  }
+}
+
+// FLOWBOARD_TEST_MTIME_STEP_MS: file times as a coarse volume reports them,
+// modification and change time rounded down to that step.
 const step = Number(process.env.FLOWBOARD_TEST_MTIME_STEP_MS);
 if (step) {
   for (const name of ['statSync', 'lstatSync', 'fstatSync']) {
@@ -146,6 +161,7 @@ if (step) {
       const stat = original(...args);
       if (stat) {
         stat.mtimeMs = Math.floor(stat.mtimeMs / step) * step;
+        stat.ctimeMs = Math.floor(stat.ctimeMs / step) * step;
         Object.defineProperty(stat, 'mtime', { value: new Date(stat.mtimeMs) });
       }
       return stat;

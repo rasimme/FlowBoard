@@ -168,6 +168,25 @@ async function run({ api, projectsDir, workspace, cacheDbPath, policyDir }) {
   await stuck('stuck-batch', { parent: { title: 'Epic' }, subtasks: [{ title: 'Child', spec: 'c' }] }, ['T-001', 'T-001-1'], 'batch');
   await stuck('stuck-single', { title: 'Alone', spec: 'x' }, ['T-001'], 'single');
 
+  console.log('# an error message names no path of the server');
+  const inside = body => [projectsDir, workspace, os.tmpdir(), fs.realpathSync(os.tmpdir())]
+    .some(dir => JSON.stringify(body).includes(dir));
+  const task = { title: 'Alone', spec: 'x' };
+  await projects('draft', 'readonly');
+  fs.writeFileSync(faultFile, 'draft-name');
+  r = await create('draft', task);
+  ok(r.status === 500 && r.body?.code === 'SPEC_WRITE_FAILED' && /EIO/.test(r.body.error) && !inside(r.body)
+    && records('draft') === 0, `a draft that cannot be named (${r.body?.error})`);
+  r = await create('draft', { parent: task, subtasks: [{ title: 'Child', spec: 'c' }] });
+  ok(r.status === 500 && /EIO/.test(r.body?.error) && !inside(r.body), `the same for a batch (${r.body?.error})`);
+  fs.rmSync(faultFile);
+  const locked = path.join(projectsDir, 'readonly', 'specs');
+  fs.mkdirSync(locked, { recursive: true });
+  fs.chmodSync(locked, 0o555);
+  r = await create('readonly', task);
+  fs.chmodSync(locked, 0o755);
+  ok(r.status === 500 && /EACCES|EPERM/.test(r.body?.error) && !inside(r.body), `a folder that cannot be written (${r.body?.error})`);
+
   // The creation boundary writes the policy ledger itself; its rollback counts too.
   await projects('ledger');
   const ledger = path.join(policyDir, 'policy-ledger.jsonl');

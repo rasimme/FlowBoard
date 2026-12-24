@@ -10,6 +10,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const { isolatedEnvironment, reservePort, ROOT } = require('./test-support/server-harness.js');
+const { fileVersion } = require('./spec-links.js');
 
 const preload = pathToFileURL(path.join(__dirname, 'test-support', 'hzl-fault-preload.mjs')).href;
 
@@ -423,7 +424,49 @@ async function run({ api, restart, root, base, faultFile, projectsDir, workspace
   ok(r.status === 409 && read('coarse', tick.specFile) === 'dddd', `an edit made on disk is seen too (status ${r.status})`);
   r = await api('PUT', `/projects/coarse/files/${tick.specFile}`, { content: 'ffff', expectedVersion: c2 });
   ok(r.status === 409 && read('coarse', tick.specFile) === 'dddd', `and by the file API (status ${r.status})`);
+  console.log('# nor do the 10 ms steps of exFAT');
+  await restart(null, { FLOWBOARD_TEST_MTIME_STEP_MS: '10' });
+  await projects('tenms');
+  const step = await create('tenms', { title: 'Step', spec: 'aaaa' });
+  const sameTick = () => fs.utimesSync(file('tenms', step.specFile), 1700000000.125, 1700000000.125);
+  sameTick();
+  const t1 = await version('tenms', step.specFile);
+  fs.writeFileSync(file('tenms', step.specFile), 'bbbb');
+  sameTick();
+  const t2 = await version('tenms', step.specFile);
+  ok(t1.split(':')[0] === t2.split(':')[0] && t1 !== t2, `two contents within one step have two versions (${t1} ${t2})`);
+  r = await put('tenms', step.id, { content: 'cccc', expectedVersion: t1 });
+  ok(r.status === 409 && read('tenms', step.specFile) === 'bbbb', `the old version is stale (status ${r.status})`);
   await restart();
+
+  console.log('# a time that a tool rounded to the second does not make the list read the file');
+  await projects('rounded');
+  const set = await create('rounded', { title: 'Set', spec: 'aaaa' });
+  fs.utimesSync(file('rounded', set.specFile), 1700000000, 1700000000);
+  const stat = fs.statSync(file('rounded', set.specFile));
+  ok(stat.ctimeMs % 10 !== 0, 'the temporary volume keeps fine change times (precondition)');
+  const listedRounded = (await api('GET', '/projects/rounded/files')).body;
+  const plain = `"version":"${stat.mtimeMs}:${stat.size}"`;
+  ok(JSON.stringify(listedRounded).includes(plain), 'the file list names time and size only');
+  ok(await version('rounded', set.specFile) === `${stat.mtimeMs}:${stat.size}`, 'and so does the read');
+
+  console.log('# which volumes need the content in the version');
+  let reads = 0;
+  const times = (mtimeMs, ctimeMs) => {
+    reads = 0;
+    return fileVersion({ mtimeMs, ctimeMs, size: 4, isFile: () => true }, () => { reads++; return Buffer.from('aaaa'); });
+  };
+  for (const [volume, mtimeMs, ctimeMs] of [
+    ['whole seconds (HFS+, ext3)', 1700000001000, 1700000001000],
+    ['two seconds (FAT32)', 1700000002000, 1700000002000],
+    ['10 ms (exFAT)', 1700000000120, 1700000000120],
+    ['FAT with a finer change time (Linux)', 1700000002000, 1700000002730],
+    ['no change time (FAT on Windows)', 1700000002000, -11644473600000],
+  ]) ok(times(mtimeMs, ctimeMs).split(':').length === 3 && reads === 1, `${volume}: the content is part of it`);
+  for (const [label, mtimeMs, ctimeMs] of [
+    ['a rounded time set by a tool', 1700000000000, 1700000000123.456],
+    ['fine times', 1700000000123.456, 1700000000123.456],
+  ]) ok(times(mtimeMs, ctimeMs) === `${mtimeMs}:4` && reads === 0, `${label}: the file is not read`);
 
   console.log('# the address of a shortened spec delivers all of it');
   await projects('big');

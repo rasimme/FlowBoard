@@ -148,6 +148,7 @@ const {
   SPEC_FILE_MAX_BYTES,
   advanceMtime,
   fileVersion,
+  hideServerPaths,
   namesSpecsIndex,
   otherLinkers,
   replaceFileSynced,
@@ -4386,7 +4387,7 @@ function createTasksWithSpecs(projectName, specs, build) {
     try {
       return step();
     } catch (err) {
-      throw Object.assign(new Error(`the spec could not be written: ${err.message}`), { status: 500, code: 'SPEC_WRITE_FAILED' });
+      throw Object.assign(new Error(`the spec could not be written: ${hideServerPaths(err).message}`), { status: 500, code: 'SPEC_WRITE_FAILED' });
     }
   };
   const dropDrafts = () => {
@@ -5262,6 +5263,7 @@ app.post('/api/specify/sessions/:id/confirm', async (req, res) => {
     });
   } catch (err) {
     console.error('[api]', err);
+    hideServerPaths(err); // the answer and the session keep the message
     let session = specifySession.getSession(req.params.id);
     if (session) {
       // Review finding: without this, a persist failure strands the session

@@ -115,6 +115,18 @@ function syncDirectory(dir) {
 }
 
 /**
+ * fs error messages carry absolute paths of the server. Before such an error is
+ * answered to a caller, its message is cut down to the code and the failed call;
+ * the whole message goes to the log.
+ */
+function hideServerPaths(err) {
+  if (!err?.syscall) return err;
+  console.warn('[spec]', err.message);
+  err.message = `${err.code} during ${err.syscall}`;
+  return err;
+}
+
+/**
  * True when `filePath` reaches the project's spec index: as the file that is
  * there (another spelling, a hard link), or, before there is one, by a name a
  * volume may fold to it.
@@ -127,13 +139,16 @@ function namesSpecsIndex(projectDir, filePath) {
 }
 
 /**
- * The version of a file as the file API names it: `mtime:size`. A volume that
- * only keeps whole seconds cannot tell two writes apart that way, so there a
- * digest of the content is part of it.
+ * The version of a file as the file API names it: `mtime:size`. A volume with
+ * coarse file times cannot tell two writes apart that way, so there a digest of
+ * the content is part of it. Such a volume rounds the change time as well, to
+ * 10 ms (exFAT) or whole seconds (HFS+, FAT32). A round modification time beside
+ * a fine change time was set by a tool, and the file is not read for it.
  */
 function fileVersion(stat, readBytes) {
   const version = `${stat.mtimeMs}:${stat.size}`;
-  if (stat.mtimeMs % 1000 !== 0 || stat.size > SPEC_FILE_MAX_BYTES || !stat.isFile()) return version;
+  const coarse = stat.mtimeMs % 10 === 0 && stat.ctimeMs % 10 === 0;
+  if (!coarse || stat.size > SPEC_FILE_MAX_BYTES || !stat.isFile()) return version;
   try {
     return `${version}:${crypto.createHash('sha256').update(readBytes()).digest('hex').slice(0, 16)}`;
   } catch {
@@ -309,6 +324,7 @@ module.exports = {
   advanceMtime,
   fileVersion,
   freeSpecPath,
+  hideServerPaths,
   namesSpecsIndex,
   otherLinkers,
   replaceFileSynced,
