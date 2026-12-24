@@ -961,14 +961,24 @@ function _readStoredIds(project) {
     if (!holders.has(id)) holders.set(id, []);
     holders.get(id).push(task_id);
   }
-  return { tasks, holders };
+  return {
+    // A task the project does not hold, such as a stray subtask, is read on its own.
+    of(ulid) {
+      if (!tasks.has(ulid)) {
+        const fb = _taskService.getTaskById(ulid)?.metadata?.flowboard;
+        tasks.set(ulid, { id: fb?.id, mark: fb?.sharedId });
+      }
+      return tasks.get(ulid);
+    },
+    holdersOf: id => holders.get(id) || [],
+  };
 }
 
 // True while delete and move must leave the link and its file where they are.
 // The mark outlives the sharing: a task leaving does not settle whose link it is.
-function _specLinkInDoubt({ tasks, holders }, ulid) {
-  const { id, mark } = tasks.get(ulid) || {};
-  return Boolean(id) && (mark === id || holders.get(id).length > 1);
+function _specLinkInDoubt(stored, ulid) {
+  const { id, mark } = stored.of(ulid);
+  return Boolean(id) && (mark === id || stored.holdersOf(id).length > 1);
 }
 
 // The same question for the ids of one project, read once however many are asked.
@@ -991,9 +1001,9 @@ function _markRemainingHolders(project, stored, leaving) {
   try { index = _readSpecsIndex(project); } catch { /* unreadable: any id may have a link */ }
   const gone = new Set(leaving);
   for (const ulid of gone) {
-    const id = stored.tasks.get(ulid)?.id;
+    const { id } = stored.of(ulid);
     if (!id || (index && !index[id])) continue;
-    for (const other of stored.holders.get(id)) {
+    for (const other of stored.holdersOf(id)) {
       if (!gone.has(other)) _updateMetadata(other, { flowboard: { sharedId: id } });
     }
   }
