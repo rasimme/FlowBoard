@@ -49,7 +49,9 @@ function namedEndpoints(text) {
 
 function endpointsExist() {
   console.log('# 1. every endpoint the rules name has a route');
-  const routes = [...read('dashboard/server.js').matchAll(/^app\.(get|post|put|delete)\('([^']+)'/gm)]
+  // server.js and the route modules beside it (T-543-2).
+  const sources = ['server.js', ...fs.readdirSync(path.join(__dirname)).filter(name => name.endsWith('-routes.js'))];
+  const routes = sources.flatMap(file => [...read(`dashboard/${file}`).matchAll(/^\s*app\.(get|post|put|delete)\('([^']+)'/gm)])
     .map(([, method, url]) => ({ method: method.toUpperCase(), url: shape(url), wildcard: url.includes('{*') }));
   const exists = e => routes.some(r => r.method === e.method
     && (r.wildcard ? e.url.startsWith(r.url.slice(0, r.url.indexOf('{*'))) : r.url === e.url));

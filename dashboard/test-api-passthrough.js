@@ -122,6 +122,17 @@ async function allowListTests() {
       assert.equal(verdict({ path: candidate }, false).code, 'GATEWAY_PATH_INVALID', JSON.stringify(candidate));
     }
   });
+  await check('design topics can be read, never written (T-543-2)', () => {
+    for (const request of ['/api/projects/demo/design', '/api/projects/demo/design/D-002', '/api/projects/demo/design/D-002?x=1']) {
+      assert.equal(verdict({ path: request }, false).ok, true, request);
+    }
+    assert.equal(verdict({ path: '/api/projects/demo/design/D-002/anything' }, false).code, 'GATEWAY_PATH_NOT_ALLOWED');
+    for (const method of ['POST', 'PUT', 'DELETE']) {
+      for (const request of ['/api/projects/demo/design', '/api/projects/demo/design/D-002']) {
+        assert.equal(verdict({ method, path: request }, true).code, 'GATEWAY_PATH_NOT_ALLOWED', `${method} ${request}`);
+      }
+    }
+  });
   await check('excluded routes stay excluded in any letter case (T-540)', () => {
     // Express 5 routes case-insensitively; the allow-list must not be easier to pass.
     for (const variant of ['batch', 'BATCH', 'Batch', 'bAtCh']) {

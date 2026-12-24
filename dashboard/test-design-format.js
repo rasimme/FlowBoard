@@ -166,7 +166,10 @@ async function served({ api }) {
   ok(says(part(rule, 'Check'), /does not stop you/i, /complet/i), 'a deviation does not block the task');
   ok(says(part(rule, 'Check'), /checkpoint/, /256 characters/, /comment/), 'the short result goes in the checkpoint, the details in a comment');
   ok(says(rule, /never|not/i, /required|prerequisite/i) && says(rule, /without a topic/i), 'it says that work without a topic is normal');
-  ok(rule && !/\/design\b(?!-)/.test(rule.replace(/rules\/design/g, '')) && !/`design\b|\bdesign[`"']?\s*:/.test(rule), 'it names no endpoint or field that does not exist yet');
+  const manifest = JSON.parse(read('docs/reference/api-manifest.json')).endpoints.map(e => `${e.method} ${e.path}`);
+  const named = [...rule.matchAll(/`(GET|POST|PUT|DELETE) (\/api\/projects\/:name\/design[^`]*)`/g)].map(m => `${m[1]} ${m[2].replace('<id>', ':topicId')}`);
+  ok(named.length === 2 && named.every(endpoint => manifest.includes(endpoint)), `it names the design endpoints that exist (${named.join(', ')})`);
+  ok(rule && !/`design\b|\bdesign[`"']?\s*:/.test(rule), 'it names no task field that does not exist yet');
   ok(SECTIONS.every(s => rule.includes(`## ${s}`)), 'it shows every section of the format');
 
   const when = text => String(text).split('\n').some(l => l.includes('→ `design`') && /D-/.test(l));
@@ -186,8 +189,10 @@ async function served({ api }) {
   ok(first.status === 200 && (await create()).status === 409, 'a new topic never replaces an existing file');
   const url = address('GET', '<file>').replace('<file>', FULL), putUrl = address('PUT', '<file>').replace('<file>', FULL);
   const before = (await api('GET', url)).body;
-  const tree = JSON.stringify((await api('GET', address('GET', 'files'))).body);
-  ok(before.content === read(`${EXAMPLE}/${FULL}`) && tree.includes(`context/${FULL}`), 'a topic is listed and read as it was written');
+  const listed = (await api('GET', address('GET', 'design'))).body.topics || [];
+  const served = (await api('GET', address('GET', '<id>').replace('<id>', 'D-002'))).body;
+  ok(before.content === read(`${EXAMPLE}/${FULL}`) && served.content === before.content && listed.some(t => t.file === `context/${FULL}`),
+    'a topic is listed and read as it was written');
   const content = `${before.content}\n`;
   const saved = await api('PUT', putUrl, { content, expectedVersion: before.version });
   const stale = await api('PUT', putUrl, { content: '# Lost\n', expectedVersion: before.version });

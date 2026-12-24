@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "version": "1.0.0",
   "generated": "manual; T-197-7",
-  "note": "Authoritative list of HTTP endpoints exposed by dashboard/server.js. T-197-8 will add a mechanical drift test asserting every app.<verb>(...) call in server.js has a matching entry here.",
+  "note": "Authoritative list of HTTP endpoints exposed by the dashboard (server.js and its route modules). A drift test asserts that every app.<verb>(...) call there has a matching entry here.",
   "endpoints": [
     {
       "method": "POST",
@@ -154,6 +154,22 @@
       "auth": "none",
       "group": "discovery",
       "doc": "api/discovery.md"
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/:name/design",
+      "auth": "user",
+      "group": "design",
+      "description": "List the design topics of a project with goal, open questions, assumptions and notices (read-only).",
+      "doc": "api/design.md"
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/:name/design/:topicId",
+      "auth": "user",
+      "group": "design",
+      "description": "One design topic: text, checksum, elements with relations and references, open questions, assumptions and notices.",
+      "doc": "api/design.md"
     },
     {
       "method": "GET",
@@ -830,7 +846,8 @@
     "discovery",
     "agents",
     "projects",
-    "tasks"
+    "tasks",
+    "design"
   ],
   "groups_pending_prose_docs": [
     "auth",

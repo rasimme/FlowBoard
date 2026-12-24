@@ -2,7 +2,7 @@
 
 A design topic is a Markdown file that says what should be true in the end. The [concept](../concepts/design-topics.md) explains why topics exist and what they are not. This page describes the file.
 
-> **State:** this is the agreed format. FlowBoard does not interpret topics yet: today they are project files that people and agents read and write with the file API. What this page says about notices holds from the release that reads topics.
+> **State:** FlowBoard reads topics as this page says: the [design endpoints](api/design.md) return their text, elements, relations and notices. They only read. Topics are written as ordinary project files with the file API, and the dashboard has no view of its own for them yet.
 
 A complete example lies next to this page: [`D-002-loans.md`](design-topic-example/context/D-002-loans.md) uses everything described here, [`D-001-members.md`](design-topic-example/context/D-001-members.md) is a short topic it links to.
 
@@ -19,6 +19,7 @@ A complete example lies next to this page: [`D-002-loans.md`](design-topic-examp
 - A number is used by one topic and never again. A new topic takes the highest number plus one. If two files have the same number, the first file name counts, compared by Unicode code points. The other one is only named in the notice.
 - **Name:** for people, any characters. Lower-case ASCII letters, digits and hyphens cause the least trouble. Renaming the file keeps the topic, as long as the number stays.
 - Every other file is no topic and gets no notice, for example `d-001-loans.md`, `D-001.md`, or a file in a subdirectory.
+- A topic file that is a symbolic link is read only if it leads to a file inside `context/`. Otherwise it is listed without its text, with a notice. A `context/` that is itself a link to another place holds no topics.
 - **Text:** UTF-8, read as CommonMark. A byte order mark at the start is skipped. Bytes that are not UTF-8 become replacement characters, with a notice.
 
 ## Structure
@@ -154,7 +155,7 @@ A relation is a list item inside an element, made of a label, a colon and one li
 - belongs to: [Member](D-001#member)
 ```
 
-- `#tool` is an element of the same topic, `D-001#member` one of another topic in the same project.
+- `#tool` is an element of the same topic, `D-001#member` one of another topic in the same project. A topic's own id changes nothing: in `D-002`, `D-002#gone` is read like `#gone`.
 - The label is free. It reads as a sentence from this element to the target: "Loan contains Tool". Common ones are `contains`, `belongs to`, `shows`, `creates` and `concerns`.
 - One link per item. For two targets write two items, also with the same label.
 
@@ -197,7 +198,7 @@ A reference has the same exact form as a relation, but its target is a file:
 - file: [loan-list.png](design-assets/D-002/loan-list.png)
 ```
 
-The target decides, as it is written, before anything is decoded. It makes a relation if it starts with `#`, or is `D-<number>` with or without `#` and an id. It is a web address if it starts with `//` or with a scheme of at least two letters and a colon, such as `https:` or `mailto:`. Every other target is a path.
+The target decides, as it is written, before anything is decoded. It makes a relation if it starts with `#`, or is `D-<number>` with or without `#` and an id. It is a web address if it starts with `//` or with a scheme and a colon, such as `https:` or `mailto:`; a scheme is a letter followed by at least one more letter, digit, `+`, `.` or `-`. Every other target is a path.
 
 - The path is relative to the topic, so it starts in `context/`, and must stay there, also after symbolic links are followed. `%` sequences are decoded once; write spaces as `%20`. Everything from the first `#` on is not part of the path.
 - Files ending in `.png`, `.jpg`, `.jpeg` or `.webp`, in upper or lower case, are of kind `image`. All others are of kind `file`: an HTML draft, for example, can be referred to but is not displayed.
@@ -210,7 +211,7 @@ Places in the code are written as code, not as links, separated by commas:
 - code: `src/loans/`, `POST /loans`
 ```
 
-Each entry is one reference of kind `code`. They lie outside the project directory, so nothing checks them. An item that starts with `code:` and has no link, but does not have this form or is not at the top level of a list in an element, is text, with a notice. A web address is an ordinary link: it is neither loaded nor checked.
+Each entry is one reference of kind `code`. They lie outside the project directory, so nothing checks them. An item that starts with `code:` in any case and has no link, but does not have this form or is not at the top level of a list in an element, is text, with a notice. A web address is an ordinary link: it is neither loaded nor checked.
 
 ## Notices
 
@@ -222,4 +223,17 @@ Nothing in this format is enforced. A mistake leads to a notice next to the topi
 - a title, section or element whose id was taken, and an element without a usable id,
 - a relation without an element as its target, and a reference to a file that does not exist or lies outside `context/`,
 - a link to the file of a topic, and an image written as `![…](…)`,
-- a list item that comes close to a relation, a reference or a code entry.
+- a list item that comes close to a relation, a reference or a code entry,
+- a topic file that cannot be read, and a text beyond the limits below.
+
+## Limits
+
+A topic is meant to be short. These bounds keep a very large or unusual file from stalling FlowBoard; the text is delivered with a notice wherever it says so.
+
+| What | Bound | Beyond it |
+|---|---|---|
+| File size | 5 MB | The file is not read: no text, with a notice. |
+| Interpreting | 512 KB, a few seconds and a bounded amount of memory | Text only, with a notice: the title comes from the file name, there is no goal, element, question or assumption, and links into this topic lead to the whole topic, with a notice. |
+| Elements | 5000 per topic | The first ones are interpreted, with a notice. |
+| Relations, references and assumptions | 10000 per topic | The first ones are interpreted, with a notice. |
+| Notices | 100 per topic | The number of the others is given. |
