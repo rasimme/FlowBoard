@@ -379,6 +379,8 @@ Claim, `workflows/start` and the handoff deliver the task's content in one shape
 }
 ```
 
+The assignment can be re-read at any time, always in its current version: claim the held task again, call `workflows/start` again, or read `GET /api/projects/:name/tasks/:id/handoff?format=json`, which has no side effect and also works after the task went to review.
+
 `parent` is `null` for a top-level task, `spec` is `null` without a spec link. A linked spec that cannot be read has `content: null` and `missing: true`; nothing is blocked by either. A spec over 10,000 characters is shortened: `content` ends with a note naming the URL of the whole file, and the object adds `truncated: true`, `totalChars` and `fullTextUrl`.
 
 ### `POST /api/workflows/handoff`

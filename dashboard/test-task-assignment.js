@@ -117,6 +117,33 @@ async function sameAssignmentOnEveryPath() {
     'an unreadable spec does not block the claim');
 }
 
+async function freshAssignmentAnyTime(projectsDir) {
+  console.log('# 1b. the assignment can be re-read, in its current version');
+  const project = 'reread';
+  await newProject(project);
+  const parent = await newTask(project, { title: 'Goal', description: 'goal v1' }, 'goal spec v1');
+  const sub = await newTask(project, { title: 'Part', description: 'part v1', parentId: parent.id }, 'part spec v1');
+  await claim(project, sub.id, 'worker-one');
+
+  // Texts change while the agent works.
+  for (const [task, name] of [[parent, 'goal'], [sub, 'part']]) {
+    await api('PUT', `${tasksUrl(project)}/${task.id}`, { description: `${name} v2` });
+    const { specFile } = (await api('GET', `${tasksUrl(project)}/${task.id}`)).body.task;
+    fs.writeFileSync(path.join(projectsDir, project, specFile), `${name} spec v2`);
+  }
+  const current = a => a?.description === 'part v2' && a.spec?.content === 'part spec v2'
+    && a.parent?.description === 'goal v2' && a.parent.spec?.content === 'goal spec v2';
+
+  ok(current((await claim(project, sub.id, 'worker-one')).body?.assignment), 'claiming the held task again delivers the current version');
+  ok(current((await start(project, 'worker-one')).body?.assignment), 'starting again delivers the current version');
+
+  const md = await handoffText(project, sub.id);
+  const reread = /Re-read[\s\S]*?`GET (\S+handoff\?format=json)`/.exec(md)?.[1];
+  ok(!!reread && current((await api('GET', reread)).body?.assignment), 'the handoff package names a working way to re-read it');
+  await api('POST', `${tasksUrl(project)}/${sub.id}/complete`, { agent: 'worker-one' });
+  ok(!!reread && current((await api('GET', reread)).body?.assignment), 'that way still works after the task went to review');
+}
+
 // The address named at the point of truncation, fetched as a caller would.
 async function fetchedContent(url) {
   if (!url) return null;
@@ -284,7 +311,7 @@ async function main() {
   try {
     await waitForServer(child);
     const sections = [
-      sameAssignmentOnEveryPath, truncationNamesAWorkingAddress,
+      sameAssignmentOnEveryPath, () => freshAssignmentAnyTime(projectsDir), truncationNamesAWorkingAddress,
       handoffReleasesOnlyItsOwnSession, otherTasksStayBrief, () => noMachinePath(projectsDir),
     ];
     for (const section of sections) {

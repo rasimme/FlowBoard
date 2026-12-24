@@ -4363,6 +4363,10 @@ function buildHandoffMarkdown(project, flowboardId, options = {}) {
   lines.push(`}`);
   lines.push(`\`\`\``);
   lines.push('');
+  lines.push('### Re-read the Assignment');
+  lines.push('Re-read it whenever you need to, for example after your context was summarized, and before you complete the task.');
+  lines.push(`\`GET ${apiBase}/api/projects/${project}/tasks/${flowboardId}/handoff?format=json\` returns the current version in \`assignment\`; claiming the task again does too.`);
+  lines.push('');
   lines.push('### Record Checkpoint');
   lines.push(`\`\`\`json`);
   lines.push(`POST ${apiBase}/api/projects/${project}/tasks/${flowboardId}/checkpoint`);
