@@ -2494,7 +2494,11 @@ function claimTask(project, flowboardId, opts) {
     flowboard: {
       ...claimedFlowboard,
       status: 'in-progress',
-      previousStatus: cached.status, // remember for release rollback
+      // For release rollback: the status before the first claim. A task already
+      // in progress (claimed again, or taken over) must not record itself.
+      previousStatus: cached.status === 'in-progress'
+        ? _releaseStatus(claimedFlowboard.previousStatus)
+        : cached.status,
       lastCheckpointAt: new Date().toISOString(), // claim starts the stale timer
     }
   };
@@ -2512,6 +2516,12 @@ function claimTask(project, flowboardId, opts) {
   // incrementally above gets surfaced).
   const refreshed = _resyncCachedTask(ulid);
   return _publicTask(refreshed || cached);
+}
+
+// Where a released task goes. "in-progress" would leave it without an owner,
+// also when an earlier version stored that as the previous status.
+function _releaseStatus(previous) {
+  return previous === 'backlog' ? 'backlog' : 'open';
 }
 
 /**
@@ -2554,7 +2564,7 @@ function releaseTask(project, flowboardId, opts = {}) {
   // Update FlowBoard metadata — restore previous status (default to 'open')
   const hzlTask = _taskService.getTaskById(ulid);
   const fb = hzlTask?.metadata?.flowboard || {};
-  const restoreStatus = fb.previousStatus || 'open';
+  const restoreStatus = _releaseStatus(fb.previousStatus);
   const meta = {
     flowboard: {
       ..._clearStuckStateMetadata(fb),

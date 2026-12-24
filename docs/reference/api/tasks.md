@@ -146,7 +146,7 @@ With `sessionKey`, a successful claim binds that session to the project (ADR-003
 
 ### `POST /api/projects/:name/tasks/:id/release`
 
-Release a claim.
+Release a claim. The task returns to the status it had before the first claim (`open` or `backlog`), however often it was claimed or started again in between, also after another agent took it over on an expired lease. A release never leaves it `in-progress` without an owner: without a remembered resting status it goes to `open`.
 
 **Body:** `{"agent": "<id>", "force"?: boolean}`
 **Response 200:** `{"ok": true, ...}`
