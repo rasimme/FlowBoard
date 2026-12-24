@@ -14,6 +14,7 @@ const os = require('os');
 const path = require('path');
 
 const ROOT = __dirname;
+const REPO = path.join(ROOT, '..');
 const PORT = 18882;
 const BASE = `http://127.0.0.1:${PORT}`;
 
@@ -305,6 +306,20 @@ function onlyTrashedSubtasks() {
   ok(r.mode === 'resume' && r.resumed?.id === parent.id, `the trashed subtask is not handed out, the task itself comes back (${r.error || r.mode})`);
 }
 
+function textsDescribeTheBehaviour() {
+  console.log('# 11. rule texts and API reference');
+  const text = file => fs.readFileSync(path.join(REPO, file), 'utf8');
+  const bridge = text('docs/project-mode/agent-bridge.md');
+  ok(/held parent[\s\S]{0,900}next open subtask/i.test(bridge) && /heldParents/.test(bridge), 'agent-bridge says what start does with a held parent');
+  ok(/cannot be newly claimed/i.test(bridge) && /cannot be newly claimed/i.test(text('docs/project-mode/tasks-api.md')),
+    'the rules say a parent cannot be newly claimed');
+  const reference = text('docs/reference/api/tasks.md');
+  const startSection = reference.slice(reference.indexOf('### `POST /api/workflows/start`'), reference.indexOf('### Assignment'));
+  ok(/heldParents/.test(startSection) && /subtask/i.test(startSection), 'the API reference describes start with a held parent');
+  const claimSection = reference.slice(reference.indexOf('### `POST /api/projects/:name/tasks/:id/claim`'), reference.indexOf('### `POST /api/projects/:name/tasks/:id/release`'));
+  ok(/does not hold/i.test(claimSection) && /renew/i.test(claimSection), 'and the holder\'s repeated claim of a parent');
+}
+
 async function main() {
   const env = {
     ...process.env, FLOWBOARD_PORT: String(PORT), FLOWBOARD_HOST: '127.0.0.1',
@@ -324,7 +339,7 @@ async function main() {
     for (const section of [reportedCase, parentAssignmentAnyTime, parentsAreNeverNewlyClaimed, workGoesOnElsewhere]) await run(section);
     await hzl.init(path.join(tmp, 'service.db'));
     for (const section of [severalRunningTasks, expiredLease, subtasksOfOthers, parentFinishes,
-      parentMovedBackByItsSubtasks, onlyTrashedSubtasks]) await run(section);
+      parentMovedBackByItsSubtasks, onlyTrashedSubtasks, textsDescribeTheBehaviour]) await run(section);
   } catch (e) {
     ok(false, `${e.message}\n${log.slice(-2000)}`);
   } finally {

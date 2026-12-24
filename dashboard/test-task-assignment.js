@@ -172,7 +172,7 @@ async function rereadOnceTheTaskHasSubtasks() {
   ok(!!url && (await api('GET', url)).body?.assignment?.description === 'GROWS', 'the named read still delivers the assignment');
   ok(/claiming[^\n]*also once it has subtasks/i.test(section), 'the handoff says claiming again also works with subtasks');
   const reference = fs.readFileSync(path.join(REPO, 'docs/reference/api/tasks.md'), 'utf8');
-  ok(/re-read at any time[^\n]*\n?[^\n]*(no|without) subtasks/i.test(reference), 'so does the API reference');
+  ok(/re-read at any time[^\n]*also once it has subtasks: nothing is claimed anew/i.test(reference), 'so does the API reference');
 }
 
 async function parentBlockCannotBeClosedFromInside() {
