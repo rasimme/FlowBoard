@@ -24,7 +24,7 @@ Project registry (`flowboard_projects`) and per-agent active-project state (`flo
 FlowBoard server owns all operational project/task mutations. Use the API for:
 - project creation, activation, deactivation
 - task CRUD, claim, checkpoint, complete, release
-- spec and canvas state changes
+- spec and canvas changes (`files`, `canvas`)
 
 Never edit state files directly. `POST /api/projects` is the canonical creation path — never `mkdir` + hand-scaffolded files.
 

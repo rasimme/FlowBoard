@@ -38,7 +38,7 @@ exception and policy reason) and `exceptionReview`.
 Create a task.
 
 **Body:** `{"title": "...", "priority": "high|medium|low", "parentId"?, "workState"?: "working|waiting|blocked|paused", "workStateDetails"?: {"reason"?, "waitingFor"?, "responsible"?, "checkAgainAt"?, "setAt"?}, ...}`. `checkAgainAt` uses an ISO-8601 date-time with an explicit timezone. `setAt` is server-owned: a client value is ignored and the server stamps the write time; responses always expose the normalized key.
-**Response 201:** `{"ok": true, "task": {<created>}}`
+**Response 200:** `{"ok": true, "task": {<created>}}`
 
 `spec` (string, optional) is written as `specs/<taskId>-<title>.md` and linked
 in the same call; a blank or `null` value means no spec, any other type is
@@ -111,7 +111,7 @@ never rewritten or cleared by a later edit.
 
 Update a task. Property whitelist enforced server-side.
 
-**Body:** any whitelisted subset (`title`, `priority`, `status`, `workState`, `workStateDetails`, `routedAgent`, ...).
+**Body:** any whitelisted subset (`title`, `priority`, `status`, `workState`, `workStateDetails`, ...). `routedAgent` is set with `/route`.
 **Response 200:** `{"ok": true, "task": {<updated>}}`
 
 `workState` is additional state and does not replace the lifecycle.  Every task
@@ -132,7 +132,7 @@ rewrite `workStateDetails`.
 
 ### `DELETE /api/projects/:name/tasks/:id`
 
-Soft-delete (tombstones with `trashedAt`).
+Delete the task, with no way back through the API (the trash is `PUT` with `trashedAt`). A task with subtasks needs `?mode=keep-children`, or `?mode=all` with `{"confirmation": "delete-task-cascade"}`.
 
 The linked spec file is removed only when it is a file in `specs/` that no other
 task links. Shared specs and `context/` documents stay; only the link goes.
@@ -154,7 +154,8 @@ While `specs/_index.json` cannot be read, the trash is not emptied (**409**
 `SPEC_INDEX_UNREADABLE`): the links could not be removed, and a task that later
 gets a freed id would inherit them.
 
-**Response 200:** `{"ok": true, "purged": <n>}`
+**Body:** `{"confirmation": "empty-trash"}`
+**Response 200:** `{"ok": true, "removed": [...], "failed": [...], "keptSpecs"?: [...]}`
 
 ## Specs
 
