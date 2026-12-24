@@ -270,7 +270,7 @@ async function testHookActiveProject() {
   // Use TEST_AGENT — it has flowboard active per the previous T-177 PUT test.
   // We pretend it has a workspace at workspace-test-agent-suite (doesn't need
   // to exist — the hook only uses workspaceDir to derive agentId).
-  const fakeWorkspace = '/home/jetson/.openclaw/workspace-' + TEST_AGENT;
+  const fakeWorkspace = '/home/example/.openclaw/workspace-' + TEST_AGENT;
   const event = makeBootstrapEvent({
     agentId: TEST_AGENT,
     workspaceDir: fakeWorkspace,
@@ -305,7 +305,7 @@ async function testHookNoActiveProject() {
   const handler = await loadHandler();
   // Use a brand-new agent that has no row yet → activeProject = null
   const freshAgent = 'test-agent-no-project-' + Date.now();
-  const fakeWorkspace = `/home/jetson/.openclaw/workspace-${freshAgent}`;
+  const fakeWorkspace = `/home/example/.openclaw/workspace-${freshAgent}`;
   const event = makeBootstrapEvent({
     agentId: freshAgent,
     workspaceDir: fakeWorkspace,
@@ -342,7 +342,7 @@ async function testHookWorkspaceWinsOverContextAgentId() {
   // (potentially stale/mis-routed) context field.
   const ev = makeBootstrapEvent({
     agentId: 'wrong-agent-suite',                                    // wrong/stale
-    workspaceDir: '/home/jetson/.openclaw/workspace-' + TEST_AGENT,  // canonical
+    workspaceDir: '/home/example/.openclaw/workspace-' + TEST_AGENT,  // canonical
     existingFiles: [],
   });
   await handler(ev);
@@ -361,7 +361,7 @@ async function testHookWorkspaceConvention() {
   // workspace-foo → agentId "foo"
   const ev1 = makeBootstrapEvent({
     agentId: undefined,  // omit; handler must derive from workspaceDir
-    workspaceDir: '/home/jetson/.openclaw/workspace-fresh-derived-test',
+    workspaceDir: '/home/example/.openclaw/workspace-fresh-derived-test',
     existingFiles: [],
   });
   await handler(ev1);
@@ -372,7 +372,7 @@ async function testHookWorkspaceConvention() {
   // bare "workspace" → agentId "main"
   const ev2 = makeBootstrapEvent({
     agentId: undefined,
-    workspaceDir: '/home/jetson/.openclaw/workspace',
+    workspaceDir: '/home/example/.openclaw/workspace',
     existingFiles: [],
   });
   await handler(ev2);
@@ -391,7 +391,7 @@ async function testHookIgnoresOtherEvents() {
     sessionKey: 'agent:test:main',
     context: {
       agentId: TEST_AGENT,
-      workspaceDir: '/home/jetson/.openclaw/workspace-test',
+      workspaceDir: '/home/example/.openclaw/workspace-test',
       bootstrapFiles: [],
     },
   };
@@ -480,7 +480,7 @@ async function testHookHandlesMissingBootstrapFiles() {
     sessionKey: 'agent:test:main',
     context: {
       agentId: TEST_AGENT,
-      workspaceDir: '/home/jetson/.openclaw/workspace-test',
+      workspaceDir: '/home/example/.openclaw/workspace-test',
       // bootstrapFiles intentionally missing
     },
   };
@@ -604,7 +604,7 @@ async function testHookTaskStateIsFetchedOnDemand() {
     const handler = await loadFreshHandler();
     const event = makeBootstrapEvent({
       agentId: 't202-probe',
-      workspaceDir: '/home/jetson/.openclaw/workspace-t202-probe',
+      workspaceDir: '/home/example/.openclaw/workspace-t202-probe',
       existingFiles: [],
     });
     await handler(event);
@@ -649,7 +649,7 @@ async function testHookDoesNotDependOnTasksApi() {
     const handler = await loadFreshHandler();
     const event = makeBootstrapEvent({
       agentId: 't202-failure-probe',
-      workspaceDir: '/home/jetson/.openclaw/workspace-t202-failure-probe',
+      workspaceDir: '/home/example/.openclaw/workspace-t202-failure-probe',
       existingFiles: [],
     });
     await handler(event);
@@ -678,7 +678,7 @@ async function testHookStatusApiTransientFailureIsUnknownNotNone() {
     const handler = await loadFreshHandler();
     const event = makeBootstrapEvent({
       agentId: 't230-status-probe',
-      workspaceDir: '/home/jetson/.openclaw/workspace-t230-status-probe',
+      workspaceDir: '/home/example/.openclaw/workspace-t230-status-probe',
       existingFiles: [],
     });
     await handler(event);
@@ -721,7 +721,7 @@ async function testHookUsesPluginDashboardConfig() {
     const handler = createProjectContextHandler({ dashboardBaseUrl: 'http://127.0.0.1:18843/' });
     const event = makeBootstrapEvent({
       agentId: 't414-config-probe',
-      workspaceDir: '/home/jetson/.openclaw/workspace-t414-config-probe',
+      workspaceDir: '/home/example/.openclaw/workspace-t414-config-probe',
       existingFiles: [],
     });
     await handler(event);
@@ -739,7 +739,7 @@ async function testHookUsesPluginDashboardConfig() {
     const portHandler = createProjectContextHandler({ dashboardPort: 18844 });
     const portEvent = makeBootstrapEvent({
       agentId: 't414-port-probe',
-      workspaceDir: '/home/jetson/.openclaw/workspace-t414-port-probe',
+      workspaceDir: '/home/example/.openclaw/workspace-t414-port-probe',
       existingFiles: [],
     });
     await portHandler(portEvent);
@@ -750,7 +750,7 @@ async function testHookUsesPluginDashboardConfig() {
     const defaultHandler = createProjectContextHandler({ dashboardBaseUrl: 'http://127.0.0.1:18843' });
     const overrideEvent = makeBootstrapEvent({
       agentId: 't414-override-probe',
-      workspaceDir: '/home/jetson/.openclaw/workspace-t414-override-probe',
+      workspaceDir: '/home/example/.openclaw/workspace-t414-override-probe',
       existingFiles: [],
     });
     overrideEvent.context.pluginConfig = { dashboardBaseUrl: 'http://127.0.0.1:18845' };
