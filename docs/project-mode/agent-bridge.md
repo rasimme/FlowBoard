@@ -97,28 +97,29 @@ When you spawn or delegate another agent for FlowBoard project work, do not crea
 
 The markdown handoff package is the official spawn preamble. It contains the audit marker `flowboard-handoff-contract: v1` and a mandatory startup contract for the spawned agent:
 
-1. activate/check the project with `PUT /api/status { project, agentId }`
+1. activate/check the project with `PUT /api/status { project, agentId, sessionKey }`, using your own session key (leave it out only if your runtime has none)
 2. fetch bootstrap and lazy-load required rules
 3. claim the exact task
 4. write a first checkpoint
 5. only then inspect or edit repository files
-6. when complete, set the task to review and deactivate the project context unless explicitly configured as a persistent worker
+6. when complete, set the task to review and deactivate the project context of your own session only (`sessionKey`), unless explicitly configured as a persistent worker; without a session key, skip this step
 
 All localhost FlowBoard API calls must use a local-capable tool such as shell/curl/node. Do not use external web-fetch/browser tools for `127.0.0.1` or `localhost`.
 
 Git and external-action behavior is policy-driven. The handoff package first looks for a project-level `## Agent Git Policy` / `## Git Policy` section, then falls back to the conservative default: no `git commit`, `git push`, release, publish, or external delivery commands unless the user explicitly asked for that action in the current task. This keeps FlowBoard safe by default without forcing one installation's workflow onto every project.
 
-Short-lived delegated task agents should deactivate after completion:
+Short-lived delegated task agents release the project of their own session after completion:
 
 ```json
 PUT /api/status
 {
   "project": null,
-  "agentId": "<target-agent-id>"
+  "agentId": "<target-agent-id>",
+  "sessionKey": "<your-session-key>"
 }
 ```
 
-Do not delete the agent row for normal completion; deactivation preserves attribution/history while removing the agent from the active project context. Persistent orchestrators or long-lived workers may stay active only when the handoff or user explicitly says so.
+Never send this without `sessionKey`: `project: null` then drops the agent-wide project that other sessions of the same agent id rely on. Do not delete the agent row for normal completion; deactivation preserves attribution/history while removing the agent from the active project context. Persistent orchestrators or long-lived workers may stay active only when the handoff or user explicitly says so.
 
 #### Minimal-Snippet Contract
 

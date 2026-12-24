@@ -71,3 +71,8 @@ multiple parallel instances. The agent-id is a freeform string —
 auto-registered in `flowboard_agents` on the first `PUT /api/status`.
 Keep it stable across the session so the dashboard shows clean
 attribution.
+
+An agent without a session key does not release the project after a task: it
+stays active for the agent id until it has been idle for
+`FLOWBOARD_AGENT_IDLE_TTL_HOURS` (default 48) and the agent list is next read,
+and every status check restarts that period.

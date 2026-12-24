@@ -118,16 +118,17 @@ PUT /api/status {"agentId":"claude-code","project":null,"sessionKey":"agent:clau
 
 `agentId` must be a stable lowercase kebab-case identity. Known OpenClaw ids, configured managed ids (`FLOWBOARD_MANAGED_AGENT_IDS`), and stable external ids are accepted. OpenClaw-managed agents normally use the bootstrap `## Identity` value; if it is absent, `~/.openclaw/workspace` maps to `main` and `~/.openclaw/workspace-<id>` maps to `<id>`. Placeholders and generated names such as `default`, `<agentId>`, `workspace-*`, `*-workspace`, `codex-workspace`, or replay/timestamp ids are rejected with `400`. Variants of configured managed ids, such as `<id>-main`, are also rejected so managed agents keep their canonical identity.
 
-For short-lived delegated task agents, clear the active project after the task is completed/reviewed:
+A short-lived delegated task agent releases the project of its own session after the task is completed/reviewed, and only that:
 
 ```json
 {
   "agentId": "claude-task-agent",
-  "project": null
+  "project": null,
+  "sessionKey": "agent:claude-task-agent:subagent:1"
 }
 ```
 
-This deactivates project context without deleting the agent row, so task attribution and history remain intact.
+Without a session key it skips this step: `project: null` without `sessionKey` drops the agent-wide project that other sessions of the same agent id rely on. Releasing does not delete the agent row, so task attribution and history remain intact.
 
 **Response 200:** `{"ok": true, "activeProject": "<canonical-name>" | null, "agentId": "<id>", "binding": "session" | "agent" | null}` — `activeProject` is the *effective* project after the write, so a session deactivation reports the agent-level fallback. `sessionKey` is echoed when supplied.
 
