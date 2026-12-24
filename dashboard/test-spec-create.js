@@ -194,9 +194,13 @@ async function run({ api, projectsDir, workspace, cacheDbPath, policyDir }) {
   fs.writeFileSync(purgeFile, '');
   r = await create('ledger', { title: 'Alone' });
   fs.rmSync(purgeFile);
-  fs.chmodSync(ledger, 0o600);
   ok(r.status === 500 && JSON.stringify(r.body?.leftoverTaskIds) === '["T-001"]' && records('ledger') === 1,
     `a task the creation itself could not remove is named too (status ${r.status})`);
+  ok(!inside(r.body), `without the path of the ledger (${r.body?.error})`);
+  await projects('ledger-batch');
+  r = await create('ledger-batch', { parent: { title: 'Epic', spec: 'p' }, subtasks: [{ title: 'Child' }] });
+  fs.chmodSync(ledger, 0o600);
+  ok(r.status >= 400 && /EACCES|EPERM/.test(r.body?.error) && !inside(r.body), `nor does a batch with a spec (${r.body?.error})`);
 }
 
 (async () => {

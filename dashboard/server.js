@@ -4413,6 +4413,7 @@ function createTasksWithSpecs(projectName, specs, build) {
       return task;
     });
   } catch (err) {
+    hideServerPaths(err); // also of a failure outside the spec files, like the ledger
     dropDrafts(); // first: that frees space which removing the tasks may need
     const left = discardCreatedTasks(projectName, taskIds, written);
     if (err.leftoverTaskId) left.push(err.leftoverTaskId);
