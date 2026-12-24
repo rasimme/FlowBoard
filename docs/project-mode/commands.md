@@ -24,7 +24,7 @@ Branch by HTTP status and `Content-Type` before parsing:
 - 2xx + `text/markdown` or `text/plain` → read text; never JSON.parse this body.
 - non-2xx + JSON/text → read the error body and report the blocker.
 
-Status and file endpoints return JSON; file reads expose text in `content`. Bootstrap and rules endpoints return Markdown/plain text on success.
+Status, file and rules-manifest (`/rules`) endpoints return JSON; file reads expose text in `content`. `/rules/<section>` and `/bootstrap` return Markdown on success.
 
 ## Passive startup / before project-related work
 
