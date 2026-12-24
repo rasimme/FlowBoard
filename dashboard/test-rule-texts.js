@@ -89,36 +89,37 @@ async function behaviour() {
   const project = 'rule-texts';
   const tasks = `/projects/${project}/tasks`;
 
-  const first = await withIsolatedDashboard(async ({ api, dbPath, workspace, projectsDir }) => {
-    await api('POST', '/projects', { name: project });
-    const parent = (await api('POST', tasks, { title: 'Parent', priority: 'high' })).body.task;
-    const child = (await api('POST', tasks, { title: 'Child', parentId: parent.id, priority: 'low' })).body.task;
-    ok(child.priority === 'high', 'a subtask created alone takes the priority of its parent');
-    await api('PUT', `${tasks}/${parent.id}`, { trashedAt: new Date().toISOString() });
-    const listed = (await api('GET', tasks)).body.tasks;
-    ok(listed.some(t => t.id === parent.id && t.trashedAt) && listed.some(t => t.id === child.id && !t.trashedAt),
-      'the list keeps trashed tasks, and trashing a parent leaves its subtasks');
-
-    const session = (await api('POST', '/specify/sessions', { project, agentId: 'writer', origin: 'chat' })).body.session;
-    const url = `/specify/sessions/${session.id}`;
-    await api('POST', `${url}/answer`, { action: 'proposal', summary: 's', specContent: '# Spec', taskBreakdown: [{ title: 'Specified' }] });
-    const id = (await api('POST', `${url}/confirm`, { approved: true })).body.createdTasks?.[0];
-    const task = (await api('GET', `${tasks}/${id}`)).body.task;
-    // The index sits under <workspace>/projects, which a standard install links
-    // to the projects directory; accept either.
-    const index = [workspace + '/projects', projectsDir].map(dir => path.join(dir, project, 'specs', '_index.json'))
-      .filter(fs.existsSync).map(file => JSON.parse(fs.readFileSync(file, 'utf8')))[0] || {};
-    ok(Boolean(task.specFile) && index[id] === task.specFile && task.links.length === 0,
-      'specify persists on confirm and links the spec in specs/_index.json');
-
-    const count = (await api('GET', tasks)).body.tasks.length;
-    return { dir: path.dirname(dbPath), count };
-  }, { prefix: 'flowboard-rule-texts-', keepTemp: true });
-
   const copy = (from, to, keep) => {
     for (const name of fs.readdirSync(from).filter(keep)) fs.copyFileSync(path.join(from, name), path.join(to, name));
   };
+  let dir = null; // the first run's files, kept for the two restarts
   try {
+    const count = await withIsolatedDashboard(async ({ api, dbPath, workspace, projectsDir }) => {
+      dir = path.dirname(dbPath);
+      await api('POST', '/projects', { name: project });
+      const parent = (await api('POST', tasks, { title: 'Parent', priority: 'high' })).body.task;
+      const child = (await api('POST', tasks, { title: 'Child', parentId: parent.id, priority: 'low' })).body.task;
+      ok(child.priority === 'high', 'a subtask created alone takes the priority of its parent');
+      await api('PUT', `${tasks}/${parent.id}`, { trashedAt: new Date().toISOString() });
+      const listed = (await api('GET', tasks)).body.tasks;
+      ok(listed.some(t => t.id === parent.id && t.trashedAt) && listed.some(t => t.id === child.id && !t.trashedAt),
+        'the list keeps trashed tasks, and trashing a parent leaves its subtasks');
+
+      const session = (await api('POST', '/specify/sessions', { project, agentId: 'writer', origin: 'chat' })).body.session;
+      const url = `/specify/sessions/${session.id}`;
+      await api('POST', `${url}/answer`, { action: 'proposal', summary: 's', specContent: '# Spec', taskBreakdown: [{ title: 'Specified' }] });
+      const id = (await api('POST', `${url}/confirm`, { approved: true })).body.createdTasks?.[0];
+      const task = (await api('GET', `${tasks}/${id}`)).body.task;
+      // The index sits under <workspace>/projects, which a standard install links
+      // to the projects directory; accept either.
+      const index = [workspace + '/projects', projectsDir].map(dir => path.join(dir, project, 'specs', '_index.json'))
+        .filter(fs.existsSync).map(file => JSON.parse(fs.readFileSync(file, 'utf8')))[0] || {};
+      ok(Boolean(task.specFile) && index[id] === task.specFile && task.links.length === 0,
+        'specify persists on confirm and links the spec in specs/_index.json');
+
+      return (await api('GET', tasks)).body.tasks.length;
+    }, { prefix: 'flowboard-rule-texts-', keepTemp: true });
+
     await withIsolatedDashboard(async ({ api, dbPath }) => {
       const projects = (await api('GET', '/projects')).body.projects;
       const answer = await api('GET', tasks);
@@ -127,13 +128,13 @@ async function behaviour() {
       db.close();
       ok(projects.length === 0 && answer.status === 404 && events > 0,
         'without the cache database the board is empty although the events are there');
-    }, { prepare: paths => copy(first.dir, paths.tempRoot, n => /^flowboard\.db/.test(n)) });
+    }, { prepare: paths => copy(dir, paths.tempRoot, n => /^flowboard\.db/.test(n)) });
 
     await withIsolatedDashboard(async ({ api }) => {
-      ok((await api('GET', tasks)).body.tasks?.length === first.count, 'with the old cache file everything is back');
-    }, { prepare: paths => copy(first.dir, paths.tempRoot, n => /^flowboard(-cache)?\.db/.test(n)) });
+      ok((await api('GET', tasks)).body.tasks?.length === count, 'with the old cache file everything is back');
+    }, { prepare: paths => copy(dir, paths.tempRoot, n => /^flowboard(-cache)?\.db/.test(n)) });
   } finally {
-    fs.rmSync(first.dir, { recursive: true, force: true });
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 
