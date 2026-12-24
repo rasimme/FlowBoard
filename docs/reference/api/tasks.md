@@ -139,7 +139,7 @@ transition the task to `in-progress`; no additional `PUT` is required.
 
 With `sessionKey`, a successful claim binds that session to the project (ADR-0039) and the response adds `sessionBinding: {sessionKey, activeProject, binding: "session", changed}`. An invalid key is a **400** and nothing is claimed.
 
-**Response 200:** `{"ok": true, "task": {<task with claim fields populated>}}`
+**Response 200:** `{"ok": true, "task": {<task with claim fields populated>}, "assignment": {<see Assignment>}}`
 **409** `ALREADY_CLAIMED` — another agent holds an unexpired lease.
 **409** `PARENT_NOT_CLAIMABLE` — parent task blocks subtask claim.
 **403** `ROUTING_MISMATCH` — task is routed to a different agent.
@@ -363,7 +363,23 @@ Resume the agent's in-progress task in a project, or claim the next eligible ope
 **Body:** `{"agent":"<id>","project":"<name>","lease":120,"resumePolicy":"priority","sessionKey"?:"<key>"}`
 
 With `sessionKey`, mode `resume` or `claim_next` binds that session to the project and adds `sessionBinding` to the response; mode `none` binds nothing.
-**Response 200:** `{"ok": true, "workflow":"start", "mode":"resume|claim_next|none", "resumed": {...}, "claimed": {...}, "alternates": [...]}`
+**Response 200:** `{"ok": true, "workflow":"start", "mode":"resume|claim_next|none", "resumed": {...}, "claimed": {...}, "assignment": {<see Assignment>}, "alternates": [...]}`
+
+`assignment` is present in the modes that hold a task. `alternates` entries are brief: `{id, title, status, priority}`; fetch `GET /api/projects/:name/tasks/:id` for the rest.
+
+### Assignment
+
+Claim, `workflows/start` and the handoff deliver the task's content in one shape:
+
+```json
+{
+  "id": "T-12-1", "title": "...", "description": "...",
+  "spec": { "file": "specs/...", "content": "...", "truncated": false },
+  "parent": { "id": "T-12", "title": "...", "description": "...", "spec": null }
+}
+```
+
+`parent` is `null` for a top-level task, `spec` is `null` without a spec link. A linked spec that cannot be read has `content: null` and `missing: true`; nothing is blocked by either. A spec over 10,000 characters is shortened: `content` ends with a note naming the URL of the whole file, and the object adds `truncated: true`, `totalChars` and `fullTextUrl`.
 
 ### `POST /api/workflows/handoff`
 
@@ -371,6 +387,8 @@ Complete an in-progress source task into review and create a follow-on task with
 
 **Body:** `{"project":"<name>","fromTaskId":"T-001","title":"Follow-up","agent":"<optional-routed-agent>"}`
 **Response 200:** `{"ok": true, "workflow":"handoff", "completedTask": {...}, "followOnTask": {...}}`
+
+Carried checkpoints longer than `carryMaxChars` (default 4000) are shortened; the carried comment says so and names `GET /api/projects/:name/tasks/:id/checkpoints` of the source task.
 
 ### `POST /api/workflows/delegate`
 
@@ -381,9 +399,11 @@ Create delegated child work from a source task, optionally route it, checkpoint 
 
 ### `GET /api/projects/:name/tasks/:id/handoff`
 
-Handoff context — bundle of task, recent checkpoints, comments, status events — for spawning a sub-agent or transferring claim ownership.
+The package for setting another agent on a task.
 
-**Response 200:** `{"ok": true, "task": {...}, "checkpoints": [...], "comments": [...], "events": [...]}`
+**Response 200:** `text/markdown` — the startup contract with the assignment (description, spec, and for a subtask the parent task in a marked block), API calls, checkpoints and comments. Activation, claim and release carry `sessionKey`, so following the package releases only the caller's own session (ADR-0039). `?agentId=<target>` fills in the agent id.
+
+**Response 200** with `?format=json`: `{"ok": true, "taskId", "project", "spec", "repo", "claudeMd", "constraints", "checkpoints", "assignment": {<see Assignment>}}`
 
 ### `POST /api/projects/:name/tasks/:id/route`
 
