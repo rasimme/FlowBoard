@@ -96,26 +96,49 @@ Agents can read and write project files through the API instead of the shell:
 |--------|------|---------|
 | `GET` | `/api/projects/:name/files` | List files. `?includeHidden=true` also returns the operational/non-Markdown files that are hidden by default. |
 | `GET` | `/api/projects/:name/files/<path>` | Read one file (JSON envelope; text is in `content`). |
-| `PUT` | `/api/projects/:name/files/<path>` | Write a file. Body: `{ content }`. |
+| `PUT` | `/api/projects/:name/files/<path>` | Write a file. Body: `{ content, expectedVersion }`. |
 | `DELETE` | `/api/projects/:name/files/<path>` | Delete a file. |
 | `POST` | `/api/projects/:name/files/context` | Upload a file into `context/`. Body: `{ filename, content }` — `.md` only, **409** on duplicate. |
 
-**Write boundary:** `PUT`/`DELETE` only succeed under `context/` and `specs/`. Writing anywhere else (e.g. `PROJECT.md`) returns **403** — those files are owned by their conventions, not edited ad hoc. The boundary is checked on the resolved path: a path with `.`/`..` or empty segments (also percent-encoded), a backslash, or a symlink that leaves the area is refused with **403** as well. And **spec files are still never written by hand**: create them via `POST /api/projects/:name/specs/:taskId` (see Spec Index below), not via `PUT`.
+**Write boundary:** `PUT`/`DELETE` only succeed under `context/` and `specs/`. Writing anywhere else (e.g. `PROJECT.md`) returns **403** — those files are owned by their conventions, not edited ad hoc. The boundary is checked on the resolved path: a path with `.`/`..` or empty segments (also percent-encoded), a backslash, or a symlink that leaves the area is refused with **403** as well. And **spec files are still never written by hand**: create and change them through `/api/projects/:name/specs/:taskId` (see Spec Index below), not through the file `PUT`. The one exception is a file that route refuses as not the task's own (**409** `SPEC_NOT_OWN`): it is a shared document, so change it with the file `PUT`.
 
-Size limits apply (reads up to ~500 KB, writes up to ~100 KB, context uploads up to ~5 MB); larger payloads are rejected.
+**Changing an existing file:** always send `expectedVersion`, the `version` its `GET` returned (an opaque string — send it back unchanged). If the file changed since, the answer is **409** with the current `version` and nothing is written: read again and redo your edit. A new file needs no `expectedVersion`.
+
+Size limits apply: files are read up to 5 MB (a spec linked to a task up to 15 MB) and written up to 100 KB, context uploads take up to 5 MB and the spec `PUT` up to 15 MB. Larger payloads are rejected.
 
 ## Spec Index
 
 Spec files live under `specs/` and are **never written by hand** — create them
-via `POST /api/projects/{project}/specs/{taskId}`, which assigns the canonical
-name `specs/{taskId}-{slug}.md`, links the file to the task, and updates the
-index. `specs/_index.json` maps FlowBoard task IDs to spec file paths:
+via `POST /api/projects/{project}/specs/{taskId}` (or pass `spec` to the task
+create call), which assigns the canonical name `specs/{taskId}-{slug}.md`,
+links the file to the task, and updates the index. `specs/_index.json` maps
+FlowBoard task IDs to spec file paths:
 ```json
 {
   "T-042": "specs/T-042-auth-flow.md",
   "T-043": "specs/T-043-data-model.md"
 }
 ```
+
+### Changing a spec
+
+Read it with `GET /api/projects/{project}/files/<specFile>` — the answer carries
+`content` and `version` — then send the whole new text:
+
+```
+PUT /api/projects/{project}/specs/{taskId}
+{ "content": "<new markdown>", "expectedVersion": "<version you read>" }
+```
+
+The link and the file name stay. `expectedVersion` is required: **400** without
+it, **409** `SPEC_VERSION_CONFLICT` when the spec changed since you read it.
+Both change nothing and name the current `version`. After a conflict, read the
+spec again and redo your edit on the new text. A task without a spec answers
+**404** — create it with `POST`.
+
+Only the task's own spec is changed this way. A linked `context/` document, or a
+file that another task links too, answers **409** `SPEC_NOT_OWN`: it is a shared
+document, so edit it with the file API, sending `expectedVersion`.
 
 ## Project Registry & State
 

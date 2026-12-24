@@ -60,7 +60,7 @@ Legend: ✅ done · 🔲 planned (tracked task) · ⬜ not yet considered · `�
 | Auth Model | Telegram init-data; ordered bot→agent mapping; JWT rebinding; loopback bypass; `ALLOWED_USER_IDS` | ✅ [auth-model.md](auth-model.md) | ✅ ADR-0028, ADR-0030, ADR-0046 | — |
 | External-Agent Discovery | `/api/info`; self-onboarding snippet; lazy registration | ✅ [external-agent-discovery.md](external-agent-discovery.md) | ✅ ADR-0011 | — |
 | Snippet / Doctor | Drift detection; install-trigger marker injection; legacy advisory | ✅ [snippet-doctor.md](snippet-doctor.md) | ✅ ADR-0006 | — |
-| Project File Structure | `PROJECT.md`, `SESSIONS.md`, `specs/`, `context/` roles | ✅ [project-file-structure.md](project-file-structure.md) | ⬜ none (predates ADRs) | — |
+| Project File Structure | `PROJECT.md`, `SESSIONS.md`, `specs/`, `context/` roles | ✅ [project-file-structure.md](project-file-structure.md) | ✅ ADR-0047 (spec changes; file roles predate ADRs) | — |
 | Telegram Mini App | Mobile UI shell; multi-bot HMAC-SHA256 verification; tunnel options | ✅ [telegram-mini-app.md](telegram-mini-app.md) | ✅ ADR-0028, ADR-0030 | — |
 | Smart Search | Cross-project palette; query parser + operators; typo-tolerant | ✅ [smart-search.md](smart-search.md) | ⬜ none yet | — |
 | Mobile & Touch | Responsive UI; Pointer-Events DnD; full-screen sheets; safe-area | ✅ [mobile-and-touch.md](mobile-and-touch.md) | ⬜ none yet | — |

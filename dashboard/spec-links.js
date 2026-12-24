@@ -5,10 +5,15 @@
 // use. The path authorization is injected by the caller (`resolve`, the
 // server's editable-area check), so nothing here widens what a path may reach.
 
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
 const SPEC_PREFIX = 'specs/';
+
+// The largest spec FlowBoard reads, hands out or writes: more would stall or
+// crash the server, and the Control UI cannot carry it.
+const SPEC_FILE_MAX_BYTES = 15 * 1024 * 1024;
 
 /** lstat that tells "not there" apart from "cannot tell" (which throws). */
 function lstatIfPresent(filePath) {
@@ -76,6 +81,19 @@ function freeSpecPath({ projectDir, index, taskId, relPath }) {
   }
 }
 
+/** Give a written file its name without ever replacing one. */
+function moveToNewName(fromPath, toPath) {
+  try {
+    fs.linkSync(fromPath, toPath);
+  } catch (err) {
+    // Volumes without hard links: rename, after making sure the name is free.
+    if (err.code === 'EEXIST' || lstatIfPresent(toPath)) throw err;
+    fs.renameSync(fromPath, toPath);
+    return;
+  }
+  try { fs.unlinkSync(fromPath); } catch (e) { console.warn('[spec] draft left behind:', e.message); }
+}
+
 /**
  * fsync a directory so that new or renamed entries survive a power loss.
  * False when that failed; platforms that cannot sync directories count as done,
@@ -96,6 +114,40 @@ function syncDirectory(dir) {
   }
 }
 
+/**
+ * True when `filePath` reaches the project's spec index: as the file that is
+ * there (another spelling, a hard link), or, before there is one, by a name a
+ * volume may fold to it.
+ */
+function namesSpecsIndex(projectDir, filePath) {
+  const folded = filePath.normalize('NFKC').replace(/\p{Cf}/gu, '').toUpperCase().toLowerCase();
+  if (folded === `${SPEC_PREFIX}_index.json`) return true;
+  const identity = fileIdentity(path.resolve(projectDir, filePath));
+  return identity !== null && identity === fileIdentity(path.join(projectDir, SPEC_PREFIX, '_index.json'));
+}
+
+/**
+ * The version of a file as the file API names it: `mtime:size`. A volume that
+ * only keeps whole seconds cannot tell two writes apart that way, so there a
+ * digest of the content is part of it.
+ */
+function fileVersion(stat, readBytes) {
+  const version = `${stat.mtimeMs}:${stat.size}`;
+  if (stat.mtimeMs % 1000 !== 0 || stat.size > SPEC_FILE_MAX_BYTES || !stat.isFile()) return version;
+  try {
+    return `${version}:${crypto.createHash('sha256').update(readBytes()).digest('hex').slice(0, 16)}`;
+  } catch {
+    return version; // unreadable: the caller has no content to compare either
+  }
+}
+
+/** A rewritten file never keeps or goes back to its earlier modification time. */
+function advanceMtime(filePath, previousMs) {
+  if (fs.statSync(filePath).mtimeMs > previousMs) return;
+  const later = new Date(previousMs + 1);
+  fs.utimesSync(filePath, later, later);
+}
+
 /** Write a file that must not exist yet and have its content on disk. */
 function writeNewFileSynced(filePath, content, onCreated) {
   const fd = fs.openSync(filePath, 'wx');
@@ -106,6 +158,32 @@ function writeNewFileSynced(filePath, content, onCreated) {
   } finally {
     fs.closeSync(fd);
   }
+}
+
+/**
+ * Replace the content of an existing file in one step: a failed write leaves
+ * the old content. `isUnchanged` is asked once more right before the swap, so
+ * an edit made on disk meanwhile stays (code FILE_CHANGED). Returns the new
+ * stat.
+ */
+function replaceFileSynced(filePath, content, isUnchanged) {
+  const before = fs.statSync(filePath);
+  const tmpPath = path.join(path.dirname(filePath), `._spec.${process.pid}.tmp`);
+  try {
+    fs.rmSync(tmpPath, { force: true });
+    writeNewFileSynced(tmpPath, content);
+    fs.chmodSync(tmpPath, before.mode & 0o777);
+    advanceMtime(tmpPath, before.mtimeMs);
+    if (!isUnchanged()) {
+      throw Object.assign(new Error('The file changed while it was being written'), { code: 'FILE_CHANGED' });
+    }
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try { fs.rmSync(tmpPath, { force: true }); } catch { /* nothing to clean up */ }
+    throw err;
+  }
+  syncDirectory(path.dirname(filePath));
+  return fs.statSync(filePath);
 }
 
 // `specs/T-001-foo.md` of a task that becomes T-007 is named after T-007.
@@ -227,9 +305,16 @@ function stageSpecTransfer({ fromDir, toDir, fromIndex, toIndex, tasks, resolve 
 }
 
 module.exports = {
+  SPEC_FILE_MAX_BYTES,
+  advanceMtime,
+  fileVersion,
   freeSpecPath,
+  namesSpecsIndex,
+  otherLinkers,
+  replaceFileSynced,
   soleSpecFile,
   stageSpecTransfer,
   syncDirectory,
   writeNewFileSynced,
+  moveToNewName,
 };

@@ -112,7 +112,7 @@ untrusted text.
 Rules:
 - One task per coherent unit of work. Use `POST /api/projects/:name/tasks`.
 - If the work has identifiable sub-steps, create subtasks (use `parentId` with the parent task's id).
-- If the task needs a spec (multi-file, new UI, complex logic, unclear scope), create one via `POST /api/projects/:name/specs/:taskId`.
+- If the task needs a spec (multi-file, new UI, complex logic, unclear scope), create one via `POST /api/projects/:name/specs/:taskId` (or pass `spec` when creating the task). Change an existing spec with `PUT` on the same path (see the `files` rule section).
 - Do NOT create tasks for every offhand remark — only when the user is clearly requesting work, or the request has an actionable scope.
 - Do NOT create speculative tasks. If the user says "maybe" / "someday" / "later", leave it as conversation, not a task.
 

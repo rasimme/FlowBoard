@@ -87,6 +87,7 @@ ADRs are numbered monotonically: `0001`, `0002`, …. Numbers are assigned at me
 - [ADR-0044](0044-project-activity-from-live-claims-and-recent-bindings.md) — Project activity is derived from live claims and recent session bindings; it drives the sidebar dot and the viewer's start project (2026-11-17)
 - [ADR-0045](0045-bounded-transient-noise-compaction.md) — Bounded exception to the append-only events table: offline, archived compaction of transient stuck-indicator noise and no-op metadata rewrites; the monitor persists only material indicator changes (2026-12-14)
 - [ADR-0046](0046-host-allowlist-for-loopback-admission.md) — Host allowlist for loopback admission: answer only for loopback names, IP literals and configured host names (`421` otherwise); closes DNS-rebinding reads while loopback agents stay credential-free (2026-12-19; builds on ADR-0029, ADR-0033)
+- [ADR-0047](0047-spec-changes-through-the-spec-route.md) — Specs are changed through the spec route with a mandatory file version; only the task's own spec, under the path rules of the file API (2026-12-24)
 
 ## See also
 

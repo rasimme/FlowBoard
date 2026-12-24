@@ -139,11 +139,19 @@ const projectBundleImporter = createProjectBundleImporter({
   lifecycle: projectLifecycle,
 });
 const { formatSessionEntry, insertEntry } = require('./session-log.js');
-const { freeSpecPath, soleSpecFile } = require('./spec-links.js');
+const { freeSpecPath, moveToNewName, soleSpecFile, writeNewFileSynced } = require('./spec-links.js');
 const {
   normalizeStoredWorkState,
   resolveWorkStatePayload,
 } = require('./work-state.js');
+const {
+  SPEC_FILE_MAX_BYTES,
+  advanceMtime,
+  fileVersion,
+  namesSpecsIndex,
+  otherLinkers,
+  replaceFileSynced,
+} = require('./spec-links.js');
 
 // Gateway webhook config (for project-switch wake events).
 // Resolution contract (docs/reference/env-vars.md): OPENCLAW_-prefixed vars
@@ -746,11 +754,14 @@ app.use('/api/', laneLimiter.middleware());
 // that route or it would consume the upload before the media/UTF-8 checks run.
 const globalJsonParser = express.json();
 const CONTEXT_UPLOAD_PATH = /^\/api\/projects\/[^/]+\/files\/context\/?$/i;
+const SPEC_UPDATE_PATH = /^\/api\/projects\/[^/]+\/specs\/[^/]+\/?$/i;
 app.use((req, res, next) => {
   if (req.method === 'POST' && /^\/api\/projects\/import(?:\/preview)?$/i.test(req.path)) return next();
   // The context upload route carries its own 5 MB parser (T-516). Parsing it
   // here first applied the default 100 KB limit and rejected larger files.
   if (req.method === 'POST' && CONTEXT_UPLOAD_PATH.test(req.path)) return next();
+  // So does the spec update (T-511).
+  if (req.method === 'PUT' && SPEC_UPDATE_PATH.test(req.path)) return next();
   return globalJsonParser(req, res, next);
 });
 
@@ -1821,12 +1832,21 @@ function specTargetExists(projectName, specFile) {
   try { return fs.statSync(safe.resolved).isFile(); } catch { return false; }
 }
 
+// A file some task links as its spec, inside the editable areas.
+function isLinkedSpec(projectName, filePath) {
+  return Object.values(hzlService.getSpecsIndex(projectName)).includes(filePath) && specTargetExists(projectName, filePath);
+}
+
 // The handoff and claim paths hand out spec text through the same guard that
 // decides `specExists` (T-542-1).
 function readTaskSpec(projectName, specFile) {
   const safe = resolveEditableProjectFile(path.join(PROJECTS_DIR, projectName), specFile, { forWrite: false });
   if (!safe.ok) return null;
-  try { return fs.readFileSync(safe.resolved, 'utf8'); } catch { return null; }
+  try {
+    // Too large to read: answer with the size, the assignment says so (T-511).
+    const { size } = fs.statSync(safe.resolved);
+    return size > SPEC_FILE_MAX_BYTES ? { bytes: size } : fs.readFileSync(safe.resolved, 'utf8');
+  } catch { return null; }
 }
 hzlService.configureProjectContent({ projectsDir: PROJECTS_DIR, readSpec: readTaskSpec });
 
@@ -3171,30 +3191,26 @@ app.post('/api/projects/:name/tasks', (req, res) => {
       if (item.priority !== undefined && !normalizePriority(item.priority)) return res.status(400).json({ error: `Invalid priority "${item.priority}" — use low, medium or high` });
       if (item.status !== undefined && !['backlog', 'open', 'in-progress', 'review', 'done', 'archived'].includes(item.status)) return res.status(400).json({ error: `Invalid status "${item.status}"` });
       if (item.tags !== undefined && (!Array.isArray(item.tags) || item.tags.some(tag => typeof tag !== 'string'))) return res.status(400).json({ error: 'tags must be an array of strings' });
+      if (inlineSpecError(item.spec)) return res.status(400).json({ error: inlineSpecError(item.spec) });
       if (item.parentId !== undefined || item.forceId !== undefined) return res.status(400).json({ error: 'batch items cannot set parentId or forceId' });
     }
-    const created = [];
     try {
       const discipline = getProjectDiscipline(req.params.name);
-      const createBatchItem = (item, parentId = null) => {
-        const reasons = taskDiscipline.reasonsFor({ discipline, title: item.title.trim(), description: item.description });
-        const priority = item.priority !== undefined
-          ? normalizePriority(item.priority)
-          : (parentId ? normalizePriority(batchParent.priority) : 'medium');
-        const task = hzlService.createTaskWithPolicy(req.params.name, { title: item.title.trim(), priority: priority || 'medium', parentId, status: item.status || 'backlog', description: item.description || '', ...(item.tags !== undefined ? { tags: item.tags } : {}), ...(reasons.length ? { structureReview: taskDiscipline.review(reasons) } : {}) }, { origin: 'tasks-api', principal: governance.resolvePrincipal(req), governanceMode: 'compat', taskDiscipline: discipline });
-        created.push(task.id); return task;
-      };
-      const parent = createBatchItem(batchParent, null);
-      const subtasks = batchChildren.map(item => createBatchItem(item, parent.id));
+      const specs = [batchParent, ...batchChildren].map(item => item.spec);
+      const [parent, ...subtasks] = createTasksWithSpecs(req.params.name, specs, (create) => {
+        const createBatchItem = (item, parentId = null) => {
+          const reasons = taskDiscipline.reasonsFor({ discipline, title: item.title.trim(), description: item.description });
+          const priority = item.priority !== undefined
+            ? normalizePriority(item.priority)
+            : (parentId ? normalizePriority(batchParent.priority) : 'medium');
+          return create({ title: item.title.trim(), priority: priority || 'medium', parentId, status: item.status || 'backlog', description: item.description || '', ...(item.tags !== undefined ? { tags: item.tags } : {}), ...(reasons.length ? { structureReview: taskDiscipline.review(reasons) } : {}) }, { origin: 'tasks-api', principal: governance.resolvePrincipal(req), governanceMode: 'compat', taskDiscipline: discipline });
+        };
+        const { id } = createBatchItem(batchParent, null);
+        for (const item of batchChildren) createBatchItem(item, id);
+      });
       return res.json({ ok: true, batch: true, parent: taskWithSpecStatus(req.params.name, parent), subtasks: subtasks.map(t => taskWithSpecStatus(req.params.name, t)) });
     } catch (err) {
-      for (const id of created.reverse()) {
-        try {
-          const task = hzlService.getTask(req.params.name, id, { includeArchived: true });
-          if (task) hzlService.purgeTaskForCreationRollback(req.params.name, task);
-        } catch (rollbackError) { console.error('[batch-create rollback]', rollbackError); }
-      }
-      return res.status(err.status || 400).json({ error: err.message, code: err.code || 'BATCH_CREATE_FAILED' });
+      return res.status(err.status || 400).json({ error: err.message, code: err.code || 'BATCH_CREATE_FAILED', leftoverTaskIds: err.leftoverTaskIds });
     }
   }
   const { title, priority, parentId } = req.body;
@@ -3239,6 +3255,10 @@ app.post('/api/projects/:name/tasks', (req, res) => {
     return res.status(400).json({ error: 'description must be a string of at most 16KB' });
   }
 
+  if (inlineSpecError(req.body.spec)) {
+    return res.status(400).json({ error: inlineSpecError(req.body.spec) });
+  }
+
   // Validate canonical work-state before creating anything.
   if (Object.prototype.hasOwnProperty.call(req.body, 'blocked')) {
     return res.status(400).json({ error: 'blocked is retired; use workState', code: 'LEGACY_BLOCKED_RETIRED' });
@@ -3262,16 +3282,13 @@ app.post('/api/projects/:name/tasks', (req, res) => {
   // every time, which is how spec-shaped content ended up in a field meant
   // for a one-line summary. Making the right path the short one is the
   // actual lever; the flag alone never moved anybody.
-  const inlineSpec = typeof req.body.spec === 'string' && req.body.spec.trim()
-    ? req.body.spec
-    : null;
   const structureReasons = taskDiscipline.reasonsFor({
     discipline,
     title: cleanTitle,
     description: req.body.description,
   });
   try {
-    const task = hzlService.createTaskWithPolicy(req.params.name, {
+    const [created] = createTasksWithSpecs(req.params.name, [req.body.spec], create => create({
       title: cleanTitle,
       priority: effectivePriority,
       parentId: parentId || null,
@@ -3291,27 +3308,7 @@ app.post('/api/projects/:name/tasks', (req, res) => {
       taskDiscipline: discipline,
       sourceContext: req.body.sourceContext,
       structuredDecisions: req.body.structuredDecisions,
-    });
-    let created = task;
-    if (inlineSpec) {
-      // All or nothing, like the batch create: a task that promised a spec
-      // and did not get one is worse than no task, because nothing marks it
-      // as incomplete.
-      try {
-        writeSpecFileForTask(req.params.name, task, inlineSpec);
-        created = hzlService.getTask(req.params.name, task.id) || task;
-      } catch (specErr) {
-        // Same rollback call the Specify persistence uses when a spec write
-        // fails after its tasks already exist (see the createdTaskIds unwind).
-        try { hzlService.deleteTask(req.params.name, task.id, 'all'); } catch (cleanupErr) {
-          console.warn('[spec] rollback failed for', task.id, cleanupErr.message);
-        }
-        return res.status(500).json({
-          error: `Task rolled back — the spec could not be written: ${specErr.message}`,
-          code: 'SPEC_WRITE_FAILED',
-        });
-      }
-    }
+    }));
     const response = { ok: true, task: taskWithSpecStatus(req.params.name, created) };
     try {
       const r = getTaskReminder(created, 'create', null, null, structureReasons, req.params.name);
@@ -3319,7 +3316,9 @@ app.post('/api/projects/:name/tasks', (req, res) => {
     } catch (e) { console.warn('[reminder]', e); }
     return res.json(response);
   } catch (err) {
-    if (err?.status) return res.status(err.status).json({ error: err.message, code: err.code });
+    if (err?.status || err?.leftoverTaskIds) {
+      return res.status(err.status || 500).json({ error: err.message, code: err.code, leftoverTaskIds: err.leftoverTaskIds });
+    }
     console.error('[api]', err); return res.status(500).json({ error: 'Internal server error' });
   }
 });
@@ -3608,6 +3607,7 @@ app.delete('/api/projects/:name/tasks/trash', (req, res) => {
     audit({ action: 'trash.empty', project: req.params.name, target: `removed:${result.removed}` }, req);
     return res.json({ ok: true, removed: result.removed, failed: result.failed, ...(result.keptSpecs?.length ? { keptSpecs: result.keptSpecs } : {}) });
   } catch (err) {
+    if (err.code === 'SPEC_INDEX_UNREADABLE') return res.status(err.status).json({ error: err.message, code: err.code });
     console.error('[api]', err);
     return res.status(500).json({ error: 'Internal server error' });
   }
@@ -3719,7 +3719,12 @@ function buildFileTree(projectName, { includeHidden = false } = {}) {
         const hidden = !isEditorVisible(relPath);
         if (hidden && !includeHidden) continue;
         const stat = fs.statSync(fullPath);
-        const version = `${stat.mtimeMs}:${stat.size}`;
+        // The same version the read route names, from a file it would serve.
+        const version = fileVersion(stat, () => {
+          const safe = resolveProjectFile(projectDir, relPath, { forWrite: false });
+          if (!safe.ok) throw new Error(safe.error);
+          return fs.readFileSync(safe.resolved);
+        });
         entries.push({
           name: item.name,
           path: relPath,
@@ -3848,6 +3853,17 @@ function lstatOrNull(p) {
   try { return fs.lstatSync(p); } catch { return null; }
 }
 
+// The version of the file at `filePath` right now, null when there is none.
+function currentVersion(filePath) {
+  const stat = lstatOrNull(filePath);
+  return stat?.isFile() ? fileVersion(stat, () => fs.readFileSync(filePath)) : null;
+}
+
+const SPEC_TOO_LARGE = Object.freeze({
+  error: `Spec too large: FlowBoard reads and writes specs up to ${SPEC_FILE_MAX_BYTES / 1024 / 1024} MB`,
+  code: 'SPEC_TOO_LARGE',
+});
+
 /**
  * Authorize a project-relative path for a write/delete in an editable area
  * (T-538). The area is checked on the RESOLVED path, not on the raw string:
@@ -3870,9 +3886,7 @@ function resolveEditableProjectFile(projectDir, filePath, { forWrite = true } = 
   if (segments.some(s => s === '' || s === '.' || s === '..')) return deny('Invalid file path');
   if (segments.length < 2 || !EDITABLE_AREAS.includes(segments[0])) return deny();
   // The spec index is bookkeeping owned by the server, never a file target.
-  if (segments.length === 2 && segments[0] === 'specs' && segments[1] === '_index.json') {
-    return deny('specs/_index.json is managed by the server');
-  }
+  if (namesSpecsIndex(projectDir, filePath)) return deny('specs/_index.json is managed by the server');
 
   const safe = resolveProjectFile(projectDir, filePath, { forWrite });
   if (!safe.ok) return safe;
@@ -3941,14 +3955,17 @@ app.get('/api/projects/:name/files/{*filePath}', (req, res) => {
 
   const stat = fs.statSync(resolved);
   // Same ceiling as the context upload, so a file that can be uploaded can
-  // also be opened (T-516).
+  // also be opened (T-516). A spec a task links goes up to the spec limit: the
+  // note on a shortened spec names this address (T-511).
   if (stat.size > 5 * 1024 * 1024) {
-    return res.status(413).json({ error: 'File too large (max 5MB)' });
+    if (!isLinkedSpec(req.params.name, filePath)) return res.status(413).json({ error: 'File too large (max 5MB)' });
+    if (stat.size > SPEC_FILE_MAX_BYTES) return res.status(413).json(SPEC_TOO_LARGE);
   }
 
   try {
-    const content = fs.readFileSync(resolved, 'utf8');
-    const version = `${stat.mtimeMs}:${stat.size}`;
+    const bytes = fs.readFileSync(resolved);
+    const content = bytes.toString('utf8');
+    const version = fileVersion(stat, () => bytes);
     res.json({
       path: filePath,
       content,
@@ -3976,7 +3993,7 @@ app.put('/api/projects/:name/files/{*filePath}', (req, res) => {
   if (!safe.ok) return res.status(safe.code).json({ error: safe.code === 403 && safe.error.startsWith('Only files') ? 'Only files in context/ and specs/ can be written' : safe.error });
   const resolved = safe.resolved;
 
-  const { content } = req.body;
+  const { content, expectedVersion } = req.body;
   if (content === undefined) return res.status(400).json({ error: 'Content required' });
   if (Buffer.byteLength(content, 'utf8') > 100 * 1024) return res.status(413).json({ error: 'Content too large (max 100KB)' });
 
@@ -3993,9 +4010,20 @@ app.put('/api/projects/:name/files/{*filePath}', (req, res) => {
       return res.status(409).json({ error: 'Path is a directory' });
     }
 
+    // Optional: with it, an edit made since the caller read the file is not
+    // overwritten (T-511). Without it the file is written as before.
+    if (expectedVersion !== undefined) {
+      const current = currentVersion(resolved);
+      if (expectedVersion !== current) {
+        return res.status(409).json({ error: 'The file has changed since that version; read it again', code: 'FILE_VERSION_CONFLICT', version: current });
+      }
+    }
+
+    const previous = lstatOrNull(resolved);
     fs.writeFileSync(resolved, content);
+    if (previous) advanceMtime(resolved, previous.mtimeMs);
     const stat = fs.statSync(resolved);
-    const version = `${stat.mtimeMs}:${stat.size}`;
+    const version = fileVersion(stat, () => fs.readFileSync(resolved));
     res.json({
       ok: true,
       path: filePath,
@@ -4047,7 +4075,7 @@ app.post('/api/projects/:name/files/context', express.json({ limit: '5mb' }), (r
     fs.mkdirSync(contextDir, { recursive: true });
     fs.writeFileSync(resolved, content, { flag: 'wx' });
     const stat = fs.statSync(resolved);
-    const version = `${stat.mtimeMs}:${stat.size}`;
+    const version = fileVersion(stat, () => fs.readFileSync(resolved));
     res.json({
       ok: true,
       path: `context/${filename}`,
@@ -4119,7 +4147,11 @@ app.post('/api/projects/:name/specs/:taskId', (req, res) => {
 
   if (task.specFile) {
     if (specTargetExists(req.params.name, task.specFile)) {
-      return res.status(409).json({ error: 'Task already has a spec file', specFile: task.specFile });
+      return res.status(409).json({
+        error: `Task already has a spec file — change it with PUT /api/projects/${req.params.name}/specs/${taskId}`,
+        code: 'SPEC_EXISTS',
+        specFile: task.specFile,
+      });
     }
     // stale link — allow recreation
   }
@@ -4145,6 +4177,85 @@ app.post('/api/projects/:name/specs/:taskId', (req, res) => {
   // rule stated twice.
   const updatedTask = hzlService.getTask(req.params.name, task.id);
   return res.json({ ok: true, specFile: specFileRelPath, taskId, task: taskWithSpecStatus(req.params.name, updatedTask) });
+});
+
+// A spec that can be read can be changed: the body limit leaves room for the
+// largest one with its JSON escaping.
+const specUpdateParser = express.json({ limit: '32mb' });
+function parseSpecUpdate(req, res, next) {
+  specUpdateParser(req, res, err => (err?.type === 'entity.too.large' ? res.status(413).json(SPEC_TOO_LARGE) : next(err)));
+}
+
+// PUT /api/projects/:name/specs/:taskId — change the linked spec (T-511).
+// Link and file name stay. `expectedVersion` is the file API's `version`, so an
+// edit made since the caller read the spec is never overwritten.
+app.put('/api/projects/:name/specs/:taskId', parseSpecUpdate, (req, res) => {
+  const { name, taskId } = req.params;
+  if (!projectVisibleToFileApi(name) || !projectExists(name)) return res.status(404).json({ error: 'Project not found' });
+  const task = hzlService.getTask(name, taskId);
+  if (!task) return res.status(404).json({ error: `Task ${taskId} not found` });
+  try {
+    // With an unreadable index a linked task looks like one without a spec.
+    hzlService.assertSpecsIndexReadable(name);
+  } catch (err) {
+    return res.status(err.status).json({ error: err.message, code: err.code });
+  }
+  const noSpec = () => res.status(404).json({
+    error: `Task ${taskId} has no spec file — create one with POST /api/projects/${name}/specs/${taskId}`,
+    code: 'SPEC_NOT_FOUND',
+  });
+  if (!task.specFile) return noSpec();
+
+  // Same resolved-path authorization as the file API (T-538).
+  const projectDir = path.join(PROJECTS_DIR, name);
+  const safe = resolveEditableProjectFile(projectDir, task.specFile, { forWrite: true });
+  if (!safe.ok) return res.status(safe.code).json({ error: safe.error });
+  const stat = lstatOrNull(safe.resolved);
+  if (!stat?.isFile()) return noSpec();
+
+  // Only the task's own spec, by the rule task delete follows: a context
+  // document or a file other tasks link is not this task's to overwrite.
+  const others = otherLinkers(projectDir, hzlService.getSpecsIndex(name), safe.resolved, new Set([taskId]));
+  if (!safe.relative.startsWith('specs/') || others.length) {
+    const why = others.length ? `is also linked by ${others.join(', ')}` : 'is a context document';
+    return res.status(409).json({
+      error: `${safe.relative} ${why}, so it is not this task's own spec. Edit the shared document with PUT /api/projects/${name}/files/${safe.relative} and send expectedVersion, the version its GET returns`,
+      code: 'SPEC_NOT_OWN',
+    });
+  }
+
+  // Nothing below yields to the event loop, so no other request can change the
+  // file between the version check and the write.
+  if (stat.size > SPEC_FILE_MAX_BYTES) return res.status(413).json(SPEC_TOO_LARGE);
+  const before = fs.readFileSync(safe.resolved);
+  const version = fileVersion(stat, () => before);
+  const { content, expectedVersion } = req.body || {};
+  if (expectedVersion === undefined || expectedVersion === null || expectedVersion === '') {
+    return res.status(400).json({ error: 'expectedVersion is required', code: 'SPEC_VERSION_REQUIRED', version });
+  }
+  const conflict = current => res.status(409).json({
+    error: 'The spec has changed since that version; read it again', code: 'SPEC_VERSION_CONFLICT', version: current,
+  });
+  if (expectedVersion !== version) return conflict(version);
+  if (typeof content !== 'string' || !content.trim()) {
+    return res.status(400).json({ error: 'content (non-empty string) is required', code: 'SPEC_CONTENT_REQUIRED', version });
+  }
+  if (Buffer.byteLength(content, 'utf8') > SPEC_FILE_MAX_BYTES) return res.status(413).json(SPEC_TOO_LARGE);
+
+  // An edit made directly on disk is not held back by the above; look again
+  // right before the swap.
+  const unchanged = () => {
+    try { return fs.readFileSync(safe.resolved).equals(before); } catch { return false; }
+  };
+  let written;
+  try {
+    written = replaceFileSynced(safe.resolved, content, unchanged);
+  } catch (err) {
+    if (err.code === 'FILE_CHANGED') return conflict(currentVersion(safe.resolved));
+    console.error('[spec] update failed:', err.message);
+    return res.status(500).json({ error: 'The spec could not be written; it is unchanged', code: 'SPEC_WRITE_FAILED' });
+  }
+  return res.json({ ok: true, specFile: task.specFile, taskId, version: fileVersion(written, () => Buffer.from(content, 'utf8')), task: taskWithSpecStatus(name, task) });
 });
 
 // POST /api/projects/:name/sessions — append a SESSIONS.md entry (T-375-3).
@@ -4185,6 +4296,12 @@ app.post('/api/projects/:name/sessions', (req, res) => {
  * and by Specify persistence; never duplicate this logic.
  */
 function writeSpecFileForTask(projectName, task, content) {
+  return addSpecFile(projectName, task, (target, created) => writeNewFileSynced(target, content, created));
+}
+
+// Name a new spec file after its task and link it. `place(path, created)` puts
+// the file there without replacing one and calls `created` once it exists.
+function addSpecFile(projectName, task, place) {
   const slug = task.title.toLowerCase()
     .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue')
     .replace(/ß/g, 'ss')
@@ -4205,16 +4322,129 @@ function writeSpecFileForTask(projectName, task, content) {
   const safe = resolveEditableProjectFile(projectDir, specFileRelPath, { forWrite: true });
   if (!safe.ok) throw new Error(`Refusing to write spec ${specFileRelPath}: ${safe.error}`);
   fs.mkdirSync(path.dirname(safe.resolved), { recursive: true });
-  fs.writeFileSync(safe.resolved, content, { flag: 'wx' });
 
+  let created = false;
   try {
+    place(safe.resolved, () => { created = true; });
     hzlService.setSpecLink(projectName, task.id, specFileRelPath);
   } catch (err) {
-    // Nothing links the file just written; do not leave it behind.
-    try { fs.unlinkSync(safe.resolved); } catch (e) { console.warn('[spec] unlinked spec left behind:', e.message); }
+    // Nothing links the file just written (possibly in part); do not leave it
+    // behind.
+    if (created) {
+      try { fs.unlinkSync(safe.resolved); } catch (e) { console.warn('[spec] unlinked spec left behind:', e.message); }
+    }
     throw err;
   }
   return specFileRelPath;
+}
+
+// A spec passed at creation is text or absent. Anything else is refused rather
+// than dropped without a word (T-492).
+function inlineSpecError(spec) {
+  return spec === undefined || spec === null || typeof spec === 'string' ? null : 'spec must be a string';
+}
+
+/**
+ * Write the text of a spec whose task does not exist yet, under a hidden name in
+ * specs/. Returns that path; nothing is left behind when writing fails.
+ */
+function writeSpecDraft(projectName, content) {
+  const projectDir = path.join(PROJECTS_DIR, projectName);
+  const safe = resolveEditableProjectFile(projectDir, `specs/._draft.${crypto.randomUUID()}.tmp`, { forWrite: true });
+  if (!safe.ok) throw new Error(`Refusing to write a spec: ${safe.error}`);
+  fs.mkdirSync(path.dirname(safe.resolved), { recursive: true });
+  let created = false;
+  try {
+    writeNewFileSynced(safe.resolved, content, () => { created = true; });
+  } catch (err) {
+    if (created) fs.rmSync(safe.resolved, { force: true });
+    throw err;
+  }
+  return safe.resolved;
+}
+
+/**
+ * Tasks and their specs are created as one unit, for a single task and for a
+ * parent with subtasks alike (T-492). `specs[i]` belongs to the i-th task that
+ * `build` makes through `create(opts, context)`. The texts reach the disk before
+ * any task exists, so what a full disk cannot take fails with nothing to undo.
+ * On a failure no task and no spec file of the request remains; tasks that
+ * cannot be removed are named on the error (`leftoverTaskIds`). Returns the
+ * tasks in the order of creation.
+ */
+function createTasksWithSpecs(projectName, specs, build) {
+  const drafts = [];
+  const taskIds = [];
+  const written = [];
+  const writing = (step) => {
+    try {
+      return step();
+    } catch (err) {
+      throw Object.assign(new Error(`the spec could not be written: ${err.message}`), { status: 500, code: 'SPEC_WRITE_FAILED' });
+    }
+  };
+  const dropDrafts = () => {
+    for (const draft of drafts.filter(Boolean)) {
+      try { fs.rmSync(draft, { force: true }); } catch (e) { console.warn('[spec] draft left behind:', e.message); }
+    }
+  };
+  try {
+    specs.forEach((spec, i) => {
+      if (spec?.trim()) drafts[i] = writing(() => writeSpecDraft(projectName, spec));
+    });
+    build((opts, context) => {
+      const draft = drafts[taskIds.length];
+      const task = hzlService.createTaskWithPolicy(projectName, opts, context);
+      taskIds.push(task.id);
+      if (draft) {
+        const specFile = writing(() => addSpecFile(projectName, task, (target, created) => {
+          moveToNewName(draft, target);
+          created();
+        }));
+        written.push({ taskId: task.id, specFile });
+      }
+      return task;
+    });
+  } catch (err) {
+    dropDrafts(); // first: that frees space which removing the tasks may need
+    const left = discardCreatedTasks(projectName, taskIds, written);
+    if (err.leftoverTaskId) left.push(err.leftoverTaskId);
+    if (left.length) {
+      err.leftoverTaskIds = left;
+      err.message = `Creation failed (${err.message}) and was not fully undone. These tasks remain, remove them before retrying: ${left.join(', ')}`;
+    } else if (err.code === 'SPEC_WRITE_FAILED') {
+      err.message = `No task was created — ${err.message}`;
+    }
+    throw err;
+  }
+  dropDrafts();
+  // Read again: the specs were linked after the tasks were returned.
+  return taskIds.map(id => hzlService.getTask(projectName, id, { includeArchived: true }));
+}
+
+// Tasks are purged, not archived: a failed request leaves no record behind.
+// Returns the ids of those that could not be removed.
+function discardCreatedTasks(projectName, taskIds, written) {
+  const projectDir = path.join(PROJECTS_DIR, projectName);
+  for (const { taskId, specFile } of written) {
+    try {
+      const safe = resolveEditableProjectFile(projectDir, specFile, { forWrite: true });
+      if (!safe.ok) throw new Error(safe.error);
+      fs.rmSync(safe.resolved, { force: true });
+      hzlService.setSpecLink(projectName, taskId, null);
+    } catch (e) { console.warn(`[create rollback] spec ${specFile} not fully removed:`, e.message); }
+  }
+  const left = [];
+  for (const id of [...taskIds].reverse()) {
+    try {
+      const task = hzlService.getTask(projectName, id, { includeArchived: true });
+      if (task) hzlService.purgeTaskForCreationRollback(projectName, task);
+    } catch (e) {
+      console.error(`[create rollback] task ${id} left behind:`, e.message);
+      left.unshift(id);
+    }
+  }
+  return left;
 }
 
 

@@ -559,7 +559,15 @@
       "path": "/api/projects/:name/specs/:taskId",
       "auth": "user",
       "group": "specs",
-      "doc": null
+      "doc": "api/tasks.md"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/projects/:name/specs/:taskId",
+      "auth": "user",
+      "group": "specs",
+      "description": "Change the content of a task's linked spec; expectedVersion is required.",
+      "doc": "api/tasks.md"
     },
     {
       "method": "POST",

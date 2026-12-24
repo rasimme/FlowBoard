@@ -6,6 +6,9 @@
 // One shot.
 //   moveWithSubtasks | setParent — the call completes, then throws
 //   metadata:<n>                 — the n-th task metadata write from now fails
+//   write:<needle>               — the next file write whose text contains
+//                                  <needle> happens, then throws, so the file
+//                                  is already there when the failure hits
 // With a `crash:` prefix the process is killed at that point instead, so
 // nothing gets to clean up.
 //
@@ -54,7 +57,30 @@ EventStore.prototype.append = function faultableAppend(input) {
   return append.call(this, input);
 };
 
+if (flag) {
+  const { writeFileSync } = fs;
+  fs.writeFileSync = (target, data, ...rest) => {
+    writeFileSync(target, data, ...rest);
+    const needle = /^write:(.+)$/.exec(armed())?.[1];
+    if (needle && typeof data === 'string' && data.includes(needle)) {
+      fs.rmSync(flag);
+      throw Object.assign(new Error('injected fault in a file write'), { code: 'ENOSPC' });
+    }
+  };
+}
+
 const trace = process.env.FLOWBOARD_TEST_FS_TRACE;
+
+// While FLOWBOARD_TEST_PURGE_FAULT names an existing file, removing task
+// records fails, as it does on a full disk.
+const purgeFault = process.env.FLOWBOARD_TEST_PURGE_FAULT;
+if (purgeFault) {
+  const remove = TaskService.prototype.deleteTasksFromEvents;
+  TaskService.prototype.deleteTasksFromEvents = function faultableRemove(...args) {
+    if (fs.existsSync(purgeFault)) throw Object.assign(new Error('injected fault: disk full'), { code: 'SQLITE_FULL' });
+    return remove.apply(this, args);
+  };
+}
 if (trace) {
   const { openSync, fsyncSync, unlinkSync, appendFileSync } = fs;
   const opened = new Map();
@@ -72,4 +98,35 @@ if (trace) {
     log(`unlink ${target}`);
     return unlinkSync(target);
   };
+}
+
+// Fault `intrude:<needle>|<path>`: right after a write whose text contains
+// <needle>, another writer changes <path>.
+if (flag) {
+  const { writeFileSync } = fs;
+  fs.writeFileSync = (target, data, ...rest) => {
+    writeFileSync(target, data, ...rest);
+    const other = /^intrude:([^|]+)\|(.+)$/.exec(armed());
+    if (other && typeof data === 'string' && data.includes(other[1])) {
+      fs.rmSync(flag);
+      writeFileSync(other[2], 'edited meanwhile');
+    }
+  };
+}
+
+// FLOWBOARD_TEST_MTIME_STEP_MS: modification times as a coarse volume reports
+// them, rounded down to that step.
+const step = Number(process.env.FLOWBOARD_TEST_MTIME_STEP_MS);
+if (step) {
+  for (const name of ['statSync', 'lstatSync', 'fstatSync']) {
+    const original = fs[name];
+    fs[name] = (...args) => {
+      const stat = original(...args);
+      if (stat) {
+        stat.mtimeMs = Math.floor(stat.mtimeMs / step) * step;
+        Object.defineProperty(stat, 'mtime', { value: new Date(stat.mtimeMs) });
+      }
+      return stat;
+    };
+  }
 }
