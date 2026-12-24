@@ -48,7 +48,7 @@ Historical log of work sessions. Each entry records:
 
 Append-only. Old entries are not edited. `SESSIONS.md` may mention tasks historically, but it must not be used as the current task source of truth.
 
-**When to write:** append one short entry when a working session ends — on project deactivation, or when you hand off after a substantial block of work. One entry per session, not per task.
+**When and how to write:** see `agent-bridge` § Session end.
 
 ### DECISIONS.md
 
@@ -59,19 +59,11 @@ Durable reasoning records. Each entry answers:
 
 Decisions persist across sessions. They're the "institutional memory" of the project.
 
-**When to write:** append an entry immediately when a durable architecture, design or scope decision is made — don't batch them for session end. Use a dated heading (`### YYYY-MM-DD — <title>`) with `**Decision:**` / `**Reasoning:**` / `**Alternatives:**` lines. Routine implementation choices that are obvious from the code don't belong here.
+**When to write:** append an entry immediately when a durable architecture, design or scope decision is made — don't batch them for session end. Use a dated heading (`### YYYY-MM-DD — <title>`) with `**Decision:**` / `**Reasoning:**` / `**Alternatives:**` lines. Routine implementation choices that are obvious from the code don't belong here. The file API does not write `DECISIONS.md`: edit the file in the project directory.
 
 ## Context Directory
 
-`context/` holds detailed reference material loaded on demand:
-
-- Spec documents (from Specify workflow)
-- Architecture notes
-- Research / analysis docs
-- Implementation notes
-- Capability docs (like this one)
-
-Context docs are **lazy-loaded** - agents read them when relevant, not on every session start.
+`context/` holds reference material such as architecture notes, research and implementation notes. It is **lazy-loaded**: read it when relevant, not on every session start. Task specs live in `specs/`.
 
 ## Content Encoding
 
@@ -104,14 +96,14 @@ Agents can read and write project files through the API instead of the shell:
 
 **Changing an existing file:** always send `expectedVersion`, the `version` its `GET` returned (an opaque string — send it back unchanged). If the file changed since, the answer is **409** with the current `version` and nothing is written: read again and redo your edit. A new file needs no `expectedVersion`.
 
-Size limits apply: files are read up to 5 MB (a spec linked to a task up to 15 MB) and written up to 100 KB, context uploads take up to 5 MB and the spec `PUT` up to 15 MB. Larger payloads are rejected.
+Size limits apply: files are read up to 5 MB (a spec linked to a task up to 15 MB) and a write request (file `PUT`, spec `POST`) may be up to 100 KB, context uploads up to 5 MB and the spec `PUT` up to 15 MB. Larger payloads are rejected (`413`).
 
 ## Spec Index
 
 Spec files live under `specs/` and are **never written by hand** — create them
 via `POST /api/projects/{project}/specs/{taskId}` (or pass `spec` to the task
 create call), which assigns the canonical name `specs/{taskId}-{slug}.md`,
-links the file to the task, and updates the index. `specs/_index.json` maps
+links the file to the task, and updates the index. `POST` takes `{ content? }` (without it a template is written) and answers `409 SPEC_EXISTS` when the task already has a spec. An assignment carries the first 10,000 characters of a spec, then names the whole file. `specs/_index.json` maps
 FlowBoard task IDs to spec file paths:
 ```json
 {
