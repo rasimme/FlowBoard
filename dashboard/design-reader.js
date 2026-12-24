@@ -161,7 +161,8 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
       parsed => ({ parsed }),
       error => {
         entry.failedAt = Date.now();
-        return { reason: error.code === 'PARSE_TIMEOUT' ? 'it takes too long to interpret' : 'it cannot be interpreted' };
+        const reason = { PARSE_TIMEOUT: 'it takes too long to interpret', ERR_WORKER_OUT_OF_MEMORY: 'it needs too much memory to interpret' };
+        return { reason: reason[error.code] || 'it cannot be interpreted' };
       },
     );
     cache.set(revision, entry);

@@ -16,8 +16,8 @@ import { fromMarkdown } from 'mdast-util-from-markdown'
 export const TOPIC_FILE_PATTERN = /^D-([0-9]+)-(.+)\.md$/
 
 export const LIMITS = Object.freeze({
-  elements: 2000,
-  entries: 5000,
+  elements: 5000,
+  entries: 10000,
   warnings: 100,
 })
 
