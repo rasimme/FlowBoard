@@ -5,7 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const { parseQuery, rankTasks } = require('./smart-search');
 const { DEFAULT_DASHBOARD_PORT } = require('./flowboard-url.cjs');
-const { buildAssignment, closeOpenFence, delimitParentBlock, oversizedSpecNote } = require('./task-assignment.js');
+const { buildAssignment, closeOpenFence, delimitParentBlock, doubtfulSpecNote, oversizedSpecNote } = require('./task-assignment.js');
 const {
   DEFAULT_WORK_STATE,
   normalizeStoredWorkState,
@@ -949,36 +949,51 @@ function _assignIds(hzlTasks) {
   }
 }
 
-// The tasks of a project that store one id. The spec link under that id could
-// belong to any of them.
-function _holdersOf(project, storedId) {
-  return _taskService.db.prepare(
-    "SELECT task_id FROM tasks_current WHERE project = ? AND json_extract(metadata, '$.flowboard.id') = ?"
-  ).all(project, storedId).map(row => row.task_id);
+// Which tasks of a project store which id, read in one pass: asking task by
+// task would scan the whole project each time (T-545).
+function _readStoredIds(project) {
+  const rows = _taskService.db.prepare(
+    "SELECT task_id, json_extract(metadata, '$.flowboard.id') AS id, json_extract(metadata, '$.flowboard.sharedId') AS mark FROM tasks_current WHERE project = ?"
+  ).all(project);
+  const tasks = new Map(rows.map(row => [row.task_id, row]));
+  const holders = new Map(); // stored id → tasks storing it
+  for (const { task_id, id } of rows) {
+    if (!holders.has(id)) holders.set(id, []);
+    holders.get(id).push(task_id);
+  }
+  return { tasks, holders };
 }
 
 // True while delete and move must leave the link and its file where they are.
 // The mark outlives the sharing: a task leaving does not settle whose link it is.
-function _specLinkInDoubt(project, ulid) {
-  const fb = _taskService.getTaskById(ulid)?.metadata?.flowboard;
-  return Boolean(fb?.id) && (fb.sharedId === fb.id || _holdersOf(project, fb.id).length > 1);
+function _specLinkInDoubt({ tasks, holders }, ulid) {
+  const { id, mark } = tasks.get(ulid) || {};
+  return Boolean(id) && (mark === id || holders.get(id).length > 1);
+}
+
+// The same question for the ids of one project, read once however many are asked.
+function specLinkDoubts(project) {
+  let stored = null;
+  return flowboardId => {
+    const ulid = _fbToUlid.get(`${project}:${flowboardId}`);
+    return Boolean(ulid) && _specLinkInDoubt(stored ||= _readStoredIds(project), ulid);
+  };
 }
 
 function isSpecLinkInDoubt(project, flowboardId) {
-  const ulid = _fbToUlid.get(`${project}:${flowboardId}`);
-  return Boolean(ulid) && _specLinkInDoubt(project, ulid);
+  return specLinkDoubts(project)(flowboardId);
 }
 
 // Call before tasks leave their ids (move, re-parent, emptied trash): the ones
 // that stay with a linked id are marked.
-function _markRemainingHolders(project, leaving) {
+function _markRemainingHolders(project, stored, leaving) {
   let index = null;
   try { index = _readSpecsIndex(project); } catch { /* unreadable: any id may have a link */ }
   const gone = new Set(leaving);
   for (const ulid of gone) {
-    const id = _taskService.getTaskById(ulid)?.metadata?.flowboard?.id;
+    const id = stored.tasks.get(ulid)?.id;
     if (!id || (index && !index[id])) continue;
-    for (const other of _holdersOf(project, id)) {
+    for (const other of stored.holders.get(id)) {
       if (!gone.has(other)) _updateMetadata(other, { flowboard: { sharedId: id } });
     }
   }
@@ -2041,8 +2056,9 @@ function emptyTrash(project) {
   _readSpecsIndex(project);
 
   // Links under a shared id stay (T-545); decided while all holders exist.
-  const inDoubt = new Set(victims.filter(v => _specLinkInDoubt(project, v.ulid)).map(v => v.id));
-  _markRemainingHolders(project, victims.map(v => v.ulid));
+  const stored = _readStoredIds(project);
+  const inDoubt = new Set(victims.filter(v => _specLinkInDoubt(stored, v.ulid)).map(v => v.id));
+  _markRemainingHolders(project, stored, victims.map(v => v.ulid));
 
   const taskIds = victims.map(v => v.ulid);
   const cacheDb = _taskService.db;
@@ -2551,8 +2567,9 @@ function moveTaskToProject(project, flowboardId, toProject) {
     ...subtasks.map(([subUlid, oldId], i) => ({ ulid: subUlid, oldId, newId: `${newId}-${firstNumber + i}`, parentId: newId })),
   ];
 
-  for (const t of moving) t.keepLink = _specLinkInDoubt(project, t.ulid);
-  _markRemainingHolders(project, moving.map(t => t.ulid));
+  const stored = _readStoredIds(project);
+  for (const t of moving) t.keepLink = _specLinkInDoubt(stored, t.ulid);
+  _markRemainingHolders(project, stored, moving.map(t => t.ulid));
 
   const specs = _stageSpecMove(project, toProject, moving);
   try {
@@ -2617,9 +2634,10 @@ function setTaskParent(project, flowboardId, newParentId) {
   // first and drop the old key only once the task really carries the new one.
   const index = _readSpecsIndex(project);
   // A link in doubt stays where it is (T-545).
-  const keptLink = _specLinkInDoubt(project, ulid) ? index[flowboardId] : undefined;
+  const stored = _readStoredIds(project);
+  const keptLink = _specLinkInDoubt(stored, ulid) ? index[flowboardId] : undefined;
   const link = keptLink ? undefined : index[flowboardId];
-  _markRemainingHolders(project, [ulid]);
+  _markRemainingHolders(project, stored, [ulid]);
   const staged = { ...index };
   if (link) staged[newId] = link; else delete staged[newId];
   const indexChanged = Boolean(link) || newId in index;
@@ -4503,6 +4521,7 @@ function getHandoffContext(project, flowboardId) {
 
   let spec = cached.specFile ? _readSpec(project, cached.specFile) : null;
   if (spec && typeof spec !== 'string') spec = oversizedSpecNote(cached.specFile, spec.bytes);
+  if (spec && isSpecLinkInDoubt(project, flowboardId)) spec = `${doubtfulSpecNote(flowboardId)}\n\n${spec}`;
 
   // Read PROJECT.md for repo path
   const projectMdPath = path.join(projectDir, 'PROJECT.md');
@@ -4558,6 +4577,7 @@ function getTaskAssignment(project, flowboardId, { apiBase, maxSpecChars } = {})
     readSpec: _readSpec,
     apiBase: apiBase || `http://127.0.0.1:${DEFAULT_DASHBOARD_PORT}`,
     maxSpecChars,
+    specInDoubt: specLinkDoubts(project),
   });
 }
 
@@ -5560,6 +5580,7 @@ module.exports = {
   assertSpecsIndexReadable,
   assertOwnId,
   isSpecLinkInDoubt,
+  specLinkDoubts,
   setSpecFileAccess,
   recalcParentStatus,
   ensureProject,

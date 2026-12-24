@@ -3636,7 +3636,8 @@ app.delete('/api/projects/:name/tasks/:id', (req, res) => {
   // nobody's own, also when all of them go at once (T-542-2).
   const specIndex = hzlService.getSpecsIndex(req.params.name);
   // While a stored id is shared, link and file stay (T-545).
-  const kept = idsToDeleteSpecs.filter(id => specIndex[id] && hzlService.isSpecLinkInDoubt(req.params.name, id));
+  const inDoubt = hzlService.specLinkDoubts(req.params.name);
+  const kept = idsToDeleteSpecs.filter(id => specIndex[id] && inDoubt(id));
 
   try {
     hzlService.deleteTask(req.params.name, req.params.id, req.query.mode);
