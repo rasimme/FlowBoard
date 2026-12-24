@@ -1,0 +1,75 @@
+'use strict';
+
+/**
+ * The assignment an agent receives for a task: title, description and spec,
+ * plus the same three of the parent task when it is a subtask (T-542-1).
+ *
+ * Claim, workflows/start and the handoff package all deliver this one shape, so
+ * what an agent knows does not depend on the route it came in by. The only
+ * shortening is a long spec; it says so in place and names a URL that returns
+ * the whole file.
+ */
+
+const { isEditorVisible } = require('./file-visibility.js');
+
+const SPEC_MAX_CHARS = 10000;
+
+// The file read route answers for this URL; specs outside its default
+// visibility need includeHidden.
+function specUrl(apiBase, project, specFile) {
+  const filePath = specFile.split('/').map(encodeURIComponent).join('/');
+  const url = `${apiBase}/api/projects/${encodeURIComponent(project)}/files/${filePath}`;
+  return isEditorVisible(specFile) ? url : `${url}?includeHidden=true`;
+}
+
+// Never end on a lone high surrogate.
+function cutAt(text, maxChars) {
+  const cut = text.slice(0, maxChars);
+  const last = cut.charCodeAt(cut.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
+}
+
+function describeSpec(task, { project, readSpec, apiBase, maxSpecChars }) {
+  const file = task.specFile;
+  if (!file) return null;
+  const content = readSpec(project, file);
+  if (content === null) return { file, content: null, truncated: false, missing: true };
+  if (!(maxSpecChars > 0) || content.length <= maxSpecChars) return { file, content, truncated: false };
+  const head = cutAt(content, maxSpecChars);
+  const fullTextUrl = specUrl(apiBase, project, file);
+  return {
+    file,
+    content: `${head}\n\n[FlowBoard: spec truncated after ${head.length} of ${content.length} characters. Full text: GET ${fullTextUrl} (JSON field "content")]`,
+    truncated: true,
+    totalChars: content.length,
+    fullTextUrl,
+  };
+}
+
+function describeTask(task, options) {
+  return {
+    id: task.id,
+    title: task.title,
+    description: task.description || '',
+    spec: describeSpec(task, options),
+  };
+}
+
+/**
+ * @param {object} input
+ * @param {string} input.project
+ * @param {object} input.task              public task projection
+ * @param {object|null} [input.parent]     the parent task of a subtask
+ * @param {(project: string, specFile: string) => string|null} input.readSpec
+ * @param {string} input.apiBase           base of the full-text URL
+ * @param {number} [input.maxSpecChars]    per spec; 0 = never truncate
+ */
+function buildAssignment({ project, task, parent = null, readSpec, apiBase, maxSpecChars = SPEC_MAX_CHARS }) {
+  const options = { project, readSpec, apiBase, maxSpecChars };
+  return {
+    ...describeTask(task, options),
+    parent: parent ? describeTask(parent, options) : null,
+  };
+}
+
+module.exports = { SPEC_MAX_CHARS, buildAssignment };

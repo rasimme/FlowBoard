@@ -1820,6 +1820,22 @@ function specTargetExists(projectName, specFile) {
   try { return fs.statSync(safe.resolved).isFile(); } catch { return false; }
 }
 
+// The handoff and claim paths hand out spec text through the same guard that
+// decides `specExists` (T-542-1).
+function readTaskSpec(projectName, specFile) {
+  const safe = resolveEditableProjectFile(path.join(PROJECTS_DIR, projectName), specFile, { forWrite: false });
+  if (!safe.ok) return null;
+  try { return fs.readFileSync(safe.resolved, 'utf8'); } catch { return null; }
+}
+hzlService.configureProjectContent({ projectsDir: PROJECTS_DIR, readSpec: readTaskSpec });
+
+// Base URL agents on this host use; named in handoffs and truncation notes.
+const AGENT_API_BASE = `http://127.0.0.1:${PORT}`;
+
+function taskAssignment(projectName, taskId) {
+  return hzlService.getTaskAssignment(projectName, taskId, { apiBase: AGENT_API_BASE });
+}
+
 function taskWithSpecStatus(projectName, task) {
   const { blocked: _legacyBlocked, ...taskWithoutLegacy } = task || {};
   const specFile = task?.specFile;
@@ -5064,7 +5080,7 @@ app.post('/api/projects/:name/tasks/:id/claim', (req, res) => {
     // T-366: claiming a subtask moves it to in-progress; pull the parent along
     // (backlog/open → in-progress) so a started subtask never sits under an
     // idle parent. claimTask bypasses the generic aggregation path.
-    const response = { ok: true, task, agentIdentity: agentIdentity.responseMeta(identity) };
+    const response = { ok: true, task, assignment: taskAssignment(req.params.name, task.id), agentIdentity: agentIdentity.responseMeta(identity) };
     if (sessionBinding) response.sessionBinding = sessionBinding;
     const parentUpdated = recalcParentForResponse(req.params.name, task.parentId);
     if (parentUpdated) response.parentUpdated = parentUpdated;
@@ -5677,7 +5693,8 @@ app.post('/api/workflows/start', (req, res) => {
     const sessionBinding = (result.mode === 'resume' || result.mode === 'claim_next')
       ? bindSessionToProject(identity.id, session.key, project)
       : null;
-    res.json({ ok: true, ...result, ...(sessionBinding ? { sessionBinding } : {}), agentIdentity: agentIdentity.responseMeta(identity) });
+    const assignment = heldTaskId ? taskAssignment(project, heldTaskId) : null;
+    res.json({ ok: true, ...result, ...(assignment ? { assignment } : {}), ...(sessionBinding ? { sessionBinding } : {}), agentIdentity: agentIdentity.responseMeta(identity) });
   } catch (err) {
     const status = httpStatusForError(err);
     res.status(status).json({ error: err.message });
@@ -5752,10 +5769,10 @@ app.get('/api/projects/:name/tasks/:id/handoff', (req, res) => {
     // reimplementing the route instead of exercising the real one.
     if (req.query.format === 'json') {
       const context = hzlService.getHandoffContext(req.params.name, req.params.id);
-      return res.json({ ok: true, ...context });
+      return res.json({ ok: true, ...context, assignment: taskAssignment(req.params.name, req.params.id) });
     }
     const markdown = hzlService.buildHandoffMarkdown(req.params.name, req.params.id, {
-      apiBase: `http://127.0.0.1:${PORT}`,
+      apiBase: AGENT_API_BASE,
       targetAgentId: req.query.agentId || req.query.agent || undefined,
     });
     res.type('text/markdown; charset=utf-8').send(markdown);
