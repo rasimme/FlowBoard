@@ -130,6 +130,9 @@ task links. Shared specs and `context/` documents stay; only the link goes.
 Permanently purge all soft-deleted tasks for the project. Their spec links are
 removed; the files stay.
 
+A new spec never replaces an existing file: if `specs/<taskId>-<title>.md` is
+taken (for example by a file left behind here), the new one gets a numeric suffix.
+
 **Response 200:** `{"ok": true, "purged": <n>}`
 
 ## Lifecycle
@@ -412,6 +415,7 @@ Error codes are surfaced as HTTP status:
 | `AGENT_REQUIRED`        | 403 | Operation needs an `agent` field |
 | `NOT_IN_REVIEW`         | 409 | `/approve` or `/reject` called on a task not in `review` |
 | `REASON_REQUIRED`       | 400 | `/reject` body lacked a non-empty `reason` |
+| `SPEC_INDEX_UNREADABLE` | 409 | `specs/_index.json` cannot be parsed; it is left as it is until repaired, so linking or writing a spec, moving and re-parenting are refused |
 | `not found` (substring) | 404 | Task does not exist |
 
 ## See also
