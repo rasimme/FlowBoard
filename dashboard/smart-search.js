@@ -13,7 +13,8 @@
 
 const OPERATOR_RE = /^(status|project|agent|is|has):(.+)$/i;
 const STATUS_ALIASES = { wip: 'in-progress', in_progress: 'in-progress' };
-const ID_RE = /^t?-?(\d+(?:-\d+)?)$/i;
+// The optional `.dup_…` tail lists one of several tasks with one id (T-545).
+const ID_RE = /^t?-?(\d+(?:-\d+)?)(\.dup_\w*(?:-\d+)?)?$/i;
 
 /**
  * Parse a raw search string into { text, idQuery, filters }.
@@ -45,8 +46,7 @@ function parseQuery(raw) {
 
   const text = textTokens.join(' ');
   let idQuery = null;
-  const idm = text.match(ID_RE);
-  if (idm) idQuery = normId(idm[1]);
+  if (ID_RE.test(text)) idQuery = normId(text);
 
   return { text, idQuery, filters };
 }
@@ -57,9 +57,9 @@ function parseQuery(raw) {
  * how FlowBoard zero-pads ids (`T-013`). Subtask ids keep their suffix (`T-42-1`).
  */
 function normId(s) {
-  const digits = String(s).replace(/^[tT]-?/, '');
-  if (!/^\d+(?:-\d+)?$/.test(digits)) return null;
-  return 'T-' + digits.split('-').map(n => String(parseInt(n, 10))).join('-');
+  const [, digits, listed = ''] = String(s).match(ID_RE) || [];
+  if (!digits) return null;
+  return 'T-' + digits.split('-').map(n => String(parseInt(n, 10))).join('-') + listed.toLowerCase();
 }
 
 // --- ranking weights --------------------------------------------------------

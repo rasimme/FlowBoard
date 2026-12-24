@@ -2041,6 +2041,7 @@ const ERROR_CODE_STATUS = {
   HAS_SUBTASKS: 409,
   SPEC_TRANSFER_FAILED: 409,
   SPEC_INDEX_UNREADABLE: 409,
+  DUPLICATE_TASK_ID: 409,
   SPEC_INDEX_WRITE_FAILED: 500,
   STRUCTURE_REVIEW_IMMUTABLE: 409,
 };
@@ -3339,8 +3340,10 @@ app.put('/api/projects/:name/tasks/:id', (req, res) => {
 
   if (Object.prototype.hasOwnProperty.call(updates, 'specFile')) {
     // The link is written after the task; refuse up front when it cannot be.
-    try { hzlService.assertSpecsIndexReadable(req.params.name); }
-    catch (err) { return res.status(err.status).json({ error: err.message, code: err.code }); }
+    try {
+      hzlService.assertSpecsIndexReadable(req.params.name);
+      if (updates.specFile !== null) hzlService.assertOwnId(req.params.name, req.params.id);
+    } catch (err) { return res.status(err.status).json({ error: err.message, code: err.code }); }
     const nextSpec = updates.specFile;
     if (nextSpec !== null) {
       if (typeof nextSpec !== 'string' || !nextSpec.trim()) {
@@ -3603,7 +3606,7 @@ app.delete('/api/projects/:name/tasks/trash', (req, res) => {
   try {
     const result = hzlService.emptyTrash(req.params.name);
     audit({ action: 'trash.empty', project: req.params.name, target: `removed:${result.removed}` }, req);
-    return res.json({ ok: true, removed: result.removed, failed: result.failed });
+    return res.json({ ok: true, removed: result.removed, failed: result.failed, ...(result.keptSpecs?.length ? { keptSpecs: result.keptSpecs } : {}) });
   } catch (err) {
     console.error('[api]', err);
     return res.status(500).json({ error: 'Internal server error' });
@@ -3631,6 +3634,8 @@ app.delete('/api/projects/:name/tasks/:id', (req, res) => {
   // Links as they were before the delete: a file that several tasks link is
   // nobody's own, also when all of them go at once (T-542-2).
   const specIndex = hzlService.getSpecsIndex(req.params.name);
+  // While a stored id is shared, link and file stay (T-545).
+  const kept = idsToDeleteSpecs.filter(id => specIndex[id] && hzlService.isSpecLinkInDoubt(req.params.name, id));
 
   try {
     hzlService.deleteTask(req.params.name, req.params.id, req.query.mode);
@@ -3641,7 +3646,7 @@ app.delete('/api/projects/:name/tasks/:id', (req, res) => {
 
   // Delete spec files/links only after successful task deletion
   for (const id of idsToDeleteSpecs) {
-    if (!specIndex[id]) continue;
+    if (!specIndex[id] || kept.includes(id)) continue;
     try {
       // Only the task's own spec goes with it: context documents, shared specs
       // and control files such as PROJECT.md (T-538) lose just the link.
@@ -3656,8 +3661,11 @@ app.delete('/api/projects/:name/tasks/:id', (req, res) => {
     } catch (e) { console.warn('[delete-spec] link kept:', e.message); }
   }
 
+  const keptSpecs = kept.map(id => specIndex[id]);
+  if (keptSpecs.length) console.warn(`[delete-spec] spec of a shared id kept in "${req.params.name}": ${keptSpecs.join(', ')}`);
+
   audit({ action: req.query.mode === 'all' ? 'task.hard-delete-cascade' : 'task.hard-delete', project: req.params.name, target: req.params.id }, req);
-  return res.json({ ok: true });
+  return res.json({ ok: true, ...(keptSpecs.length ? { keptSpecs } : {}) });
 });
 
 // --- File Explorer API ---
@@ -4128,7 +4136,7 @@ app.post('/api/projects/:name/specs/:taskId', (req, res) => {
   try {
     specFileRelPath = writeSpecFileForTask(req.params.name, task, template);
   } catch (err) {
-    if (!String(err.code).startsWith('SPEC_INDEX_')) throw err;
+    if (!String(err.code).startsWith('SPEC_INDEX_') && err.code !== 'DUPLICATE_TASK_ID') throw err;
     return res.status(err.status).json({ error: err.message, code: err.code });
   }
   // T-458: the task was flagged for having no spec and now has one — that
@@ -5352,7 +5360,7 @@ app.get('/api/projects/:name/tasks/:id/comments', (req, res) => {
     const comments = hzlService.getComments(req.params.name, req.params.id);
     res.json({ ok: true, comments });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    res.status(httpStatusForError(err)).json({ error: err.message });
   }
 });
 
@@ -5824,7 +5832,7 @@ app.post('/api/projects/:name/tasks/:id/route', (req, res) => {
     const task = hzlService.routeTask(req.params.name, req.params.id, identity.id);
     res.json({ ok: true, task });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    res.status(httpStatusForError(err)).json({ error: err.message });
   }
 });
 

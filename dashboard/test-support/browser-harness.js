@@ -192,7 +192,7 @@ async function withDashboard(fn, opts = {}) {
   fs.mkdirSync(path.join(tmp, 'ws', 'projects'), { recursive: true });
   fs.mkdirSync(path.join(tmp, 'projects'), { recursive: true });
 
-  const child = spawn(process.execPath, ['server.js'], {
+  const spawnServer = () => spawn(process.execPath, ['server.js'], {
     cwd: ROOT,
     env: { ...process.env, FLOWBOARD_PORT: String(port), FLOWBOARD_HOST: '127.0.0.1',
       OPENCLAW_WORKSPACE: path.join(tmp, 'ws'), FLOWBOARD_PROJECTS_DIR: path.join(tmp, 'projects'),
@@ -200,6 +200,15 @@ async function withDashboard(fn, opts = {}) {
       ...opts.env },
     stdio: 'ignore',
   });
+  let child = spawnServer();
+
+  // Stop the server, let `whileDown` change its data on disk, start it again.
+  const restart = async (whileDown) => {
+    await stopProcessTree(child);
+    await whileDown?.({ dbPath: path.join(tmp, 'fb.db') });
+    child = spawnServer();
+    await _waitForServer(base, child);
+  };
 
   const api = async (m, p, b) => {
     const res = await fetch(`${base}/api${p}`, {
@@ -214,7 +223,7 @@ async function withDashboard(fn, opts = {}) {
     browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', args: ['--no-sandbox'] });
     const page = await browser.newPage();
     await page.setViewport(opts.viewport || { width: 1400, height: 900 });
-    await fn({ api, page, base, ROOT });
+    await fn({ api, page, base, ROOT, restart });
     return { skipped: false };
   } finally {
     await closeBrowser(browser);

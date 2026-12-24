@@ -1839,7 +1839,7 @@ export default function TasksView() {
       {/* Scroll-to-task effect: consumed when coming back from spec view
           without a detail panel (Kanban-only flow). The flag is set by
           FilesView's onBackToTask when there's no openTaskDetail bridge. */}
-      <ScrollToTask onExpandParent={handleExpandParent} />
+      <ScrollToTask tasks={allTasks} onExpandParent={handleExpandParent} />
       <ScrollToColumn />
       <div className="kanban" ref={kanbanRef} onScroll={handleKanbanScroll}>
         {STATUS_KEYS.map(status => (
@@ -1897,8 +1897,10 @@ export default function TasksView() {
 // Scrolls a task card into view when coming back from spec view, global search,
 // or an overview widget. Consumes the navigation `scrollToTask` intent
 // (NavigationContext) and clears it once revealed.
-function ScrollToTask({ onExpandParent }) {
+function ScrollToTask({ tasks, onExpandParent }) {
   const { intent, clearScrollToTask } = useNavigation();
+  const latest = useRef(null);
+  latest.current = { tasks, onExpandParent };
   useEffect(() => {
     const taskId = intent.scrollToTask;
     if (!taskId) return;
@@ -1909,12 +1911,9 @@ function ScrollToTask({ onExpandParent }) {
       setTimeout(() => card.classList.remove('highlighted-from-back'), 2000);
     };
 
-    // A subtask id is `T-<n>-<m>`; its card only renders when the parent is
-    // expanded. If the card isn't there yet, expand the parent and retry a
-    // few frames while the subtask list mounts.
-    const subMatch = /^(T-\d+)-\d+$/.exec(taskId);
-    if (subMatch) onExpandParent?.(subMatch[1]);
-
+    // A subtask card only renders when its parent is expanded. If the card
+    // isn't there yet, expand the parent the task names (its id does not say
+    // which one, T-545) and retry a few frames while the subtask list mounts.
     // Time-budgeted retry: a same-tab expand→render lands in a few frames, but a
     // cross-project jump from global search (T-355) must also wait for the new
     // project's task list to fetch + render, so allow up to ~2.5s. The intent is
@@ -1924,6 +1923,8 @@ function ScrollToTask({ onExpandParent }) {
     const tick = () => {
       const card = document.querySelector(`[data-task-id="${taskId}"]`);
       if (card) { reveal(card); clearScrollToTask(); return; }
+      const parentId = latest.current.tasks.find(t => t.id === taskId)?.parentId;
+      if (parentId) latest.current.onExpandParent?.(parentId);
       if (performance.now() - start < 2500) raf = requestAnimationFrame(tick);
       else clearScrollToTask();
     };

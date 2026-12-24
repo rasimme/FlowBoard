@@ -122,13 +122,16 @@ Soft-delete (tombstones with `trashedAt`).
 
 The linked spec file is removed only when it is a file in `specs/` that no other
 task links. Shared specs and `context/` documents stay; only the link goes.
+Under a [shared task id](#duplicate-task-ids), link and file stay and are named
+in `keptSpecs`.
 
-**Response 200:** `{"ok": true}`
+**Response 200:** `{"ok": true, "keptSpecs"?: ["specs/…"]}`
 
 ### `DELETE /api/projects/:name/tasks/trash`
 
 Permanently purge all soft-deleted tasks for the project. Their spec links are
-removed; the files stay.
+removed; the files stay. A link under a [shared task id](#duplicate-task-ids)
+stays and is named in `keptSpecs`.
 
 A new spec never replaces an existing file: if `specs/<taskId>-<title>.md` is
 taken (for example by a file left behind here), the new one gets a numeric suffix.
@@ -438,6 +441,7 @@ Error codes are surfaced as HTTP status:
 | `NOT_IN_REVIEW`         | 409 | `/approve` or `/reject` called on a task not in `review` |
 | `REASON_REQUIRED`       | 400 | `/reject` body lacked a non-empty `reason` |
 | `SPEC_INDEX_UNREADABLE` | 409 | `specs/_index.json` cannot be parsed; it is left as it is until repaired, so linking or writing a spec, moving and re-parenting are refused |
+| `DUPLICATE_TASK_ID`     | 409 | The write would refer to a `.dup` id; see [Duplicate task ids](#duplicate-task-ids) |
 | `not found` (substring) | 404 | Task does not exist |
 
 ## See also
@@ -465,6 +469,8 @@ notes: [{ project, id, text, color }], projects: [{ name, displayName }] }`
 Move a top-level task and its subtasks to another project (T-302). FlowBoard
 ids are project-scoped — the task and its subtasks receive fresh ids; the old
 reference is kept in `metadata.flowboard.movedFrom` and as an audit comment.
+Deleted (archived) and trashed subtasks move and are renumbered too, and
+numbers the target already uses are skipped (T-545).
 
 Linked specs move along (T-542-2): the file is copied into the target project,
 a `specs/<oldId>-…` name takes the new id, and no existing target file is
@@ -488,3 +494,50 @@ stays where it is.
 
 Body: `{ parentId: string | null }`.
 **200** `{ ok, task }` — **404** task or parent not found — **409** `HAS_SUBTASKS`.
+
+## Duplicate task ids
+
+A task id is unique within its project. Earlier versions could break that: a
+subtask deleted just before its parent moved kept its old id in the target, and
+a process killed in the middle of a move left tasks there under their old ids.
+
+The dashboard starts with such data and rewrites none of it. One task is listed
+under the id: a live one before a trashed or deleted one, then the one that held
+it in the project first. Each other task is listed as `<id>.dup_<suffix>`, on
+the board and in the API (deleted ones with `?includeArchived=true`). Subtasks
+stay under their own parent. Every start logs one line per duplicate with
+project, id and listed ids:
+
+```
+[hzl-service] DUPLICATE flowboard.id T-007 in project "demo": listed as T-007 (<ULID>), T-007.dup_<suffix> (<ULID>). …
+```
+
+**The `.dup` id.** The suffix is the last 16 characters of the task's internal
+id (with `X` appended if a stored id already looks like that), so a `.dup` id
+never comes to mean another task. It is not stored: when only one task holds the
+plain id, the next start lists that task under it again, and its `.dup` id then
+answers `404`. The plain id can move to another task after a restart, for example when
+the task listed under it is archived. Search finds a task by its `.dup` id, and
+the commit checkpoint hook reads it as a whole.
+
+A task listed as `.dup` can be read, edited, claimed, completed and deleted.
+Creating a subtask under it, re-parenting another task under it and linking or
+writing a spec for it are refused with `409 DUPLICATE_TASK_ID`. To give it an id
+of its own, move it to another project or re-parent it.
+
+**Specs of a shared id.** The link under a shared id could belong to any task
+that stores it, and the board shows it on whichever task is listed under the id.
+While the id is shared, deleting, moving, re-parenting and emptying the trash
+leave that link and its file where they are. A delete names the kept files in
+`keptSpecs`; a move or re-parent says so in the task's audit comment; both are
+logged. A task that stays behind after the others moved away or were purged
+keeps this protection until its spec is linked or unlinked by hand
+(`PUT` with `specFile`), which settles that the link is its own.
+
+**Export and import.** An export carries `.dup` ids as they are listed. In the
+imported project they are ordinary stored ids: nothing is logged about them and
+the restrictions above do not apply.
+
+A move that was killed half way is not completed afterwards. Its spec files
+remain in both projects, but a task that was not renumbered may show no spec in
+the target until the file is linked again.

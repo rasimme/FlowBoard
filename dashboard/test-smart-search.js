@@ -37,6 +37,20 @@ ok(ids(rankTasks(TASKS, '36')).includes('T-369'), 'id prefix 36 finds T-369');
 }
 ok(rankTasks(TASKS, '052')[0].id === 'T-052', 'padded 052 → T-052');
 
+// A task listed apart from another one with its id (T-545).
+{
+  const listed = [
+    { ...TASKS[0], id: 'T-001' },
+    { ...TASKS[1], id: 'T-001.dup_7ZK3QWE9RTY2PAS4' },
+    { ...TASKS[2], id: 'T-001-2.dup_0MNB8VCX6DFG1HJ5' },
+  ];
+  const found = q => ids(rankTasks(listed, q)).join();
+  ok(found('T-001.dup_7ZK3QWE9RTY2PAS4') === 'T-001.dup_7ZK3QWE9RTY2PAS4', 'a listed id finds exactly its task');
+  ok(found('t-1.dup_7zk3') === 'T-001.dup_7ZK3QWE9RTY2PAS4', 'also shortened, unpadded and in lower case');
+  ok(found('T-001-2.dup_0MNB8VCX6DFG1HJ5') === 'T-001-2.dup_0MNB8VCX6DFG1HJ5', 'a listed subtask id too');
+  ok(rankTasks(listed, 'T-001')[0].id === 'T-001', 'the plain id is the exact hit');
+}
+
 // --- infix / partial-word ---
 ok(ids(rankTasks(TASKS, 'thent')).includes('T-13'), 'infix "thent" → authentication');
 

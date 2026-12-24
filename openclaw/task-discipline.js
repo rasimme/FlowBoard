@@ -24,7 +24,8 @@ export const MAX_CHECKPOINT_MESSAGE = 256;
 const MAX_TASK_IDS = 3;
 const MAX_RESULT_TEXT = 20000;
 const MAX_REMEMBERED_CALLS = 200;
-const TASK_ID = /\bT-\d{1,6}(?:-\d{1,4})?\b/g;
+// A `.dup_…` tail belongs to the id: without it the commit would name another task (T-545).
+const TASK_ID = /\bT-\d{1,6}(?:-\d{1,4})?(?:\.dup_\w*(?:-\d{1,4})?)?\b/g;
 
 function collectText(value, out, depth = 0) {
   if (out.length >= 200 || depth > 6 || value == null) return;

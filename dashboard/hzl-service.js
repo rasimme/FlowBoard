@@ -78,6 +78,10 @@ const _workflowOps = new Map(); // "project:workflow:opId" → completed workflo
 const _fbToUlid = new Map(); // "T-042" → ULID
 const _ulidToFb  = new Map(); // ULID → "T-042"
 
+// ULID → listed id, for a task whose stored id another task of the project
+// holds (T-545). Such an id exists only in memory.
+const _aliasIds = new Map();
+
 // specs/_index.json cache: projectName → { "T-042": "specs/T-042-foo.md" }
 const _specsIndex = new Map();
 
@@ -262,11 +266,20 @@ function _normalizeTaskWorkState(flowboard = {}, created = null) {
   };
 }
 
+// The database link says which task is the parent. The stored parentId can name
+// a task that is listed under another id: a duplicate, or one that a killed move
+// had not renumbered yet.
+function _listedParentId(hzlTask, project, storedParentId) {
+  if (!storedParentId || !hzlTask.parent_id) return storedParentId;
+  const key = _ulidToFb.get(hzlTask.parent_id);
+  return key?.startsWith(`${project}:`) ? key.slice(project.length + 1) : storedParentId;
+}
+
 // --- Convert a raw HZL task to FlowBoard format ---
 function _toFbTask(hzlTask, project) {
   const fb = hzlTask.metadata?.flowboard || {};
-  const id = fb.id;
-  if (!id) return null; // Skip tasks without flowboard metadata
+  if (!fb.id) return null; // Skip tasks without flowboard metadata
+  const id = _aliasIds.get(hzlTask.task_id) || fb.id;
   const canonicalWorkState = _normalizeTaskWorkState(fb, fb.created || null);
 
   // Derive subtaskIds from other cached tasks (populated after full cache build)
@@ -279,7 +292,7 @@ function _toFbTask(hzlTask, project) {
     // A stuck indicator is transient task state, not an activity comment.
     stuckIndicator: _normalizeStuckIndicator(fb.stuckIndicator),
     priority: _priorityFromInt(hzlTask.priority),
-    parentId: fb.parentId || null,
+    parentId: _listedParentId(hzlTask, project, fb.parentId || null),
     subtaskIds: [], // populated by _populateSubtaskIds after full build
     specFile: null, // populated from specs index
     created: fb.created || null,
@@ -779,41 +792,34 @@ async function rebuildCache() {
   _workflowOps.clear();
   _fbToUlid.clear();
   _ulidToFb.clear();
+  _aliasIds.clear();
 
+  // Every task with its full record (listTasks returns no metadata). T-443:
+  // legacy rows are repaired as they enter the read model, so every API
+  // response already exposes the canonical shape.
+  const active = [];
   // listTasks with large sinceDays to get all non-archived tasks
-  const allActive = _taskService.listTasks({ sinceDays: 99999 });
-  const allTasks = allActive;
+  for (const listed of _taskService.listTasks({ sinceDays: 99999 })) {
+    let fullTask;
+    try { fullTask = _taskService.getTaskById(listed.task_id); } catch { continue; }
+    if (fullTask) active.push(_ensureCanonicalWorkStateMetadata(fullTask));
+  }
+  // Fix #3: archived tasks go into the ID maps + cache too, to prevent ID reuse after restart
+  const archived = [];
+  for (const row of _taskService.db.prepare("SELECT * FROM tasks_current WHERE status = 'archived'").all()) {
+    let hzlTask;
+    try { hzlTask = _taskService.rowToTask(row); } catch { continue; }
+    if (hzlTask) archived.push(_ensureCanonicalWorkStateMetadata(hzlTask));
+  }
+
+  // Every id is assigned before the first task is built: a parent is named by its listed id.
+  _assignIds([...active, ...archived]);
 
   // Collect tasks per project to group them
   const byProject = new Map();
-  for (const t of allTasks) {
+  for (const t of active) {
     if (!byProject.has(t.project)) byProject.set(t.project, []);
     byProject.get(t.project).push(t);
-  }
-
-  // Load archived task IDs for duplicate detection (before building active cache)
-  let archivedForDupCheck = [];
-  try {
-    archivedForDupCheck = _taskService.db.prepare(
-      "SELECT task_id, project, metadata FROM tasks_current WHERE status = 'archived'"
-    ).all().map(row => {
-      try {
-        const meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : (row.metadata || {});
-        return { task_id: row.task_id, project: row.project, metadata: meta };
-      } catch { return null; }
-    }).filter(Boolean);
-  } catch (e) { console.warn('[hzl-service] archived dup-check query:', e.message); }
-
-  // Check for duplicate flowboard.id values per project over ALL tasks (active + archived) — hard fail
-  const seen = new Map();
-  for (const t of [...allTasks, ...archivedForDupCheck]) {
-    const fbId = t.metadata?.flowboard?.id;
-    if (!fbId) continue;
-    const scopedKey = `${t.project}:${fbId}`;
-    if (seen.has(scopedKey)) {
-      throw new Error(`[hzl-service] DUPLICATE flowboard.id detected: ${fbId} in project ${t.project} on ULIDs ${seen.get(scopedKey)} and ${t.task_id}`);
-    }
-    seen.set(scopedKey, t.task_id);
   }
 
   // Build raw FB tasks per project
@@ -822,25 +828,7 @@ async function rebuildCache() {
     // Load specs index for this project
     _loadSpecsIndex(project);
 
-    const fbTasks = [];
-    for (const hzlTask of hzlTasks) {
-      // Get full task data (listTasks doesn't return metadata)
-      let fullTask;
-      try { fullTask = _taskService.getTaskById(hzlTask.task_id); } catch { continue; }
-      if (!fullTask) continue;
-
-      // T-443: legacy rows are repaired as they enter the read model.  This
-      // keeps migration safe for old tasks.json/HZL records while every API
-      // response already exposes the canonical shape.
-      fullTask = _ensureCanonicalWorkStateMetadata(fullTask);
-
-      const fbTask = _toFbTask(fullTask, project);
-      if (!fbTask) continue;
-
-      _fbToUlid.set(`${project}:${fbTask.id}`, fullTask.task_id);
-      _ulidToFb.set(fullTask.task_id, `${project}:${fbTask.id}`);
-      fbTasks.push(fbTask);
-    }
+    const fbTasks = hzlTasks.map(t => _toFbTask(t, project)).filter(Boolean);
 
     // Populate subtaskIds cross-references
     _populateSubtaskIds(fbTasks);
@@ -856,33 +844,132 @@ async function rebuildCache() {
     fbByProject.set(project, fbTasks);
   }
 
-  // Fix #3: Load archived tasks into ID maps + cache to prevent ID reuse after restart
-  const archivedRows = _taskService.db.prepare(
-    "SELECT * FROM tasks_current WHERE status = 'archived'"
-  ).all();
-  for (const row of archivedRows) {
-    let hzlTask;
-    try { hzlTask = _taskService.rowToTask(row); } catch { continue; }
-    if (!hzlTask) continue;
-    hzlTask = _ensureCanonicalWorkStateMetadata(hzlTask);
-    const fbId = hzlTask.metadata?.flowboard?.id;
-    if (!fbId) continue;
+  // Build and store archived tasks in the cache (for includeArchived support)
+  for (const hzlTask of archived) {
     const proj = hzlTask.project;
-    const mapKey = `${proj}:${fbId}`;
-    if (_fbToUlid.has(mapKey)) continue; // active version already loaded
-    _fbToUlid.set(mapKey, hzlTask.task_id);
-    _ulidToFb.set(hzlTask.task_id, mapKey);
-    // Build and store in cache (for includeArchived support)
     if (!_specsIndex.has(proj)) _loadSpecsIndex(proj);
     const fbTask = _toFbTask(hzlTask, proj);
     if (fbTask) {
       const specsIdx = _specsIndex.get(proj) || {};
-      fbTask.specFile = specsIdx[fbId] || null;
-      _cache.set(mapKey, fbTask);
+      fbTask.specFile = specsIdx[fbTask.id] || null;
+      _cache.set(`${proj}:${fbTask.id}`, fbTask);
     }
   }
 
   return fbByProject;
+}
+
+// Since when the task has held this id in this project: the first event that
+// gave it both. A move or re-parent that was taken back does not count anew.
+function _heldSince(task, project, id) {
+  try {
+    const events = _eventsDb.prepare('SELECT id, type, data FROM events WHERE task_id = ? AND type IN (?, ?, ?) ORDER BY id')
+      .all(task.task_id, _EventType.TaskCreated, _EventType.TaskMoved, _EventType.TaskUpdated);
+    let at = {};
+    for (const event of events) {
+      const data = JSON.parse(event.data);
+      if (event.type === _EventType.TaskCreated) at = { project: data.project, id: data.metadata?.flowboard?.id };
+      else if (event.type === _EventType.TaskMoved) at.project = data.to_project;
+      else if (data.field === 'metadata') at.id = data.new_value?.flowboard?.id;
+      if (at.project === project && at.id === id) return event.id;
+    }
+  } catch (e) {
+    console.warn('[hzl-service] arrival order unknown:', e.message);
+  }
+  return Number.MAX_SAFE_INTEGER;
+}
+
+// Map every task to an id of its own. Earlier versions could leave several
+// tasks of a project with one stored id (T-545). Nothing is rewritten: one of
+// them is listed under it, the others as `<id>.dup_<suffix>`, and each is reported.
+// The id stays with a live task before a trashed or archived one, then with the
+// task that held it in the project first.
+function _assignIds(hzlTasks) {
+  const holders = new Map(); // "project:id" → tasks storing it
+  for (const task of hzlTasks) {
+    const id = task.metadata?.flowboard?.id;
+    if (!id) continue;
+    const key = `${task.project}:${id}`;
+    if (!holders.has(key)) holders.set(key, []);
+    holders.get(key).push(task);
+  }
+  const claim = (key, task) => {
+    _fbToUlid.set(key, task.task_id);
+    _ulidToFb.set(task.task_id, key);
+  };
+  const rank = task => (task.status === 'archived' ? 2 : 0) + (task.metadata.flowboard.trashedAt ? 1 : 0);
+
+  for (const [key, tasks] of holders) {
+    const { project } = tasks[0];
+    const id = tasks[0].metadata.flowboard.id;
+    if (tasks.length > 1) {
+      const since = new Map(tasks.map(t => [t.task_id, _heldSince(t, project, id)]));
+      tasks.sort((a, b) => rank(a) - rank(b) || since.get(a.task_id) - since.get(b.task_id)
+        || a.task_id.localeCompare(b.task_id));
+    }
+    const [first, ...others] = tasks;
+    claim(key, first);
+    if (others.length === 0) continue;
+
+    const listed = others.map(task => {
+      // Built from the task's own ULID, so it can never come to mean another
+      // task, also after a restart. No "-": subtask numbers follow the last one.
+      let alias = `${id}.dup_${task.task_id.slice(-16)}`;
+      while (holders.has(`${project}:${alias}`)) alias += 'X'; // an imported id can look like this
+      _aliasIds.set(task.task_id, alias);
+      claim(`${project}:${alias}`, task);
+      return `${alias} (${task.task_id})`;
+    });
+    console.warn(
+      `[hzl-service] DUPLICATE flowboard.id ${id} in project "${project}": `
+      + `listed as ${[`${id} (${first.task_id})`, ...listed].join(', ')}. `
+      + 'Move a .dup task to another project or re-parent it to give it an id of its own.'
+    );
+  }
+}
+
+// The tasks of a project that store one id. The spec link under that id could
+// belong to any of them.
+function _holdersOf(project, storedId) {
+  return _taskService.db.prepare(
+    "SELECT task_id FROM tasks_current WHERE project = ? AND json_extract(metadata, '$.flowboard.id') = ?"
+  ).all(project, storedId).map(row => row.task_id);
+}
+
+// True while delete and move must leave the link and its file where they are.
+// The mark outlives the sharing: a task leaving does not settle whose link it is.
+function _specLinkInDoubt(project, ulid) {
+  const fb = _taskService.getTaskById(ulid)?.metadata?.flowboard;
+  return Boolean(fb?.id) && (fb.sharedId === fb.id || _holdersOf(project, fb.id).length > 1);
+}
+
+function isSpecLinkInDoubt(project, flowboardId) {
+  const ulid = _fbToUlid.get(`${project}:${flowboardId}`);
+  return Boolean(ulid) && _specLinkInDoubt(project, ulid);
+}
+
+// Call before tasks leave their ids (move, re-parent, emptied trash): the ones
+// that stay with a linked id are marked.
+function _markRemainingHolders(project, leaving) {
+  let index = null;
+  try { index = _readSpecsIndex(project); } catch { /* unreadable: any id may have a link */ }
+  const gone = new Set(leaving);
+  for (const ulid of gone) {
+    const id = _taskService.getTaskById(ulid)?.metadata?.flowboard?.id;
+    if (!id || (index && !index[id])) continue;
+    for (const other of _holdersOf(project, id)) {
+      if (!gone.has(other)) _updateMetadata(other, { flowboard: { sharedId: id } });
+    }
+  }
+}
+
+// A `.dup` id is not stored anywhere: nothing may be written that refers to it.
+function assertOwnId(project, flowboardId) {
+  const ulid = _fbToUlid.get(`${project}:${flowboardId}`);
+  if (!ulid || _aliasIds.get(ulid) !== flowboardId) return;
+  throw Object.assign(new Error(
+    `Task ${flowboardId} shares its stored id with another task. Move it to another project or re-parent it first; that gives it an id of its own.`
+  ), { code: 'DUPLICATE_TASK_ID', status: 409 });
 }
 
 /**
@@ -1459,6 +1546,7 @@ function createTaskRaw(project, opts) {
 
   // Validate parent if provided
   if (parentId) {
+    assertOwnId(project, parentId);
     const parentUlid = _fbToUlid.get(`${project}:${parentId}`);
     if (!parentUlid) throw new Error(`Parent task not found: ${parentId}`);
     // Enforce max 1 nesting level — parent must not itself be a subtask
@@ -1885,6 +1973,10 @@ function emptyTrash(project) {
   }
   if (victims.length === 0) return { removed, failed };
 
+  // Links under a shared id stay (T-545); decided while all holders exist.
+  const inDoubt = new Set(victims.filter(v => _specLinkInDoubt(project, v.ulid)).map(v => v.id));
+  _markRemainingHolders(project, victims.map(v => v.ulid));
+
   const taskIds = victims.map(v => v.ulid);
   const cacheDb = _taskService.db;
   const eventsDb = _taskService.eventsDb;
@@ -1922,16 +2014,19 @@ function emptyTrash(project) {
 
   // The tasks are gone for good: their links go, so a reused id cannot inherit
   // them. The spec files stay (T-542-2).
+  const keptSpecs = [];
   try {
     const index = _readSpecsIndex(project);
-    const linked = removed.filter(id => id in index);
+    const linked = removed.filter(id => id in index && !inDoubt.has(id));
+    keptSpecs.push(...removed.filter(id => id in index && inDoubt.has(id)).map(id => index[id]));
     if (linked.length > 0) {
       for (const id of linked) delete index[id];
       _saveSpecsIndex(project, index);
     }
   } catch (err) { console.warn('[emptyTrash]', err.message); }
+  if (keptSpecs.length > 0) console.warn(`[emptyTrash] spec links of shared ids kept in "${project}": ${keptSpecs.join(', ')}`);
 
-  return { removed, failed };
+  return { removed, failed, keptSpecs };
 }
 
 /**
@@ -2098,6 +2193,9 @@ function getProjectStats(project) {
   };
 }
 
+// A `.dup` listing holds its number too: the stored id behind it is still taken.
+const TOP_LEVEL_ID = /^T-(\d+)(?:\.dup_\w+)?$/;
+
 /**
  * Generate next top-level task ID for a project.
  */
@@ -2107,7 +2205,7 @@ function _nextTaskId(project) {
     if (!key.startsWith(`${project}:`)) continue;
     const id = key.slice(project.length + 1);
     if (id.includes('-') && id.split('-').length > 2) continue; // skip subtasks
-    const m = id.match(/^T-(\d+)$/);
+    const m = id.match(TOP_LEVEL_ID);
     if (m) max = Math.max(max, parseInt(m[1], 10));
   }
   // Also scan _fbToUlid for IDs in this project not yet in cache
@@ -2116,7 +2214,7 @@ function _nextTaskId(project) {
     if (!key.startsWith(prefix)) continue;
     const fbId = key.slice(prefix.length);
     if (_cache.has(key)) continue; // already counted above
-    const m = fbId.match(/^T-(\d+)$/);
+    const m = fbId.match(TOP_LEVEL_ID);
     if (m) max = Math.max(max, parseInt(m[1], 10));
   }
   return `T-${String(max + 1).padStart(3, '0')}`;
@@ -2148,6 +2246,7 @@ function _nextSubtaskId(project, parentId) {
  * Update specs/_index.json for a project (called by spec route in server.js).
  */
 function setSpecLink(project, flowboardId, specFile) {
+  if (specFile !== null) assertOwnId(project, flowboardId);
   // From disk, not from the cache: an index that could not be loaded is empty
   // there, and writing that would delete every other link.
   const index = _readSpecsIndex(project);
@@ -2157,6 +2256,12 @@ function setSpecLink(project, flowboardId, specFile) {
     index[flowboardId] = specFile;
   }
   _saveSpecsIndex(project, index);
+
+  // Linking or unlinking by hand settles whose spec it is (T-545).
+  const ulid = _fbToUlid.get(`${project}:${flowboardId}`);
+  if (ulid && _taskService.getTaskById(ulid)?.metadata?.flowboard?.sharedId) {
+    _updateMetadata(ulid, { flowboard: { sharedId: undefined } });
+  }
 
   // Update cache
   const cached = _cache.get(`${project}:${flowboardId}`);
@@ -2233,7 +2338,10 @@ function recalcParentStatus(project, parentId) {
 function _stageSpecMove(project, toProject, moving) {
   const fromIndex = _readSpecsIndex(project);
   const toIndex = _readSpecsIndex(toProject);
-  const linked = moving.some(t => fromIndex[t.oldId]);
+  // A link in doubt stays behind with its file (T-545).
+  const carrying = moving.filter(t => !t.keepLink);
+  const kept = moving.filter(t => t.keepLink && fromIndex[t.oldId]).map(t => ({ oldId: t.oldId, link: fromIndex[t.oldId] }));
+  const linked = carrying.some(t => fromIndex[t.oldId]);
   let transfer = { links: {}, carried: [], retire: [], skipped: [], durable: true, discard() {} };
   if (linked) {
     if (!_specFiles) {
@@ -2245,7 +2353,7 @@ function _stageSpecMove(project, toProject, moving) {
       resolve: _specFiles.resolve,
       fromIndex,
       toIndex,
-      tasks: moving,
+      tasks: carrying,
     });
   }
 
@@ -2263,6 +2371,7 @@ function _stageSpecMove(project, toProject, moving) {
 
   return {
     skipped: transfer.skipped,
+    kept,
     abort() {
       try {
         if (targetChanged) _saveSpecsIndex(toProject, toIndex);
@@ -2325,6 +2434,12 @@ function _moveTaskRecords(project, toProject, moving) {
   }
 }
 
+// Says in the log and in the task's comment that a link did not follow it.
+function _keptLinkNote(project, oldId, link) {
+  console.warn(`[hzl-service] spec link kept at ${project}:${oldId} (shared id): ${link}`);
+  return ` Spec link "${link}" of ${oldId} stayed in project "${project}": the id was shared, so it may belong to another task.`;
+}
+
 /**
  * T-302: move a top-level task (with its subtasks) to another project.
  * FlowBoard ids are project-scoped, so the task and its subtasks receive
@@ -2344,26 +2459,33 @@ function moveTaskToProject(project, flowboardId, toProject) {
   try { _projectService.requireProject(toProject); }
   catch { try { _projectService.createProject(toProject); } catch (e) { console.warn('[move] createProject:', e.message); } }
 
-  // Derive children from the cache by parentId rather than cached.subtaskIds:
-  // moveWithSubtasks physically moves whatever children the DB holds, so a
-  // stale/incomplete subtaskIds read-model would leave a moved child with a
-  // dangling old-project map entry (unreachable task). Scanning by parentId
-  // matches what the DB actually moves. NOTE: do NOT filter trashedAt —
-  // trashed subtasks keep their parent_id and move with the parent, so the
-  // FB id-map must follow them too or they orphan.
-  const subUlids = [];
+  // moveWithSubtasks takes every child the database holds, so each of them
+  // needs a new id: also deleted ones, which the cache no longer lists
+  // (T-545), and trashed ones. The cache adds children linked by parentId only.
+  const children = new Map(); // ulid -> current id
+  for (const child of _taskService.getSubtasks(ulid)) {
+    const childId = _aliasIds.get(child.task_id) || child.metadata?.flowboard?.id;
+    if (childId) children.set(child.task_id, childId);
+  }
   for (const [k, c] of _cache) {
     if (c._project === project && c.parentId === flowboardId) {
       const u = _fbToUlid.get(k);
-      if (u) subUlids.push({ id: c.id, ulid: u });
+      if (u) children.set(u, c.id);
     }
   }
+  const subtaskNumber = id => parseInt(id.split('-').pop(), 10) || 0;
+  const subtasks = [...children].sort(([, a], [, b]) => subtaskNumber(a) - subtaskNumber(b));
 
   const newId = _nextTaskId(toProject);
+  // Numbers the target already uses under this id are skipped.
+  const firstNumber = subtaskNumber(_nextSubtaskId(toProject, newId));
   const moving = [
     { ulid, oldId: flowboardId, newId, parentId: null },
-    ...subUlids.map((sub, i) => ({ ulid: sub.ulid, oldId: sub.id, newId: `${newId}-${i + 1}`, parentId: newId })),
+    ...subtasks.map(([subUlid, oldId], i) => ({ ulid: subUlid, oldId, newId: `${newId}-${firstNumber + i}`, parentId: newId })),
   ];
+
+  for (const t of moving) t.keepLink = _specLinkInDoubt(project, t.ulid);
+  _markRemainingHolders(project, moving.map(t => t.ulid));
 
   const specs = _stageSpecMove(project, toProject, moving);
   try {
@@ -2375,17 +2497,19 @@ function moveTaskToProject(project, flowboardId, toProject) {
   }
 
   for (const t of moving) {
-    _cache.delete(`${project}:${t.oldId}`);
+    _aliasIds.delete(t.ulid); // the new id is its own
+    const listed = _cache.delete(`${project}:${t.oldId}`);
     _fbToUlid.delete(`${project}:${t.oldId}`);
-    _fbToUlid.set(`${toProject}:${t.newId}`, t.ulid);
-    _ulidToFb.set(t.ulid, `${toProject}:${t.newId}`);
+    _fbToUlid.set(`${toProject}:${t.newId}`, t.ulid); // the id is taken either way
+    if (listed) _ulidToFb.set(t.ulid, `${toProject}:${t.newId}`); // a deleted one stays unlisted
   }
   specs.commit();
   // Subtasks first, so the parent's subtaskIds are derived from the cache.
   for (const t of [...moving.slice(1), moving[0]]) _resyncCachedTask(t.ulid);
 
   try {
-    const lost = specs.skipped.map(s => ` Spec link "${s.link}" of ${s.oldId} was not carried over (${s.reason}).`).join('');
+    const lost = specs.skipped.map(s => ` Spec link "${s.link}" of ${s.oldId} was not carried over (${s.reason}).`).join('')
+      + specs.kept.map(s => _keptLinkNote(project, s.oldId, s.link)).join('');
     addComment(toProject, newId, { message: `Moved from project "${project}" (was ${flowboardId}).${lost}`, author: 'system' });
   } catch (e) { console.warn('[move] audit comment failed:', e.message); }
 
@@ -2412,6 +2536,7 @@ function setTaskParent(project, flowboardId, newParentId) {
 
   let parentUlid = null;
   if (target) {
+    assertOwnId(project, target);
     parentUlid = _fbToUlid.get(`${project}:${target}`);
     const parentCached = _cache.get(`${project}:${target}`);
     if (!parentUlid || !parentCached) throw Object.assign(new Error(`Parent task not found: ${target}`), { code: 'NOT_FOUND' });
@@ -2424,7 +2549,10 @@ function setTaskParent(project, flowboardId, newParentId) {
   // The spec link is keyed by task id (T-542-2): record it under the new id
   // first and drop the old key only once the task really carries the new one.
   const index = _readSpecsIndex(project);
-  const link = index[flowboardId];
+  // A link in doubt stays where it is (T-545).
+  const keptLink = _specLinkInDoubt(project, ulid) ? index[flowboardId] : undefined;
+  const link = keptLink ? undefined : index[flowboardId];
+  _markRemainingHolders(project, [ulid]);
   const staged = { ...index };
   if (link) staged[newId] = link; else delete staged[newId];
   const indexChanged = Boolean(link) || newId in index;
@@ -2442,11 +2570,12 @@ function setTaskParent(project, flowboardId, newParentId) {
   } catch (err) {
     try {
       _taskService.setParent(ulid, oldParentId ? _fbToUlid.get(`${project}:${oldParentId}`) : null);
-      _updateMetadata(ulid, { flowboard: { ...previous, parentId: oldParentId } });
+      _updateMetadata(ulid, { flowboard: { ...previous, parentId: previous.parentId ?? null } });
       if (indexChanged) _saveSpecsIndex(project, index);
     } catch (undoErr) { console.warn('[reparent] could not undo a partial re-parent:', undoErr.message); }
     throw err;
   }
+  _aliasIds.delete(ulid);
   _cache.delete(key);
   _fbToUlid.delete(key);
   _fbToUlid.set(`${project}:${newId}`, ulid);
@@ -2462,10 +2591,11 @@ function setTaskParent(project, flowboardId, newParentId) {
     if (pid) { try { recalcParentStatus(project, pid); } catch (e) { console.warn('[reparent] recalc:', e.message); } }
   }
   try {
+    const note = keptLink ? _keptLinkNote(project, flowboardId, keptLink) : '';
     addComment(project, newId, {
-      message: target
+      message: (target
         ? `Re-parented under ${target} (was ${flowboardId})`
-        : `Promoted to top-level task (was ${flowboardId})`,
+        : `Promoted to top-level task (was ${flowboardId})`) + (note && `.${note}`),
       author: 'system',
     });
   } catch (e) { console.warn('[reparent] audit comment failed:', e.message); }
@@ -5318,6 +5448,8 @@ module.exports = {
   setSpecLink,
   getSpecsIndex,
   assertSpecsIndexReadable,
+  assertOwnId,
+  isSpecLinkInDoubt,
   setSpecFileAccess,
   recalcParentStatus,
   ensureProject,
