@@ -3027,12 +3027,13 @@ app.get('/api/projects/:name/rules/:section', (req, res) => {
   res.type('text/markdown; charset=utf-8').send(content);
 });
 
-// GET /api/projects/:name/bootstrap — fetch full project context document.
+// GET /api/projects/:name/bootstrap — fetch the project context document. It
+// lists the rule sections; ?rules=full embeds their texts too (T-513).
 // Contract: never return a successful empty document. A caller either receives
 // substantial markdown context or an explicit not-ready/error response.
 app.get('/api/projects/:name/bootstrap', (req, res) => {
   try {
-    const bootstrapOptions = {};
+    const bootstrapOptions = { fullRules: req.query.rules === 'full' };
     try {
       if (projectExists(req.params.name)) {
         const tasks = hzlService.listTasks(req.params.name, { includeArchived: false });

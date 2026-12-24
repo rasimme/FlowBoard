@@ -4616,7 +4616,7 @@ function buildHandoffMarkdown(project, flowboardId, options = {}) {
   lines.push('Use a local-capable tool for the FlowBoard localhost API, such as shell/curl/node. Do not use external web-fetch/browser tools for `127.0.0.1` or `localhost` calls.');
   lines.push('');
   lines.push('1. Activate/check this project for your own agent id.');
-  lines.push('2. Fetch the FlowBoard bootstrap and load the rule sections the manifest\'s "When to load what" block names for your actions — at minimum `api-access` before any task mutation, and `files` + `specify` before touching specs (spec files are never written by hand — use `POST /api/projects/:name/specs/:taskId` to create one and `PUT` on the same path to change it).');
+  lines.push('2. Fetch the FlowBoard bootstrap and load the rule sections the manifest\'s "When to load what" block names for your actions — at minimum `api-access` before any task mutation, and `files` + `specify` before touching specs (spec files are never written by hand — use `POST /api/projects/:name/specs/:taskId` to create one and `PUT` on the same path to change it). The bootstrap lists the rules but does not contain their texts: fetch each section before the action it covers.');
   lines.push('3. Claim this exact task.');
   lines.push('4. Write a first checkpoint.');
   lines.push('5. Only then start implementation or review work.');
@@ -4722,7 +4722,7 @@ function buildHandoffMarkdown(project, flowboardId, options = {}) {
   lines.push(`\`\`\``);
   lines.push('');
   lines.push(`Then verify: \`GET ${apiBase}/api/status?${statusQuery}\``);
-  lines.push(`Then load bootstrap: \`GET ${apiBase}/api/projects/${project}/bootstrap\``);
+  lines.push(`Then load bootstrap (project knowledge, task state and the rules list; no rule texts): \`GET ${apiBase}/api/projects/${project}/bootstrap\``);
   lines.push(`Load rules on demand: \`GET ${apiBase}/api/projects/${project}/rules/<section>\``);
   lines.push('');
   lines.push('### Claim Task');
