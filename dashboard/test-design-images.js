@@ -25,6 +25,8 @@ const { withIsolatedDashboard } = require('./test-support/server-harness.js');
 const MB = 1024 * 1024;
 const SECRET = 'outside-content-that-must-not-be-served';
 
+process.exitCode = 1; // until the end is reached: a promise that never settles ends the process
+
 let passed = 0, failed = 0;
 async function check(name, fn) {
   try { await fn(); passed += 1; console.log(`  ok - ${name}`); }
@@ -475,7 +477,7 @@ async function halfCopies() {
       await sleep(400);
       const paused = await read();
       assert.deepEqual(noted(app), []);
-      assert.ok(has(paused.warnings, /"a\.png" does not end like a complete file/), paused.warnings.join(' | '));
+      assert.ok(has(paused.warnings, /"a\.png" is not complete yet/), paused.warnings.join(' | '));
       put(app, 'a.png', whole);
       await read();
       assert.deepEqual(noted(app), [], 'it has only just changed');
@@ -490,7 +492,7 @@ async function halfCopies() {
       await get(app, '/D-002');
       await sleep(400);
       const topic = await get(app, '/D-002');
-      assert.equal(topic.warnings.filter(warning => /does not end like a complete file/.test(warning)).length, 2, topic.warnings.join(' | '));
+      assert.equal(topic.warnings.filter(warning => /not complete yet or is damaged/.test(warning)).length, 2, topic.warnings.join(' | '));
       put(app, 'b.jpg', jpeg());
       put(app, 'c.webp', webp());
       await get(app, '/D-002');
@@ -521,7 +523,66 @@ async function halfCopies() {
         assert.equal(count(), 1);
       });
     });
+    const rowsOf = topic => app.sql('SELECT count(*) AS n FROM design_images WHERE topic = ?', topic)[0].n;
+    // Read, wait, read: what a file that stays as it is gets.
+    const settled = async id => {
+      await get(app, `/${id}`);
+      await sleep(400);
+      return get(app, `/${id}`);
+    };
+    const video = Buffer.from('....ftypmp42 the video of a motion photo');
+
+    await check('data behind the end of an image is no defect, and a replaced image is still seen', async () => {
+      const cases = {
+        'motion.jpg': Buffer.concat([jpeg(), video]),
+        'maker.jpg': Buffer.concat([jpeg(), Buffer.from('maker data SEFT')]),
+        'zeros.jpg': Buffer.concat([jpeg(), Buffer.alloc(64)]),
+        'more.png': Buffer.concat([png(), video]),
+        'more.webp': Buffer.concat([webp(), video]),
+      };
+      for (const [name, bytes] of Object.entries(cases)) put(app, name, bytes);
+      app.write('D-005-e.md', topicText(...Object.keys(cases)));
+      const topic = await settled('D-005');
+      assert.deepEqual([about(topic.warnings), rowsOf('D-005')], [[], 5]);
+      assert.deepEqual(topic.images.map(image => image.replaced), [false, false, false, false, false]);
+
+      put(app, 'motion.jpg', Buffer.concat([jpeg({ fill: 0x55 }), video]));
+      put(app, 'maker.jpg', Buffer.concat([jpeg(), Buffer.from('other data behind it')]));
+      const later = await get(app, '/D-005');
+      assert.deepEqual(later.images.map(image => image.replaced), [true, false, false, false, false]);
+      assert.deepEqual([(await asset(app, 'motion.jpg', 'D-005')).body.replaced, (await asset(app, 'maker.jpg', 'D-005')).body.replaced], [true, false]);
+    });
+    await check('a JPEG cut off right behind the preview inside it is not taken for the image', async () => {
+      const photo = jpeg();
+      put(app, 'cut.jpg', photo.subarray(0, photo.indexOf(Buffer.from([0xff, 0xd9])) + 2));
+      app.write('D-006-f.md', topicText('cut.jpg'));
+      await settled('D-006');
+      assert.equal(rowsOf('D-006'), 0);
+      put(app, 'cut.jpg', photo);
+      assert.deepEqual([about((await settled('D-006')).warnings), rowsOf('D-006')], [[], 1]);
+    });
+    await check('a copy that pauses behind the image raises no false alarm later', async () => {
+      put(app, 'paused.jpg', Buffer.concat([jpeg(), video.subarray(0, 10)]));
+      app.write('D-007-g.md', topicText('paused.jpg'));
+      await settled('D-007');
+      put(app, 'paused.jpg', Buffer.concat([jpeg(), video]));
+      const topic = await settled('D-007');
+      assert.deepEqual([about(topic.warnings), topic.images[0].replaced, rowsOf('D-007')], [[], false, 1]);
+    });
   }, { limits: { settleMs: 300 } });
+
+  await withDesignApp(async app => {
+    await check('an uploaded photo with data behind it stays the same image when read from disk', async () => {
+      app.write('D-001-a.md', '# A\n');
+      const photo = Buffer.concat([jpeg(), Buffer.from('maker data')]);
+      await upload(app, 'photo.jpg', photo);
+      app.write('D-001-a.md', topicText('design-assets/D-001/photo.jpg'));
+      await get(app, '/D-001');
+      fs.utimesSync(path.join(app.context, 'design-assets/D-001/photo.jpg'), new Date(), new Date(Date.now() + 5000));
+      const topic = await get(app, '/D-001');
+      assert.deepEqual([topic.images[0].replaced, (await asset(app, 'design-assets/D-001/photo.jpg')).body.replaced], [false, false]);
+    });
+  });
 
   await withDesignApp(async app => {
     await check('an uploaded image is complete and noted at once, a copied one waits', async () => {

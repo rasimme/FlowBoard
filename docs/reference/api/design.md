@@ -134,7 +134,7 @@ Images are PNG, JPEG or WebP files of up to 5 MB. Their content says which, not 
 
 Every version keeps the checksum of the images it refers to. A file name stands for one image: if the file is replaced or removed outside FlowBoard, the topic says so in `warnings`, also after later edits of its text.
 
-So that a copy in progress is not taken for the image, a checksum is noted only of a file that ends as its type does and has been unchanged for a few seconds, at the next read after that. An uploaded image is noted at once. Until a checksum is noted, a replacement goes unnoticed. Looking at large images goes on beside a request; while it does, a notice says that they are still being checked.
+So that a copy in progress is not taken for the image, a checksum is noted only once the image in the file is complete and the file has been unchanged for a few seconds, at the next read after that. It is the checksum of the image up to where it ends: data that cameras put behind it, such as the video of a Motion Photo, does not count, and a change of it is not reported. An uploaded image is noted at once. Until a checksum is noted, a replacement goes unnoticed. Looking at large images goes on beside a request; while it does, a notice says that they are still being checked.
 
 ## POST /api/projects/:name/design/:topicId/assets
 

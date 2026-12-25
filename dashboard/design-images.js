@@ -11,8 +11,10 @@
  * version that refers to the name keeps that one.
  *
  * A file that was copied only halfway must not count as that image. A checksum
- * is therefore noted only of a file that ends as its type does and has been
- * unchanged for a while; an upload is complete when it is written.
+ * is therefore noted only once the image in the file is complete and the file
+ * has been unchanged for a while; an upload is complete when it is written. The
+ * checksum is that of the image, up to where it ends: what cameras put behind
+ * it is no part of it.
  *
  * Image files are read asynchronously and a piece at a time, and a checksum is
  * kept while the file stays as it is, so that looking at many large images
@@ -34,8 +36,6 @@ const STEM_MAX = 80;
 const EXTENSIONS = Object.freeze({ 'image/png': ['.png'], 'image/jpeg': ['.jpg', '.jpeg'], 'image/webp': ['.webp'] });
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const HEADER_BYTES = 12;
-const PNG_END = Buffer.from([0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
-const JPEG_END = Buffer.from([0xff, 0xd9]);
 const CHUNK_BYTES = 1024 * 1024;
 const READING_AT_ONCE = 2;
 const LOOKING_AT_ONCE = 16;
@@ -66,7 +66,43 @@ function imageType(bytes) {
   return null;
 }
 
+// Segment by segment, so that the end of a preview inside one does not count.
+// Between them, and in the image data, only the next marker is looked for.
+function jpegEnd(bytes) {
+  let at = 2;
+  while (at >= 0 && at + 1 < bytes.length) {
+    const marker = bytes[at + 1];
+    if (bytes[at] !== 0xff) at = bytes.indexOf(0xff, at);
+    else if (marker === 0xd9) return at + 2;
+    else if (marker === 0xff) at += 1;
+    // Without a length: a 0xFF of the data, restarts and the like.
+    else if (marker <= 0x01 || (marker >= 0xd0 && marker <= 0xd8)) at += 2;
+    else if (at + 4 <= bytes.length) at += 2 + Math.max(2, bytes.readUInt16BE(at + 2));
+    else return null;
+  }
+  return null;
+}
+
+/** Where the image in `bytes` ends, or null while it is not all there. */
+function imageEnd(bytes, mime) {
+  if (mime === 'image/jpeg') return jpegEnd(bytes);
+  if (mime === 'image/webp') {
+    // The header says how long it is.
+    const end = 8 + bytes.readUInt32LE(4);
+    return end >= 20 && end <= bytes.length ? end : null;
+  }
+  // PNG: chunk by chunk up to IEND.
+  for (let at = 8; at + 12 <= bytes.length;) {
+    const next = at + 12 + bytes.readUInt32BE(at);
+    if (bytes.readUInt32BE(at + 4) === 0x49454e44) return next <= bytes.length ? next : null;
+    at = next;
+  }
+  return null;
+}
+
 const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+/** The checksum of an image; of the whole file while its end is not there. */
+const checksumOf = (bytes, mime) => sha256(bytes.subarray(0, imageEnd(bytes, mime) ?? bytes.length));
 const stampOf = stat => `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
 
 // Runs at most `size` jobs at a time.
@@ -92,20 +128,9 @@ async function headerOf(handle) {
   return header.subarray(0, bytesRead);
 }
 
-// Does the file end as its type does? A copy that stopped halfway does not.
-async function endsWhole(handle, header, mime, size) {
-  // A WebP file says in its header how long it is.
-  if (mime === 'image/webp') return header.readUInt32LE(4) + 8 <= size;
-  const end = mime === 'image/png' ? PNG_END : JPEG_END;
-  if (size < end.length) return false;
-  const tail = Buffer.alloc(end.length);
-  await handle.read(tail, 0, end.length, size - end.length);
-  return tail.equals(end);
-}
-
 /**
- * What a file is: `{ size, mime, sha, whole }`, `sha` and `whole` only for an
- * image that is shown. Null if it is no regular file, cannot be read, or is not
+ * What a file is: `{ size, mime, sha, whole }`, `sha` and `whole` (the image in
+ * it is complete) only for an image that is shown. Null if it is no regular file, cannot be read, or is not
  * (or does not stay) the file of `stamp` while it is read.
  */
 async function readImage(file, stamp) {
@@ -115,21 +140,19 @@ async function readImage(file, stamp) {
     const before = await handle.stat({ bigint: true });
     if (!before.isFile()) return null;
     const size = Number(before.size);
-    const header = await headerOf(handle);
-    const mime = imageType(header);
+    const mime = imageType(await headerOf(handle));
     if (!mime || size > IMAGE_MAX_BYTES) return { size, mime, sha: null };
-    const whole = await endsWhole(handle, header, mime, size);
-    const hash = crypto.createHash('sha256');
-    const chunk = Buffer.alloc(Math.min(size, CHUNK_BYTES));
+    const bytes = Buffer.alloc(size);
     let position = 0;
     while (position < size) {
-      const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, size - position), position);
+      const { bytesRead } = await handle.read(bytes, position, Math.min(CHUNK_BYTES, size - position), position);
       if (!bytesRead) return null;
-      hash.update(chunk.subarray(0, bytesRead));
       position += bytesRead;
     }
     // A file that is being written would give the checksum of half an image.
-    return stampOf(await handle.stat({ bigint: true })) === stamp ? { size, mime, sha: hash.digest('hex'), whole } : null;
+    if (stampOf(await handle.stat({ bigint: true })) !== stamp) return null;
+    const end = imageEnd(bytes, mime);
+    return { size, mime, sha: sha256(bytes.subarray(0, end ?? size)), whole: end !== null };
   } catch {
     return null;
   } finally {
@@ -272,7 +295,7 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
       } else if (file.size > IMAGE_MAX_BYTES) {
         notices.push(`The image ${name} is larger than ${SIZE_WORDS} and is not shown.`);
       } else if (!known && !file.whole) {
-        notices.push(`The image ${name} does not end like a complete file; no checksum is kept of it until it does.`);
+        notices.push(`The image ${name} is not complete yet or is damaged; no checksum is kept of it until it is complete.`);
       }
     }
     return { images, notices };
@@ -317,10 +340,10 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
   }
 
   // Is `bytes` another image than the one the topic first saw under `relative`?
-  function isReplaced(project, topic, relative, bytes) {
+  function isReplaced(project, topic, relative, bytes, mime) {
     try {
       const known = checksums(project, topic).get(relative);
-      return !!known && sha256(bytes) !== known;
+      return !!known && checksumOf(bytes, mime) !== known;
     } catch (error) {
       if (error.code !== 'VERSIONS_UNAVAILABLE') throw error;
       return null;
@@ -352,7 +375,7 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
         length += bytesRead;
       }
       const bytes = buffer.subarray(0, length);
-      return { mime, size: length, contentBase64: bytes.toString('base64'), replaced: isReplaced(project, topic, relative, bytes) };
+      return { mime, size: length, contentBase64: bytes.toString('base64'), replaced: isReplaced(project, topic, relative, bytes, mime) };
     } catch (error) {
       if (error.details) throw error;
       console.warn('[design] image not read:', error.message);
@@ -375,7 +398,7 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
     const { stem, extension } = storedName(filename, mime);
 
     const folder = `design-assets/${topicId}`;
-    const sha = sha256(bytes);
+    const sha = checksumOf(bytes, mime);
     const known = checksums(projectName, topicId, { patient: true });
     const target = name => {
       const relative = `context/${folder}/${name}`;
