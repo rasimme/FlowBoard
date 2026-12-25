@@ -83,15 +83,22 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, limits 
     return hit;
   }
 
-  function parse(revision, text, bytes) {
+  function parse(revision, text, bytes, until) {
     forget(revision);
-    const entry = { bytes, failedAt: 0, value: null };
-    entry.result = host.parse(text).then(
+    const entry = { bytes, failedAt: 0, value: null, until };
+    const drop = () => { if (cache.get(revision) === entry) forget(revision); };
+    const wanted = () => {
+      if (Date.now() < entry.until) return true;
+      drop(); // at once, so nobody joins it
+      return false;
+    };
+    entry.result = host.parse(text, wanted).then(
       parsed => ({ parsed }),
       error => {
-        // A parser that did not start says nothing about this text.
-        if (error.code !== 'PARSE_START') entry.failedAt = Date.now();
-        else if (cache.get(revision) === entry) forget(revision);
+        // A parser that did not start, or was not asked, says nothing about this text.
+        if (error.code === 'PARSE_START' || error.code === 'PARSE_UNWANTED') drop();
+        else entry.failedAt = Date.now();
+        if (error.code === 'PARSE_UNWANTED') return null;
         return { reason: REASONS[error.code] || 'it cannot be interpreted', failed: error.code !== 'PARSE_START' };
       },
     ).then(value => (entry.value = value));
@@ -124,9 +131,10 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, limits 
 
   /**
    * Text and parse result of a state; never throws. `late` says that the text
-   * was not interpreted by `deadline`. `file` is the file it was just read from.
+   * was not interpreted by `deadline`; `giveUp` also takes it off the queue then,
+   * unless someone else waits for it. `file` is the file it was just read from.
    */
-  async function interpret({ bytes, revision }, { notices, name, deadline, file }) {
+  async function interpret({ bytes, revision }, { notices, name, deadline, giveUp, file }) {
     let content;
     try {
       content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -143,12 +151,14 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, limits 
     }
     let entry = cached(revision);
     if (!entry && deadline && Date.now() >= deadline) return { content, parsed: null, late: true };
-    entry ||= parse(revision, content, bytes.length);
+    const until = giveUp ? deadline : Infinity;
+    if (entry) entry.until = Math.max(entry.until, until);
+    else entry = parse(revision, content, bytes.length, until);
     // Noted when the run ends, also if this request no longer waits for it.
     if (file) {
       entry.result.then(done => {
-        if (done.failed) slow.add(file);
-        else if (done.parsed) slow.delete(file);
+        if (done?.failed) slow.add(file);
+        else if (done?.parsed) slow.delete(file);
       });
     }
     const value = entry.value || await within(entry.result, deadline);
@@ -342,27 +352,30 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, limits 
     /**
      * What a task has to know to refer to a topic (T-543-4), without
      * interpreting it: `{ id, version, gone }`, or null if there is no such
-     * topic. `version` is null if it is not known at the moment.
+     * topic. `version` is null if it is not known at the moment, `gone` says that
+     * the file is not there or not read. `wait.patient` says whether to wait for
+     * the versions, and is unset once that was in vain.
      */
-    async identify(projectName, topicIdAsWritten) {
+    async identify(projectName, topicIdAsWritten, wait) {
       const { id, scanned, topic } = await find(projectName, topicIdAsWritten);
-      const state = topic ? current(scanned, topic, { patient: true }) : null;
+      const state = topic ? current(scanned, topic, wait) : null;
       let version = state?.version ?? null;
+      if (state?.unversioned) wait.patient = false;
       // An unread edit has no number yet, and the one before it would be wrong.
-      if (!version && !state?.unversioned) {
+      else if (!version && wait.patient) {
         try {
           version = (id && versions?.latest(projectName, id)?.version) || null;
         } catch (error) {
           if (error.code !== 'VERSIONS_UNAVAILABLE') throw error;
+          wait.patient = false;
         }
       }
-      return topic || version ? { id, version, gone: !topic } : null;
+      return topic || version ? { id, version, gone: !topic || Boolean(state.why) } : null;
     },
 
-    /** The ids of the elements of a stored version, null if it is not interpreted. */
-    async elementIds(projectName, topicId, version) {
-      const row = versions?.get(projectName, topicId, version);
-      const { parsed } = row ? await interpret(row, { notices: (await format()).noticeList(), name: topicId }) : {};
+    /** The ids of the elements of a stored version, null if it is not interpreted by `deadline`. */
+    async elementIds(row, name, deadline) {
+      const { parsed } = await interpret(row, { notices: (await format()).noticeList(), name, deadline, giveUp: true });
       return parsed ? new Set(parsed.elements.map(element => element.id)) : null;
     },
 

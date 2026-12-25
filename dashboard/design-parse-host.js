@@ -20,7 +20,8 @@ const failure = code => Object.assign(new Error(code), { code });
 
 /**
  * `parse` rejects with a `code`: PARSE_TIMEOUT, PARSE_MEMORY, PARSE_FAILED, or
- * PARSE_START when the process never got to the text. `script` is for tests.
+ * PARSE_START when the process never got to the text, or PARSE_UNWANTED if
+ * nobody waited for it any more when its turn came. `script` is for tests.
  */
 function createParserHost({ startMs, parseMs, parseRssMb, parseHeapMb, idleMs, script = PARSER }) {
   const queue = [];
@@ -137,15 +138,19 @@ function createParserHost({ startMs, parseMs, parseRssMb, parseHeapMb, idleMs, s
   function pump() {
     if (current) return;
     current = queue.shift() || null;
+    while (current && !current.wanted()) {
+      current.reject(failure('PARSE_UNWANTED'));
+      current = queue.shift() || null;
+    }
     if (current) run();
     else rest();
   }
 
   let jobs = 0;
   return {
-    parse(text) {
+    parse(text, wanted = () => true) {
       return new Promise((resolve, reject) => {
-        queue.push({ id: ++jobs, text, resolve, reject, sent: false, retried: false });
+        queue.push({ id: ++jobs, text, wanted, resolve, reject, sent: false, retried: false });
         pump();
       });
     },

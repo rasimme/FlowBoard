@@ -666,18 +666,14 @@ function _updateMetadata(ulid, newMetadata) {
   }
   // T-533: no-op guard. Nothing changed, so nothing is appended; the
   // projection already reflects this exact value.
-  const indexReference = () => _referenceIndex.set(ulid, current.project, mergedMetadata.flowboard?.design);
-  if (_jsonDeepEqual(oldMeta, mergedMetadata)) {
-    indexReference(); // the project may have changed
-    return false;
-  }
+  if (_jsonDeepEqual(oldMeta, mergedMetadata)) return false;
   const event = _eventStore.append({
     task_id: ulid,
     type: _EventType.TaskUpdated,
     data: { field: 'metadata', old_value: oldMeta, new_value: mergedMetadata },
   });
   _projectionEngine.applyEvent(event);
-  indexReference();
+  _referenceIndex.set(ulid, current.project, mergedMetadata.flowboard?.design);
   return true;
 }
 
@@ -1375,8 +1371,8 @@ function workflowDelegate(project, opts = {}) {
     priority: source?.priority || 'medium',
     parentId: noDepends ? null : fromTaskId,
     status: 'open',
-    // A subtask inherits it.
-    design: noDepends ? designReferences.copyReference(source?.design) : null,
+    // A subtask inherits it. An archived source is no `source`, but has one too.
+    design: noDepends ? designReferences.copyReference(getTask(project, fromTaskId, { includeArchived: true })?.design) : null,
   }, {
     origin: 'delegate',
     principal: workflowPrincipal(sourceAgent),

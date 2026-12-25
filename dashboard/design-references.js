@@ -11,7 +11,7 @@
  * last one never refuses: what cannot be used is named in `warnings`.
  */
 
-// How long a request waits for a topic to be interpreted, to check an element.
+// How long a request waits for topics to be interpreted, to check elements.
 const CHECK_MS = 5000;
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -128,69 +128,68 @@ const NOT_USED = 'design was not used';
  * @param {(project: string) => boolean} deps.projectFound
  */
 function createReferenceRequests({ reader, versions, projectFound, checkMs = CHECK_MS }) {
+  /** A stored version, null if there is none, undefined if that is not known. */
+  function storedVersion({ project, wait }, topic, version) {
+    if (!wait.patient) return undefined; // this request has waited in vain already
+    try {
+      return versions.get(project, topic, version);
+    } catch (error) {
+      if (error.code !== 'VERSIONS_UNAVAILABLE') throw error;
+      wait.patient = false;
+      return undefined;
+    }
+  }
+
   /**
    * Read one `design`. What the task refers to at the moment may change until it
    * is written, so the version is only settled then. `before` is a first look
    * at it, to know which version an element has to be in.
    */
-  async function prepare(project, value, before, { identify, deadline }) {
+  async function prepare(request, value, before) {
     if (value === null) return { remove: true, warnings: [] };
     const unusable = why => ({ warnings: [`${NOT_USED}: ${why}.`] });
     const { normalizeTopicId, quote } = await import('./design-format.mjs');
     if (!isObject(value)) return unusable('it must be { topic, version?, element? }, or null to remove the reference');
     if (typeof value.topic !== 'string' || !normalizeTopicId(value.topic)) return unusable('topic must be the id of a design topic, such as D-001');
 
-    const found = await identify(value.topic);
+    const found = await request.identify(value.topic);
     if (!found) return unusable(`the project has no topic ${quote(value.topic)}`);
     const { id: topic, version: current } = found;
     const prepared = { topic, current, given: null, warnings: [] };
     const warn = text => prepared.warnings.push(text);
-    if (found.gone) warn(`The file of ${topic} is gone; only its stored versions are left.`);
+    if (found.gone) warn(`The file of ${topic} is gone or cannot be read.`);
 
     const { version, element } = value;
-    const inUse = () => ` The task refers to ${topic} without it.`;
     if (version !== undefined && version !== null) {
       prepared.asked = true;
       if (!isVersion(version)) warn('design.version must be the number of a version, such as 3; it was not used.');
       else {
-        try {
-          if (version === current || versions.get(project, topic, version)) prepared.given = version;
-          else warn(`${topic} has no version ${version}; it was not used.`);
-        } catch (error) {
-          if (error.code !== 'VERSIONS_UNAVAILABLE') throw error;
-          warn(`Whether ${topic} has a version ${version} cannot be checked at the moment; it was not used.`);
-        }
+        const row = version === current || storedVersion(request, topic, version);
+        if (row) prepared.given = version;
+        else if (row === null) warn(`${topic} has no version ${version}; it was not used.`);
+        else warn(`Whether ${topic} has a version ${version} cannot be checked at the moment; it was not used.`);
       }
     }
 
     if (element !== undefined && element !== null) {
+      const without = ` The task refers to ${topic} without it.`;
       const target = settleVersion(prepared, before);
-      if (typeof element !== 'string' || !element) warn(`design.element must be the id of an element.${inUse()}`);
+      if (typeof element !== 'string' || !element) warn(`design.element must be the id of an element.${without}`);
       else {
-        const ids = target && await elementIds(project, topic, target, deadline);
-        if (ids?.has(element)) prepared.element = element;
-        else if (ids) warn(`${topic} has no element ${quote(element)} in version ${target}.${inUse()}`);
+        const row = target && storedVersion(request, topic, target);
+        const ids = row && await reader.elementIds(row, topic, request.deadline);
+        if (ids && !ids.has(element)) warn(`${topic} has no element ${quote(element)} in version ${target}.${without}`);
         else {
-          // Not a reason to lose an element the task already refers to.
-          prepared.unchecked = { element, warning: `Whether ${topic} has an element ${quote(element)} cannot be checked at the moment.${inUse()}` };
+          prepared.element = {
+            id: element, version: target, revision: ids ? row.revision : null,
+            warning: ids
+              ? `${topic} changed while its element ${quote(element)} was checked.${without} Send design again to add it.`
+              : `Whether ${topic} has an element ${quote(element)} cannot be checked at the moment.${without}`,
+          };
         }
       }
     }
     return prepared;
-  }
-
-  /** The ids, or null if they are not known in time. */
-  async function elementIds(project, topic, version, deadline) {
-    let timer;
-    const late = new Promise(resolve => { timer = setTimeout(resolve, Math.max(0, deadline - Date.now()), null); });
-    try {
-      return await Promise.race([reader.elementIds(project, topic, version), late]);
-    } catch (error) {
-      if (error.code !== 'VERSIONS_UNAVAILABLE') console.warn('[design] elements not checked:', error.message);
-      return null;
-    } finally {
-      clearTimeout(timer);
-    }
   }
 
   // The version a task gets: a stored one that was asked for, or, as long as
@@ -201,21 +200,29 @@ function createReferenceRequests({ reader, versions, projectFound, checkMs = CHE
     return (asked ? current ?? kept : kept ?? current) ?? null;
   }
 
+  // Edits of the file in a row are one version as long as no task refers to it,
+  // so its text can be another one by now than the one the element was found in.
+  const elementHolds = (request, topic, version, element) => element.revision !== null && element.version === version
+    && storedVersion(request, topic, version)?.revision === element.revision;
+
   /** Synchronous, right before the task is written. */
-  function settle(prepared, before) {
-    const { topic, unchecked } = prepared;
+  function settle(request, prepared, before) {
+    const { topic, element } = prepared;
     const warnings = [...prepared.warnings];
     if (prepared.remove) return { fields: { design: null }, warnings };
     if (!topic) return { fields: {}, warnings };
     const version = settleVersion(prepared, before);
     if (!version) warnings.push(`The version of ${topic} is not known at the moment, and the reference was saved without one. Send design again later to add it.`);
-    let { element } = prepared;
-    if (unchecked) {
-      if (before?.topic === topic && before.element === unchecked.element) element = unchecked.element;
-      else warnings.push(unchecked.warning);
-    }
-    return { fields: { design: { topic, version, ...(element ? { element } : {}), pinned: false } }, warnings };
+    // What the task already refers to is not lost because it cannot be checked.
+    const known = element && before?.topic === topic && before.version === version && before.element === element.id;
+    const holds = element && (known || elementHolds(request, topic, version, element));
+    if (element && !holds) warnings.push(element.warning);
+    return { fields: { design: { topic, version, ...(holds ? { element: element.id } : {}), pinned: false } }, warnings };
   }
+
+  // An inherited reference that is sent back as it was read changes nothing.
+  const isInherited = (value, before) => Boolean(before?.inheritedFrom) && isObject(value)
+    && ['topic', 'version', 'element', 'inheritedFrom'].every(key => value[key] === before[key]);
 
   // The tasks in a body: itself, or a parent with its subtasks. A batch of the
   // wrong form is refused by the route and not read here.
@@ -241,16 +248,17 @@ function createReferenceRequests({ reader, versions, projectFound, checkMs = CHE
     const read = new Map();
     const warnings = [];
     const known = new Map();
+    const wait = { patient: true };
     const identify = topic => {
-      if (!known.has(topic)) known.set(topic, projectFound(project) ? reader.identify(project, topic) : Promise.resolve(null));
+      if (!known.has(topic)) known.set(topic, projectFound(project) ? reader.identify(project, topic, wait) : Promise.resolve(null));
       return known.get(topic);
     };
-    const options = { identify, deadline: Date.now() + checkMs };
+    const request = { project, identify, wait, deadline: Date.now() + checkMs };
     for (const [task, label] of tasksIn(req.body)) {
       if (!Object.hasOwn(task, 'design')) continue;
       let prepared;
       try {
-        prepared = await prepare(project, task.design, currentOf(req), options);
+        prepared = await prepare(request, task.design, currentOf(req));
       } catch (error) {
         console.warn('[design] reference not read:', error.message);
         prepared = { warnings: [`${NOT_USED}: the topic could not be read; try again.`] };
@@ -260,8 +268,9 @@ function createReferenceRequests({ reader, versions, projectFound, checkMs = CHE
     req.taskDesign = {
       fields(task, before = null) {
         if (!read.has(task)) return {};
+        if (isInherited(task.design, before)) return {};
         const { prepared, label } = read.get(task);
-        const settled = settle(prepared, before);
+        const settled = settle(request, prepared, before);
         warnings.push(...settled.warnings.map(text => label + text));
         return settled.fields;
       },

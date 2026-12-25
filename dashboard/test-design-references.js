@@ -14,7 +14,9 @@ const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { DatabaseSync } = require('node:sqlite');
-const { NO_TASK_REFERENCES } = require('./design-versions.js');
+const Database = require('libsql');
+const { createDesignReader } = require('./design-reader.js');
+const { NO_TASK_REFERENCES, createDesignVersions } = require('./design-versions.js');
 const { createReferenceIndex, createReferenceRequests, ownReference, referencePatch, visibleReference } = require('./design-references.js');
 const { withIsolatedDashboard } = require('./test-support/server-harness.js');
 
@@ -130,17 +132,17 @@ async function units() {
     const took = performance.now() - from;
     assert.ok(took < 500, `${Math.round(took)} ms for 10000 texts`);
   });
-  await check('a topic that is not interpreted in time does not keep the task waiting', async () => {
+  await check('versions that are out of reach are asked for once per request', async () => {
+    let asked = 0;
     const { fromBody } = createReferenceRequests({
-      reader: { identify: async id => ({ id: 'D-001', version: 3, gone: false }), elementIds: () => new Promise(() => {}) },
-      versions: {}, projectFound: () => true, checkMs: 50,
+      reader: { identify: async topic => ({ id: topic, version: 3, gone: false }) }, projectFound: () => true,
+      versions: { get: () => { asked += 1; throw Object.assign(new Error('locked'), { code: 'VERSIONS_UNAVAILABLE' }); } },
     });
-    const req = { params: { name: 'p' }, body: { title: 'x', design: { topic: 'D-001', element: 'loan' } } };
+    const items = ['D-001', 'D-002', 'D-003'].map(topic => ({ title: 'x', design: { topic, version: 2, element: 'loan' } }));
+    const req = { params: { name: 'p' }, body: { parent: items[0], subtasks: items.slice(1) } };
     await fromBody()(req, null, () => {});
-    assert.deepEqual(req.taskDesign.fields(req.body), { design: { topic: 'D-001', version: 3, pinned: false } });
-    assert.ok(has(req.taskDesign.answer().warnings, /cannot be checked/));
-    assert.deepEqual(req.taskDesign.fields(req.body, { topic: 'D-001', version: 2, element: 'loan' }),
-      { design: { topic: 'D-001', version: 2, element: 'loan', pinned: false } }, 'an element it already had stays');
+    assert.deepEqual(items.map(item => req.taskDesign.fields(item).design.version), [3, 3, 3]);
+    assert.equal(asked, 1);
   });
   await check('the version is settled on what the task refers to when it is written', async () => {
     const { fromBody } = createReferenceRequests({
@@ -152,8 +154,117 @@ async function units() {
   });
 }
 
+/** Reading `design` alone, over throwaway topics, with a parser that can be slow. */
+async function withRequests(fn, { checkMs, writeWaitMs = 1000 } = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-reference-requests-'));
+  const context = path.join(root, 'p', 'context');
+  fs.mkdirSync(context, { recursive: true });
+  const dbPath = path.join(root, 'flowboard.db');
+  const db = new Database(dbPath);
+  db.exec('PRAGMA journal_mode=WAL');
+  const versions = createDesignVersions({ getDb: () => db, limits: { writeWaitMs } });
+  const reader = createDesignReader({
+    projectsDir: root, versions, limits: { script: path.join(__dirname, 'test-support', 'design-parser-fake.mjs') },
+    resolveFile: (dir, file) => (fs.existsSync(path.join(dir, file)) ? { ok: true, resolved: path.join(dir, file) } : { ok: false, code: 404 }),
+  });
+  const ask = async (body, before, reading = reader) => {
+    const { fromBody } = createReferenceRequests({ reader: reading, versions, projectFound: () => true, checkMs });
+    const req = { params: { name: 'p' }, body };
+    await fromBody(() => before)(req, null, () => {});
+    const items = body.parent ? [body.parent, ...body.subtasks] : [body];
+    return { designs: items.map(item => req.taskDesign.fields(item, before).design), warnings: req.taskDesign.answer().warnings };
+  };
+  try {
+    await fn({ dbPath, reader, ask, write: (id, text) => fs.writeFileSync(path.join(context, `${id}-x.md`), text) });
+  } finally {
+    reader.close();
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+async function reading() {
+  console.log('# 2. slow topics, topics that change meanwhile, a locked database');
+  const LOAN = '# T\n\n### Loan\n';
+  const ids = Array.from({ length: 12 }, (_, i) => `D-${String(i + 1).padStart(3, '0')}`);
+  const wanting = topic => ({ title: 'x', design: { topic, element: 'loan' } });
+  await withRequests(async ({ ask, reader, write }) => {
+    for (const id of ids) write(id, `${LOAN}\nfake:slow:300 ${id}\n`);
+    write('D-900', LOAN);
+    write('D-901', `${LOAN}\nAnother.\n`);
+    // One slow text may be with the parser already; none of the others comes first.
+    const healthy = async id => {
+      const from = performance.now();
+      assert.equal((await reader.getTopic('p', id)).elements.length, 1);
+      const took = performance.now() - from;
+      assert.ok(took < 1000, `${Math.round(took)} ms`);
+    };
+    await check('one request with many slow topics: the task gets its reference, and the parser is free afterwards', async () => {
+      const { designs, warnings } = await ask({ parent: wanting(ids[0]), subtasks: ids.slice(1).map(wanting) });
+      assert.deepEqual(designs.map(d => [d.topic, d.version]), ids.map(id => [id, 1]));
+      assert.equal(designs.at(-1).element, undefined);
+      assert.match(warnings.at(-1), /^Subtask 11: Whether D-012 has an element "loan" cannot be checked/);
+      await healthy('D-900');
+    });
+    await check('many requests at once leave none behind either', async () => {
+      for (const id of ids) write(id, `${LOAN}\nfake:slow:300 again ${id}\n`);
+      await Promise.all(ids.map(id => ask(wanting(id))));
+      await healthy('D-901');
+    });
+    await check('but a text somebody else waits for is read to the end', async () => {
+      for (const id of ids.slice(0, 5)) write(id, `${LOAN}\nfake:slow:300 shared ${id}\n`);
+      const asked = Promise.all(ids.slice(0, 5).map(id => ask(wanting(id))));
+      const topics = await Promise.all(ids.slice(0, 5).map(id => reader.getTopic('p', id)));
+      assert.deepEqual(topics.map(t => t.elements.length), [1, 1, 1, 1, 1]);
+      await asked;
+    });
+    await check('an element the task already refers to in that version stays, a new one is left out', async () => {
+      write('D-001', `${LOAN}\nfake:slow:1500\n`);
+      const { version } = await reader.identify('p', 'D-001', { patient: true });
+      const same = await ask(wanting('D-001'), { topic: 'D-001', version, element: 'loan' });
+      assert.deepEqual([same.designs[0], same.warnings], [{ topic: 'D-001', version, element: 'loan', pinned: false }, []]);
+      const other = await ask(wanting('D-001'), { topic: 'D-001', version, element: 'tool' });
+      assert.deepEqual(other.designs[0], { topic: 'D-001', version, pinned: false });
+      assert.ok(has(other.warnings, /cannot be checked/));
+    });
+  }, { checkMs: 500 });
+
+  await check('a topic that changes while its element is checked: saved without the element, with a notice', () => withRequests(async ({ ask, reader, write }) => {
+    write('D-001', 'found\n');
+    await reader.getTopic('p', 'D-001');
+    write('D-001', LOAN);
+    const changing = { ...reader, elementIds: async (...given) => {
+      const found = await reader.elementIds(...given);
+      write('D-001', '# T\n\nNo part any more.\n');
+      assert.equal((await reader.getTopic('p', 'D-001')).version, 2, 'the same version has another text now');
+      return found;
+    } };
+    const { designs, warnings } = await ask(wanting('D-001'), null, changing);
+    assert.deepEqual(designs, [{ topic: 'D-001', version: 2, pinned: false }]);
+    assert.ok(has(warnings, /D-001 changed while its element "loan" was checked/));
+  }));
+  await check('a locked database is waited for once per request, not once per topic', () => withRequests(async ({ ask, dbPath, reader, write }) => {
+    for (const id of ids) write(id, LOAN);
+    await reader.listTopics('p');
+    for (const id of ids) write(id, `${LOAN}\nEdited.\n`);
+    const other = new Database(dbPath);
+    other.exec('BEGIN IMMEDIATE');
+    try {
+      const from = performance.now();
+      const { designs, warnings } = await ask({ parent: wanting(ids[0]), subtasks: ids.slice(1).map(wanting) });
+      const took = performance.now() - from;
+      assert.ok(took < 1200, `${Math.round(took)} ms`);
+      assert.deepEqual(designs, ids.map(topic => ({ topic, version: null, pinned: false })));
+      assert.equal(warnings.filter(w => /version of D-\d+ is not known/.test(w)).length, ids.length);
+    } finally {
+      other.exec('ROLLBACK');
+      other.close();
+    }
+  }, { writeWaitMs: 400 }));
+}
+
 async function requests() {
-  console.log('# 2. creating and changing');
+  console.log('# 3. creating and changing');
   await withProject(async app => {
     const { create, put, design, topic, ok, tasks, stored } = app;
     await check('a task without design has null and an answer without warnings', async () => {
@@ -285,7 +396,7 @@ async function requests() {
 }
 
 async function family() {
-  console.log('# 3. what subtasks inherit, and when it becomes their own');
+  console.log('# 4. what subtasks inherit, and when it becomes their own');
   await withProject(async app => {
     const { create, put, design, ok, tasks, stored } = app;
     const LOAN = { topic: 'D-001', version: 2, element: 'loan', pinned: false };
@@ -306,6 +417,21 @@ async function family() {
       assert.deepEqual(task.design, { topic: 'D-002', version: 1, pinned: false, inheritedFrom: parent });
       await put(parent, { design: null });
       assert.equal(await design(sub), null);
+    });
+    await check('an inherited reference sent back as it was read changes nothing', async () => {
+      for (const value of [LOAN, { topic: 'D-001' }]) {
+        const parent = await parentWith(value);
+        const sub = await child(parent);
+        const shown = await design(sub);
+        const { task, warnings } = await put(sub, { title: 'Sent back', design: shown });
+        assert.deepEqual([task.title, task.design, warnings], ['Sent back', shown, []]);
+        assert.ok(!('design' in stored(sub)));
+        await put(parent, { design: { topic: 'D-002' } });
+        assert.equal((await design(sub)).topic, 'D-002', 'it still follows the parent');
+      }
+      const sub = await child(await parentWith());
+      const { task } = await put(sub, { design: { ...await design(sub), version: 1 } });
+      assert.deepEqual(task.design, { ...LOAN, version: 1 }, 'with another version it is a reference of its own');
     });
     await check('naming the inherited topic without a version stays with the version it showed', async () => {
       const sub = await child(await parentWith());
@@ -391,6 +517,21 @@ async function family() {
       const none = await running((await create('None')).task.id);
       assert.equal((await follow('handoff', none)).followOnTask.design, null);
     });
+    await check('delegate passes it on from an archived source too; handoff refuses one and makes nothing', async () => {
+      const archived = async () => {
+        const id = await parentWith();
+        await put(id, { status: 'done' });
+        await put(id, { status: 'archived' });
+        return id;
+      };
+      const next = { project: 'p', title: 'Next' };
+      const { delegatedTask } = await ok('POST', '/workflows/delegate', { ...next, fromTaskId: await archived(), noDepends: true });
+      assert.deepEqual(delegatedTask.design, LOAN);
+      const before = new Set((await ok('GET', tasks)).tasks.map(t => t.id));
+      const answer = await app.api('POST', '/workflows/handoff', { ...next, fromTaskId: await archived() });
+      assert.equal(answer.status, 400);
+      assert.deepEqual((await ok('GET', tasks)).tasks.filter(t => !before.has(t.id)), []);
+    });
     await check('Specify creates tasks without a reference and links its spec as before', async () => {
       const { session } = await ok('POST', '/specify/sessions', { project: 'p', agentId: 'writer', origin: 'chat' });
       await ok('POST', `/specify/sessions/${session.id}/answer`, {
@@ -439,7 +580,7 @@ async function family() {
 }
 
 async function outages() {
-  console.log('# 4. a missing topic or missing versions never block a task');
+  console.log('# 5. a missing topic or missing versions never block a task');
   await withProject(async app => {
     const { create, put, sql, dbPath, context } = app;
     const { id } = (await create('Before', { design: { topic: 'D-001', version: 2, element: 'loan' } })).task;
@@ -447,12 +588,14 @@ async function outages() {
       fs.rmSync(path.join(context, 'D-002-members.md'));
       const { task, warnings } = await create('Gone', { design: { topic: 'D-002' } });
       assert.deepEqual(task.design, { topic: 'D-002', version: 1, pinned: false });
-      assert.ok(has(warnings, /file of D-002 is gone/));
+      assert.ok(has(warnings, /file of D-002 is gone or cannot be read/));
     });
     await check('a file that cannot be read: the last version FlowBoard has', async () => {
       fs.renameSync(path.join(context, 'D-001-loans.md'), path.join(context, 'aside'));
       fs.writeFileSync(path.join(context, 'D-001-loans.md'), Buffer.alloc(6 * 1024 * 1024, 'x'));
-      assert.equal((await create('Large', { design: { topic: 'D-001', element: 'loan' } })).task.design.version, 3);
+      const large = await create('Large', { design: { topic: 'D-001', element: 'loan' } });
+      assert.equal(large.task.design.version, 3);
+      assert.ok(has(large.warnings, /file of D-001 is gone or cannot be read/));
       fs.renameSync(path.join(context, 'aside'), path.join(context, 'D-001-loans.md'));
     });
     await check('versions out of reach: saved with a notice, what the task had stays', async () => {
@@ -475,7 +618,7 @@ async function outages() {
 }
 
 async function restarts() {
-  console.log('# 5. restart, rebuild from the events, and the numbers of versions');
+  console.log('# 6. restart, rebuild from the events, and the numbers of versions');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-references-kept-'));
   const names = ['parent', 'sub', 'archivedSub', 'trashed', 'deleted'];
   const ids = {};
@@ -544,7 +687,7 @@ async function restarts() {
 }
 
 async function duplicates() {
-  console.log('# 6. tasks that share a stored id');
+  console.log('# 7. tasks that share a stored id');
   await withProject(async app => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-references-dup-'));
     try {
@@ -576,13 +719,104 @@ async function duplicates() {
   });
 }
 
+async function indexed() {
+  console.log('# 8. the index says what the database says');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-reference-index-'));
+  // Read when the service is loaded, which is why it is loaded only here.
+  process.env.OPENCLAW_WORKSPACE = root;
+  process.env.FLOWBOARD_POLICY_LEDGER_DIR = path.join(root, 'policy');
+  const hzl = require('./hzl-service.js');
+  const { EventStore } = await import('hzl-core/events/store.js');
+  try {
+    await hzl.init(path.join(root, 'flowboard.db'));
+    for (const name of ['p', 'other']) { fs.mkdirSync(path.join(root, 'projects', name, 'specs'), { recursive: true }); hzl.createProject(name); }
+    const compare = () => {
+      const { topicIds, highestVersion, holdsVersion } = hzl.designReferenceQuestions;
+      for (const project of ['p', 'other']) {
+        const rows = hzl.getCacheDb().prepare("SELECT json_extract(metadata, '$.flowboard.design') AS design FROM tasks_current WHERE project = ?").all(project)
+          .filter(row => row.design).map(row => JSON.parse(row.design));
+        assert.deepEqual(topicIds(project).sort(), [...new Set(rows.map(r => r.topic))].sort(), project);
+        for (const topic of ['D-001', 'D-002', 'D-003']) {
+          const held = rows.filter(r => r.topic === topic).map(r => r.version);
+          assert.equal(highestVersion(project, topic), Math.max(0, ...held), `${project} ${topic}`);
+          for (let v = 1; v <= 9; v++) assert.equal(holdsVersion(project, topic, v), held.includes(v), `${project} ${topic}@${v}`);
+        }
+      }
+    };
+    const make = (title, topic, version, more) => hzl.createTask('p', { title, design: { topic, version }, ...more }).id;
+    const failing = (nth, work) => {
+      const { append } = EventStore.prototype;
+      let writes = 0;
+      EventStore.prototype.append = function (input) {
+        if (input.data?.field === 'metadata' && ++writes === nth) throw new Error('injected');
+        return append.call(this, input);
+      };
+      try { assert.throws(work, /injected/); } finally { EventStore.prototype.append = append; }
+    };
+    const kept = make('Kept', 'D-001', 2);
+
+    await check('after a move that is taken back, wherever it failed', () => {
+      const parent = make('Parent', 'D-001', 5);
+      make('Child', 'D-002', 4, { parentId: parent });
+      for (const nth of [1, 2]) {
+        failing(nth, () => hzl.moveTaskToProject('p', parent, 'other'));
+        compare();
+        assert.ok(hzl.designReferenceQuestions.holdsVersion('p', 'D-001', 5) && hzl.designReferenceQuestions.holdsVersion('p', 'D-002', 4));
+      }
+      hzl.moveTaskToProject('p', parent, 'other');
+      compare();
+      assert.deepEqual(hzl.designReferenceQuestions.topicIds('p'), ['D-001']);
+    });
+    await check('after a re-parent that is taken back', () => {
+      const parent = make('Second parent', 'D-002', 3);
+      const { id } = hzl.createTask('p', { title: 'Inherits', parentId: parent });
+      failing(1, () => hzl.setTaskParent('p', id, null));
+      compare();
+      const own = hzl.setTaskParent('p', id, null);
+      compare();
+      hzl.updateTask('p', own.id, { design: null });
+      hzl.updateTask('p', parent, { design: null });
+      compare();
+    });
+    await check('after a creation that is undone', () => {
+      const notADirectory = path.join(root, 'file');
+      fs.writeFileSync(notADirectory, '');
+      assert.throws(() => hzl.createTaskWithPolicy('p', { title: 'Undone', design: { topic: 'D-003', version: 7 } },
+        { origin: 'tasks-api', policyLedgerOptions: { dir: notADirectory } }));
+      assert.ok(!hzl.listTasks('p').some(t => t.title === 'Undone'));
+      compare();
+      assert.equal(hzl.designReferenceQuestions.highestVersion('p', 'D-003'), 0);
+    });
+    await check('after deleting, and after the trash was emptied', () => {
+      const [deleted, thrown] = [make('Deleted', 'D-002', 6), make('Thrown', 'D-003', 8)];
+      hzl.deleteTask('p', deleted);
+      hzl.updateTask('p', thrown, { trashedAt: new Date().toISOString() });
+      compare();
+      assert.ok(hzl.designReferenceQuestions.holdsVersion('p', 'D-003', 8), 'the trash counts');
+      hzl.emptyTrash('p');
+      compare();
+      assert.ok(!hzl.designReferenceQuestions.holdsVersion('p', 'D-003', 8));
+    });
+    await check('and after the cache was built again', async () => {
+      await hzl.rebuildCache();
+      compare();
+      assert.equal(hzl.getTask('p', kept).design.version, 2);
+    });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+process.exitCode = 1; // until the end is reached: a promise that never settles ends the process
 (async () => {
   await units();
+  await reading();
   await requests();
   await family();
   await outages();
   await restarts();
   await duplicates();
+  await indexed();
 })().catch(error => { failed += 1; console.error(error.stack || error); }).finally(() => {
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

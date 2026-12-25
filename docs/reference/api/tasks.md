@@ -175,7 +175,8 @@ have both, and neither changes the other.
   gone. Only the version stays while the topic is the same and none is sent.
 - `null` removes the task's own reference; a subtask then inherits again.
 - `element` is the id of an element in that version of the topic.
-- Other fields, such as those of the read form, are ignored.
+- An inherited reference sent back as it was read, with `inheritedFrom`, changes
+  nothing: the subtask goes on inheriting. Otherwise other fields are ignored.
 
 **Read**, on every task: `"design": { "topic", "version", "element"?, "pinned",
 "inheritedFrom"? }` or `null`. A subtask without its own reference shows that of
@@ -194,8 +195,9 @@ with `Parent:` or `Subtask 2:`.
 | A topic whose file is gone or cannot be read | The last stored version |
 | Anything, while the stored versions cannot be reached | The topic with the version it had, else with `version: null`; send it again later to add the version |
 
-An element is checked for up to 5 seconds. If that is not enough, it is left out,
-unless the task already refers to it.
+Elements are checked for up to 5 seconds per request. One that cannot be checked in
+that time, or whose topic changes meanwhile, is left out, unless the task already
+refers to it in that version.
 
 What happens to a reference:
 
