@@ -30,6 +30,18 @@ function changeLines({ kind, change, title, section, before, after, renamedFrom,
   ];
 }
 
+// How to report on the topic when the task is completed (design-feedback.js). The
+// result is left open, so that nobody sends one unread.
+const completionField = design => `"design": { "result": "<RESULT>", "version": ${design.pinned ? design.version : '"<VERSION>"'}, "note": "<EVIDENCE>" }`;
+
+const completionNotes = design => [
+  'Read the design topic again before you complete, and compare your result with every point the task touches.',
+  '- `result`: `matches`, `deviates` or `unchecked`. It never replaces the approval by the user, and it never keeps the task from being completed.',
+  `- \`version\`: the number of the version you compared with${design.pinned ? '.' : ', `assignment.design.version` in the answer to your claim.'}`,
+  '- `note`: the evidence, such as a test or a screenshot, or what deviates and where. Up to 4,000 characters.',
+  '- `deviates` puts a question to the user on this task. Do not post it a second time.',
+];
+
 /**
  * @param {object} design `design` of an assignment
  * @param {string} heading
@@ -69,4 +81,4 @@ function topicSection(design, heading) {
   return lines;
 }
 
-module.exports = { topicSection };
+module.exports = { completionField, completionNotes, oneLine, quoted, topicSection };

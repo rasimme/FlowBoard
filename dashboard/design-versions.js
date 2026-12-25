@@ -253,6 +253,17 @@ function createDesignVersions({ getDb, taskReferences = NO_TASK_REFERENCES, now 
       });
     },
 
+    /**
+     * Do two stored versions have the same text? After a crash there can be one
+     * version too many, and the one after it has the text of the one before.
+     */
+    sameText(project, topicId, a, b) {
+      return withDb(false, db => {
+        const found = rows(db, 'SELECT revision FROM design_versions WHERE project = ? AND topic = ? AND version IN (?, ?)', project, topicId, a, b);
+        return found.length === 2 && found[0].revision === found[1].revision;
+      });
+    },
+
     /** Number and date of the latest stored version, or null. */
     latest(project, topicId) {
       return withDb(true, db => {

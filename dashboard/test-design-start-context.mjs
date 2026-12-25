@@ -100,7 +100,23 @@ await withIsolatedDashboard(async ({ api, base, projectsDir }) => {
   assert.deepEqual([again.assignment.design.version, again.assignment.design.changes.to], [2, 3], 'the start did deliver the difference')
   await step('moving the task to the new version', () => ok('PUT', `${tasks}/${task.id}`, { design: { topic: topic.id, version: 3 } }))
   await step('a comment', () => ok('POST', `${tasks}/${task.id}/comment`, { agent: AGENT, message: 'COMMENT-TEXT' }))
-  await step('completing the task', () => ok('POST', `${tasks}/${task.id}/complete`, { agent: AGENT, sessionKey: SESSION }))
+  const complete = design => ok('POST', `${tasks}/${task.id}/complete`, { agent: AGENT, sessionKey: SESSION, design })
+  const deviates = { result: 'deviates', version: 3, note: 'FEEDBACK-NOTE' }
+  const { question } = await step('completing the task with a result that deviates', () => complete(deviates))
+  const open = async () => (await ok('GET', '/projects/p/questions')).questions.map(q => q.id)
+  assert.deepEqual(await open(), [question.id], 'the user is asked')
+  await step('sending the task back', () => ok('POST', `${tasks}/${task.id}/reject`, { actor: 'user', reason: 'REJECT-REASON' }))
+  await step('claiming it again', () => ok('POST', `${tasks}/${task.id}/claim`, { agent: AGENT, sessionKey: SESSION }))
+  const second = await step('a second deviation, which answers the first', () => complete(deviates))
+  assert.deepEqual(await open(), [second.question.id])
+  await step('the answer of the user', () => ok('POST', `${tasks}/${task.id}/comment`, { author: 'human', message: 'ANSWER-TEXT', kind: 'answer', questionId: second.question.id }))
+  assert.deepEqual(await open(), [])
+  const whole = await ok('POST', tasks, { title: 'Check', status: 'open', design: { topic: topic.id } })
+  await step('the check of the whole topic', async () => {
+    await ok('POST', `${tasks}/${whole.task.id}/claim`, { agent: AGENT, sessionKey: SESSION })
+    await ok('POST', `${tasks}/${whole.task.id}/complete`, { agent: AGENT, sessionKey: SESSION, design: { result: 'matches', version: 3, scope: 'topic', note: 'EVIDENCE' } })
+    assert.equal((await ok('GET', url)).state, 'checked')
+  })
 
   // The layer changes and the project does not.
   const binds = (what, key, work) => step(`${what}, which binds the session`, async () => {

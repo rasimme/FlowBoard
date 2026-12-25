@@ -107,6 +107,7 @@ const overview = require('./overview.js');
 const github = require('./github.js');
 const { isEditorVisible } = require('./file-visibility.js');
 const { createDesignAssignment } = require('./design-assignment.js');
+const { BODY_LIMIT: COMPLETION_BODY_LIMIT, createDesignFeedback, hasOwnParser: isCompletion } = require('./design-feedback.js');
 const { createReferenceRequests } = require('./design-references.js');
 const { hasOwnParser: isDesignWrite, registerDesignRoutes } = require('./design-routes.js');
 const { isDirectLoopbackRequest, isLoopbackHost } = require('./host-utils.js');
@@ -768,6 +769,8 @@ app.use((req, res, next) => {
   if (req.method === 'PUT' && SPEC_UPDATE_PATH.test(req.path)) return next();
   // And writing a design topic (T-543-3).
   if (isDesignWrite(req)) return next();
+  // And completing a task, whose note on the design may be long (T-543-7).
+  if (isCompletion(req)) return next();
   return globalJsonParser(req, res, next);
 });
 
@@ -3959,6 +3962,7 @@ const designTopics = registerDesignRoutes(app, {
   resolveFile: resolveEditableProjectFile,
   getDb: () => hzlService.getEventsDb(),
   taskReferences: hzlService.designReferenceQuestions,
+  taskStandings: hzlService.designStandings,
 });
 const designRequests = createReferenceRequests(designTopics);
 const designAssignment = createDesignAssignment({
@@ -3969,6 +3973,15 @@ const designAssignment = createDesignAssignment({
     databases: () => [hzlService.getEventsDb(), hzlService.getCacheDb()],
   },
   apiBase: AGENT_API_BASE,
+});
+const designFeedback = createDesignFeedback({
+  ...designTopics,
+  tasks: {
+    get: (project, id) => hzlService.getTask(project, id, { includeArchived: true }),
+    openDeviations: hzlService.getOpenDeviations,
+    comment: hzlService.addComment,
+    databases: () => [hzlService.getEventsDb(), hzlService.getCacheDb()],
+  },
 });
 
 // GET /api/projects/:name/files/{*filePath} — read file content
@@ -5455,7 +5468,7 @@ app.post('/api/projects/:name/tasks/:id/release', (req, res) => {
 });
 
 // POST /api/projects/:name/tasks/:id/complete
-app.post('/api/projects/:name/tasks/:id/complete', (req, res) => {
+app.post('/api/projects/:name/tasks/:id/complete', express.json({ limit: COMPLETION_BODY_LIMIT }), (req, res) => {
   try {
     const { agent } = req.body;
     const identity = agentIdentity.validateAgentId(agent, 'agent');
@@ -5464,13 +5477,16 @@ app.post('/api/projects/:name/tasks/:id/complete', (req, res) => {
     if (!session.ok) return res.status(400).json({ error: session.error });
     const refusal = notClaimedRefusal(req.params.name, req.params.id, identity.id, 'complete', { sessionKey: session.key });
     if (refusal) return res.status(409).json(refusal);
-    const task = hzlService.completeTask(req.params.name, req.params.id, { agent: identity.id });
+    // T-543-7: the result on the design topic. It never refuses the completion,
+    // and note and question are only written once that has succeeded.
+    const feedback = designFeedback.read(req.params.name, req.params.id, req.body, identity.id);
+    const task = hzlService.completeTask(req.params.name, req.params.id, { agent: identity.id, designCheck: feedback?.check });
     refreshSessionBinding(identity.id, session.key, req.params.name);
     // Recalculate parent status if this is a subtask (T-366: also report it back)
     const response = { ok: true, task };
     const parentUpdated = recalcParentForResponse(req.params.name, task.parentId);
     if (parentUpdated) response.parentUpdated = parentUpdated;
-    res.json(response);
+    res.json({ ...response, ...designFeedback.record(req.params.name, task.id, feedback) });
   } catch (err) {
     const status = httpStatusForError(err);
     res.status(status).json({ error: err.message, ...(typeof err.code === 'string' ? { code: err.code } : {}) });
