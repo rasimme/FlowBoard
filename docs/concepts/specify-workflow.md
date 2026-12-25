@@ -12,7 +12,7 @@ One session core serves two transports: the **Dashboard Stepper** (Canvas →
 Create Task in the browser, questions answered in a modal) and **chat** (a
 chat-bound agent asks the questions in conversation). FlowBoard owns the
 session state machine and all persistence; model intelligence comes from an
-OpenClaw-backed worker (ADR-0021) for the dashboard path, or from the chat
+OpenClaw-backed worker without tools (ADR-0021, ADR-0050) for the dashboard path, or from the chat
 agent itself for the chat path.
 
 The session is the bookkeeping; the workflow is the discipline; the policy is
@@ -146,8 +146,10 @@ start a session — and push their questions/proposals through the same session 
   single-note guard, worker directives.
 - `dashboard/specify-worker-bridge.js` — policy enforcement, response
   normalization, gated fallback; adapter interface.
-- `dashboard/specify-worker-openclaw.js` — the OpenClaw CLI one-shot adapter
-  (ADR-0021).
+- `dashboard/specify-worker-openclaw.js` — what the worker is asked, and the
+  adapters for OpenClaw (ADR-0021).
+- `dashboard/agent-call.js` — the call itself: one answer without tools, a time
+  limit, a named state when it is not possible (ADR-0050).
 - `dashboard/server.js` — `/api/specify/sessions/...` endpoints
   (`next`, `answer`, `skip`, `retry`, `revise`, `confirm`, `abort`,
   `complete`), `persistSpecifyProposal`, `writeSpecFileForTask` (canonical
@@ -163,6 +165,6 @@ start a session — and push their questions/proposals through the same session 
 - [Kanban](kanban.md) — where the resulting tasks land (Backlog)
 - [Multi-Agent Model](multi-agent-model.md) — agent-id routing and concurrency
 - ADR-0015 (RAM-only sessions), ADR-0016 (persist ordering, amended),
-  ADR-0021 (OpenClaw CLI worker)
+  ADR-0021 (OpenClaw CLI worker), ADR-0050 (no tools)
 - `docs/project-mode/specify-workflow.md` — the operational rule section
   served to agents
