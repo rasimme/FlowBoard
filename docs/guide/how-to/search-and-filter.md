@@ -1,6 +1,6 @@
 # Search and filter tasks
 
-FlowBoard has a command-palette search that finds tasks across all projects, with typo-tolerant matching and structured filter operators.
+FlowBoard has a command-palette search that finds tasks and [design topics](read-design-topics.md) across all projects, with typo-tolerant matching and structured filter operators.
 
 ## Open the palette
 
@@ -10,11 +10,12 @@ Press **`Cmd+K`** (macOS) or **`Ctrl+K`** (Windows/Linux) anywhere in the dashbo
 
 - **Task number** — type `T-123` (or just `123`) to jump straight to a task.
 - **Title** — partial words and minor typos still match; an exact match is flagged with a badge so you can spot it.
+- **Design topics** — by title, goal and the headings of their parts, or by number (`D-002`). A topic that is found by one of its parts opens there.
 - **Project names** are searchable too.
 
 ## Filter operators
 
-Refine results with `key:value` operators. Combine several — they narrow the result set together, and you can still add free text.
+Refine results with `key:value` operators. Except for `project:`, they are about tasks: with one of them, no design topics are found. Combine several — they narrow the result set together, and you can still add free text.
 
 | Operator | Matches |
 |---|---|

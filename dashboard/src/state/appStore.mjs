@@ -26,8 +26,11 @@ const INITIAL = {
   viewedProject: null,
   tasks: [],
   currentTab: 'overview',
-  // What the design area shows: { project, view: 'topics'|'ideas', topic, element }.
+  // What the design area shows: { project, view: 'topics'|'ideas', topic, element, jump, corrected },
+  // see openDesign in DashboardContext.
   design: null,
+  // Another value: the topics of that project changed ({ project, value }, see design-stamp.js).
+  designStamp: null,
   agents: [],
   staleThresholdMinutes: initialStaleThresholdMinutes,
   agentId: null,

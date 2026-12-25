@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Search, ListTodo, StickyNote, Folder } from 'lucide-react';
+import { Search, ListTodo, StickyNote, Folder, BookOpen } from 'lucide-react';
 import Input from './Input.jsx';
 import Badge from './Badge.jsx';
 import Spinner from './Spinner.jsx';
@@ -11,15 +11,23 @@ import { apiFetch } from '../utils/apiFetch.js';
 import { getPortalRoot } from '../utils/portalRoot.js';
 import { getState } from '../state/appStore.mjs';
 
+// T-543-11: topics that changed are read beside the search. Until all are, the
+// same question is asked again, a few times.
+const TOPICS_AGAIN_MS = 1000;
+const TOPICS_AT_MOST = 10;
+
+const keyOf = r => `${r.kind}:${r.project || ''}:${r.id || r.name}`;
+
 /**
  * SearchPalette — global unified search (T-301, T-349).
  * Opens via the header button or Cmd/Ctrl+K, queries GET /api/search
- * (debounced) across tasks, canvas notes and projects; keyboard-navigable.
- * Selecting routes to the right surface: a task scrolls/highlights its
- * card, a note opens its project's Ideas canvas, a project is activated.
+ * (debounced) across tasks, design topics, canvas notes and projects;
+ * keyboard-navigable. Selecting routes to the right surface: a task
+ * scrolls/highlights its card, a topic opens at the element that was found, a
+ * note opens its project's Ideas canvas, a project is activated.
  */
 export default function SearchPalette({ open, onClose, projects = [] }) {
-  const { viewProject, switchTab, openDesign } = useDashboard();
+  const { viewProject, switchTab, openDesign, showTopic } = useDashboard();
   const { goToTask, goToNote } = useNavigation();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
@@ -29,6 +37,9 @@ export default function SearchPalette({ open, onClose, projects = [] }) {
   const overlayRef = useRef(null);
   const debounceRef = useRef(null);
   const seqRef = useRef(0);
+  const activeRef = useRef(null);
+  const movedByKey = useRef(false);
+  const chosenRef = useRef(null); // the active result, also when others come before it
 
   useEffect(() => {
     if (!open) return;
@@ -48,25 +59,40 @@ export default function SearchPalette({ open, onClose, projects = [] }) {
     setLoading(true);
     clearTimeout(debounceRef.current);
     const seq = ++seqRef.current;
-    debounceRef.current = setTimeout(async () => {
+    const ask = async (left) => {
+      let again = false;
       try {
         const res = await apiFetch(`/api/search?q=${encodeURIComponent(query.trim())}&limit=15`);
         const data = await res.json().catch(() => ({}));
         if (seq !== seqRef.current) return; // stale response
-        // flatten the three kinds into one keyboard-navigable list
+        // flatten the kinds into one keyboard-navigable list
         const flat = res.ok ? [
           ...(data.tasks || []).map(t => ({ kind: 'task', ...t })),
+          ...(data.topics || []).map(t => ({ kind: 'topic', ...t })),
           ...(data.notes || []).map(n => ({ kind: 'note', ...n })),
           ...(data.projects || []).map(p => ({ kind: 'project', ...p })),
         ] : [];
         setResults(flat);
-        setActive(0);
+        setActive(left === TOPICS_AT_MOST ? 0 : Math.max(flat.findIndex(r => keyOf(r) === chosenRef.current), 0));
+        again = Boolean(data.topicsPending) && left > 0;
+        if (again) debounceRef.current = setTimeout(ask, TOPICS_AGAIN_MS, left - 1);
       } finally {
-        if (seq === seqRef.current) setLoading(false);
+        if (seq === seqRef.current && !again) setLoading(false);
       }
-    }, 200);
-    return () => clearTimeout(debounceRef.current);
+    };
+    debounceRef.current = setTimeout(ask, 200, TOPICS_AT_MOST);
+    return () => {
+      seqRef.current += 1; // an answer that is on its way asks no further
+      clearTimeout(debounceRef.current);
+    };
   }, [query, open]);
+
+  // The keyboard can go further than the list shows.
+  useEffect(() => {
+    chosenRef.current = results[active] ? keyOf(results[active]) : null;
+    if (movedByKey.current) activeRef.current?.scrollIntoView({ block: 'nearest' });
+    movedByKey.current = false;
+  }, [active, results]);
 
   const pick = useCallback(async (r) => {
     onClose?.();
@@ -78,6 +104,8 @@ export default function SearchPalette({ open, onClose, projects = [] }) {
       // note branch below.
       switchTab('tasks');
       goToTask(r.id);
+    } else if (r.kind === 'topic') {
+      showTopic(r.project, r.id, r.element?.id);
     } else if (r.kind === 'note') {
       // Only then: notes of two projects can have the same id, and the canvas of
       // the project before would take the request for its own.
@@ -88,12 +116,12 @@ export default function SearchPalette({ open, onClose, projects = [] }) {
     } else if (r.kind === 'project') {
       viewProject(r.name);
     }
-  }, [onClose, viewProject, switchTab, openDesign, goToTask, goToNote]);
+  }, [onClose, viewProject, switchTab, openDesign, showTopic, goToTask, goToNote]);
 
   const handleKeyDown = (e) => {
     if (e.key === 'Escape') { onClose?.(); return; }
-    if (e.key === 'ArrowDown') { e.preventDefault(); setActive(a => Math.min(a + 1, results.length - 1)); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(a => Math.max(a - 1, 0)); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); movedByKey.current = true; setActive(a => Math.min(a + 1, results.length - 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); movedByKey.current = true; setActive(a => Math.max(a - 1, 0)); }
     else if (e.key === 'Enter' && results[active]) { e.preventDefault(); pick(results[active]); }
   };
 
@@ -118,7 +146,7 @@ export default function SearchPalette({ open, onClose, projects = [] }) {
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search tasks, notes & projects across all projects…"
+            placeholder="Search tasks, topics, notes & projects across all projects…"
             className="border-0 bg-transparent focus:border-0 px-0 py-0"
             aria-label="Search query"
           />
@@ -127,7 +155,7 @@ export default function SearchPalette({ open, onClose, projects = [] }) {
         {results.length > 0 && (
           <ul className="max-h-[50vh] overflow-y-auto list-none m-0 p-1" role="listbox">
             {results.map((r, i) => (
-              <li key={`${r.kind}:${r.project || ''}:${r.id || r.name}`} role="option" aria-selected={i === active}>
+              <li key={keyOf(r)} role="option" aria-selected={i === active} ref={i === active ? activeRef : undefined}>
                 <button
                   type="button"
                   onClick={() => pick(r)}
@@ -144,6 +172,18 @@ export default function SearchPalette({ open, onClose, projects = [] }) {
                       <span className="text-sm text-text truncate flex-1">{r.title}</span>
                       <Badge>{formatDisplayName(r.project, projects)}</Badge>
                       <span className="text-[11px] text-muted shrink-0">{r.status}</span>
+                    </>
+                  )}
+                  {r.kind === 'topic' && (
+                    <>
+                      <BookOpen size={14} className={`shrink-0 ${r.exact ? 'text-accent' : 'text-muted'}`} />
+                      <span className={`mono text-[11px] shrink-0 ${r.exact ? 'text-accent font-semibold' : 'text-muted'}`}>{r.id}</span>
+                      <span className="flex-1 min-w-0">
+                        <span className="block text-sm text-text truncate">{r.title}{r.element && ` › ${r.element.title}`}</span>
+                        {r.goal && <span className="block text-[11px] text-muted truncate">{r.goal}</span>}
+                      </span>
+                      <Badge>{formatDisplayName(r.project, projects)}</Badge>
+                      <span className="text-[11px] text-muted shrink-0">topic</span>
                     </>
                   )}
                   {r.kind === 'note' && (
@@ -167,7 +207,7 @@ export default function SearchPalette({ open, onClose, projects = [] }) {
           </ul>
         )}
         {!loading && query.trim() && results.length === 0 && (
-          <div className="px-4 py-6 text-sm text-muted text-center">No tasks, notes or projects found</div>
+          <div className="px-4 py-6 text-sm text-muted text-center">No tasks, topics, notes or projects found</div>
         )}
         {!query.trim() && (
           <div className="px-4 py-3 border-t border-border text-[11px] text-muted leading-relaxed">

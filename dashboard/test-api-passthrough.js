@@ -156,6 +156,12 @@ async function allowListTests() {
     const save = { method: 'PUT', path: `${project}/files/context/D-002-loans.md`, body: '{"content":"x","expectedVersion":"1:1"}', contentType: 'application/json' };
     assert.equal(verdict(save, true).ok, true);
   });
+  await check('search, links and changes of topics need nothing else (T-543-11)', () => {
+    for (const request of ['/api/search?q=r%C3%BCckmeldung&limit=15', '/api/dashboard/snapshot/v1?project=demo&agentId=x', '/api/projects/demo/design/D-002?version=1']) {
+      assert.equal(verdict({ path: request }, false).ok, true, request);
+    }
+    assert.ok(p.FORWARDED_RESPONSE_HEADERS.includes('etag'));
+  });
   await check('excluded routes stay excluded in any letter case (T-540)', () => {
     // Express 5 routes case-insensitively; the allow-list must not be easier to pass.
     for (const variant of ['batch', 'BATCH', 'Batch', 'bAtCh']) {

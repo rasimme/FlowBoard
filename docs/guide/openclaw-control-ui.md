@@ -139,9 +139,15 @@ The page's own URL carries what you are looking at:
 |---|---|
 | `p.project=<project>` | The project to show. |
 | `p.task=<id>` | The task to open (needs `p.project`). |
+| `p.topic=<id>` | The design topic to open, such as `D-002` (needs `p.project`). |
+| `p.element=<id>` | The part of the topic to go to (needs `p.topic`). |
 
 Opening a link with a task selects that project and opens the task's detail
-panel, so a link you share and a reload land on the same task. The "Needs me"
+panel, so a link you share and a reload land on the same task. While a design
+topic is open, the page puts it into the URL itself, and the back button leads
+to where you were. A link to something that is not there says so. The
+standalone dashboard understands the same parameters without `p.`:
+`?project=my-app&topic=D-002&element=loan`. The "Needs me"
 widget and the session task panel use the same links.
 
 ## Dashboard widget and session panel
@@ -212,7 +218,9 @@ detection.
   seconds and the project on screen every 5 seconds, and notifies the page
   only when something actually moved — a task another agent moves appears
   within a few seconds, without a reload. As a safety net the page also
-  reloads every 30 seconds while it is visible.
+  reloads every 30 seconds while it is visible, and every 10 seconds while
+  design topics are on screen, because nobody announces an edit of their
+  files.
 - **Nothing is polled when nobody is watching.** The check runs only while a
   Control UI client has the plugin loaded.
 - **Permissions.** Reading uses your `operator.read` scope and every write

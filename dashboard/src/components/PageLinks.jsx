@@ -1,0 +1,116 @@
+import { useEffect, useRef } from 'react';
+import { useDashboard } from '../context/DashboardContext.jsx';
+import { restoreScroll, scrollKept, scrollToKeep } from '../hooks/useScrollMemory.js';
+import { getState } from '../state/appStore.mjs';
+import { addressOf, createPageHistory, placeOf, topicKey, topicOnScreen } from '../state/pageHistory.mjs';
+import { getPageAddress } from '../utils/pageAddress.js';
+import { readPageParams } from '../utils/pageLink.mjs';
+import { showToast } from '../utils/toast.js';
+
+// Outside the component: a host page mounts the dashboard anew each time
+// somebody comes back to it.
+const steps = createPageHistory();
+
+const scrollKey = ({ project, topic }) => `${project}/${topic}`;
+const knows = name => (getState().projects || []).some(project => project?.name === name);
+
+/** What is on screen is about to go: keep the reading position with its step. */
+function leave() {
+  const place = steps.current?.place;
+  if (place?.design?.topic && topicKey(steps.current.params)) steps.note({ ...place, scroll: scrollToKeep(scrollKey(place.design)) });
+}
+
+/** The address follows the screen. `step`: with a step to come back to. */
+function write(step) {
+  const shown = getState();
+  const params = addressOf(shown);
+  const before = steps.current?.params || {};
+  if (topicKey(params) !== topicKey(before)) {
+    leave();
+    // An address that named a part the topic does not have is put right.
+    const corrected = topicOnScreen(shown)?.corrected && before.topic === params.topic && before.project === params.project;
+    const how = step && !corrected ? 'push' : 'replace';
+    steps[how](params);
+    getPageAddress()[how](params);
+  }
+  steps.note(placeOf(shown));
+  scrollKept();
+}
+
+/**
+ * Keeps the address and the screen together (T-515-6, T-543-11): goes where the
+ * address says, at the start, after a click on a link and with the back button,
+ * and writes the topic on screen into the address. Sits after DetailPanel so
+ * that the task opener is installed.
+ */
+export default function PageLinks() {
+  const { state, showIn, showTopic, switchTab, refreshProjectsOnly } = useDashboard();
+  const { currentTab, viewedProject, design } = state;
+  const going = useRef({}); // set while the screen follows the address
+
+  useEffect(() => {
+    if (!going.current) write(true);
+  }, [currentTab, viewedProject, design]);
+
+  async function show(link, place, start, wanted) {
+    if (link.invalid) showToast(`This link leads nowhere: its ${link.invalid} is missing or not valid.`, 'warn');
+    const project = link.project || place?.project;
+    if (!project) {
+      // Back at the start of a visit of which only the address is known.
+      if (!start && topicOnScreen(getState())) switchTab('overview');
+      return;
+    }
+    // A project can be newer than the list this page has.
+    if (!knows(project)) await refreshProjectsOnly();
+    if (!wanted()) return;
+    if (!knows(project)) {
+      showToast(`There is no project “${project}” here. It may have been renamed, archived or deleted.`, 'warn');
+      return;
+    }
+    if (place) {
+      if (place.design?.topic && place.scroll !== null) restoreScroll(scrollKey(place.design), place.scroll);
+      await showIn(place.project, { currentTab: place.tab, design: place.design });
+    } else if (link.topic) {
+      await showTopic(project, link.topic, link.element);
+    } else {
+      const leaves = !start && !link.task && topicOnScreen(getState());
+      await showIn(project, leaves ? { currentTab: 'overview' } : {});
+    }
+    if (link.task && wanted()) {
+      switchTab('tasks');
+      window.openTaskDetail?.(link.task);
+    }
+  }
+
+  const follow = useRef(null);
+  follow.current = async (start) => {
+    const params = getPageAddress().read();
+    if (start && !Object.keys(params).length) steps.push(params); // opened anew: what was on screen stays
+    else {
+      if (!start) leave();
+      if (!steps.arrive(params) && !start) return;
+    }
+    const mine = {};
+    going.current = mine;
+    const wanted = () => going.current === mine;
+    try {
+      if (Object.keys(params).length || !start) await show(readPageParams(params), steps.current.place, start, wanted);
+    } finally {
+      if (wanted()) {
+        going.current = null;
+        write(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    follow.current(true);
+    const stop = getPageAddress().subscribe(() => follow.current(false));
+    return () => {
+      stop();
+      going.current = {};
+    };
+  }, []);
+
+  return null;
+}

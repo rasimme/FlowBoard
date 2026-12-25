@@ -3,10 +3,11 @@ import Alert from '../Alert.jsx';
 import Button from '../Button.jsx';
 import ScrollArea from '../ScrollArea.jsx';
 import { useDesignData } from '../../hooks/useDesignData.js';
-import { useScrollMemory } from '../../hooks/useScrollMemory.js';
+import { leaveScroll, useScrollMemory } from '../../hooks/useScrollMemory.js';
 import { copyText } from '../../utils/clipboard.js';
 import { copyablePath, dateOf, fileAction, isPending, pageSections, projectPath, readNotice, slug, stateSentence } from '../../utils/designTopics.mjs';
 import { showToast } from '../../utils/toast.js';
+import KeepPlace from './KeepPlace.jsx';
 import StateMark from './StateMark.jsx';
 import { ImageDialog } from './TopicImage.jsx';
 import TopicSection, { TopicContext, TopicText } from './TopicSection.jsx';
@@ -53,14 +54,20 @@ function PlainText({ content }) {
   );
 }
 
-/** One topic to read. `element` is where to start, if it was asked for. */
-export default function TopicPage({ project, topicId, element: wantedElement, onElementShown, onAllTopics, onOpenTopic, onOpenFile }) {
+/**
+ * One topic to read. `element` is where to start, if it was asked for;
+ * `onElementShown` hears of every place in the topic somebody goes to, and
+ * `onElementMissing` if there is none. Another `stamp`: read the topic again.
+ */
+export default function TopicPage({ project, topicId, element: wantedElement, stamp, onElementShown, onElementMissing, onAllTopics, onOpenTopic, onOpenFile }) {
   const [version, setVersion] = useState(null);
   const { data: topic, error, loading, reload } = useDesignData(
-    `/api/projects/${project}/design/${encodeURIComponent(topicId)}${version ? `?version=${version}` : ''}`, imagesPending);
+    `/api/projects/${project}/design/${encodeURIComponent(topicId)}${version ? `?version=${version}` : ''}`, { unfinished: imagesPending, stamp });
   const [image, setImage] = useState(null);
   const [expanded, setExpanded] = useState(() => new Set());
-  const [jump, setJump] = useState(null); // { id }: the element to go to next
+  const [jump, setJump] = useState(null); // { id, asked }: the element to go to next, `asked` by a link
+  const [missing, setMissing] = useState(null); // the element a link asked for in vain
+  const onTheWay = useRef(null); // the place the page is scrolling to
   const scrollRef = useRef(null);
   const titleRef = useRef(null);
   const ready = Boolean(topic);
@@ -69,10 +76,10 @@ export default function TopicPage({ project, topicId, element: wantedElement, on
   const sections = useMemo(() => (topic ? pageSections(topic) : []), [topic]);
 
   const sectionWith = useCallback(id => sections.find(section => section.id === id || section.elements.some(element => element.id === id)), [sections]);
-  const goTo = useCallback((id) => {
+  const goTo = useCallback((id, asked = false) => {
     const section = sectionWith(id);
     if (section) setExpanded(before => (before.has(section.id) ? before : new Set(before).add(section.id)));
-    setJump({ id });
+    setJump({ id, asked });
   }, [sectionWith]);
 
   // After the render that made sure the element is there.
@@ -82,21 +89,32 @@ export default function TopicPage({ project, topicId, element: wantedElement, on
     // Headings inside a text have no id in the data, only their words.
     const node = [...scrollRef.current.querySelectorAll('[data-design-element], [data-design-section], h1, .md-content :is(h4, h5, h6)')]
       .find(({ dataset, textContent }) => (dataset.designElement ?? dataset.designSection ?? slug(textContent)) === jump.id);
+    setMissing(!node && jump.asked ? jump.id : null);
     if (!node) {
-      showToast('This page has no such place.', 'warn');
+      if (jump.asked) onElementMissing();
+      else showToast('This page has no such place.', 'warn');
       return undefined;
     }
+    leaveScroll(`${project}/${topicId}`);
     node.tabIndex = -1;
     const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     node.focus({ preventScroll: true });
     node.scrollIntoView({ block: 'start', behavior: still ? 'auto' : 'smooth' });
     node.classList.add('is-target');
-    const timer = setTimeout(() => node.classList.remove('is-target'), 2500);
+    onTheWay.current = node;
+    const arrived = () => { onTheWay.current = null; };
+    const page = scrollRef.current;
+    const inputs = ['scrollend', 'wheel', 'touchstart', 'keydown'];
+    for (const input of inputs) page.addEventListener(input, arrived, { passive: true });
+    const timer = setTimeout(() => { arrived(); node.classList.remove('is-target'); }, 2500);
+    onElementShown(jump.id);
     return () => {
+      arrived();
+      for (const input of inputs) page.removeEventListener(input, arrived);
       clearTimeout(timer);
       node.classList.remove('is-target');
     };
-  }, [jump]);
+  }, [jump, project, topicId, onElementShown, onElementMissing]);
 
   // An element that was asked for is asked for once: coming back from a file,
   // the reading position counts. What an older answer does not have may be in the
@@ -104,9 +122,13 @@ export default function TopicPage({ project, topicId, element: wantedElement, on
   useEffect(() => {
     if (!ready || !wantedElement) return;
     if (loading && !sectionWith(wantedElement)) return;
-    goTo(wantedElement);
-    onElementShown();
-  }, [ready, loading, sectionWith, wantedElement, goTo, onElementShown]);
+    goTo(wantedElement, true);
+  }, [ready, loading, sectionWith, wantedElement, goTo]);
+
+  // The file is there again: its text counts, not the stored one shown meanwhile.
+  useEffect(() => {
+    if (version && topic?.file) setVersion(null);
+  }, [version, topic]);
 
   // The card that was clicked is gone: the keyboard goes on at the title.
   useEffect(() => {
@@ -177,6 +199,12 @@ export default function TopicPage({ project, topicId, element: wantedElement, on
       {crumbs}
       <ScrollArea className="design-scroll" innerClassName="design-scroll-inner" ref={scrollRef} tabIndex={0} role="region" aria-label={topic.title}>
         <div className="design-topic">
+          <KeepPlace page={scrollRef} content={[topic, error, missing]} target={onTheWay} />
+          {missing && !sectionWith(missing) && (
+            <Alert variant="warn" title={`“${missing}” is not in this topic`} className="mb-3">
+              The link names a part this topic does not have. Its heading may have been changed or removed. This is the whole topic.
+            </Alert>
+          )}
           {error && <Alert variant="warn" title="This page may be out of date" action={retry} className="mb-3">{error.message}</Alert>}
           <header className="design-topic-head">
             <h1 ref={titleRef} tabIndex={-1} className={topic.goal ? '' : 'is-goal'}>{topic.title}</h1>

@@ -18,6 +18,10 @@ lane, honors `Retry-After` (or JSON `retryAfter`) plus jitter, and permits one
 retry while keeping the last valid data visible. `401`/`403` stops background
 polling until an explicit authentication retry succeeds.
 
+Unchanged answers stretch the interval up to 30 seconds. While
+[design topics](design-topics.md) are on screen it stays at 10 or less: a view of them says so with
+`watchDesign`, and reads its data again when `designStamp` changes.
+
 ## Why
 
 FlowBoard has a clean server-side ownership model:

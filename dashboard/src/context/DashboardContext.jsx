@@ -24,6 +24,8 @@ import {
 import { getLastMutationAt } from '../state/taskMutations.mjs';
 import { shellQuery } from '../utils/shell.js';
 import { getLiveUpdates } from '../utils/liveUpdates.js';
+import { leaveScroll, restoreScroll } from '../hooks/useScrollMemory.js';
+import { topicOnScreen } from '../state/pageHistory.mjs';
 
 const DashboardContext = createContext(null);
 
@@ -33,6 +35,10 @@ const POLL_INTERVAL_MS = 5000;
 // per the spec; doubling from the 5s base lands on 5 -> 10 -> 20 -> 30,
 // capped here.
 const POLL_INTERVAL_MAX_MS = 30000;
+// T-543-11: the ceiling while design topics are on screen, with or without a
+// push source: files that somebody edits outside FlowBoard are announced by
+// nobody, and a change has to show up within 15 seconds.
+const DESIGN_POLL_MAX_MS = 10000;
 
 function retryAfterMs(error) {
   const seconds = Number(error?.retryAfterSeconds);
@@ -93,6 +99,10 @@ export function DashboardProvider({ children }) {
   // only when a poll confirms via ETag/304 (markPollUnchanged) that nothing
   // changed.
   const pollIntervalRef = useRef(POLL_INTERVAL_MS);
+  // T-543-11: how many views show design topics, and the poll's way to set its
+  // timer again when the first one comes.
+  const designViewsRef = useRef(0);
+  const reschedulePollRef = useRef(null);
   // T-450-4: the ETag from the last snapshot this tab received, sent back as
   // If-None-Match on the *next* poll only (never on 'initial'/'retry', which
   // must always get an unconditional full body). Warms up from the first
@@ -246,6 +256,7 @@ export function DashboardProvider({ children }) {
 
   const commitFullSnapshot = useCallback((snapshot, recoveredScope = 'core') => {
     const { projects, agents, activeProject, viewedProject, tasks } = snapshot;
+    const designStamp = { project: viewedProject, value: snapshot.designStamp ?? null };
     prevProjectsRef.current = JSON.stringify(projects);
     prevAgentsRef.current = JSON.stringify(agents);
     prevActiveRef.current = activeProject;
@@ -254,7 +265,7 @@ export function DashboardProvider({ children }) {
     const connection = connectionRecovery(connectionRef.current, projects, recoveredScope);
     if (recoveredScope === 'core') coreCooldownUntilRef.current = 0;
     connectionRef.current = connection;
-    dispatch({ projects, agents, activeProject, viewedProject, tasks, connection });
+    dispatch({ projects, agents, activeProject, viewedProject, tasks, designStamp, connection });
   }, [dispatch]);
 
   // T-454-7: reconciles a poll response against tasks this tab has since
@@ -315,6 +326,14 @@ export function DashboardProvider({ children }) {
     // Only a complete successful core snapshot clears a core failure; bootstrap
     // auth failures outrank it until /api/auth itself succeeds.
     markConnectionSuccess(projects, 'core');
+
+    // T-543-11: told also while somebody types. It moves nothing by itself, and
+    // the next answer would be a 304 that does not say it again.
+    const known = window.appState?.designStamp;
+    const designStamp = snapshot.designStamp ?? null;
+    if (known?.project !== viewedProject || known.value !== designStamp) {
+      dispatch({ designStamp: { project: viewedProject, value: designStamp } });
+    }
 
     const interacting = isUserInteracting();
     if (interacting && !projectsChanged) return { changed: tasksChanged || agentsChanged, interacting: true };
@@ -536,7 +555,8 @@ export function DashboardProvider({ children }) {
     }
   }, [fetchCoordinatedTasks, markConnectionFailure, markConnectionSuccess, resetPollInterval]);
 
-  const viewProject = useCallback((name) => {
+  // `patch` is what else changes together with the project, in one step.
+  const viewProject = useCallback((name, patch = null) => {
     if (!name) return Promise.resolve(null);
     // T-450-4: navigating to a project is a user interaction.
     resetPollInterval();
@@ -553,7 +573,7 @@ export function DashboardProvider({ children }) {
           || result.generation !== taskRequestRef.current.generation
           || projectSwitchRef.current !== pending) return null;
         prevTasksRef.current = JSON.stringify(result.tasks);
-        dispatch({ viewedProject: name, tasks: result.tasks });
+        dispatch({ viewedProject: name, tasks: result.tasks, ...patch });
         markConnectionSuccess(window.appState?.projects || [], 'tasks');
         return result.tasks;
       } catch (error) {
@@ -611,13 +631,40 @@ export function DashboardProvider({ children }) {
   }, []);
 
   // T-543-10: show the design area, one topic in it, or an element of that. It
-  // belongs to the viewed project; another project starts with its own.
-  const openDesign = useCallback(({ view = 'topics', topic = null, element = null } = {}) => {
+  // belongs to the viewed project; another project starts with its own. `jump`
+  // says that the page still has to go to the element, `corrected` that the topic
+  // turned out not to have the one that was asked for.
+  const openDesign = useCallback(({ view = 'topics', topic = null, element = null, jump = false, corrected = false } = {}) => {
     dispatch({
-      design: { project: window.appState?.viewedProject || null, view, topic, element },
+      design: { project: window.appState?.viewedProject || null, view, topic, element, jump, corrected },
       currentTab: 'ideas',
     });
   }, [dispatch]);
+
+  // T-543-11: show something of a project, `patch` of the app state, in one step.
+  // False if the project cannot be shown.
+  const showIn = useCallback(async (project, patch) => {
+    if (window.appState?.viewedProject === project && !projectSwitchRef.current) {
+      dispatch(patch);
+      return true;
+    }
+    return (await viewProject(project, patch)) !== null;
+  }, [dispatch, viewProject]);
+
+  // Open a topic from anywhere: at an element, or at the top.
+  const showTopic = useCallback((project, topic, element = null) => {
+    const shown = topicOnScreen(window.appState);
+    if (shown) leaveScroll(`${shown.project}/${shown.topic}`);
+    restoreScroll(`${project}/${topic}`, 0);
+    return showIn(project, { design: { project, view: 'topics', topic, element, jump: Boolean(element) }, currentTab: 'ideas' });
+  }, [showIn]);
+
+  /** A view of design topics is on screen, until the returned function is called. */
+  const watchDesign = useCallback(() => {
+    designViewsRef.current += 1;
+    if (designViewsRef.current === 1) reschedulePollRef.current?.();
+    return () => { designViewsRef.current -= 1; };
+  }, []);
 
   const openSpec = useCallback((specPath, taskId, opts) => {
     if (!specPath) {
@@ -697,7 +744,14 @@ export function DashboardProvider({ children }) {
 
     const scheduleNext = () => {
       if (cancelled || document.hidden) return;
-      timeoutId = setTimeout(runTick, live ? POLL_INTERVAL_MAX_MS : pollIntervalRef.current);
+      const interval = live ? POLL_INTERVAL_MAX_MS : pollIntervalRef.current;
+      timeoutId = setTimeout(runTick, designViewsRef.current > 0 ? Math.min(interval, DESIGN_POLL_MAX_MS) : interval);
+    };
+    reschedulePollRef.current = () => {
+      if (!timeoutId) return; // a poll that runs sets the timer when it is done
+      clearTimeout(timeoutId);
+      timeoutId = null;
+      scheduleNext();
     };
 
     const runTick = async () => {
@@ -738,6 +792,7 @@ export function DashboardProvider({ children }) {
 
     return () => {
       cancelled = true;
+      reschedulePollRef.current = null;
       unsubscribeLive?.();
       document.removeEventListener('visibilitychange', onVisibilityChange);
       if (timeoutId) clearTimeout(timeoutId);
@@ -779,11 +834,14 @@ export function DashboardProvider({ children }) {
     refreshTasks,
     retryConnection,
     openDesign,
+    showIn,
+    showTopic,
+    watchDesign,
     openSpec,
     applyTelegramTheme: applyTelegramThemeImpl,
     haptic,
     hapticNotification,
-  }), [state, viewProject, activateProject, deactivateProject, switchTab, toggleSidebar, refreshProjectsOnly, refreshTasks, retryConnection, openDesign, openSpec]);
+  }), [state, viewProject, activateProject, deactivateProject, switchTab, toggleSidebar, refreshProjectsOnly, refreshTasks, retryConnection, openDesign, showIn, showTopic, watchDesign, openSpec]);
 
   return (
     <DashboardContext.Provider value={value}>

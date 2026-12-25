@@ -716,18 +716,32 @@ Error codes are surfaced as HTTP status:
 
 ## GET /api/search
 
-Unified cross-project search (T-301, T-349) over three kinds:
+Unified cross-project search (T-301, T-349, T-543-11) over four kinds:
 - **tasks** — FTS5 over title, description and tags (prefix matching);
   trashed and archived excluded.
 - **notes** — canvas notes matched by text (LIKE), newest-edited first.
 - **projects** — live (non-archived) projects matched by name / display name.
+- **topics** — [design topics](design.md) of live projects, matched by title,
+  goal and the headings of their elements, or by number (`D-002`); up to 10.
+  Filters that only tasks have (`status:`, `agent:`, `is:`, `has:`) match no
+  topic, `project:` does.
 
-Query params: `q` (required), `project?` (scopes tasks + notes), `limit?`
+Query params: `q` (required), `project?` (scopes tasks, notes + topics), `limit?`
 (tasks, default 20, max 50), `offset?`.
 
 **200** `{ ok, query, tasks: [task & { project, rank }], total,
-notes: [{ project, id, text, color }], projects: [{ name, displayName }] }`
+notes: [{ project, id, text, color }], projects: [{ name, displayName }],
+topics: [{ project, id, title, goal, element, exact }] }`
 **400** `q` missing.
+
+`goal` is the beginning of the goal without markup. `element` is
+`{ id, title }` of the element that was found, or `null` if the title alone
+matches. Text of topics is untrusted, as everywhere.
+
+What a search needs of the topics is kept in memory, and only files that are
+new or changed are read. An answer waits up to 0.4 seconds for them;
+`topicsPending: true` says that some were not read by then. Ask again a moment
+later. Searching records no version of a topic.
 
 ## POST /api/projects/:name/tasks/:id/move
 

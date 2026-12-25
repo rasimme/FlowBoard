@@ -17,13 +17,14 @@ import { createRoot } from 'react-dom/client';
 import { defineControlUiPlugin } from 'openclaw/plugin-sdk/control-ui';
 import { createFeatureClient } from 'openclaw/plugin-sdk/feature-contract';
 import { contract } from '../contract.js';
-import { readPageParams } from './lib/deep-link.js';
+import { buildPageParams } from './lib/deep-link.js';
+import { createHostAddress } from './lib/host-address.js';
 import { createGatewayTransport } from './gateway-transport.js';
 import NeedsMeView from './views/NeedsMeView.jsx';
 import TaskPanelView from './views/TaskPanelView.jsx';
 import { mountDashboard } from '../../dashboard/src/mount.jsx';
 import { setApiTransport } from '../../dashboard/src/utils/apiFetch.js';
-import { requestDeepLink } from '../../dashboard/src/utils/deepLink.js';
+import { setPageAddress } from '../../dashboard/src/utils/pageAddress.js';
 import { setLiveUpdates } from '../../dashboard/src/utils/liveUpdates.js';
 
 const PLUGIN_ID = 'flowboard';
@@ -50,16 +51,12 @@ function createIdentityBinder(host) {
   return { ensure, dispose: () => unsubscribe?.() };
 }
 
-function linkFromProps(props) {
-  const { project, task } = readPageParams(props);
-  if (project) requestDeepLink({ project, task });
-}
-
-function mountPage(container, context, transport, live) {
+function mountPage(container, context, transport, live, host) {
   const root = document.createElement('div');
   root.className = ROOT_CLASS;
   container.replaceChildren(root);
-  linkFromProps(context.props);
+  const address = createHostAddress((params, options) => host.navigation?.openPage?.({ id: PAGE_ID, params }, options), context);
+  setPageAddress(address);
   setLiveUpdates(live);
 
   let handle = null;
@@ -74,11 +71,12 @@ function mountPage(container, context, transport, live) {
     },
   );
   return {
-    update: (next) => linkFromProps(next?.props),
+    update: (next) => address.update(next),
     dispose() {
       disposed = true;
       handle?.dispose();
       setLiveUpdates(null);
+      setPageAddress(null);
       // The widget and the panel outlive the page and share the transport.
       setApiTransport(transport);
       root.remove();
@@ -113,9 +111,7 @@ export default defineControlUiPlugin({
     const feature = createFeatureClient(contract, host);
 
     const openInPage = (project, task) => {
-      const params = { project };
-      if (task) params.task = task;
-      host.navigation?.openPage?.({ id: PAGE_ID, params });
+      host.navigation?.openPage?.({ id: PAGE_ID, params: buildPageParams({ project, task }) });
     };
     const watchNeedsMe = (onChange, onError) => {
       let stop = () => {};
@@ -160,7 +156,7 @@ export default defineControlUiPlugin({
       host.ui.registerPage({
         id: PAGE_ID,
         label: 'FlowBoard',
-        mount: (container, context) => mountPage(container, context, transport, live),
+        mount: (container, context) => mountPage(container, context, transport, live, host),
       }),
       host.ui.registerWidget({
         id: WIDGET_ID,

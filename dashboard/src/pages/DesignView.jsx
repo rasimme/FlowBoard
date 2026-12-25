@@ -2,8 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import { useAppState } from '../context/AppStateContext.jsx';
 import { useDashboard } from '../context/DashboardContext.jsx';
 import { useNavigation } from '../context/NavigationContext.jsx';
-import { useDesignData } from '../hooks/useDesignData.js';
-import { forgetScroll } from '../hooks/useScrollMemory.js';
+import { useDesignData, useDesignStamp } from '../hooks/useDesignData.js';
 import '../../styles/design.css';
 
 const CanvasView = lazy(() => import('./CanvasView.jsx'));
@@ -25,13 +24,17 @@ const someUnread = ({ topics }) => topics.some(topic => !topic.interpreted);
  */
 export default function DesignView() {
   const { state } = useAppState();
-  const { openDesign, openSpec, switchTab } = useDashboard();
+  const { openDesign, openSpec, showTopic, switchTab } = useDashboard();
   const { intent } = useNavigation();
   const project = state?.viewedProject || null;
   const chosen = project && state.design?.project === project ? state.design : null;
   const topicId = chosen?.view === 'topics' ? chosen.topic : null;
 
-  const list = useDesignData(project ? `/api/projects/${project}/design` : null, someUnread);
+  // Behind a topic the list is not read again; it is when it comes back.
+  const now = useDesignStamp(project);
+  const listed = useRef(now);
+  if (!topicId) listed.current = now;
+  const list = useDesignData(project ? `/api/projects/${project}/design` : null, { unfinished: someUnread, stamp: listed.current });
   const topics = list.data?.topics;
 
   const [first, setFirst] = useState({ project: null, view: null });
@@ -56,10 +59,9 @@ export default function DesignView() {
   const lastTopic = useRef(null);
   useEffect(() => { if (topicId) lastTopic.current = topicId; }, [topicId]);
 
-  const openTopic = useCallback((topic, element = null) => {
-    forgetScroll(`${project}/${topic}`);
-    openDesign({ topic, element });
-  }, [project, openDesign]);
+  const openTopic = useCallback((topic, element = null) => { showTopic(project, topic, element); }, [project, showTopic]);
+  const elementShown = useCallback(element => openDesign({ topic: topicId, element }), [topicId, openDesign]);
+  const elementMissing = useCallback(() => openDesign({ topic: topicId, corrected: true }), [topicId, openDesign]);
   const openFile = useCallback(file => openSpec(file, null, { backTab: 'ideas' }), [openSpec]);
 
   if (view === 'topics' && topicId) {
@@ -70,10 +72,12 @@ export default function DesignView() {
             key={`${project}/${topicId}`}
             project={project}
             topicId={topicId}
-            element={chosen.element}
+            element={chosen.jump ? chosen.element : null}
+            stamp={now}
             onAllTopics={() => openDesign({})}
             onOpenTopic={openTopic}
-            onElementShown={() => openDesign({ topic: topicId })}
+            onElementShown={elementShown}
+            onElementMissing={elementMissing}
             onOpenFile={openFile}
           />
         </Suspense>

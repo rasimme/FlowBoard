@@ -25,6 +25,17 @@ The page has a fixed order, whatever the order in the file: Why, Screens, Behavi
 - Markdown files in `context/` open under Files, with a way back. FlowBoard cannot show HTML drafts, `.pen` files and places in the code: copy their path and open them in the program they belong to.
 - Below the goal are state, version and the date of the version. **Open file** shows the topic under Files, where you can [edit it](browse-and-edit-files.md#edit).
 
+## Find it, link to it, go back
+
+- The [search](search-and-filter.md) finds topics by title, goal and the headings of their parts, in all projects.
+- While a topic is open, the address of the browser names it: `?project=my-app&topic=D-002`. Copy it to share the topic. After you followed a link to a part, it has `&element=<part>` as well and leads there. Inside OpenClaw the address of the page does the same, see [deep links](../openclaw-control-ui.md#deep-links).
+- A part is recognized by its heading. If the heading was changed, the link shows the whole topic and says so. If a topic or project is gone, FlowBoard says that too.
+- The back button of the browser leads to where you were: to the topic before, at the place where you were reading, or to the tab you came from.
+
+## Changes while you read
+
+A change shows up by itself within 15 seconds, also if somebody edits the file in another program. The text you are reading stays where it is, even if something was added above it. A browser tab in the background asks for nothing and is brought up to date when you return to it.
+
 ## Notices
 
 FlowBoard shows a topic also if something in the file is not as the [format](../../reference/design-topics.md) says. **Notices about this file** then names it, with the line: a file that is missing, a section with an unknown name, an image that was replaced. Notices block nothing. A file FlowBoard cannot interpret is shown as plain text, with the reason.

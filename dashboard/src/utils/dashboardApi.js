@@ -303,6 +303,9 @@ async function fetchLegacyDashboardSnapshot(project, agentId, signal, options = 
   const tasks = viewedProject ? await fetchTasksForProject(viewedProject, signal, options) : [];
   const status = { agentId: agentId || null, activeProject, contextReady: false };
   return {
+    // Nothing here says whether design topics changed: views of them look with
+    // every poll.
+    designStamp: `${Date.now()}`,
     ok: true,
     version: 1,
     generatedAt: new Date().toISOString(),
