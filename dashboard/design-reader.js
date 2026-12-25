@@ -33,6 +33,9 @@ const LIMITS = Object.freeze({
 const byCodePoint = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b));
 const byNumber = (a, b) => a.id.length - b.id.length || byCodePoint(a.id, b.id);
 
+// No file has a longer path, and normalizing one takes quadratic time.
+const MAX_PATH = 4096;
+
 // Why a text was not interpreted, by the code of the parser host.
 const REASONS = Object.freeze({
   PARSE_TIMEOUT: 'it takes too long to interpret',
@@ -237,6 +240,7 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
     return reference => {
       let found = seen.get(reference);
       if (found) return found;
+      if (reference.length > MAX_PATH) return { state: 'missing', path: reference };
       const relative = path.posix.normalize(path.posix.join('context', reference));
       const inside = !path.posix.isAbsolute(reference) && relative.startsWith('context/');
       found = { state: 'outside', path: reference };
@@ -329,7 +333,7 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
         id: topic.id,
         elementIdsOf: id => linked.get(id),
         file,
-        topicAt: target => topicFiles.get(path.posix.normalize(path.posix.join('context', target))) || null,
+        topicAt: target => (target.length <= MAX_PATH && topicFiles.get(path.posix.normalize(path.posix.join('context', target)))) || null,
       });
       result.elements = resolved.elements;
       notices.merge(resolved.notices.export());

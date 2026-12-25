@@ -121,6 +121,7 @@ async function run({ api, base, projectsDir, child }) {
   const missing = Array(445).fill('a').join('/');
   const REFERENCES = {
     'one reference through 20,000 folders': [Array(20000).fill('a').join('/')],
+    'one reference that goes back and forth': [`${'a'.repeat(240 * 1024)}/${'b/../'.repeat(46 * 1024)}x.png`],
     '500 references of 900 characters': Array.from({ length: 500 }, (_, i) => `${missing}/${i}`),
     '500 references through folders that are there': Array.from({ length: 500 }, (_, i) => `${there}/${i}`),
   };
