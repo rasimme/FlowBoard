@@ -273,7 +273,7 @@ export default function DetailPanel() {
   // used by sibling React surfaces (task cards, ActiveAgentsBar, Files back-to-task).
   useEffect(() => {
     const handler = (id) => {
-      setOpened({ project: getState().viewedProject });
+      setOpened({ project: getState().viewedProject, id });
       setTaskId(id);
       setTask(null);
       setFeed([]);
@@ -457,6 +457,7 @@ export default function DetailPanel() {
 
   // For what runs after an answer: `opened` and `project` are those of the click.
   const isStillOpen = () => openedRef.current === opened;
+  const showsSameTask = () => openedRef.current?.project === project && openedRef.current.id === taskId;
   const isOnBoard = () => getState().viewedProject === project;
   function closeAfterAnswer() {
     if (isStillOpen()) close();
@@ -472,7 +473,7 @@ export default function DetailPanel() {
 
   function syncPanelTask(nextTask) {
     if (!nextTask) return null;
-    if (isStillOpen()) {
+    if (showsSameTask()) {
       setTask(nextTask);
       taskRef.current = nextTask;
     }
@@ -483,7 +484,7 @@ export default function DetailPanel() {
   function mergeTaskResponse(res, baseTask = taskRef.current) {
     if (!baseTask && !res?.task) return null;
     const merged = res?.task ? { ...(baseTask || {}), ...res.task } : baseTask;
-    if (isStillOpen()) {
+    if (showsSameTask()) {
       setTask(merged);
       taskRef.current = merged;
     }
@@ -493,7 +494,7 @@ export default function DetailPanel() {
 
   async function refreshSharedTasks() {
     const tasks = await refreshTasks(project);
-    if (!isStillOpen()) return tasks;
+    if (!showsSameTask()) return tasks;
     const current = taskRef.current;
     const fresh = current ? tasks?.find((x) => x.id === current.id) : null;
     if (fresh) {
@@ -905,7 +906,9 @@ export default function DetailPanel() {
         body: { message: text, author: currentHumanAuthor() },
       });
       if (!result?.error) {
-        if (isStillOpen()) setComment('');
+        // Also after closing: the text must not wait at the next task. What was typed
+        // since then stays.
+        setComment(before => (before.trim() === text ? '' : before));
         showToast('Comment sent', 'success');
         loadActivity();
       } else {
@@ -1402,7 +1405,10 @@ export default function DetailPanel() {
           project={project}
           projects={state?.projects || []}
           onDone={({ type, task: result, toProject }) => {
-            if (!isStillOpen()) return;
+            if (!isStillOpen()) {
+              refreshTasks(project); // nobody is taken anywhere, but the board is right
+              return;
+            }
             close();
             if (type === 'move' && toProject) {
               viewProject(toProject); // project switch reloads the board

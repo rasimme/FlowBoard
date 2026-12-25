@@ -110,8 +110,8 @@ function driver(page, { base, prefix, asked }) {
       await page.evaluate(on => document.querySelector('#app').classList.toggle('sidebar-collapsed', on), narrow);
     },
     text: selector => page.$eval(selector, node => node.textContent),
-    open: async (params) => {
-      d.answer = null; // left over if the step before failed
+    open: async (params, { keep = false } = {}) => {
+      if (!keep) d.answer = null; // left over if the step before failed
       const search = new URLSearchParams({ agentId: 'e2e', ...Object.fromEntries(Object.entries(params).map(([name, value]) => [prefix + name, value])) });
       await page.goto('about:blank');
       await page.goto(`${base}/?${search}`, { waitUntil: 'domcontentloaded' });
@@ -564,6 +564,8 @@ async function panelAndProjects(d, view, { name, task, api }, other) {
     for (const refused of [false, true]) {
       await step(`${view}: ${what}, ${refused ? 'refused' : 'saved'} only when another project is on screen, stays out of its board and its panel`, async () => {
         try {
+          // The other task has the wanted status already, so that taking the change back would show there.
+          if (what === 'a new status') await api('PUT', `/projects/${other.name}/tasks/${task}?agentId=human`, { status: 'open' });
           await d.open({ project: name, task });
           await d.panel(mine);
           const held = d.holdChange(name, task);
@@ -587,10 +589,88 @@ async function panelAndProjects(d, view, { name, task, api }, other) {
           await api('PUT', `/projects/${name}/tasks/${task}?agentId=human`, { title: mine, status: 'backlog' });
           const { body } = await api('GET', `/projects/${name}/tasks/${task}`);
           assert.deepEqual([body.task.title, body.task.status, body.task.trashedAt], [mine, 'backlog', null]);
+          await api('PUT', `/projects/${other.name}/tasks/${task}?agentId=human`, { status: 'backlog' });
         }
       });
     }
   }
+
+  const field = '[data-detail-panel] textarea[placeholder="Write a comment..."]';
+  const text = () => page.$eval(field, node => node.value);
+  for (const typed of [false, true]) {
+    await step(`${view}: a comment whose answer comes after closing ${typed ? 'does not take away what was typed since' : 'is not left for the next task'}`, async () => {
+      await d.open({ project: name, task });
+      await d.panel(mine);
+      const held = d.holdChange(name, task);
+      await page.focus(field);
+      await page.keyboard.type('Once only');
+      await page.keyboard.press('Enter');
+      const request = await held;
+      await d.closePanel();
+      await d.go({ project: other.name, task });
+      await d.panel(theirs);
+      if (typed) {
+        await page.focus(field);
+        await page.keyboard.type('More: ');
+      }
+      request.continue();
+      await d.toast('Comment sent');
+      await d.frames();
+      assert.equal(await text(), typed ? 'More: Once only' : '');
+    });
+  }
+  await step(`${view}: a description whose answer comes after the task was opened again is shown`, async () => {
+    await api('PUT', `/projects/${name}/tasks/${task}`, { description: 'Before.' });
+    await d.open({ project: name, task });
+    await d.panel('Before.');
+    const held = d.holdChange(name, task);
+    await d.click('[data-detail-panel] [title="Click to edit"]', 'Before.');
+    await page.waitForFunction(() => document.activeElement?.placeholder === 'Describe what this task is about', WAIT);
+    await page.keyboard.type('After. ');
+    await d.click('[data-detail-panel] button', 'Save');
+    const request = await held;
+    await d.closePanel();
+    await page.evaluate(id => window.openTaskDetail(id), task);
+    await d.panel('Before.');
+    request.continue();
+    await page.waitForFunction(() => document.querySelector('[data-detail-panel] [title="Click to edit"].text-sm')?.textContent.includes('After.'), WAIT);
+  });
+  await step(`${view}: a task that was moved while the panel was closed is off the board at once, and nobody is taken to its new project`, async () => {
+    const { id } = (await api('POST', `/projects/${name}/tasks`, { title: 'Move me' })).body.task;
+    await d.open({ project: name, task: id });
+    await d.panel('Move me');
+    await page.evaluate(() => document.querySelector('[data-detail-panel] [aria-label="Move task or change parent"]').click());
+    await d.click('[role="dialog"] button', 'Select project');
+    await d.click('[role="dialog"] li', other.name);
+    const held = d.holdChange(name, id);
+    await page.evaluate(() => [...document.querySelectorAll('[role="dialog"] button')].find(node => node.textContent === 'Move').click());
+    const request = await held;
+    await page.keyboard.press('Escape');
+    await d.noPanel();
+    d.answer = d.isSnapshot; // the poll gets no answer: it is not what puts the board right
+    request.continue();
+    await d.toast('Moved to');
+    await page.waitForFunction(gone => !window.appState.tasks.some(entry => entry.id === gone), WAIT, id);
+    await d.frames();
+    assert.equal(await page.evaluate(() => window.appState.viewedProject), name);
+    assert.equal(await page.$('[data-detail-panel]'), null);
+  });
+  await step(`${view}: activity that arrives late is not shown at the task of another project`, async () => {
+    await api('POST', `/projects/${name}/tasks/${task}/comment`, { message: `Only in ${name}`, author: 'tester' });
+    await api('POST', `/projects/${other.name}/tasks/${task}/comment`, { message: `Only in ${other.name}`, author: 'tester' });
+    const path = `/projects/${name}/tasks/${task}/comments`;
+    const held = d.hold(path);
+    await d.open({ project: name, task }, { keep: true });
+    const release = await held;
+    await d.go({ project: other.name, task });
+    await d.panel(`Only in ${other.name}`);
+    const answered = page.waitForResponse(response => d.pathOf(response.request()).includes(path), WAIT);
+    release();
+    await answered;
+    await d.frames();
+    assert.doesNotMatch(await d.text('[data-detail-panel]'), new RegExp(`Only in ${name}`));
+    await d.panel(`Only in ${other.name}`);
+  });
 }
 
 /** A newer address counts, also while the page is still on its way to an older one. */
