@@ -326,4 +326,4 @@ function setAsideVersions(db, project) {
   }
 }
 
-module.exports = { LIMITS, MAX_ADOPTED_VERSION, NO_TASK_REFERENCES, createDesignVersions, setAsideVersions };
+module.exports = { LIMITS, MAX_ADOPTED_VERSION, NO_TASK_REFERENCES, createDesignVersions, sameText, setAsideVersions };

@@ -42,9 +42,9 @@ Before you complete a task with a topic, read it again and compare your result w
 - `deviates`, with the place in the topic and the difference,
 - `unchecked`, with the reason.
 
-`note` holds 4,000, your last checkpoint 256 characters. More goes in a comment: `POST /api/projects/:name/tasks/:id/comment`. Look at the `warnings`.
+`note` holds 4,000, your last checkpoint 256 characters. More goes in a comment: `POST /api/projects/:name/tasks/:id/comment`. Look at the `warnings`; report a newer topic text.
 
-A deviation becomes a question to the user: do not post it again. It does not stop you from completing the task. No result replaces the user's approval. Finished tasks do not mean that the whole topic was checked: that is a task of its own, with `scope: "topic"`. It counts only for the version the task holds on to: for a newer one, `PUT` that version first, then read it again.
+A deviation becomes a question to the user: do not post it again. It does not stop you from completing the task. No result replaces the user's approval. Finished tasks do not mean that the whole topic was checked: that is a task of its own, with `scope: "topic"`. It counts only for the version the task holds: for a newer one, `PUT` that first and read it again.
 
 ## Format
 
@@ -87,4 +87,4 @@ What the image decides.
 ### Who may extend a loan?
 ```
 
-Section names are fixed and English, all are optional, leave out empty ones. Every third-level heading is an element and occurs once. `- label: [Name](#element)` relates it to another element, `D-001#element` to one in another topic: one link per list item, nothing after it. Refer to images the same way, not with `![…](…)`. File paths are relative to `context/`. A new state of an image gets a new file name. Full description: `docs/reference/design-topics.md` in the FlowBoard installation.
+Section names are fixed and English, all are optional, leave out empty ones. Every third-level heading is an element and occurs once. `- label: [Name](#element)` relates it to another element, `D-001#element` to one in another topic: one link per list item, nothing after it. Refer to images the same way, not with `![…](…)`. File paths are relative to `context/`. A new state of an image gets a new file name. Full description: `docs/reference/design-topics.md` of FlowBoard.

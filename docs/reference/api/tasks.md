@@ -285,6 +285,16 @@ If the reference is changed to another topic or removed, the result goes with it
 subtask that only inherited its reference gets it as its own when it is completed with
 a result, so a change at the parent does not touch it.
 
+**A newer version** (T-543-9). If the current version of the topic is higher than the one
+the result was saved for, and its text is another one (white space aside), FlowBoard
+says so itself in one sentence: `D-002 has changed: this result is about version 3, the
+current one is version 4.` It stands in `warnings` and in the comment or question above,
+apart from the quoted note. Where there would be neither, a comment is written for it,
+and not a second one that says the same. It asks no question and changes neither
+`designCheck` nor the `state` of the topic. Nothing is said without a version that
+counts, or if the file or one of the two versions cannot be read. A question that is
+asked at the start does not say it either.
+
 The comment with the note and the question have `design: { project, topic, version,
 result, scope, element?, at }`, which tells them from others. None of this is in a
 project bundle: not `designCheck`, nor these comments and questions in its history.

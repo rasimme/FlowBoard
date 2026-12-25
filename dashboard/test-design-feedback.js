@@ -29,6 +29,8 @@ const has = (warnings, pattern) => (warnings || []).some(warning => pattern.test
 
 const LOANS = text => `# Loans\n\nWho has what.\n\n## Behavior\n\n${text}\n\n## Parts\n\n### Loan\n\nOne tool, one member.\n`;
 const AGENT = 'worker';
+// T-543-9: what FlowBoard says itself about a result on an earlier version.
+const changedSince = (version, current, topic = 'D-001') => `${topic} has changed: this result is about version ${version}, the current one is version ${current}.`;
 const preload = pathToFileURL(path.join(__dirname, 'test-support', 'hzl-fault-preload.mjs')).href;
 
 /** A dashboard with the projects `p` and `other`; `p` has D-001 (one version) and D-002. */
@@ -209,7 +211,7 @@ async function versionsNamed() {
       await app.put(id, { design: { topic: 'D-001', version } });
       fs.writeFileSync(app.file, LOANS('Edited while it was checked.'));
       assert.equal((await app.topic()).version, version + 1, 'now it is held');
-      assert.deepEqual((await complete(id, { result: 'matches', version, scope: 'topic', note: 'x' })).warnings, []);
+      assert.deepEqual((await complete(id, { result: 'matches', version, scope: 'topic', note: 'x' })).warnings, [changedSince(version, version + 1)]);
       assert.equal((await app.topic()).state, 'changed');
       // Back to the state the tests below begin with.
       await app.put(id, { trashedAt: new Date().toISOString() });
@@ -426,15 +428,19 @@ async function outages() {
         assert.match((await open(other.id))[0].message, /\(D-001, version not known\)/);
       } finally { app.sql('ALTER TABLE design_versions RENAME COLUMN hidden TO content'); }
     });
-    await check('a topic that is slow, unreadable or gone is not even read', async () => {
+    await check('a topic that is slow, unreadable or gone holds nothing up', async () => {
       const ids = [];
       for (const title of ['Large', 'Broken', 'Gone']) { const { id } = await create(title); await act(id, 'claim'); ids.push(id); }
       const texts = [`# T\n\n${'[a](#b) '.repeat(60000)}`, Buffer.from([0xff, 0xfe, 0x00]), null];
+      // A text that can be read is a newer version, whatever it consists of. A file
+      // that is gone says nothing.
       for (const [i, text] of texts.entries()) {
         if (text === null) fs.rmSync(app.file); else fs.writeFileSync(app.file, text);
         const from = performance.now();
         const { task, warnings } = await complete(ids[i], { result: 'matches', version: 2, note: 'x' });
-        assert.deepEqual([task.status, task.designCheck.version, warnings], ['review', 2, []]);
+        assert.deepEqual([task.status, task.designCheck.version], ['review', 2]);
+        if (text === null) assert.deepEqual(warnings, []);
+        else assert.ok(warnings.length === 1 && /^D-001 has changed: .*version 2, the current one is version \d+\.$/.test(warnings[0]), `${warnings}`);
         assert.ok(performance.now() - from < 500);
       }
       assert.equal((await topic('D-001', '?version=2')).lastCheck, null);
@@ -908,6 +914,140 @@ async function many() {
   }));
 }
 
+async function newerVersions() {
+  console.log('# 8. a version of the topic that is newer than the result');
+  await withProject(async app => {
+    const { act, complete, create, change, comments, open, reopen, task, topic, ok, tasks } = app;
+    const claimed = async title => { const { id } = await create(title); await act(id, 'claim'); return id; };
+    const names = comment => /has changed/.test(comment.message);
+    // Claimed at version 1, then the topic goes on.
+    const ids = {};
+    for (const title of ['matches', 'deviates', 'bare', 'unchecked', 'silent', 'none', 'failing', 'blind']) ids[title] = await claimed(title);
+    assert.equal(await change('Two.'), 2);
+    const said = changedSince(1, 2);
+
+    await check('the comment that is written anyway says it, in one sentence of the server beside the quoted note', async () => {
+      const { warnings } = await complete(ids.matches, { result: 'matches', version: 1, note: 'Test 4' });
+      const [comment, ...more] = await comments(ids.matches);
+      assert.deepEqual([more, comment.kind, comment.design.version], [[], 'comment', 1]);
+      assert.equal(comment.message, `The result of this task matches the design (D-001, version 1).\n\n${said}\n\nThe agent reports:\n> Test 4`);
+      assert.deepEqual(warnings, [said]);
+    });
+    await check('so does the question about a deviation, with and without a note; there is no other question', async () => {
+      for (const [id, note] of [[ids.deviates, 'No date.'], [ids.bare, undefined]]) {
+        const { warnings, question } = await complete(id, { result: 'deviates', version: 1, note });
+        const [asked, ...more] = await open(id);
+        assert.deepEqual([asked.id, more, (await comments(id)).length], [question.id, [], 1]);
+        assert.ok(asked.message.includes(`Should the design change, or the result?\n\n${said}`), asked.message);
+        assert.equal(warnings.filter(w => w === said).length, 1);
+      }
+    });
+    await check('where there would be no comment there is one, and no question; result and status are as without it', async () => {
+      for (const [id, result] of [[ids.unchecked, 'unchecked'], [ids.silent, 'matches']]) {
+        const answer = await complete(id, { result, version: 1 });
+        const [comment, ...more] = await comments(id);
+        assert.deepEqual([more, comment.kind, comment.author, comment.design.result, comment.design.version], [[], 'comment', AGENT, result, 1]);
+        assert.ok(comment.message.endsWith(`(D-001, version 1).\n\n${said}`), comment.message);
+        assert.equal((await open(id)).length, 0);
+        assert.ok(answer.warnings.includes(said) && answer.question === undefined);
+        assert.deepEqual(Object.keys(answer).sort(), ['ok', 'task', 'warnings']);
+        const { at, ...check } = answer.task.designCheck;
+        assert.deepEqual([check, answer.task.status], [{ topic: 'D-001', version: 1, result, scope: 'task', agent: AGENT }, 'review']);
+      }
+      assert.equal((await topic()).state, 'building');
+    });
+    await check('completed again, with or without being opened: no second comment that says only that', async () => {
+      await reopen(ids.unchecked);
+      assert.deepEqual((await complete(ids.unchecked, { result: 'unchecked', version: 1 })).warnings, [said]);
+      assert.equal((await comments(ids.unchecked)).filter(names).length, 1);
+      // A parent nobody claimed can be completed anew from review, without being opened.
+      const { parent, subtasks: [sub] } = await ok('POST', tasks, { parent: { title: 'P', status: 'open', design: { topic: 'D-001' } }, subtasks: [{ title: 'S', status: 'open' }] });
+      await act(sub.id, 'claim');
+      await complete(sub.id);
+      const again = async () => {
+        if ((await task(parent.id)).designCheck?.agent) { // it was completed before
+          await act(parent.id, 'approve', { actor: 'user' });
+          await app.put(parent.id, { status: 'review', adminOverride: true, reason: 'x' });
+        }
+        return complete(parent.id, { result: 'unchecked', version: 1 });
+      };
+      for (let i = 0; i < 3; i++) assert.ok((await again()).warnings.includes(said));
+      assert.equal((await comments(parent.id)).filter(names).length, 1);
+      // What is newer by then is new.
+      assert.equal(await change('Three.'), 3);
+      await again();
+      assert.deepEqual((await comments(parent.id)).filter(names).map(c => c.message.split('\n').at(-1)), [said, changedSince(1, 3)]);
+    });
+    await check('nothing is said for the current version, for the same text, without a version or without `design`', async () => {
+      const quiet = async (design, id) => {
+        const { warnings = [] } = await complete(id, design);
+        assert.ok(!warnings.some(w => /has changed/.test(w)) && !(await comments(id)).some(names), `${JSON.stringify(design)}: ${warnings}`);
+      };
+      const { version } = await topic();
+      await quiet({ result: 'unchecked', version }, await claimed('Current'));
+      await quiet({ result: 'unchecked', version: 77 }, await claimed('Unknown'));
+      await quiet(undefined, ids.none);
+      // One version too many: the next one has the text of the one before, but for white space.
+      const before = fs.readFileSync(app.file, 'utf8');
+      const same = await claimed('Same');
+      await change('Never written.');
+      fs.writeFileSync(app.file, `${before}\n\n`);
+      assert.ok((await topic()).version > version);
+      await quiet({ result: 'unchecked', version }, same);
+      // The control: version 1 says something else than the current one.
+      const id = await claimed('Control');
+      assert.ok((await complete(id, { result: 'unchecked', version: 1 })).warnings.includes(changedSince(1, (await topic()).version)));
+    });
+    await check('an edit of the file that nobody has read yet counts, and the reported version keeps its text', async () => {
+      fs.writeFileSync(app.file, LOANS('Seen by the agent.'));
+      const { version } = await topic();
+      const id = await claimed('Unread');
+      fs.writeFileSync(app.file, LOANS('Seen by nobody.'));
+      assert.deepEqual((await complete(id, { result: 'unchecked', version })).warnings, [changedSince(version, version + 1)]);
+      assert.match((await topic('D-001', `?version=${version}`)).content, /Seen by the agent/);
+    });
+    await check('the history refuses it, or the versions cannot be reached: completed all the same, and quickly', async () => {
+      const current = (await topic()).version;
+      const { task: done, warnings } = await app.refusing('1', () => complete(ids.failing, { result: 'unchecked', version: 1 }));
+      assert.deepEqual([done.status, done.designCheck.result], ['review', 'unchecked']);
+      assert.ok(has(warnings, /its history was not written/) && warnings.includes(changedSince(1, current)), `${warnings}`);
+      app.sql('ALTER TABLE design_versions RENAME COLUMN content TO hidden');
+      try {
+        const from = performance.now();
+        const answer = await complete(ids.blind, { result: 'matches', version: 1 });
+        assert.ok(performance.now() - from < 500);
+        assert.equal(answer.task.status, 'review');
+        assert.ok(!has(answer.warnings, /has changed/) && !(await comments(ids.blind)).some(names), `${answer.warnings}`);
+      } finally { app.sql('ALTER TABLE design_versions RENAME COLUMN hidden TO content'); }
+      assert.equal((await task(ids.blind)).designCheck.result, 'matches');
+    });
+  });
+  await check('the question asked at the start is the one there was before: without the newer version', async () => {
+    const state = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-feedback-newer-'));
+    try {
+      let id, later;
+      await withProject(async app => {
+        ({ id } = await app.create('Unasked'));
+        await app.act(id, 'claim');
+        ({ id: later } = await app.create('Later'));
+        await app.act(later, 'claim');
+        await app.change('Two.');
+        const { warnings } = await app.refusing("json_extract(NEW.data, '$.kind') = 'question'", () => app.complete(id, { result: 'deviates', version: 1, note: 'x' }));
+        assert.ok(warnings.includes(changedSince(1, 2)) && has(warnings, /Post it yourself/), `${warnings}`);
+        fs.cpSync(app.tempRoot, state, { recursive: true });
+      });
+      await withProject(async app => {
+        for (let i = 0; i < 40 && !(await app.open(id)).length; i++) await new Promise(resolve => setTimeout(resolve, 25));
+        const [asked] = await app.open(id);
+        assert.match(asked.message, /deviates from the design.*\n\nFlowBoard was stopped before the note/);
+        assert.ok(!/has changed/.test(asked.message), asked.message);
+        // Also the first request after a start says it: nothing has read a topic yet.
+        assert.deepEqual((await app.complete(later, { result: 'unchecked', version: 1 })).warnings, [changedSince(1, 2)]);
+      }, { restartFrom: state });
+    } finally { fs.rmSync(state, { recursive: true, force: true }); }
+  });
+}
+
 process.exitCode = 1; // until the end is reached: a promise that never settles ends the process
 (async () => {
   await completing();
@@ -919,6 +1059,7 @@ process.exitCode = 1; // until the end is reached: a promise that never settles 
   await checking();
   await moving();
   await many();
+  await newerVersions();
 })().catch(error => { failed += 1; console.error(error.stack || error); }).finally(() => {
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

@@ -9,6 +9,9 @@
  * of the task: as a question to the user if the result deviates, else as a
  * comment. Both carry `design` in their event, which tells them from others.
  *
+ * T-543-9: if the topic says something newer than the version a result is about,
+ * FlowBoard says so itself, in that comment or question and in the answer.
+ *
  * Nothing here may keep a task from being completed. What cannot be used is named
  * in `warnings`, and no version is put in place of another one unsaid.
  */
@@ -16,6 +19,7 @@
 const { inOneStep } = require('./design-assignment.js');
 const { oneLine, quoted } = require('./design-handoff.js');
 const { nameReference, ownReference } = require('./design-references.js');
+const { sameText } = require('./design-versions.js');
 const { cutAt, defuseMarker } = require('./task-assignment.js');
 
 const RESULTS = Object.freeze(['matches', 'deviates', 'unchecked']);
@@ -124,11 +128,14 @@ async function addStandings(topics, known, sameText) {
 /**
  * @param {object} deps
  * @param {object} deps.versions from createDesignVersions
+ * @param {object} deps.reader from createDesignReader, ready to use
+ * @param {(project: string) => boolean} deps.projectFound
  * @param {object} deps.tasks
  * @param {(project: string, id: string) => object|null} deps.tasks.get the public task
  * @param {(project: string, id: string) => object[]} deps.tasks.openDeviations
  *   `{ id, design }` of the questions about a deviation that nobody has answered
  * @param {(id: number) => boolean} deps.tasks.isSaved is there a comment with this id
+ * @param {(project: string, id: string) => object[]} deps.tasks.comments
  * @param {() => object[]} deps.tasks.unasked `{ project, id }` of the tasks whose
  *   result deviates and for which there was no question since
  * @param {(project: string, id: string, comment: object) => object} deps.tasks.comment
@@ -136,7 +143,7 @@ async function addStandings(topics, known, sameText) {
  * @param {() => object[]} deps.tasks.databases the connections `comment` writes with
  * @param {object} [deps.limits] overrides for tests
  */
-function createDesignFeedback({ versions, tasks, limits = {} }) {
+function createDesignFeedback({ versions, reader, projectFound, tasks, limits = {} }) {
   const limit = { ...LIMITS, ...limits };
 
   // The version a result counts for. One that is named but does not exist is
@@ -214,17 +221,35 @@ function createDesignFeedback({ versions, tasks, limits = {} }) {
     return { check: { topic, version, result, scope, agent, at: new Date().toISOString() }, element, note, warnings };
   }
 
+  // The number of the current version if it is newer than the one the result is
+  // about and its text is another one, else null. An edit of the file that nobody
+  // has read yet counts. What cannot be known for certain is not said.
+  function newerVersion(project, { topic, version }) {
+    if (!version || !reader) return null;
+    try {
+      if (!projectFound(project)) return null;
+      const { state, version: current } = reader.lookNow(project, topic, { patient: false });
+      if (!state || state.why || !(current > version)) return null;
+      const about = versions.get(project, topic, version);
+      return about && !sameText(about.bytes, state.bytes) ? current : null;
+    } catch (error) {
+      console.warn('[design] newer version not looked for:', error.message);
+      return null;
+    }
+  }
+
   /** Note and question as text. A note is not trusted: every line is a quotation. */
-  function messageOf({ check, element, note, lost }) {
+  function messageOf({ check, element, note, lost }, changed) {
     const { topic, version, result, scope } = check;
     const about = oneLine(nameReference({ topic, version, element: scope === 'task' && element }))
       + (version ? '' : ', version not known');
     const said = scope === 'topic' ? 'The check of the whole topic' : 'The result of this task';
-    const first = {
+    let first = {
       matches: `${said} matches the design (${about}).`,
       deviates: `${said} deviates from the design (${about}). Should the design change, or the result?`,
       unchecked: `${said} was not compared with the design (${about}).`,
     }[result];
+    if (changed) first += `\n\n${changed}`;
     if (lost) return `${first}\n\nFlowBoard was stopped before the note of the agent was saved.`;
     return note ? [first, '', 'The agent reports:', ...quoted(note.replace(NO_TEXT, '\uFFFD')).map(defuseMarker)].join('\n') : first;
   }
@@ -266,6 +291,10 @@ function createDesignFeedback({ versions, tasks, limits = {} }) {
       if (!check) return { warnings };
       const { agent, ...about } = check;
       const design = { project, ...about, ...(element && check.scope === 'task' ? { element } : {}) };
+      // Before the transaction below: looking may record a version. A question
+      // that is asked at the start is about then, not about what is newer now.
+      const newer = feedback.lost ? null : newerVersion(project, check);
+      const changed = newer && `${oneLine(check.topic)} has changed: this result is about version ${check.version}, the current one is version ${newer}.`;
       const open = [];
       let written = null;
       try {
@@ -277,9 +306,13 @@ function createDesignFeedback({ versions, tasks, limits = {} }) {
               message: `Outdated: the task was completed again, and its new result is "${result}".`,
             }).id;
           }
-          if (result !== 'deviates' && !note) return;
+          const spoken = result === 'deviates' || Boolean(note);
+          if (!spoken && !changed) return;
+          const message = messageOf(feedback, changed);
+          // With nothing but the newer version to say, once is enough.
+          if (!spoken && tasks.comments(project, taskId).some(said => said.design && said.message === message)) return;
           written = tasks.comment(project, taskId, {
-            ...(result === 'deviates' ? { kind: 'question' } : {}), author: agent, design, message: messageOf(feedback),
+            ...(result === 'deviates' ? { kind: 'question' } : {}), author: agent, design, message,
           }).id;
         });
       } catch (error) {
@@ -287,10 +320,10 @@ function createDesignFeedback({ versions, tasks, limits = {} }) {
         try { tasks.renewWrites(); } catch (again) { console.warn('[design] event writes not renewed:', again.message); }
         // Two databases are written one after the other, and the first is the one
         // that counts: what is in there is saved, and must not be sent again.
-        if (!isSaved(written)) return { warnings: [...warnings, notRecorded(project, taskId, result, note)] };
+        if (!isSaved(written)) return { warnings: [...warnings, ...(changed ? [changed] : []), notRecorded(project, taskId, result, note)] };
       }
       return {
-        warnings: [...warnings, ...open.map(({ topic, scope }) => `The question about an earlier deviation from ${oneLine(topic)}${scope === 'topic' ? ' as a whole' : ''} stays open: this result does not settle it.`)],
+        warnings: [...warnings, ...(changed ? [changed] : []), ...open.map(({ topic, scope }) => `The question about an earlier deviation from ${oneLine(topic)}${scope === 'topic' ? ' as a whole' : ''} stays open: this result does not settle it.`)],
         ...(result === 'deviates' ? { question: { id: written } } : {}),
       };
     },

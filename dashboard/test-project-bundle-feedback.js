@@ -145,6 +145,21 @@ async function run(state) {
       assert.deepEqual(expected[ids.matches].map(c => c.kind), ['comment', 'question', 'question', 'answer']);
       assert.match(expected[ids.open][0].message, /Look again/);
     });
+    await check('the comment that only says the topic has a newer version stays behind too', async () => {
+      await ok('POST', '/projects', { name: 'newer' });
+      await ok('POST', '/projects/newer/design', { title: 'Loans', content: text('One.') });
+      const { task } = await ok('POST', '/projects/newer/tasks', { title: 'Behind', status: 'open', design: { topic: TOPIC } });
+      await act('newer', task.id, 'claim');
+      await ok('PUT', `/projects/newer/design/${TOPIC}`, { content: text('Two.'), expectedRevision: (await app.topic('newer')).revision });
+      await act('newer', task.id, 'comment', { message: 'An ordinary comment' });
+      await complete('newer', task.id, { result: 'unchecked', version: 1 });
+      const [, said] = await app.comments('newer', task.id);
+      assert.ok(said?.design && /has changed: this result is about version 1, the current one is version 2/.test(said.message), JSON.stringify(said));
+      const bundle = await ok('GET', '/projects/newer/export?includeHistory=true');
+      assert.ok(!JSON.stringify(bundle).includes('has changed'));
+      await app.send('?targetName=newer-copy', bundle);
+      assert.deepEqual((await app.comments('newer-copy', task.id)).map(c => c.message), ['An ordinary comment']);
+    });
     fs.cpSync(server.tempRoot, state, { recursive: true });
   }, { prefix: 'flowboard-bundle-feedback-' });
 
