@@ -357,7 +357,8 @@ export default function DetailPanel() {
         apiFetch(`/projects/${project}/tasks/${taskId}/checkpoints`),
         apiFetch(`/projects/${project}/tasks/${taskId}/events`),
       ]);
-      if (isAuthHalted() || openedRef.current !== opened) return;
+      if (isAuthHalted()) return;
+      if (openedRef.current !== opened) return;
 
       if (
         commentsResult.status === 'rejected' ||
