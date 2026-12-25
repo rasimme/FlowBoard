@@ -12,6 +12,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const Database = require('libsql');
 const feedback = require('./design-feedback.js');
 const { withDesignApp } = require('./test-support/design-app.js');
@@ -26,9 +27,10 @@ const has = (warnings, pattern) => (warnings || []).some(warning => pattern.test
 
 const LOANS = text => `# Loans\n\nWho has what.\n\n## Behavior\n\n${text}\n\n## Parts\n\n### Loan\n\nOne tool, one member.\n`;
 const AGENT = 'worker';
+const preload = pathToFileURL(path.join(__dirname, 'test-support', 'hzl-fault-preload.mjs')).href;
 
 /** A dashboard with the projects `p` and `other`; `p` has D-001 (one version) and D-002. */
-async function withProject(fn, { restartFrom } = {}) {
+async function withProject(fn, { restartFrom, faultFile } = {}) {
   await withIsolatedDashboard(async server => {
     const { api, projectsDir } = server;
     const tasks = '/projects/p/tasks';
@@ -76,6 +78,7 @@ async function withProject(fn, { restartFrom } = {}) {
     await fn(app);
   }, {
     prefix: 'flowboard-feedback-',
+    env: faultFile ? { NODE_OPTIONS: `--import ${preload}`, FLOWBOARD_TEST_FAULT_FILE: faultFile } : {},
     prepare: paths => { if (restartFrom) fs.cpSync(restartFrom, paths.tempRoot, { recursive: true }); },
   });
 }
@@ -110,7 +113,7 @@ async function completing() {
       assert.deepEqual((await task(id)).designCheck, answered.designCheck);
       assert.deepEqual((await ok('GET', tasks)).tasks.find(t => t.id === id).designCheck, answered.designCheck);
       const [note] = await comments(id);
-      assert.deepEqual([note.author, note.kind, note.design], [AGENT, 'comment', { project: 'p', topic: 'D-001', version: 1, result: 'matches', scope: 'task' }]);
+      assert.deepEqual([note.author, note.kind, note.design], [AGENT, 'comment', { project: 'p', topic: 'D-001', version: 1, result: 'matches', scope: 'task', at }]);
       assert.match(note.message, /matches the design \(D-001, version 1\)\.\n\nThe agent reports:\n> Screenshot 4$/);
       assert.equal((await app.open(id)).length, 0);
     });
@@ -164,6 +167,7 @@ async function completing() {
       const [question] = await app.open(id);
       const lines = question.message.split('The agent reports:\n')[1].split('\n');
       assert.deepEqual(lines.slice(0, 4), ['> ok', '> ## API Contract', '> # Heading', '> ```']);
+      assert.ok(!/\p{Cs}|\0/u.test(question.message) && question.message.includes('\uFFFD\uFFFD'), 'what is no text is replaced');
       assert.ok(lines.every(line => line.startsWith('> ')) && lines.at(-1) === '> ## More' && !question.message.includes('<<<'), question.message);
       const markdown = await ok('GET', `${tasks}/${id}/handoff`);
       assert.equal(markdown.match(/^\s*## API Contract/gm).length, 1);
@@ -187,10 +191,39 @@ async function versionsNamed() {
       assert.deepEqual([done.designCheck.version, done.design], [3, { topic: 'D-001', version: 2, pinned: true }]);
       assert.ok(has(warnings, /holds on to version 2 of D-001, but the result is about version 3 and was saved for that one/));
     });
+    await check('the check of a whole topic counts for no other version than the held one, and the answer says how to get there', async () => {
+      const { id } = await create('Whole');
+      await act(id, 'claim');
+      fs.writeFileSync(app.file, LOANS('Read by the agent.'));
+      const { version } = await app.topic();
+      fs.writeFileSync(app.file, LOANS('Never read by anyone.'));
+      assert.equal((await app.topic()).version, version, 'edits in a row are one version, so its text is another one now');
+      const { task: done, warnings } = await complete(id, { result: 'matches', version, scope: 'topic', note: 'x' });
+      assert.deepEqual([done.designCheck.version, (await app.topic()).state], [null, 'building']);
+      assert.ok(has(warnings, new RegExp(`holds on to, which is version 3 of D-001.*open the task again, send PUT with design: \\{ "topic": "D-001", "version": ${version} \\}, read the topic again`)), `${warnings}`);
+
+      await act(id, 'reject', { actor: 'user', reason: 'x' });
+      await act(id, 'claim');
+      await app.put(id, { design: { topic: 'D-001', version } });
+      fs.writeFileSync(app.file, LOANS('Edited while it was checked.'));
+      assert.equal((await app.topic()).version, version + 1, 'now it is held');
+      assert.deepEqual((await complete(id, { result: 'matches', version, scope: 'topic', note: 'x' })).warnings, []);
+      assert.equal((await app.topic()).state, 'changed');
+      // Back to the state the tests below begin with.
+      await app.put(id, { trashedAt: new Date().toISOString() });
+      await app.ok('DELETE', `${app.tasks}/trash`, { confirmation: 'empty-trash' });
+      assert.equal(await change('Three again.'), version + 2);
+      const parent = await app.ok('POST', app.tasks, { parent: { title: 'P', status: 'open', design: { topic: 'D-001' } }, subtasks: [{ title: 'S', status: 'open' }] });
+      await act(parent.subtasks[0].id, 'claim');
+      await complete(parent.subtasks[0].id);
+      const unheld = await complete(parent.parent.id, { result: 'matches', version: version + 2, scope: 'topic', note: 'x' });
+      assert.equal(unheld.task.designCheck.version, null);
+      assert.ok(has(unheld.warnings, /this one holds on to none.*use a task that you claim/));
+    });
     await check('missing: the held one, and the answer says so', async () => {
       const { task: done, warnings } = await finish({ result: 'matches', note: 'x' });
-      assert.equal(done.designCheck.version, 3);
-      assert.ok(has(warnings, /design\.version is missing.*version 3 of D-001, the one this task holds on to/));
+      assert.equal(done.designCheck.version, 6);
+      assert.ok(has(warnings, /design\.version is missing.*version 6 of D-001, the one this task holds on to/));
     });
     await check('one that does not exist, or is no number: none, never another one', async () => {
       for (const [version, warning] of [[77, /D-001 has no version 77\..*counts for none/], ['3', /must be the number of a version/], [0, /must be the number/], [1.5, /must be the number/]]) {
@@ -200,12 +233,12 @@ async function versionsNamed() {
       }
       const { state, lastCheck } = await app.topic();
       assert.deepEqual([state, lastCheck.version, lastCheck.result], ['building', null, 'matches']);
-      assert.equal(await change('Four.'), 4, 'a number that was only named is not reserved');
+      assert.equal(await change('Four.'), 7, 'a number that was only named is not reserved');
     });
     await check('a parent nobody claimed holds on to none: missing means none', async () => {
       const { parent, subtasks } = await app.ok('POST', app.tasks, { parent: { title: 'P', status: 'open', design: { topic: 'D-001' } }, subtasks: [{ title: 'S', status: 'open' }] });
       await act(subtasks[0].id, 'claim');
-      await complete(subtasks[0].id, { result: 'matches', version: 4, note: 'x' });
+      await complete(subtasks[0].id, { result: 'matches', version: 7, note: 'x' });
       const moved = await task(parent.id);
       assert.deepEqual([moved.status, moved.designCheck.result], ['review', 'unchecked'], 'a parent that comes to review through its subtasks');
       const { task: done, warnings } = await complete(parent.id, { result: 'matches', note: 'x' });
@@ -226,7 +259,7 @@ async function deviations() {
       const [asked, ...more] = await open(id);
       assert.deepEqual([asked.id, asked.author, more, warnings], [question.id, AGENT, [], []]);
       assert.match(asked.message, /^The result of this task deviates from the design \(D-001, version 1, element "loan"\)\. Should the design change, or the result\?\n\nThe agent reports:\n> Loans have no date\.$/);
-      assert.deepEqual(asked.design, { project: 'p', topic: 'D-001', version: 1, element: 'loan', result: 'deviates', scope: 'task' });
+      assert.deepEqual(asked.design, { project: 'p', topic: 'D-001', version: 1, element: 'loan', result: 'deviates', scope: 'task', at: (await app.task(id)).designCheck.at });
       assert.equal((await act(id, 'approve', { actor: 'user' })).task.status, 'done');
       assert.equal((await open(id)).length, 1, 'approving does not answer it');
       await act(id, 'comment', { message: 'Keep it.', kind: 'answer', questionId: asked.id });
@@ -256,6 +289,31 @@ async function deviations() {
       await reopen(id);
       assert.equal((await complete(id, { result: 'matches', version: 1, note: 'fixed' })).question, undefined);
       assert.equal((await open(id)).length, 0);
+    });
+    await check('`matches` answers only what it is about: the same topic, the whole of it, a version that counts', async () => {
+      const whole = { ...deviates, scope: 'topic' };
+      const matches = { result: 'matches', version: 1, note: 'x' };
+      const stays = async (first, then, before = () => {}) => {
+        const { id, question } = await finish(first);
+        await reopen(id);
+        await before(id);
+        const { warnings } = await complete(id, then);
+        const left = await open(id);
+        assert.equal(has(warnings, /question about an earlier deviation from D-001.* stays open/), left.length === 1, `${warnings}`);
+        assert.ok(left.every(q => q.id === question.id));
+        return left.length === 1;
+      };
+      assert.equal(await stays(deviates, matches, id => app.put(id, { design: { topic: 'D-002' } })), true, 'another topic');
+      assert.equal(await stays(whole, matches), true, 'the whole topic, by its part');
+      assert.equal(await stays(deviates, { ...matches, version: 77 }), true, 'a version that does not exist');
+      assert.equal(await stays(deviates, { result: 'unchecked', version: 1 }), true, 'unchecked, also without a note');
+      assert.equal(await stays(whole, { ...matches, scope: 'topic' }), false);
+      assert.equal(await stays(deviates, { ...matches, scope: 'topic' }), false);
+      const { id } = await finish(whole);
+      await reopen(id);
+      await app.put(id, { design: { topic: 'D-002' } });
+      await complete(id, deviates);
+      assert.deepEqual((await open(id)).map(q => q.design.topic), ['D-002'], 'a new deviation takes the place of any');
     });
     await check('only its own deviations: other questions stay, an answered one is not answered again, wherever the answer lies', async () => {
       const { id, question } = await finish(deviates);
@@ -312,7 +370,11 @@ async function outages() {
     await check('the question cannot be saved: completed, the result is kept, the answer says how to ask', async () => {
       const { id } = await create('Refused');
       await act(id, 'claim');
-      const { task, warnings, question } = await app.refusing("json_extract(NEW.data, '$.kind') = 'question'", () => complete(id, deviates));
+      const { task, warnings, question } = await app.refusing("json_extract(NEW.data, '$.kind') = 'question'", async () => {
+        const answer = await complete(id, deviates);
+        assert.equal((await finish(undefined, 'Another task')).task.status, 'review', 'and no other task suffers from it');
+        return answer;
+      });
       assert.deepEqual([task.status, task.designCheck.result, question], ['review', 'deviates', undefined]);
       assert.ok(has(warnings, /the question to the user was not\. Post it yourself: POST \/api\/projects\/p\/tasks\/\S+\/comment/), `${warnings}`);
       await reopen(id);
@@ -331,7 +393,23 @@ async function outages() {
       await act(id, 'claim');
       const { task, warnings } = await app.refusing('1', () => complete(id, { result: 'matches', version: 1, note: 'x' }));
       assert.deepEqual([task.status, task.designCheck.result], ['review', 'matches']);
-      assert.ok(has(warnings, /but not its note/));
+      assert.ok(has(warnings, /its history was not written.*Add the note as a comment/));
+    });
+    await check('only the second of the two databases refuses: the question is saved, and nobody is told to post it again', async () => {
+      const { id } = await create('Half');
+      await act(id, 'claim');
+      const cache = new Database(app.cacheDbPath);
+      cache.exec(`CREATE TABLE commit_target (id INTEGER PRIMARY KEY); CREATE TABLE commit_probe (id INTEGER REFERENCES commit_target(id) DEFERRABLE INITIALLY DEFERRED);
+        CREATE TRIGGER no_commit AFTER INSERT ON task_comments BEGIN INSERT INTO commit_probe VALUES (1); END`);
+      try {
+        const { question, warnings } = await complete(id, deviates);
+        assert.match(app.readLogs(), /not recorded in the history: .*FOREIGN KEY/i, 'the second commit did fail');
+        assert.deepEqual((await open(id)).map(q => q.id), [question?.id]);
+        assert.deepEqual(warnings, []);
+      } finally { cache.exec('DROP TRIGGER no_commit; DROP TABLE commit_probe; DROP TABLE commit_target'); cache.close(); }
+      await reopen(id);
+      await complete(id, deviates);
+      assert.equal((await open(id)).length, 1, 'and the databases work on');
     });
     await check('the versions cannot be reached: the held one counts, another one cannot be checked', async () => {
       await app.change('Two.');
@@ -363,6 +441,15 @@ async function outages() {
 }
 
 async function locked() {
+  await check('a result that cannot be read is not used, and nothing is thrown', () => {
+    const { read, record } = feedback.createDesignFeedback({
+      versions: { get: () => { throw new Error('unexpected'); } },
+      tasks: { get: () => ({ design: { topic: 'D-001', version: 1, pinned: true } }) },
+    });
+    const result = read('p', 'T-1', { design: { result: 'matches', version: 2, note: 'x' } }, AGENT);
+    assert.equal(result.check, undefined);
+    assert.match(record('p', 'T-1', result).warnings[0], /could not be read\. The result counts as unchecked/);
+  });
   await check('a database that stays locked is waited for once, for a moment, and nothing half is left', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-feedback-locked-'));
     const file = name => path.join(root, name);
@@ -372,7 +459,7 @@ async function locked() {
     const { read, record } = feedback.createDesignFeedback({
       versions: {}, limits: { writeWaitMs: 200 },
       tasks: {
-        get: () => ({ design: { topic: 'D-001', version: 1, pinned: true } }), openDeviations: () => [7], databases: () => databases,
+        get: () => ({ design: { topic: 'D-001', version: 1, pinned: true } }), openDeviations: () => [{ id: 7, design: {} }], isSaved: () => false, renewWrites() {}, databases: () => databases,
         comment: (project, id, { kind }) => { for (const db of databases) db.prepare('INSERT INTO said VALUES (?)').run(kind); return { id: 8 }; },
       },
     });
@@ -395,6 +482,72 @@ async function locked() {
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+}
+
+async function interrupted() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-feedback-crash-'));
+  const state = path.join(root, 'state'), faultFile = path.join(root, 'armed');
+  const next = work => withProject(async app => {
+    await work(app);
+    fs.rmSync(state, { recursive: true, force: true });
+    fs.cpSync(app.tempRoot, state, { recursive: true });
+  }, { faultFile, ...(fs.existsSync(state) ? { restartFrom: state } : {}) });
+  const settled = async (app, id) => { // the start asks beside other requests
+    for (let i = 0; i < 40 && !(await app.open(id)).length; i++) await new Promise(resolve => setTimeout(resolve, 25));
+    return app.open(id);
+  };
+  const deviates = { result: 'deviates', version: 1, note: 'x' };
+  try {
+    await check('the process dies between completion and question: the next start asks, once, and never again what was answered', async () => {
+      let id, first, sent, manual;
+      await next(async app => {
+        ({ id, question: first } = await app.finish(deviates));
+        await app.reopen(id);
+        // Two where the question was refused: one the agent then posted itself.
+        const refused = [await app.create('Left'), await app.create('Posted')];
+        for (const task of refused) await app.act(task.id, 'claim');
+        await app.refusing("json_extract(NEW.data, '$.kind') = 'question'", async () => { for (const task of refused) await app.complete(task.id, deviates); });
+        await app.act(refused[1].id, 'comment', { kind: 'question', message: 'Posted by hand' });
+        [sent, manual] = refused.map(task => task.id);
+        fs.writeFileSync(faultFile, 'crash:question');
+        await assert.rejects(app.complete(id, deviates));
+      });
+      await next(async app => {
+        assert.deepEqual([(await app.task(id)).status, (await app.task(id)).designCheck.result], ['review', 'deviates']);
+        const [asked, ...more] = await settled(app, id);
+        assert.deepEqual([more, asked.id > first.id, asked.author], [[], true, AGENT]);
+        assert.match(asked.message, /deviates from the design \(D-001, version 1\).*\n\nFlowBoard was stopped before the note/);
+        assert.equal((await app.comments(id)).filter(c => c.kind === 'answer' && c.questionId === first.id).length, 1);
+        assert.equal((await settled(app, sent)).length, 1);
+        assert.deepEqual((await app.open(manual)).map(q => q.message), ['Posted by hand']);
+        await app.act(id, 'comment', { kind: 'answer', questionId: asked.id, message: 'Fine.' });
+      });
+      await next(async app => {
+        await new Promise(resolve => setTimeout(resolve, 300));
+        assert.deepEqual([(await app.open(id)).length, (await app.open(sent)).length, (await app.open(manual)).length], [0, 1, 1]);
+        assert.equal((await app.comments(id)).filter(c => c.kind === 'question').length, 2);
+      });
+    });
+    await check('a database that refuses at the start does not keep the server from starting; the one after that asks', async () => {
+      const refuse = "CREATE TRIGGER refuse BEFORE INSERT ON events WHEN json_extract(NEW.data, '$.kind') = 'question' BEGIN SELECT RAISE(ABORT, 'refused'); END";
+      let id;
+      await next(async app => {
+        ({ id } = await app.create('Again'));
+        await app.act(id, 'claim');
+        app.sql(refuse);
+        await app.complete(id, deviates);
+      });
+      await next(async app => {
+        await new Promise(resolve => setTimeout(resolve, 300));
+        assert.match(app.readLogs(), /not recorded in the history: .*refused/);
+        assert.equal((await app.open(id)).length, 0);
+        app.sql('DROP TRIGGER refuse');
+      });
+      await next(async app => assert.equal((await settled(app, id)).length, 1));
+    });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 }
 
 async function checking() {
@@ -453,10 +606,8 @@ async function checking() {
     await check('a version that was checked is not replaced by the next edit of the file', async () => {
       fs.writeFileSync(app.file, LOANS('By hand.'));
       const { version } = await topic();
-      const { id } = await create('Other topic', { design: { topic: 'D-002' } });
-      await act(id, 'claim');
-      await put(id, { design: { topic: 'D-001', version: 1 } });
-      await complete(id, whole('matches')(version));
+      const { id } = await finish(whole('matches'));
+      await put(id, { design: { topic: 'D-001', version: 1 } }); // only the result holds it now
       fs.writeFileSync(app.file, LOANS('By hand, at once.'));
       assert.equal((await topic()).version, version + 1);
       assert.deepEqual(await both(), ['changed', version]);
@@ -503,6 +654,17 @@ async function checking() {
       for (const body of [{ status: 'archived' }, { status: 'done' }, { status: 'review', adminOverride: true, reason: 'x' }]) {
         await put(id, body);
         assert.equal((await topic()).lastCheck.task, id, JSON.stringify(body));
+      }
+    });
+    await check('what an earlier FlowBoard version leaves on a task it opened, or gave another topic, does not count', async () => {
+      const [before] = [(await topic()).lastCheck.task];
+      for (const change of ["'$.flowboard.status', 'in-progress'", "'$.flowboard.design.topic', 'D-002'"]) {
+        const { id } = await finish(whole('matches'));
+        const db = new Database(app.cacheDbPath);
+        try { db.exec(`UPDATE tasks_current SET metadata = json_set(metadata, ${change}) WHERE json_extract(metadata, '$.flowboard.id') = '${id}'`); } finally { db.close(); }
+        await put(id, { title: 'Read again' });
+        assert.notEqual((await app.task(id)).designCheck?.result, 'matches', change);
+        assert.equal((await topic()).lastCheck.task, before, change);
       }
     });
     await check('completing again without a result does not keep the old one', async () => {
@@ -570,6 +732,27 @@ async function moving() {
           assert.equal((await last())[0], before);
         }
       });
+      await check('a subtask that inherited its topic keeps what it checked, whatever the parent refers to later', async () => {
+        const { parent, subtasks } = await ok('POST', tasks, { parent: { title: 'P', status: 'open' }, subtasks: [{ title: 'S', status: 'open' }, { title: 'T', status: 'open' }] });
+        for (const { id } of subtasks) await act(id, 'claim');
+        await put(parent.id, { design: { topic: 'D-001', version: 1 } });
+        const answers = [];
+        for (const { id } of subtasks) answers.push((await app.complete(id, { result: 'deviates', version: 1, scope: 'topic', note: 'x' })).task);
+        const own = { topic: 'D-001', version: 1, pinned: false };
+        assert.deepEqual(answers.map(t => t.design), [own, own]);
+        const [id, second] = subtasks.map(t => t.id);
+        for (const design of [{ topic: 'D-002' }, null]) {
+          await put(parent.id, { design });
+          assert.deepEqual([(await task(id)).design, (await task(id)).designCheck.topic, (await last())[0]], [own, 'D-001', second]);
+        }
+        // Letting go of its own reference ends it, also while the parent has the same topic.
+        await put(parent.id, { design: { topic: 'D-001' } });
+        const cleared = await put(second, { design: null });
+        assert.deepEqual([cleared.design.inheritedFrom, cleared.designCheck.result, (await last())[0]], [parent.id, 'unchecked', id]);
+        assert.equal((await put(second, { design: { topic: 'D-001' } })).designCheck.result, 'unchecked', 'nor does it come back with the reference');
+        await put(id, { trashedAt: new Date().toISOString() });
+        await ok('DELETE', `${tasks}/trash`, { confirmation: 'empty-trash' });
+      });
       await check('workflows/handoff completes without a result: unchecked, and the next task has none', async () => {
         const { id } = await create('First');
         await act(id, 'claim');
@@ -584,6 +767,7 @@ async function moving() {
       const { id } = await finish(whole);
       const deviating = await finish({ result: 'deviates', version: 1, note: 'x' });
       const expected = { checked: await topic(), task: await task(id), open: await open(deviating.id), id };
+      const older = await finish(whole);
       copy = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-feedback-copy-'));
       const db = new Database(app.dbPath);
       db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
@@ -592,9 +776,18 @@ async function moving() {
       cache.exec('PRAGMA wal_checkpoint(TRUNCATE)');
       cache.close();
       fs.cpSync(app.tempRoot, copy, { recursive: true });
-      moving.expected = { ...expected, deviating: deviating.id };
+      // An earlier FlowBoard version opened the task and knew nothing of its result.
+      const reopened = new Database(path.join(copy, path.basename(app.cacheDbPath)));
+      reopened.exec(`UPDATE tasks_current SET status = 'in_progress', metadata = json_set(metadata, '$.flowboard.status', 'in-progress') WHERE json_extract(metadata, '$.flowboard.id') = '${older.id}'`);
+      reopened.close();
+      moving.expected = { ...expected, deviating: deviating.id, older: older.id };
     });
     await withProject(async app => {
+      await check('a task an earlier version opened again has no result any more, and the check before it counts', async () => {
+        const { older, id } = moving.expected;
+        const { designCheck, status } = await app.task(older);
+        assert.deepEqual([status, designCheck, (await app.topic()).lastCheck.task], ['in-progress', null, id]);
+      });
       await check('all of it is there after a restart, and a checked version is still held', async () => {
         const { checked, task, open, id, deviating } = moving.expected;
         const now = await app.topic();
@@ -625,6 +818,22 @@ async function many() {
     for (const result of ['deviates', 'unchecked']) assert.equal(state(2, result, 2), 'building');
     assert.equal(state(null, 'matches', 2), 'building', 'nobody knows which version is the current one');
     assert.equal(state(2, 'matches', null), 'building');
+    assert.equal(state(1, 'matches', 2, { same: true }), 'building', 'a version above the one that is shown');
+  });
+  await check('tasks are read before the topics, and versions that cannot be compared count by their numbers', async () => {
+    const order = [];
+    const lastCheck = { version: 1, result: 'matches', task: 'T-1', agent: 'a', at: 'x' };
+    await withDesignApp(async app => {
+      app.write('D-001-t.md', '# T\n');
+      const { body: { revision } } = await app.api('GET', '/D-001');
+      await app.api('PUT', '/D-001', { content: '# U\n', expectedRevision: revision });
+      app.versions.sameText = () => { throw Object.assign(new Error('locked'), { code: 'VERSIONS_UNAVAILABLE' }); };
+      for (const url of ['', '/D-001', '/D-001?version=1']) {
+        order.length = 0;
+        const { status, body } = await app.api('GET', url);
+        assert.deepEqual([status, (body.topics?.[0] || body).state, order[0], order.includes('topic')], [200, 'changed', 'tasks', true], url);
+      }
+    }, { onResolve: () => order.push('topic'), taskStandings: () => { order.push('tasks'); return new Map([['D-001', { hasTask: true, lastCheck }]]); } });
   });
   await check('500 topics and 5,000 tasks: a few milliseconds, and never long in one go', () => withDesignApp(async app => {
     const ids = Array.from({ length: 500 }, (_, i) => `D-${String(i + 1).padStart(3, '0')}`);
@@ -658,6 +867,7 @@ process.exitCode = 1; // until the end is reached: a promise that never settles 
   await deviations();
   await outages();
   await locked();
+  await interrupted();
   await checking();
   await moving();
   await many();

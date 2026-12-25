@@ -3979,6 +3979,9 @@ const designFeedback = createDesignFeedback({
   tasks: {
     get: (project, id) => hzlService.getTask(project, id, { includeArchived: true }),
     openDeviations: hzlService.getOpenDeviations,
+    unasked: hzlService.getUnaskedDeviations,
+    isSaved: hzlService.isCommentSaved,
+    renewWrites: hzlService.renewEventWrites,
     comment: hzlService.addComment,
     databases: () => [hzlService.getEventsDb(), hzlService.getCacheDb()],
   },
@@ -6466,6 +6469,7 @@ async function startServer() {
   if (sandboxOverlap) console.warn(sandboxOverlap);
   const server = app.listen(PORT, HOST, () => {
     console.log(`Dashboard API running on http://${HOST}:${PORT}`);
+    designFeedback.askMissing(); // never rejects (T-543-7)
   });
   server.on('error', (error) => {
     console.error(describeListenError(error, { port: PORT, host: HOST, env: process.env }));

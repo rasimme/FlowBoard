@@ -56,7 +56,7 @@ Both come from the tasks and are never written in the file (T-543-7).
 | `changed` | The last check is `matches` and is about an earlier version. |
 | `building` | Everything else, also while the current version is not known. |
 
-Finished tasks alone never make a topic `checked`. A version with the same text as the checked one counts as the same: a crash can leave one version too many.
+Finished tasks alone never make a topic `checked`. A version with the same text as the checked one counts as the same: a crash can leave one version too many. A checked version is not replaced by edits of the file. Its text can still change in two ways, and the topic stays `checked`: white space, and a change saved with `editorial: true`. FlowBoard does not look whether that really is only a correction of language.
 
 ## GET /api/projects/:name/design/:topicId
 

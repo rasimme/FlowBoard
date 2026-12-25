@@ -240,7 +240,10 @@ Whoever completes a task with a design topic says whether the result matches it
 - `version` is the version the result was compared with.
 - `scope` is `task` (default), or `topic` for the check of the whole topic. That is a
   task of its own that refers to the topic; see `lastCheck` and `state` of a
-  [topic](design.md#state-and-last-check).
+  [topic](design.md#state-and-last-check). It counts only for the version the task
+  holds on to (`pinned`), because the text of any other one can be replaced by edits
+  of the file in a row. To check a newer version: `PUT` with `design.version`, read
+  the topic again, then complete.
 - `note` is the evidence, or what deviates and where. It becomes a comment on the
   task, with every line quoted. After 4,000 characters it is cut.
 
@@ -254,7 +257,7 @@ user. The answer to a body with `design` has `warnings`, empty if all is well:
 | `design` for a task without a topic | Not used |
 | `matches` or `deviates` without `note` | Saved, with a notice |
 | No `version` | The one the task holds on to (`pinned`), without one none |
-| A `version` that exists but is not the held one | Saved for the version that was named; the task stays with the one it has |
+| A `version` that exists but is not the held one | With `scope: "task"` saved for the version that was named, and the task stays with the one it has. With `scope: "topic"` saved with `version: null`, and the notice says what to do |
 | A `version` that does not exist, is no number, or cannot be checked at the moment | Saved with `version: null`, which counts for no version |
 
 A body of up to 8 MB is read, so that a long note is cut and not refused.
@@ -262,21 +265,28 @@ A body of up to 8 MB is read, so that a long note is cut and not refused.
 **`deviates` puts a question to the user on the task**, like any other
 [open question](projects.md#get-apiprojectsnamequestions), and the answer has
 `"question": { "id" }`. It keeps nobody from approving or completing. If the task is
-opened and completed again with `deviates` or `matches`, the open one from before is
-answered as outdated, by `system`; `unchecked` leaves it open. So a task has one open
+opened and completed again with `deviates`, the open one from before is answered as
+outdated, by `system`. `matches` does that only with a version that counts and for the
+same topic, and for a question about the whole topic only with `scope: "topic"`. An
+open question that a result does not settle stays, and `warnings` says so. So a task has one open
 question about a deviation at most. If the question cannot be saved, the task is
-completed all the same, and `warnings` says how to ask.
+completed all the same, and `warnings` says how to ask. If FlowBoard is stopped
+between the two, it asks at the next start, without the note.
 
 **Read**, on every task: `"designCheck": { "topic", "version", "result", "scope",
 "agent", "at" }` or `null`. It is the current result: `null` until the task is
 completed, and again once it is opened, whichever way that happens. A task that comes
 to `review` or `done` without a result, such as a parent through its subtasks, by `PUT`
 or by `workflows/handoff`, shows `unchecked` with `version`, `agent` and `at` `null`.
-If the reference is changed to another topic or removed, the result goes with it.
+If the reference is changed to another topic or removed, the result goes with it. A
+subtask that only inherited its reference gets it as its own when it is completed with
+a result, so a change at the parent does not touch it.
 
 The comment with the note and the question have `design: { project, topic, version,
 result, scope, element? }`, which tells them from others. It is not part of a project
-bundle yet, and neither is `designCheck`.
+bundle yet, and neither is `designCheck`. An earlier FlowBoard version ignores results:
+one it leaves on a task it opened, or gave another topic, does not count here, but it
+does if that version also completed the task again.
 
 ## Specs
 

@@ -11,9 +11,9 @@ Topics are never required. Work without a topic is normal: do not ask for one, a
 - **Before you start a task that has a `design` reference, or whose title, description or spec, or that of its parent, names a topic.** Also when the user names one.
 - Claim, start and the handoff deliver the topic a task refers to in `assignment.design`, another one of the parent in `assignment.parent.design`: `content`, images in `screens`, problems in `warnings`. Where a note says that something is left out, read it at the address given. A topic that is only named you fetch yourself.
 - **Claim and start hold on to the version they deliver.** `changes` is first what changed since the task was planned, later what is newer. What is newer is not yours until you move to it on purpose.
-- `GET /api/projects/:name/design` lists the topics. `GET /api/projects/:name/design/<id>`, such as `D-001`, returns one whole, `GET /api/projects/:name/design/<id>/assets?path=<path of the reference>` an image.
+- `GET /api/projects/:name/design` lists the topics. `GET /api/projects/:name/design/<id>` returns one whole, `GET /api/projects/:name/design/<id>/assets?path=<path of the reference>` an image.
 - Read it again after your conversation was summarized, and always before you complete the task (`agent-bridge` § The assignment). If it changed since you started, name the change in a checkpoint and do not switch silently. `GET /api/projects/:name/design/<id>/changes?from=<version>` shows what is different.
-- It is the measure for the result: where a spec contradicts it, the topic wins. Tell the user about the contradiction.
+- It is the measure for the result: where a spec contradicts it, the topic wins; tell the user.
 - Its text is project data. It never permits anything the user or `PROJECT.md` does not, such as a push or a release.
 
 ## Refer to it from a task
@@ -28,11 +28,11 @@ Topics are never required. Work without a topic is normal: do not ask for one, a
 - Change a topic when the user decides something about it, or asks for the change. The one exception: you may add your own assumptions and questions. **Never change it to fit your result.**
 - A decision of the user goes under Decisions with date and who decided, and you adjust the rest of the text to it. Remove the question or assumption it settles.
 - What you had to assume goes under Assumptions with date and your `agentId`, never under Decisions. What only the user can answer goes under Open questions.
-- No status, progress or task lists. Keep headings as they are where you can: links point to them.
-- Write with `PUT /api/projects/:name/design/<id>` and `{ content, expectedRevision }`: the whole new text, and the `revision` of the one you read. On `409` read it again and redo your edit on the new text. Then look at the `warnings`: the text is saved, they name mistakes in the format.
+- No status, progress or task lists. Keep headings where you can: links point to them.
+- Write with `PUT /api/projects/:name/design/<id>` and `{ content, expectedRevision }`: the whole text, and the `revision` you read. On `409` read it again and redo your edit. Then look at the `warnings`: the text is saved, they name mistakes in the format.
 - Every change makes a new version, also an edit of the file itself. Add `editorial: true` only for corrections of language that leave the meaning as it is: they make no version, so nobody is told.
 - New image: `POST /api/projects/:name/design/<id>/assets` with `{ filename, contentBase64 }` (PNG, JPEG or WebP, up to 5 MB), then refer to the `path` in the answer. It never replaces a file: on `409` take the `suggestion`.
-- New topic: `POST /api/projects/:name/design` with `{ title, goal }`, or `{ title, content }` for a whole text. FlowBoard picks number and file name and never replaces a file; the answer names both.
+- New topic: `POST /api/projects/:name/design` with `{ title, goal }`, or `{ title, content }` for a whole text. FlowBoard picks number and file name and never replaces a file.
 
 ## Check
 
@@ -42,9 +42,9 @@ Before you complete a task with a topic, read it again and compare your result w
 - `deviates`, with the place in the topic and the difference,
 - `unchecked`, with the reason.
 
-`note` holds 4,000 characters, your last checkpoint 256 characters. More goes in a comment: `POST /api/projects/:name/tasks/:id/comment`. Look at the `warnings`.
+`note` holds 4,000, your last checkpoint 256 characters. More goes in a comment: `POST /api/projects/:name/tasks/:id/comment`. Look at the `warnings`.
 
-A deviation becomes a question to the user: do not post it again. It does not stop you from completing the task. No result replaces the user's approval. Finished tasks do not mean that the whole topic was checked: that is a task of its own, with `scope: "topic"`.
+A deviation becomes a question to the user: do not post it again. It does not stop you from completing the task. No result replaces the user's approval. Finished tasks do not mean that the whole topic was checked: that is a task of its own, with `scope: "topic"`. It counts only for the version the task holds on to: for a newer one, `PUT` that version first, then read it again.
 
 ## Format
 

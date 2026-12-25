@@ -309,7 +309,7 @@ function _toFbTask(hzlTask, project) {
     // T-543-4: the task's own reference; _publicTask adds an inherited one.
     design: designReferences.ownReference(fb.design),
     // T-543-7: the result on the topic the task was completed with.
-    designCheck: designFeedback.storedCheck(fb.designCheck),
+    designCheck: designFeedback.currentCheck({ ...fb, status: fb.status || HZL_TO_FB[hzlTask.status] }),
     created: fb.created || null,
     // T-379: when the task entered its current status (recency sort). Falls back
     // to created for legacy tasks predating the field.
@@ -639,8 +639,8 @@ function _restoreChild(project, cached) {
 
 // What the versions of topics have to know about a task of the database.
 function _indexReference({ task_id: ulid, project, metadata }) {
-  const { design, designCheck } = metadata?.flowboard || {};
-  _referenceIndex.set(ulid, project, design, designFeedback.storedCheck(designCheck));
+  const { flowboard } = metadata || {};
+  _referenceIndex.set(ulid, project, flowboard?.design, designFeedback.currentCheck(flowboard));
 }
 
 /**
@@ -1979,9 +1979,9 @@ function updateTask(project, flowboardId, updates) {
   // T-543-4: a new reference replaces the old one as a whole; null removes it.
   if (Object.prototype.hasOwnProperty.call(updates, 'design')) {
     metaUpdates.flowboard.design = designReferences.referencePatch(metaUpdates.flowboard.design, updates.design);
-    // A result belongs to the reference: it goes with it when the topic changes.
-    const after = _visibleDesign({ ...cached, design: updates.design });
-    if (cached.designCheck && cached.designCheck.topic !== after?.topic) metaUpdates.flowboard.designCheck = undefined;
+    // A result belongs to the task's own reference: it goes with it when the topic
+    // changes, also if the parent has the same one, which can change at any time.
+    if (cached.designCheck && cached.designCheck.topic !== updates.design?.topic) metaUpdates.flowboard.designCheck = undefined;
   }
 
   // Write scalar updates (title, priority, etc.) via updateTask — metadata handled separately
@@ -3184,6 +3184,8 @@ function completeTask(project, flowboardId, opts = {}) {
       status: 'review',
       completed: completedDate,
       designCheck: designCheck || undefined,
+      // The result is about this topic, whatever the parent refers to later.
+      ...(designCheck && !cached.design ? { design: designReferences.copyReference(_visibleDesign(cached)) } : {}),
     }
   };
   _updateMetadata(ulid, meta);
@@ -3780,18 +3782,46 @@ function getOpenQuestions(project, limit = 20) {
 }
 
 /**
- * T-543-7: ids of the questions about a deviation from the design topic that this
- * task has asked and nobody has answered. An answer can lie on another task.
+ * T-543-7: the questions about a deviation from the design topic that this task has
+ * asked and nobody has answered, `{ id, design }`. An answer can lie on another task.
  */
 function getOpenDeviations(project, flowboardId) {
+  // "+type" here and below: SQLite would go through all comments there are instead
+  // of the events of this one task.
   const field = name => `json_extract(data, '$.${name}')`;
   return _eventsDb.prepare(`
-    SELECT id FROM events AS question
-    WHERE task_id = ? AND type = 'comment_added' AND ${field('kind')} = 'question' AND ${field('design.result')} = 'deviates'
+    SELECT id, data FROM events AS question
+    WHERE task_id = ? AND +type = 'comment_added' AND ${field('kind')} = 'question' AND ${field('design.result')} = 'deviates'
       AND NOT EXISTS (SELECT 1 FROM events WHERE type = 'comment_added' AND id > question.id
         AND ${field('kind')} = 'answer' AND CAST(${field('questionId')} AS INTEGER) = question.id)
-    ORDER BY id`).all(_fbToUlid.get(`${project}:${flowboardId}`) ?? null).map(row => Number(row.id));
+    ORDER BY id`).all(_fbToUlid.get(`${project}:${flowboardId}`) ?? null)
+    .map(row => ({ id: Number(row.id), design: safeJson(row.data).design }));
 }
+
+/**
+ * T-543-7: tasks completed with a result that deviates, and no question since, of
+ * whatever kind and answered or not: `{ project, id }`. All, or the one named.
+ */
+function getUnaskedDeviations(project, flowboardId) {
+  const tasks = project ? [_cache.get(`${project}:${flowboardId}`)] : [..._cache.values()];
+  const asked = _eventsDb.prepare(`
+    SELECT 1 FROM events WHERE task_id = ? AND +type = 'comment_added' AND json_extract(data, '$.kind') = 'question'
+      AND (timestamp >= ? OR json_extract(data, '$.design.at') = ?) LIMIT 1`);
+  return tasks.filter(t => t?.designCheck?.result === 'deviates' && t.designCheck.at
+    && !asked.all(t._ulid, t.designCheck.at, t.designCheck.at).length)
+    .map(t => ({ project: t._project, id: t.id }));
+}
+
+/**
+ * After an event was refused, the driver answers every later use of that statement
+ * with the same error: no task could be changed until the next start. Whoever goes
+ * on after such an error has to replace the statement.
+ */
+function renewEventWrites() {
+  _eventStore.insertReturningStmt = new _eventStore.constructor(_eventsDb).insertReturningStmt;
+}
+
+const isCommentSaved = id => _eventsDb.prepare("SELECT 1 FROM events WHERE id = ? AND type = 'comment_added'").all(id).length > 0;
 
 // hzl-core's getByTaskId returns at most 1000 events per call (T-534). Page
 // through it with the row id cursor so long-lived tasks never lose their
@@ -5692,6 +5722,9 @@ module.exports = {
   getProjectActivityDaily,
   getOpenQuestions,
   getOpenDeviations,
+  getUnaskedDeviations,
+  isCommentSaved,
+  renewEventWrites,
   designStandings,
   moveTaskToProject,
   setTaskParent,

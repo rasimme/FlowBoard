@@ -15,7 +15,7 @@
 
 const { inOneStep } = require('./design-assignment.js');
 const { oneLine, quoted } = require('./design-handoff.js');
-const { nameReference } = require('./design-references.js');
+const { nameReference, ownReference } = require('./design-references.js');
 const { cutAt, defuseMarker } = require('./task-assignment.js');
 
 const RESULTS = Object.freeze(['matches', 'deviates', 'unchecked']);
@@ -52,6 +52,16 @@ function storedCheck(value) {
     agent: typeof value.agent === 'string' ? value.agent : null,
     at: typeof value.at === 'string' ? value.at : null,
   };
+}
+
+/**
+ * The result that counts for a task as stored, or null. It needs the reference it
+ * is about and a finished task: an earlier FlowBoard version knows neither rule,
+ * and may have opened the task or changed its topic.
+ */
+function currentCheck({ status, design, designCheck } = {}) {
+  const check = FINISHED.has(status) ? storedCheck(designCheck) : null;
+  return check && ownReference(design)?.topic === check.topic ? check : null;
 }
 
 /** What a task shows: a finished one with a topic and no result is unchecked. */
@@ -116,9 +126,13 @@ async function addStandings(topics, known, sameText) {
  * @param {object} deps.versions from createDesignVersions
  * @param {object} deps.tasks
  * @param {(project: string, id: string) => object|null} deps.tasks.get the public task
- * @param {(project: string, id: string) => number[]} deps.tasks.openDeviations ids
- *   of the questions about a deviation that nobody has answered
+ * @param {(project: string, id: string) => object[]} deps.tasks.openDeviations
+ *   `{ id, design }` of the questions about a deviation that nobody has answered
+ * @param {(id: number) => boolean} deps.tasks.isSaved is there a comment with this id
+ * @param {() => object[]} deps.tasks.unasked `{ project, id }` of the tasks whose
+ *   result deviates and for which there was no question since
  * @param {(project: string, id: string, comment: object) => object} deps.tasks.comment
+ * @param {() => void} deps.tasks.renewWrites called after `comment` has failed
  * @param {() => object[]} deps.tasks.databases the connections `comment` writes with
  * @param {object} [deps.limits] overrides for tests
  */
@@ -126,8 +140,10 @@ function createDesignFeedback({ versions, tasks, limits = {} }) {
   const limit = { ...LIMITS, ...limits };
 
   // The version a result counts for. One that is named but does not exist is
-  // replaced by no other: nobody knows what the agent looked at.
-  function settleVersion(project, { topic, version: held, pinned }, version, warn) {
+  // replaced by no other: nobody knows what the agent looked at. The check of a
+  // whole topic only counts for the version the task holds on to: until a task
+  // does, edits of the file in a row replace the text under the same number.
+  function settleVersion(project, { topic, version: held, pinned }, version, scope, warn) {
     if (version === undefined || version === null) {
       if (pinned) {
         warn(`design.version is missing. The result was saved for version ${held} of ${topic}, the one this task holds on to.`);
@@ -152,6 +168,12 @@ function createDesignFeedback({ versions, tasks, limits = {} }) {
     }
     if (!known) {
       warn(`${topic} has no version ${version}. ${without}`);
+      return null;
+    }
+    if (scope === 'topic') {
+      warn(`The check of a whole topic counts only for the version its task holds on to, ${pinned ? `which is version ${held} of ${topic}` : 'and this one holds on to none'}. ${without} To check version ${version}, ${pinned
+        ? `open the task again, send PUT with design: { "topic": "${topic}", "version": ${version} }, read the topic again, and then complete it`
+        : 'use a task that you claim: that holds on to the current version'}.`);
       return null;
     }
     if (pinned) warn(`This task holds on to version ${held} of ${topic}, but the result is about version ${version} and was saved for that one. The task stays with version ${held}.`);
@@ -187,13 +209,13 @@ function createDesignFeedback({ versions, tasks, limits = {} }) {
     if (!RESULTS.includes(result)) result = 'unchecked';
     if (scope !== undefined && scope !== null && !SCOPES.includes(scope)) warn('design.scope must be "task" or "topic". The result counts for the task only.');
     if (!SCOPES.includes(scope)) scope = 'task';
-    const version = isObject(value) ? settleVersion(project, task.design, given.version, warn) : null;
+    const version = isObject(value) ? settleVersion(project, task.design, given.version, scope, warn) : null;
     const note = settleNote(result, given.note, warn);
     return { check: { topic, version, result, scope, agent, at: new Date().toISOString() }, element, note, warnings };
   }
 
   /** Note and question as text. A note is not trusted: every line is a quotation. */
-  function messageOf({ check, element, note }) {
+  function messageOf({ check, element, note, lost }) {
     const { topic, version, result, scope } = check;
     const about = oneLine(nameReference({ topic, version, element: scope === 'task' && element }))
       + (version ? '' : ', version not known');
@@ -203,10 +225,18 @@ function createDesignFeedback({ versions, tasks, limits = {} }) {
       deviates: `${said} deviates from the design (${about}). Should the design change, or the result?`,
       unchecked: `${said} was not compared with the design (${about}).`,
     }[result];
+    if (lost) return `${first}\n\nFlowBoard was stopped before the note of the agent was saved.`;
     return note ? [first, '', 'The agent reports:', ...quoted(note.replace(NO_TEXT, '\uFFFD')).map(defuseMarker)].join('\n') : first;
   }
 
-  return {
+  // Does this result say that the deviation somebody was asked about is gone, or
+  // is there a newer one in its place? There is never more than one open.
+  function settles({ topic, version, result, scope }, project, about) {
+    if (result !== 'matches') return result === 'deviates';
+    return Boolean(version) && about.project === project && about.topic === topic && (about.scope !== 'topic' || scope === 'topic');
+  }
+
+  const service = {
     /**
      * What `design` in a request to complete the task means. Synchronous and never
      * throws. `check` goes to completeTask, the whole to `record` after that.
@@ -225,45 +255,82 @@ function createDesignFeedback({ versions, tasks, limits = {} }) {
 
     /**
      * Write note and question of a task that is completed now, and answer the
-     * question about an earlier deviation: a new result says whether there still is
-     * one, `unchecked` does not. All of it or nothing, so there are never two open
-     * ones. Never throws. Returns what the answer to the request says about it.
+     * question about an earlier deviation if the new result settles it. All of it or
+     * nothing, so there are never two open ones. Never throws. Returns what the
+     * answer to the request says about it.
      */
     record(project, taskId, feedback) {
       if (!feedback) return {};
       const { check, element, note, warnings } = feedback;
       const { result } = check || {};
-      if (!check || (result === 'unchecked' && !note)) return { warnings };
-      const { agent, at, ...about } = check;
+      if (!check) return { warnings };
+      const { agent, ...about } = check;
       const design = { project, ...about, ...(element && check.scope === 'task' ? { element } : {}) };
-      let question = null;
+      const open = [];
+      let written = null;
       try {
         inOneStep(tasks.databases(), limit.writeWaitMs, () => {
-          for (const questionId of result === 'unchecked' ? [] : tasks.openDeviations(project, taskId)) {
-            tasks.comment(project, taskId, {
-              kind: 'answer', questionId, author: 'system',
+          for (const asked of tasks.openDeviations(project, taskId)) {
+            if (!settles(check, project, asked.design)) { open.push(asked.design); continue; }
+            written = tasks.comment(project, taskId, {
+              kind: 'answer', questionId: asked.id, author: 'system',
               message: `Outdated: the task was completed again, and its new result is "${result}".`,
-            });
+            }).id;
           }
           if (result !== 'deviates' && !note) return;
-          const { id } = tasks.comment(project, taskId, {
+          written = tasks.comment(project, taskId, {
             ...(result === 'deviates' ? { kind: 'question' } : {}), author: agent, design, message: messageOf(feedback),
-          });
-          if (result === 'deviates') question = { id };
+          }).id;
         });
       } catch (error) {
         console.warn('[design] result not recorded in the history:', error.message);
-        const address = `POST /api/projects/${encodeURIComponent(project)}/tasks/${taskId}/comment`;
-        return { warnings: [...warnings, result === 'deviates'
-          ? `The deviation was saved with the task, but the question to the user was not. Post it yourself: ${address} with { agent, message, "kind": "question" }.`
-          : `The result was saved with the task, but not its note, and a question about an earlier deviation stays open. Add the note as a comment: ${address}.`] };
+        try { tasks.renewWrites(); } catch (again) { console.warn('[design] event writes not renewed:', again.message); }
+        // Two databases are written one after the other, and the first is the one
+        // that counts: what is in there is saved, and must not be sent again.
+        if (!isSaved(written)) return { warnings: [...warnings, notRecorded(project, taskId, result, note)] };
       }
-      return { warnings, ...(question ? { question } : {}) };
+      return {
+        warnings: [...warnings, ...open.map(({ topic, scope }) => `The question about an earlier deviation from ${oneLine(topic)}${scope === 'topic' ? ' as a whole' : ''} stays open: this result does not settle it.`)],
+        ...(result === 'deviates' ? { question: { id: written } } : {}),
+      };
+    },
+
+    /**
+     * Ask what could not be asked because the process ended between completing a task
+     * and writing the question. For the start of the server, beside other requests:
+     * never throws, and gives up until the next start if the database refuses.
+     */
+    async askMissing() {
+      try {
+        for (const { project, id } of tasks.unasked()) {
+          await new Promise(resolve => setImmediate(resolve));
+          // It may have been opened, or completed again, meanwhile.
+          if (!tasks.unasked(project, id).length) continue;
+          const { designCheck: check, design } = tasks.get(project, id);
+          const { question } = service.record(project, id, { check, element: design?.element, note: '', warnings: [], lost: true });
+          if (!question) return;
+          console.log(`[design] question about the deviation of ${project}/${id} added`);
+        }
+      } catch (error) {
+        console.warn('[design] deviations without a question not looked for:', error.message);
+      }
     },
   };
+
+  function isSaved(id) {
+    try { return id !== null && tasks.isSaved(id); } catch { return false; }
+  }
+
+  function notRecorded(project, taskId, result, note) {
+    const address = `POST /api/projects/${encodeURIComponent(project)}/tasks/${taskId}/comment`;
+    if (result === 'deviates') return `The deviation was saved with the task, but the question to the user was not. Post it yourself: ${address} with { agent, message, "kind": "question" }.`;
+    return `The result was saved with the task, but its history was not written: a question about an earlier deviation, if there is one, stays open.${note ? ` Add the note as a comment: ${address}.` : ''}`;
+  }
+
+  return service;
 }
 
 module.exports = {
-  BODY_LIMIT, FINISHED, LIMITS, addStandings, createDesignFeedback, standings, storedCheck, topicState, visibleCheck,
+  BODY_LIMIT, FINISHED, LIMITS, addStandings, createDesignFeedback, currentCheck, standings, topicState, visibleCheck,
   hasOwnParser: req => req.method === 'POST' && COMPLETE.test(req.path),
 };
