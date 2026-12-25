@@ -21,7 +21,7 @@ const { bundleDir, close, pageHost } = require('./test-support/native-page.js');
 process.exitCode = 1; // until the end is reached: a promise that never settles ends the process
 
 const r = reporter('Design topics: search, links, changes (T-543-11)');
-const WAIT = { timeout: Number(process.env.T_WAIT) || 30000 };
+const WAIT = { timeout: 30000 };
 const WIDE = { width: 1400, height: 900 };
 const PHONE = { width: 375, height: 760 };
 
@@ -102,6 +102,11 @@ function driver(page, { base, prefix, asked }) {
   };
   const d = {
     page, has, click, asked,
+    // The project list lies over a narrow window until somebody closes it.
+    phone: async (narrow) => {
+      await page.setViewport(narrow ? PHONE : WIDE);
+      await page.evaluate(on => document.querySelector('#app').classList.toggle('sidebar-collapsed', on), narrow);
+    },
     text: selector => page.$eval(selector, node => node.textContent),
     open: async (params) => {
       const search = new URLSearchParams({ agentId: 'e2e', ...Object.fromEntries(Object.entries(params).map(([name, value]) => [prefix + name, value])) });
@@ -212,9 +217,9 @@ async function searching(d, view, { name, task }, other) {
     await d.isTab('tasks');
   });
   await step(`${view}: at 375 pixels a result fits, and arrow keys bring the chosen one into sight`, async () => {
-    await page.setViewport(PHONE);
+    await d.phone(true);
     await d.search('e');
-    await d.has('[role="option"]', 'Loans');
+    await page.waitForFunction(() => document.querySelectorAll('[role="option"]').length > 3, WAIT);
     await d.fits('[role="dialog"]');
     const count = (await page.$$('[role="option"]')).length;
     for (let i = 1; i < count; i++) await page.keyboard.press('ArrowDown');
@@ -224,7 +229,7 @@ async function searching(d, view, { name, task }, other) {
       return chosen.top >= list.top - 1 && chosen.bottom <= list.bottom + 1;
     }));
     await page.keyboard.press('Escape');
-    await page.setViewport(WIDE);
+    await d.phone(false);
   });
 }
 
@@ -250,9 +255,9 @@ async function links(d, view, { name, task }) {
     await d.has('.design-topic [role="alert"]', '“old-name” is not in this topic');
     await d.title('Loans');
     await d.addressIs({ project: name, topic: 'D-002' });
-    await page.setViewport(PHONE);
+    await d.phone(true);
     await d.fits('.design-view');
-    await page.setViewport(WIDE);
+    await d.phone(false);
   });
   await step(`${view}: a link to a deleted topic says so and offers its last version`, async () => {
     await d.open({ project: name, topic: 'D-003' });
@@ -465,7 +470,7 @@ async function changes(d, view, { name, context, write }) {
     });
   }
   await step(`${view}: at 375 pixels as well`, async () => {
-    await page.setViewport(PHONE);
+    await d.phone(true);
     write('D-002-loans.md', loans());
     await d.look();
     await page.waitForFunction(() => !document.querySelector('.design-topic').textContent.includes('One step.'), WAIT);
@@ -480,7 +485,7 @@ async function changes(d, view, { name, context, write }) {
     await d.has('.design-topic', 'Phone 6.');
     await d.settled();
     assert.ok(Math.abs((await d.line(text)) - before) <= 2, `moved by ${(await d.line(text)) - before}`);
-    await page.setViewport(WIDE);
+    await d.phone(false);
   });
   await step(`${view}: a hidden tab asks for nothing, and is up to date as soon as it is seen again`, async () => {
     await d.look();
