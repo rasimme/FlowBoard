@@ -154,7 +154,8 @@ async function start() {
     const name = project({ 'D-001-x.md': '# T\n\n## Parts\n\n### A\n' });
     process.env.DESIGN_FAKE_START = 'hang';
     let topic;
-    try { topic = await reading.getTopic(name, 'D-001'); } finally { delete process.env.DESIGN_FAKE_START; }
+    try { topic = await Promise.race([reading.getTopic(name, 'D-001'), sleep(8000)]); } finally { delete process.env.DESIGN_FAKE_START; }
+    assert.ok(topic, 'still waiting for the parser to start');
     assert.ok(topic.warnings.some(w => /the parser did not start/.test(w)), topic.warnings.join(' | '));
     assert.ok(topic.content.startsWith('# T'));
     const again = await reading.getTopic(name, 'D-001');
