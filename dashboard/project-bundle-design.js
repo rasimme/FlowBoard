@@ -61,10 +61,39 @@ const sensitive = text => scanSensitiveContent(text).length > 0;
 // stand around it there, and replaced by a space, so that what is beside it is
 // still found and never grows together.
 const JPEG_TABLE = /(?<=&'\(\)\*)4?56789:CDEFGHIJSTUVWXYZcdefghijstuvwxyz(?=[\x82\x83])/g;
-/** What looks like a credential in an image, such as in a comment. */
-function scanImage(bytes, mime) {
+// Lengths and checksums stand right beside the texts in an image and can look
+// like a letter, which would hide a key that begins or ends there. A space goes
+// between them.
+function jpegText(bytes) {
   const text = bytes.toString('latin1');
-  return scanSensitiveContent(mime === 'image/jpeg' ? text.replace(JPEG_TABLE, ' ') : text);
+  return text
+    // Comments and application data. Where the length is none, it may be a key.
+    .replace(/\xff[\xe0-\xef\xfe][\s\S]{2}/g, (head, at) => (text[at + 2 + bytes.readUInt16BE(at + 2)] === '\xff' ? `${head} ` : head))
+    // The fields of IPTC, such as a caption, in the application data of Photoshop.
+    .replace(/\x1c\x02[\s\S]{3}/g, '$& ')
+    .replace(JPEG_TABLE, ' ');
+}
+function chunkText(bytes, mime) {
+  const isPng = mime === 'image/png';
+  const texts = [];
+  let at = isPng ? 8 : 12;
+  while (at + 8 <= bytes.length) {
+    const size = isPng ? bytes.readUInt32BE(at) : bytes.readUInt32LE(at + 4);
+    const end = at + 8 + size;
+    if (end > bytes.length) break;
+    texts.push(bytes.toString('latin1', at + 8, end));
+    at = isPng ? end + 4 : end + (size % 2);   // a checksum, or padding
+  }
+  return [...texts, bytes.toString('latin1', at)].join(' ');
+}
+/**
+ * What looks like a credential in an image, such as in a comment; each code once.
+ * Also in the plain bytes: lengths can be wrong, and would then cut a key apart.
+ */
+function scanImage(bytes, mime) {
+  const plain = bytes.toString('latin1');
+  const readings = mime === 'image/jpeg' ? [plain.replace(JPEG_TABLE, ' '), jpegText(bytes)] : [plain, chunkText(bytes, mime)];
+  return [...new Map(readings.flatMap(scanSensitiveContent).map(finding => [finding.code, finding])).values()];
 }
 /** Something from a project or bundle, as it may be shown: never a credential. */
 function shown(text) {
@@ -232,9 +261,7 @@ function createBundleDesign({ projectsDir, reader, images, limits = {} }) {
       await interpret(new Map([...topics, ...without]));
       const carried = new Set([...bundle.files, ...bundle.specs].map(entry => entry.path));
       const wanted = referredImages(topics, carried, omitted);
-      for (const [name, topic] of referredImages(without, carried, omitted)) {
-        if (!wanted.has(name)) omitted.add(name, topic, REASONS.NO_TOPIC);
-      }
+      const wantedWithout = referredImages(without, carried, omitted);
       const names = new Map([...wanted.keys()].map(name => [sameFile(name), name]));
 
       const candidates = [...wanted];
@@ -247,6 +274,9 @@ function createBundleDesign({ projectsDir, reader, images, limits = {} }) {
         else if (!IMAGE_NAME.test(name)) omitted.add(name, topic, REASONS.FILE_TYPE);
         else candidates.push([name, topic]);
       }
+      // Not those that come along because of another topic.
+      const coming = new Set(candidates.map(([name]) => name));
+      for (const [name, topic] of wantedWithout) if (!coming.has(name)) omitted.add(name, topic, REASONS.NO_TOPIC);
 
       // Everything is written down as left out first, so that naming what does
       // not fit always fits.
@@ -451,4 +481,4 @@ function createBundleDesign({ projectsDir, reader, images, limits = {} }) {
   }
 }
 
-module.exports = { REASONS, createBundleDesign, settledTasks };
+module.exports = { REASONS, createBundleDesign, scanImage, settledTasks };
