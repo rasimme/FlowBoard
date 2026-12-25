@@ -39,12 +39,28 @@ function htmlAsText() {
   };
   return show;
 }
-const PLUGINS = [remarkGfm];
-const PLUGINS_BREAKS = [remarkGfm, remarkBreaks];
-const PLUGINS_HTML = [remarkGfm, htmlAsText];
+// Quotes, lists or struck text nested about 1700 levels deep end the whole browser
+// tab while they are drawn, and no error boundary sees that; how deep depends on
+// the browser and its stack. The parsed text is measured before anything is made
+// of it: every node once, without recursion. A nested list takes two levels, so
+// this allows 50 lists in each other.
+const MAX_DEPTH = 100;
+function refuseDeep() {
+  return (tree) => {
+    const open = [[tree, 0]];
+    while (open.length) {
+      const [node, depth] = open.pop();
+      if (depth > MAX_DEPTH) throw new Error(`Markdown nested more than ${MAX_DEPTH} levels deep`);
+      for (const child of node.children || []) open.push([child, depth + 1]);
+    }
+  };
+}
+const PLUGINS = [remarkGfm, refuseDeep];
+const PLUGINS_BREAKS = [remarkGfm, refuseDeep, remarkBreaks];
+const PLUGINS_HTML = [remarkGfm, refuseDeep, htmlAsText];
 
-// A text can be nested so deeply that it cannot be rendered. It is shown as it
-// is written then, and everything around it stays.
+// A text that cannot be rendered, or is refused above, is shown as it is
+// written, and everything around it stays.
 class RawOnError extends Component {
   state = { failed: null };
 
