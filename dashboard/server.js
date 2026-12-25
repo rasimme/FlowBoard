@@ -6469,13 +6469,16 @@ async function startServer() {
   if (sandboxOverlap) console.warn(sandboxOverlap);
   const server = app.listen(PORT, HOST, () => {
     console.log(`Dashboard API running on http://${HOST}:${PORT}`);
-    designFeedback.askMissing(); // never rejects (T-543-7)
   });
   server.on('error', (error) => {
     console.error(describeListenError(error, { port: PORT, host: HOST, env: process.env }));
     process.exitCode = 1;
   });
+// The event, not the callback of listen: Express calls that for an error too.
+const listening = new Promise(resolve => server.once('listening', resolve));
 startServer().catch(err => {
   console.error('Startup failed:', err);
   process.exit(1);
-});
+// Tasks are loaded and the port is ours, whichever comes first: with a port that is
+// taken, another server is at work on them (T-543-7).
+}).then(() => listening).then(() => designFeedback.askMissing());

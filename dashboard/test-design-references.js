@@ -306,8 +306,9 @@ async function reading() {
         most = Math.max(most, inOneGo);
       }
       await reader.getTopic('p', 'D-001');
-      // The reader gives up noting after a while, which a busy computer can reach.
-    }, { onResolve: () => { inOneGo += 1; all += 1; }, limits: { noteMs: 60000 } });
+      // The reader gives up interpreting and noting after a while, which a busy
+      // computer can reach.
+    }, { onResolve: () => { inOneGo += 1; all += 1; }, limits: { noteMs: 60000, parseMs: 60000 } });
     assert.ok(most < count, `${most} files looked up in one go`);
   });
   await check('edits, tasks and every way of reading at once: all are answered, no version is above the current one', () => withRequests(async ({ ask, context, reader, versions, write }) => {

@@ -9,14 +9,16 @@
  */
 
 const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
 const fs = require('node:fs');
+const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const Database = require('libsql');
 const feedback = require('./design-feedback.js');
 const { withDesignApp } = require('./test-support/design-app.js');
-const { withIsolatedDashboard } = require('./test-support/server-harness.js');
+const { isolatedEnvironment, withIsolatedDashboard } = require('./test-support/server-harness.js');
 
 let passed = 0, failed = 0;
 async function check(name, fn) {
@@ -491,7 +493,9 @@ async function interrupted() {
     await work(app);
     fs.rmSync(state, { recursive: true, force: true });
     fs.cpSync(app.tempRoot, state, { recursive: true });
-  }, { faultFile, ...(fs.existsSync(state) ? { restartFrom: state } : {}) });
+    // Only the first run is instrumented: what a preload loads changes the order in
+    // which a server starts.
+  }, fs.existsSync(state) ? { restartFrom: state } : { faultFile });
   const settled = async (app, id) => { // the start asks beside other requests
     for (let i = 0; i < 40 && !(await app.open(id)).length; i++) await new Promise(resolve => setTimeout(resolve, 25));
     return app.open(id);
@@ -527,6 +531,36 @@ async function interrupted() {
         assert.deepEqual([(await app.open(id)).length, (await app.open(sent)).length, (await app.open(manual)).length], [0, 1, 1]);
         assert.equal((await app.comments(id)).filter(c => c.kind === 'question').length, 2);
       });
+    });
+    await check('a server that does not get its port asks nothing: another one may be at work', async () => {
+      const refuse = "CREATE TRIGGER refuse BEFORE INSERT ON events WHEN json_extract(NEW.data, '$.kind') = 'question' BEGIN SELECT RAISE(ABORT, 'refused'); END";
+      let id;
+      await next(async app => {
+        ({ id } = await app.create('Taken'));
+        await app.act(id, 'claim');
+        app.sql(refuse);
+        await app.complete(id, deviates);
+        app.sql('DROP TRIGGER refuse');
+      });
+      const paths = { workspace: path.join(state, 'workspace'), projectsDir: path.join(state, 'projects'), dbPath: path.join(state, 'flowboard.db'), policyDir: path.join(state, 'policy') };
+      const blocker = net.createServer();
+      await new Promise(resolve => blocker.listen(0, '127.0.0.1', resolve));
+      const child = spawn(process.execPath, ['server.js'], { cwd: __dirname, env: isolatedEnvironment(process.env, paths, blocker.address().port), stdio: ['ignore', 'pipe', 'pipe'] });
+      try {
+        let logs = '';
+        for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { logs += chunk; });
+        for (let i = 0; i < 200 && !(/already in use/.test(logs) && /\[hzl-service\] Ready/.test(logs)); i++) await new Promise(resolve => setTimeout(resolve, 50));
+        assert.match(logs, /already in use/);
+        assert.match(logs, /\[hzl-service\] Ready/);
+        await new Promise(resolve => setTimeout(resolve, 700));
+        assert.ok(!/question about the deviation/.test(logs), logs.slice(-500));
+      } finally {
+        const ended = child.exitCode === null && child.signalCode === null && new Promise(resolve => child.once('exit', resolve));
+        child.kill('SIGKILL');
+        await ended;
+        blocker.close();
+      }
+      await next(async app => assert.equal((await settled(app, id)).length, 1, 'the next one that does, asks'));
     });
     await check('a database that refuses at the start does not keep the server from starting; the one after that asks', async () => {
       const refuse = "CREATE TRIGGER refuse BEFORE INSERT ON events WHEN json_extract(NEW.data, '$.kind') = 'question' BEGIN SELECT RAISE(ABORT, 'refused'); END";
@@ -768,6 +802,7 @@ async function moving() {
       const deviating = await finish({ result: 'deviates', version: 1, note: 'x' });
       const expected = { checked: await topic(), task: await task(id), open: await open(deviating.id), id };
       const older = await finish(whole);
+      const switched = await finish(whole);
       copy = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-feedback-copy-'));
       const db = new Database(app.dbPath);
       db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
@@ -776,17 +811,30 @@ async function moving() {
       cache.exec('PRAGMA wal_checkpoint(TRUNCATE)');
       cache.close();
       fs.cpSync(app.tempRoot, copy, { recursive: true });
-      // An earlier FlowBoard version opened the task and knew nothing of its result.
+      // An earlier FlowBoard version opened one task, gave the other another topic, and
+      // knew nothing of their results.
       const reopened = new Database(path.join(copy, path.basename(app.cacheDbPath)));
       reopened.exec(`UPDATE tasks_current SET status = 'in_progress', metadata = json_set(metadata, '$.flowboard.status', 'in-progress') WHERE json_extract(metadata, '$.flowboard.id') = '${older.id}'`);
+      reopened.exec(`UPDATE tasks_current SET metadata = json_set(metadata, '$.flowboard.design.topic', 'D-002') WHERE json_extract(metadata, '$.flowboard.id') = '${switched.id}'`);
       reopened.close();
-      moving.expected = { ...expected, deviating: deviating.id, older: older.id };
+      moving.expected = { ...expected, deviating: deviating.id, older: older.id, switched: switched.id };
     });
     await withProject(async app => {
       await check('a task an earlier version opened again has no result any more, and the check before it counts', async () => {
         const { older, id } = moving.expected;
         const { designCheck, status } = await app.task(older);
         assert.deepEqual([status, designCheck, (await app.topic()).lastCheck.task], ['in-progress', null, id]);
+      });
+      await check('nor does it come to count again, with the status or with the topic', async () => {
+        const { older, switched, id } = moving.expected;
+        assert.equal((await app.task(switched)).designCheck.result, 'unchecked');
+        assert.equal((await app.put(older, { status: 'review' })).designCheck.result, 'unchecked');
+        assert.equal((await app.put(switched, { design: { topic: 'D-001' } })).designCheck.result, 'unchecked');
+        const { lastCheck, state } = await app.topic();
+        assert.deepEqual([lastCheck.task, state], [id, 'checked']);
+        await app.act(older, 'reject', { actor: 'user', reason: 'x' });
+        await app.act(older, 'claim');
+        assert.equal((await app.complete(older, { result: 'matches', version: 1, note: 'x' })).task.designCheck.result, 'matches', 'a new result counts');
       });
       await check('all of it is there after a restart, and a checked version is still held', async () => {
         const { checked, task, open, id, deviating } = moving.expected;

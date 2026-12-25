@@ -674,9 +674,13 @@ function _updateMetadata(ulid, newMetadata) {
       && mergedMetadata.flowboard.status !== oldMeta?.flowboard?.status) {
     mergedMetadata.flowboard.enteredStatusAt = new Date().toISOString();
   }
-  // T-543-7: whichever way a task is opened again, its result on the design topic
-  // is not the current one any more. Its note stays in the history.
-  if (mergedMetadata?.flowboard?.designCheck && !designFeedback.FINISHED.has(mergedMetadata.flowboard.status)) {
+  // T-543-7: whichever way a task is opened again or gets another topic, its result
+  // is not the current one any more. Its note stays in the history. One that did not
+  // count before, left by an earlier version, does not come to count now.
+  const check = mergedMetadata?.flowboard?.designCheck;
+  const old = oldMeta.flowboard;
+  if (check && (!designFeedback.currentCheck(mergedMetadata.flowboard)
+      || (!designFeedback.currentCheck(old) && _jsonDeepEqual(check, old?.designCheck)))) {
     delete mergedMetadata.flowboard.designCheck;
   }
   // T-533: no-op guard. Nothing changed, so nothing is appended; the
@@ -1979,9 +1983,6 @@ function updateTask(project, flowboardId, updates) {
   // T-543-4: a new reference replaces the old one as a whole; null removes it.
   if (Object.prototype.hasOwnProperty.call(updates, 'design')) {
     metaUpdates.flowboard.design = designReferences.referencePatch(metaUpdates.flowboard.design, updates.design);
-    // A result belongs to the task's own reference: it goes with it when the topic
-    // changes, also if the parent has the same one, which can change at any time.
-    if (cached.designCheck && cached.designCheck.topic !== updates.design?.topic) metaUpdates.flowboard.designCheck = undefined;
   }
 
   // Write scalar updates (title, priority, etc.) via updateTask — metadata handled separately
