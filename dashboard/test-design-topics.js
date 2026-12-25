@@ -182,7 +182,7 @@ async function structureRows() {
       assert.deepEqual(topic.elements.map(e => [e.id, e.kind]), [['a', 'part'], ['b', 'part']]);
       assert.equal(topic.warnings.filter(w => /occurs twice/.test(w)).length, 1);
       const { parseTopic } = await import('./design-format.mjs');
-      assert.deepEqual(parseTopic(content).sections.map(s => [s.name, s.text]), [['Parts', '### A\n\n### B'], ['Why', 'One.']]);
+      assert.deepEqual(parseTopic(content).sections.map(s => [s.title, s.text]), [["Parts", ""], ["Why", "One."]]);
     },
     'A heading under Assumptions': async () => {
       const topic = await read('# T\n\n## Assumptions\n\n- Kept.\n\n### Detail\n\n- not an assumption\n');

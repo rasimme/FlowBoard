@@ -19,6 +19,7 @@ export const LIMITS = Object.freeze({
   elements: 5000,
   entries: 10000,
   warnings: 100,
+  definitions: 64 * 1024, // characters of link definitions repeated in texts
 })
 
 const SECTIONS = ['Why', 'Behavior', 'Limits', 'What goes away', 'Screens', 'Parts', 'Decisions', 'Assumptions', 'Open questions']
@@ -194,8 +195,12 @@ function yamlHeader(text) {
  */
 export function parseTopic(text) {
   const notices = noticeList()
-  const header = yamlHeader(text)
-  const body = header ? text.slice(header.length) : text
+  // The parser skips a byte order mark at the start of its input without
+  // counting it, which would shift every position by one.
+  const unmarked = string => string.replace(/^\uFEFF+/, '')
+  const whole = unmarked(text)
+  const header = yamlHeader(whole)
+  const body = header ? unmarked(whole.slice(header.length)) : whole
   const lineOffset = header ? header.lines : 0
   const note = (node, message) => notices.add(node ? lineOf(node) + lineOffset : 1, message)
   if (header) notices.add(1, 'The YAML header is kept in the file but not interpreted.')
@@ -210,6 +215,38 @@ export function parseTopic(text) {
     if (node.type === 'definition' && !definitions.has(node.identifier)) definitions.set(node.identifier, node.url)
   }
   const urlOf = node => (node.type === 'linkReference' || node.type === 'imageReference' ? definitions.get(node.identifier) ?? '' : node.url)
+
+  // The block (child of the root) every node belongs to.
+  const blockOf = new Array(all.length).fill(-1)
+  let block = 0
+  for (let i = 1; i < all.length; i++) blockOf[i] = all[i].parent === 0 ? block++ : blockOf[all[i].parent]
+
+  // A text cut out of the file takes the link definitions it uses along.
+  const uses = blocks.map(() => [])
+  const definedIn = new Map()
+  all.forEach(({ node }, i) => {
+    if (node.type === 'linkReference' || node.type === 'imageReference') uses[blockOf[i]].push(node.identifier)
+    else if (node.type === 'definition' && !definedIn.has(node.identifier)) definedIn.set(node.identifier, { block: blockOf[i], node })
+  })
+  let room = LIMITS.definitions
+  const withDefinitions = (string, within) => {
+    const inside = new Set(within)
+    const missing = new Set()
+    for (const index of within) {
+      for (const identifier of uses[index]) {
+        const found = definedIn.get(identifier)
+        if (found && !inside.has(found.block)) missing.add(found.node)
+      }
+    }
+    const added = []
+    for (const node of missing) {
+      const source = body.slice(startOf(node), endOf(node))
+      if (source.length > room) continue
+      room -= source.length
+      added.push(source)
+    }
+    return added.length ? [string, added.join('\n')].filter(Boolean).join('\n\n') : string
+  }
 
   // Ids are given to the headings of all six levels, from top to bottom.
   const taken = new Set()
@@ -247,70 +284,81 @@ export function parseTopic(text) {
   const elements = []
   const openQuestions = []
   const goal = []
+  const goalBlocks = []
   const places = [] // for every block: the section and the element it lies in
   let section = null
   let element = null
   let beforeTitle = false
   let droppedElements = 0
 
+  const noId = (node, heading, what) => {
+    if (!heading.usable) note(node, `The ${what} ${quote(heading.name)} has no usable id, it is ${quote(heading.id)}.`)
+  }
+
   const openSection = (node, heading) => {
     const known = SECTION_BY_NAME.get(heading.name.toLowerCase())
     const key = (known || heading.name).toLowerCase()
     let found = sections.get(key)
-    if (found) note(node, `The section ${quote(found.name)} occurs twice; both parts count as one section.`)
+    if (found) note(node, `The section ${quote(found.title)} occurs twice; both parts count as one section.`)
     else {
-      found = { name: known || heading.name, known: !!known, ranges: [] }
+      found = { id: heading.id, title: known || heading.name, known: !!known, parts: [] }
       sections.set(key, found)
       if (!known) note(node, `Unknown section ${quote(heading.name)}; it is kept and shown.`)
     }
+    noId(node, heading, 'section')
     return found
   }
 
-  for (const node of blocks) {
+  for (const [index, node] of blocks.entries()) {
     const heading = headingOf.get(node)
-    let opensGoalFree = false
     if (node === titleNode) {
       if (beforeTitle) note(node, 'There is text or a heading before the title.')
       section = null
       element = null
       idTaken(node, heading, 'title')
-      opensGoalFree = true
+      if (title) noId(node, heading, 'title')
     } else if (heading && heading.level <= 2) {
       if (heading.level === 1) note(node, `${quote(heading.name)} is another first-level heading; it is read as a section.`)
       section = openSection(node, heading)
       element = null
       idTaken(node, heading, 'section')
     } else if (heading && heading.level === 3) {
-      const kind = (section && section.known && KINDS[section.name]) || 'other'
+      const kind = (section && section.known && KINDS[section.title]) || 'other'
       if (!section) note(node, `The element ${quote(heading.name)} is in no section.`)
-      else if (section.name === 'Assumptions') note(node, `${quote(heading.name)} is a heading under Assumptions; it is read as an element of kind "other".`)
-      if (!heading.usable) note(node, `The element ${quote(heading.name)} has no usable id, it is ${quote(heading.id)}.`)
-      else idTaken(node, heading, 'element')
-      element = { id: heading.id, kind, title: heading.name, text: '', relations: [], references: [], from: endOf(node), to: endOf(node) }
+      else if (section.title === 'Assumptions') note(node, `${quote(heading.name)} is a heading under Assumptions; it is read as an element of kind "other".`)
+      noId(node, heading, 'element')
+      idTaken(node, heading, 'element')
+      element = { id: heading.id, kind, title: heading.name, text: '', relations: [], references: [], from: endOf(node), to: endOf(node), blocks: [] }
       if (elements.length < LIMITS.elements) {
         elements.push(element)
         if (kind === 'question') openQuestions.push({ id: element.id, text: element.title })
       } else droppedElements += 1
     } else if (element) {
       element.to = endOf(node)
+      element.blocks.push(index)
     } else if (!section && node.type !== 'definition') {
       goal.push(body.slice(startOf(node), endOf(node)))
+      goalBlocks.push(index)
     }
     if (titleNode && startOf(node) < startOf(titleNode) && node.type !== 'definition') beforeTitle = true
-    if (section && !opensGoalFree) {
-      const last = section.ranges[section.ranges.length - 1]
-      // A range starts after the section heading and grows while it lasts.
-      if (heading && heading.level <= 2) section.ranges.push([endOf(node), endOf(node)])
-      else if (last) last[1] = endOf(node)
+    // The text of a section runs from its heading to its first element.
+    if (section && node !== titleNode) {
+      if (heading && heading.level <= 2) section.parts.push({ from: endOf(node), to: endOf(node), blocks: [] })
+      else if (!element) {
+        const part = section.parts[section.parts.length - 1]
+        part.to = endOf(node)
+        part.blocks.push(index)
+      }
     }
     places.push({ section, element })
   }
   if (droppedElements) notices.add(1, `Only the first ${LIMITS.elements} elements are interpreted; ${droppedElements} more are in the text.`)
 
   for (const item of elements) {
-    item.text = stripBlankLines(body.slice(item.from, item.to))
+    item.text = withDefinitions(stripBlankLines(body.slice(item.from, item.to)), item.blocks)
     delete item.from
     delete item.to
+    delete item.blocks
   }
 
   // --- Links, images and list items ----------------------------------------
@@ -332,7 +380,8 @@ export function parseTopic(text) {
     notWeb: LINKS.has(node.type) && !WEB_ADDRESS.test(urlOf(node)),
     hasLink: node.type === 'link' || node.type === 'linkReference',
     hasImage: node.type === 'image' || node.type === 'imageReference',
-    closeBelow: false,
+    claimed: false, // the first link lies in a list item that is reported
+    report: false,
   }))
   const isClose = index => {
     const { node } = all[index]
@@ -342,17 +391,20 @@ export function parseTopic(text) {
   for (let i = all.length - 1; i > 0; i--) {
     const fact = facts[i]
     const parent = facts[all[i].parent]
-    parent.first = Math.min(parent.first, fact.first)
+    // An item that is close to a relation is reported, unless that is only for
+    // a link that an item nested in it is already reported for.
+    if (isClose(i)) {
+      fact.report = !fact.claimed
+      fact.claimed = true
+    }
+    if (fact.first < parent.first) {
+      parent.first = fact.first
+      parent.claimed = fact.claimed
+    }
     parent.notWeb ||= fact.notWeb
     parent.hasLink ||= fact.hasLink
     parent.hasImage ||= fact.hasImage
-    parent.closeBelow ||= fact.closeBelow || isClose(i)
   }
-
-  // The block (child of the root) every node belongs to.
-  const blockOf = new Array(all.length).fill(-1)
-  let block = 0
-  for (let i = 1; i < all.length; i++) blockOf[i] = all[i].parent === 0 ? block++ : blockOf[all[i].parent]
 
   const links = []
   const assumptions = []
@@ -435,7 +487,7 @@ export function parseTopic(text) {
 
     const direct = all[parent].parent === 0
     const inElement = !!place.element
-    const sectionName = place.section?.known ? place.section.name : null
+    const sectionName = place.section?.known ? place.section.title : null
     const assumptionArea = !inElement && sectionName === 'Assumptions'
     if (direct && assumptionArea) addAssumption(node)
     else if (direct && !inElement && sectionName === 'Open questions') {
@@ -451,7 +503,7 @@ export function parseTopic(text) {
       note(node, 'This "code:" item is kept as text; write "- code: `a`, `b`" as a top-level item inside an element.')
     } else if (linked && !inElement) {
       if (!assumptionArea) note(node, 'This looks like a relation or reference but is not inside an element; it is kept as text.')
-    } else if (inElement && isClose(i) && !facts[i].closeBelow) {
+    } else if (inElement && facts[i].report) {
       note(node, 'This list item is close to a relation or reference and is kept as text; write "- label: [name](target)" as a top-level item with nothing else.')
     }
   }
@@ -459,11 +511,15 @@ export function parseTopic(text) {
 
   return {
     title: title || null,
-    goal: goal.join('\n\n'),
-    sections: [...sections.values()].map(({ name, known, ranges }) => ({
-      name,
+    goal: withDefinitions(goal.join('\n\n'), goalBlocks),
+    sections: [...sections.values()].map(({ id, title, known, parts }) => ({
+      id,
+      title,
       known,
-      text: ranges.map(([from, to]) => stripBlankLines(body.slice(from, to))).filter(Boolean).join('\n\n'),
+      text: withDefinitions(
+        parts.map(part => stripBlankLines(body.slice(part.from, part.to))).filter(Boolean).join('\n\n'),
+        parts.flatMap(part => part.blocks),
+      ),
     })),
     headings,
     elements,

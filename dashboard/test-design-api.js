@@ -16,7 +16,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { withIsolatedDashboard } = require('./test-support/server-harness.js');
 
 const LIST_KEYS = ['assumptions', 'file', 'goal', 'id', 'openQuestions', 'title', 'warnings'];
-const TOPIC_KEYS = ['assumptions', 'content', 'elements', 'file', 'goal', 'id', 'openQuestions', 'revision', 'title', 'warnings'];
+const TOPIC_KEYS = ['assumptions', 'content', 'elements', 'file', 'goal', 'id', 'openQuestions', 'revision', 'sections', 'title', 'warnings'];
 const SECRET = 'outside-content-that-must-not-be-served';
 
 let passed = 0, failed = 0;

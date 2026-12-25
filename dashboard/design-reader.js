@@ -16,6 +16,8 @@ const LIMITS = Object.freeze({
   readBytes: 5 * 1024 * 1024,    // larger files are not read
   parseBytes: 512 * 1024,        // larger texts are delivered, not interpreted
   parseMs: 3000,                 // the same for a text that takes this long
+  startMs: 30 * 1000,            // for the parser process to come up
+  listBudgetMs: 8000,            // a list answers by then, the rest later
   parseRssMb: 450,               // the parser ends itself above this
   parseHeapMb: 512,              // hard stop, should the above be too late
   retryMs: 5 * 60 * 1000,        // a failed text is tried again after this
@@ -30,6 +32,48 @@ const LIMITS = Object.freeze({
 
 const byCodePoint = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b));
 const byNumber = (a, b) => a.id.length - b.id.length || byCodePoint(a.id, b.id);
+
+// Why a text was not interpreted, by the code of the parser host.
+const REASONS = Object.freeze({
+  PARSE_TIMEOUT: 'it takes too long to interpret',
+  PARSE_MEMORY: 'it needs too much memory to interpret',
+  PARSE_START: 'the parser did not start',
+});
+
+// What `promise` gives by `deadline`, or null. Without a deadline: all of it.
+function within(promise, deadline) {
+  if (!deadline) return promise;
+  let timer;
+  const late = new Promise(resolve => { timer = setTimeout(resolve, Math.max(0, deadline - Date.now()), null); });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Does the way to `relative` ("context/…") end somewhere else than in context/?
+ * Followed link by link, so that the answer never depends on whether there is
+ * something at the other end.
+ */
+function leavesContext(projectDir, relative) {
+  let area;
+  try { area = path.join(fs.realpathSync(projectDir), 'context'); } catch { return false; }
+  let current = area;
+  const rest = relative.split('/').slice(1);
+  for (let links = 0; rest.length;) {
+    const part = rest.shift();
+    if (part === '' || part === '.') continue;
+    if (part === '..') { current = path.dirname(current); continue; }
+    const next = path.join(current, part);
+    let target;
+    try { target = fs.readlinkSync(next); } catch { current = next; continue; }
+    if (++links > 40) return true;
+    if (path.isAbsolute(target)) {
+      current = path.parse(target).root;
+      target = target.slice(current.length);
+    }
+    rest.unshift(...target.split(path.sep));
+  }
+  return current !== area && !current.startsWith(area + path.sep);
+}
 
 function statOrNull(target) {
   try { return fs.statSync(target); } catch { return null; }
@@ -46,6 +90,7 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
   const limit = { ...LIMITS, ...limits };
   const host = createParserHost(limit);
   const cache = new Map();
+  const slow = new Set();      // files whose text could not be interpreted
   let cachedBytes = 0;
   let formatModule = null;
   const format = () => (formatModule ||= import('./design-format.mjs'));
@@ -58,30 +103,33 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
   }
 
   // Parsed texts by checksum; also shares one run between concurrent requests.
-  function parse(revision, text, bytes) {
+  function cached(revision) {
     const hit = cache.get(revision);
-    if (hit && !(hit.failedAt && Date.now() - hit.failedAt > limit.retryMs)) {
-      cache.delete(revision);
-      cache.set(revision, hit);
-      return hit.result;
-    }
+    if (!hit || (hit.failedAt && Date.now() - hit.failedAt > limit.retryMs)) return null;
+    cache.delete(revision);
+    cache.set(revision, hit);
+    return hit;
+  }
+
+  function parse(revision, text, bytes) {
     forget(revision);
-    const entry = { bytes, failedAt: 0 };
+    const entry = { bytes, failedAt: 0, value: null };
     entry.result = host.parse(text).then(
       parsed => ({ parsed }),
       error => {
-        entry.failedAt = Date.now();
-        const reason = { PARSE_TIMEOUT: 'it takes too long to interpret', PARSE_MEMORY: 'it needs too much memory to interpret' };
-        return { reason: reason[error.code] || 'it cannot be interpreted' };
+        // A parser that did not start says nothing about this text.
+        if (error.code !== 'PARSE_START') entry.failedAt = Date.now();
+        else if (cache.get(revision) === entry) forget(revision);
+        return { reason: REASONS[error.code] || 'it cannot be interpreted', failed: error.code !== 'PARSE_START' };
       },
-    );
+    ).then(value => (entry.value = value));
     cache.set(revision, entry);
     cachedBytes += bytes;
     for (const key of cache.keys()) {
       if (cache.size <= limit.cacheEntries && cachedBytes <= limit.cacheBytes) break;
       if (key !== revision) forget(key);
     }
-    return entry.result;
+    return entry;
   }
 
   /** The topic files of a project: one per number, the first name counts. */
@@ -112,8 +160,11 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
     return { projectDir, topics };
   }
 
-  /** Bytes, text and parse result of one topic file; never throws. */
-  async function load(projectDir, topic, notices) {
+  /**
+   * Bytes, text and parse result of one topic file; never throws. `late` says
+   * that the text was not interpreted by `deadline`.
+   */
+  async function load(projectDir, topic, notices, deadline) {
     const { quote } = await format();
     const empty = { content: '', revision: null, parsed: null };
     const unreadable = why => {
@@ -122,10 +173,10 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
     };
     let bytes;
     try {
+      const outside = 'The file does not lie in context/ and is not read.';
+      if (leavesContext(projectDir, topic.file)) return unreadable(outside);
       const safe = resolveFile(projectDir, topic.file, { forWrite: false });
-      if (!safe.ok) {
-        return unreadable(safe.code === 404 ? 'The file cannot be read.' : 'The file does not lie in context/ and is not read.');
-      }
+      if (!safe.ok) return unreadable(safe.code === 404 ? 'The file cannot be read.' : outside);
       const stat = await fs.promises.stat(safe.resolved);
       // A pipe or device would block the read.
       if (!stat.isFile()) return unreadable('This is not a regular file and is not read.');
@@ -150,7 +201,18 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
       notices.add(0, `The file is larger than ${limit.parseBytes / 1024} KB: the text is delivered but not interpreted.`);
       return { content, revision, parsed: null };
     }
-    const { parsed, reason } = await parse(revision, content, bytes.length);
+    let entry = cached(revision);
+    if (!entry && deadline && Date.now() >= deadline) return { content, revision, parsed: null, late: true };
+    entry ||= parse(revision, content, bytes.length);
+    // Noted when the run ends, also if this request no longer waits for it.
+    const file = path.join(projectDir, topic.file);
+    entry.result.then(done => {
+      if (done.failed) slow.add(file);
+      else if (done.parsed) slow.delete(file);
+    });
+    const value = entry.value || await within(entry.result, deadline);
+    if (!value) return { content, revision, parsed: null, late: true };
+    const { parsed, reason } = value;
     if (!parsed) {
       notices.add(0, `The text of ${quote(topic.fileName)} is delivered but not interpreted: ${reason}.`);
       return { content, revision, parsed: null };
@@ -168,12 +230,14 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
       found = { state: 'outside', path: reference };
       if (inside) {
         let state = 'outside';
-        try {
-          const safe = resolveFile(projectDir, relative, { forWrite: false });
-          if (safe.ok) state = statOrNull(safe.resolved)?.isFile() ? 'ok' : 'missing';
-          else if (safe.code === 404) state = 'missing';
-        } catch {
-          state = 'missing';
+        if (!leavesContext(projectDir, relative)) {
+          try {
+            const safe = resolveFile(projectDir, relative, { forWrite: false });
+            if (safe.ok) state = statOrNull(safe.resolved)?.isFile() ? 'ok' : 'missing';
+            else if (safe.code === 404) state = 'missing';
+          } catch {
+            state = 'missing';
+          }
         }
         found = { state, path: relative.slice('context/'.length) };
       }
@@ -182,8 +246,11 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
     };
   }
 
-  /** Everything known about one topic. `shared` spans the topics of one request. */
-  async function describe(scanned, topic, shared) {
+  /**
+   * Everything known about one topic. `shared` spans the topics of one request.
+   * Past `deadline` only number, file and a notice are given.
+   */
+  async function describe(scanned, topic, shared, deadline) {
     const { noticeList, resolveTopic, quote } = await format();
     const { projectDir, topics } = scanned;
     const notices = noticeList();
@@ -195,7 +262,14 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
     }
     if (topic.duplicates.length > 5) notices.add(0, `${topic.duplicates.length - 5} more files use ${topic.id}.`);
 
-    const loaded = await load(projectDir, topic, notices);
+    const loaded = await load(projectDir, topic, notices, deadline);
+    const late = () => {
+      notices.add(0, 'This topic was not interpreted within the time of this list; ask for the list again, or for the topic itself.');
+      return { id: topic.id, title: topic.name, goal: '', file: topic.file, openQuestions: [], assumptions: [], warnings: notices.strings() };
+    };
+    if (loaded.late) return late();
+    // Copies: the parsed text is shared by every request for the same content.
+    const copies = list => (list || []).map(item => ({ ...item }));
     const result = {
       id: topic.id,
       title: loaded.parsed?.title || topic.name,
@@ -204,8 +278,9 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
       content: loaded.content,
       revision: loaded.revision,
       elements: [],
-      openQuestions: loaded.parsed?.openQuestions || [],
-      assumptions: loaded.parsed?.assumptions || [],
+      sections: (loaded.parsed?.sections || []).map(({ id, title, text }) => ({ id, title, text })),
+      openQuestions: copies(loaded.parsed?.openQuestions),
+      assumptions: copies(loaded.parsed?.assumptions),
       warnings: [],
     };
 
@@ -217,8 +292,9 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
         const other = id && id !== topic.id ? topics.get(id) : null;
         if (!other) continue;
         if (!shared.has(id)) {
-          const parsed = (await load(projectDir, other, noticeList())).parsed;
-          shared.set(id, parsed ? new Set(parsed.elements.map(element => element.id)) : null);
+          const found = await load(projectDir, other, noticeList(), deadline);
+          if (found.late) return late();
+          shared.set(id, found.parsed ? new Set(found.parsed.elements.map(element => element.id)) : null);
         }
         linked.set(id, shared.get(id));
       }
@@ -241,12 +317,20 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
     async listTopics(projectName) {
       const scanned = await scan(projectName);
       const shared = new Map();
+      const deadline = Date.now() + limit.listBudgetMs;
+      // Small texts first and those that failed before last, so that slow ones
+      // cannot use up the time of every list before the others are reached.
+      const order = [...scanned.topics.values()].map(topic => ({
+        topic,
+        failed: slow.has(path.join(scanned.projectDir, topic.file)) ? 1 : 0,
+        size: statOrNull(path.join(scanned.projectDir, topic.file))?.size || 0,
+      })).sort((a, b) => a.failed - b.failed || a.size - b.size || byNumber(a.topic, b.topic));
       const list = [];
-      for (const topic of [...scanned.topics.values()].sort(byNumber)) {
-        const { id, title, goal, file, openQuestions, assumptions, warnings } = await describe(scanned, topic, shared);
+      for (const { topic } of order) {
+        const { id, title, goal, file, openQuestions, assumptions, warnings } = await describe(scanned, topic, shared, deadline);
         list.push({ id, title, goal, file, openQuestions, assumptions, warnings });
       }
-      return list;
+      return list.sort(byNumber);
     },
 
     /** null when the project has no such topic. */
