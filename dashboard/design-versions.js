@@ -192,6 +192,10 @@ function createDesignVersions({ getDb, taskReferences = NO_TASK_REFERENCES, now 
   }
 
   return {
+    // For what design-images.js keeps beside each version, with the same care
+    // for a database that is locked or has no table.
+    database: { withDb, inTransaction, rows },
+
     /**
      * The version of the text a topic file has right now, recorded if it is new.
      * @param {{ bytes: Buffer, revision: string }} state
@@ -265,10 +269,14 @@ function createDesignVersions({ getDb, taskReferences = NO_TASK_REFERENCES, now 
  * no longer knows. They stay in the table, under a name no project can have.
  */
 function setAsideVersions(db, project) {
-  try {
-    db.prepare('UPDATE design_versions SET project = ? WHERE project = ?').run(`${project}#${new Date().toISOString()}`, project);
-  } catch (error) {
-    if (!/no such table/.test(error.message)) throw error;
+  const aside = `${project}#${new Date().toISOString()}`;
+  // design_images: the checksums of images belong to the versions (T-543-6).
+  for (const table of ['design_versions', 'design_images']) {
+    try {
+      db.prepare(`UPDATE ${table} SET project = ? WHERE project = ?`).run(aside, project);
+    } catch (error) {
+      if (!/no such table/.test(error.message)) throw error;
+    }
   }
 }
 

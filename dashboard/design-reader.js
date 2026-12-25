@@ -6,6 +6,7 @@
  * module keeps expensive texts away from the main thread and checks links and
  * references against the project. It never writes a file. The version of what
  * it reads comes from design-versions.js, which records a new text (T-543-3).
+ * The images of a topic are looked at by design-images.js (T-543-6).
  */
 
 const path = require('node:path');
@@ -21,6 +22,8 @@ const LIMITS = Object.freeze({
   parseHeapMb: 512,              // hard stop, should the above be too late
   retryMs: 5 * 60 * 1000,        // a failed text is tried again after this
   idleMs: 60 * 1000,             // the parser process ends after this
+  imageMs: 2000,                 // one topic waits this long for its images
+  listImageMs: 500,              // and a whole list this long
   cacheBytes: 16 * 1024 * 1024,
   cacheEntries: 500,
 });
@@ -48,6 +51,15 @@ function within(promise, deadline) {
 // Lets other requests in between, in work that takes long together.
 const breathe = () => new Promise(resolve => setImmediate(resolve));
 
+/** A reference path, relative to context/, without detours; null outside it. */
+function contextPath(reference) {
+  if (reference.length > MAX_PATH || path.posix.isAbsolute(reference)) return null;
+  const relative = path.posix.normalize(path.posix.join('context', reference));
+  return relative.startsWith('context/') ? relative.slice('context/'.length) : null;
+}
+
+const filesOf = parsed => parsed.elements.flatMap(element => element.references).filter(reference => reference.kind !== 'code');
+
 /**
  * @param {object} options
  * @param {string} options.projectsDir
@@ -55,9 +67,11 @@ const breathe = () => new Promise(resolve => setImmediate(resolve));
  *   for reading (server.js resolveEditableProjectFile)
  * @param {object} [options.versions] from createDesignVersions; without it no
  *   topic has a version
+ * @param {object} [options.images] from createDesignImages; without it no topic
+ *   lists its images
  * @param {object} [options.limits] overrides for tests
  */
-function createDesignReader({ projectsDir, resolveFile, versions = null, limits = {} }) {
+function createDesignReader({ projectsDir, resolveFile, versions = null, images = null, limits = {} }) {
   const limit = { ...LIMITS, ...limits };
   const host = createParserHost(limit);
   const cache = new Map();
@@ -167,10 +181,10 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, limits 
       let found = seen.get(reference);
       if (found) return found;
       if (reference.length > MAX_PATH) return { state: 'missing', path: reference };
-      const relative = path.posix.normalize(path.posix.join('context', reference));
-      const inside = !path.posix.isAbsolute(reference) && relative.startsWith('context/');
+      const within = contextPath(reference);
       found = { state: 'outside', path: reference };
-      if (inside) {
+      if (within !== null) {
+        const relative = `context/${within}`;
         let state = 'outside';
         if (!leavesContext(projectDir, relative)) {
           try {
@@ -181,11 +195,25 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, limits 
             state = 'missing';
           }
         }
-        found = { state, path: relative.slice('context/'.length) };
+        found = { state, path: within };
       }
       seen.set(reference, found);
       return found;
     };
+  }
+
+  // The images among the files a parsed text refers to, looked at. `budget` is
+  // the time all topics of one request wait for this together.
+  async function lookAtImages(scanned, topicId, state, parsed, lookup, budget) {
+    if (!images || !parsed) return { images: [], notices: [] };
+    const references = filesOf(parsed).map(({ path: written, kind }) => ({ ...lookup(written), kind }));
+    const { quote } = await format();
+    const started = Date.now();
+    const checked = await images.check({
+      projectName: scanned.projectName, projectDir: scanned.projectDir, topicId, version: state.version, revision: state.revision,
+    }, references, quote, Math.max(budget.left, 25));
+    budget.left -= Date.now() - started;
+    return checked;
   }
 
   /**
@@ -193,7 +221,7 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, limits 
    * Past `deadline` only number, file, version and a notice are given. `given`
    * is a text to describe instead of the one the file has now.
    */
-  async function describe(scanned, topic, shared, { deadline, given } = {}) {
+  async function describe(scanned, topic, shared, { deadline, given, imageBudget = { left: limit.imageMs } } = {}) {
     const { noticeList, resolveTopic, quote } = await format();
     const { projectDir, topics } = scanned;
     const notices = noticeList();
@@ -215,7 +243,7 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, limits 
     });
     const late = () => {
       notices.add(0, 'This topic was not interpreted within the time of this list; ask for the list again, or for the topic itself.');
-      return { id: topic.id, title: topic.name, goal: '', file: topic.file, version, versionAt, openQuestions: [], assumptions: [], warnings: notices.strings() };
+      return { id: topic.id, title: topic.name, goal: '', file: topic.file, version, versionAt, openQuestions: [], assumptions: [], warnings: notices.strings(), images: [] };
     };
     if (loaded.late) return late();
     // Copies: the parsed text is shared by every request for the same content.
@@ -234,6 +262,7 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, limits 
       openQuestions: copies(loaded.parsed?.openQuestions),
       assumptions: copies(loaded.parsed?.assumptions),
       warnings: [],
+      images: [],
     };
 
     if (loaded.parsed) {
@@ -277,6 +306,9 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, limits 
       });
       result.elements = resolved.elements;
       notices.merge(resolved.notices.export());
+      const checked = await lookAtImages(scanned, topic.id, state, loaded.parsed, file, imageBudget);
+      result.images = checked.images;
+      for (const notice of checked.notices) notices.add(0, notice);
     }
     result.warnings = notices.strings();
     return result;
@@ -300,10 +332,16 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, limits 
     throw topicNotFound(last);
   }
 
-  // The latest version, after an edit of the file has been recorded.
-  function latestVersion(scanned, id, topic) {
+  // The latest version, after an edit of the file has been recorded, with the
+  // checksums of the images that edit refers to.
+  async function latestVersion(scanned, id, topic) {
     if (!versions) return null;
     const state = topic ? current(scanned, topic, { patient: true }) : null;
+    if (state?.version && images) {
+      const { noticeList } = await format();
+      const { parsed } = await interpret(state, { notices: noticeList(), name: topic.fileName });
+      await lookAtImages(scanned, id, state, parsed, fileLookup(scanned.projectDir), { left: limit.imageMs });
+    }
     return state?.version ?? versions.latest(scanned.projectName, id)?.version ?? null;
   }
 
@@ -318,6 +356,7 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, limits 
       const scanned = await scan(projectName);
       const shared = new Map();
       const deadline = Date.now() + limit.listBudgetMs;
+      const imageBudget = { left: limit.listImageMs };
       // Small texts first and those that failed before last, so that slow ones
       // cannot use up the time of every list before the others are reached.
       const order = [...scanned.topics.values()].map(topic => ({
@@ -327,8 +366,8 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, limits 
       })).sort((a, b) => a.failed - b.failed || a.size - b.size || byNumber(a.topic, b.topic));
       const list = [];
       for (const { topic } of order) {
-        const { id, title, goal, file, version, versionAt, openQuestions, assumptions, warnings } = await describe(scanned, topic, shared, { deadline });
-        list.push({ id, title, goal, file, version, versionAt, openQuestions, assumptions, warnings });
+        const { id, title, goal, file, version, versionAt, openQuestions, assumptions, warnings, images: shown } = await describe(scanned, topic, shared, { deadline, imageBudget });
+        list.push({ id, title, goal, file, version, versionAt, openQuestions, assumptions, warnings, images: shown });
       }
       return list.sort(byNumber);
     },
@@ -345,10 +384,46 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, limits 
       return { projectDir: scanned.projectDir, topic };
     },
 
+    /**
+     * Where the file `wantedPath` is, if the topic as its file says now, or a
+     * version of it, refers to it; null if none does.
+     */
+    async referring(projectName, topicIdAsWritten, wantedPath) {
+      const { noticeList, decodePercent } = await format();
+      const { id, scanned, topic } = await find(projectName, topicIdAsWritten);
+      if (!id) throw topicNotFound();
+      const wanted = contextPath(wantedPath);
+      const refers = async (state, name) => {
+        const { parsed } = await interpret(state, { notices: noticeList(), name });
+        return !!parsed && filesOf(parsed).some(reference => contextPath(reference.path) === wanted);
+      };
+      const found = { projectDir: scanned.projectDir, path: wanted };
+      if (topic && wanted !== null) {
+        const state = readTopicFile(resolveFile, scanned.projectDir, topic);
+        if (!state.why && await refers(state, topic.fileName)) return found;
+      }
+      let stored = [];
+      try {
+        if (wanted !== null && images.recorded(projectName, id, wanted)) return found;
+        stored = images.storedTexts(projectName, id);
+      } catch (error) {
+        // Without the stored versions only the current text says anything.
+        if (error.code !== 'VERSIONS_UNAVAILABLE') throw error;
+      }
+      // Versions whose images were never noted. Only those that name the file
+      // are worth interpreting.
+      const name = wanted === null ? null : path.posix.basename(wanted);
+      for (const row of name === null ? [] : stored) {
+        if (decodePercent(row.bytes.toString('utf8').replace(/\\/g, '')).includes(name) && await refers(row, id)) return found;
+      }
+      if (!topic && !stored.length) throw topicNotFound();
+      return null;
+    },
+
     /** An earlier (or the current) version, in the shape of getTopic. */
     async getVersion(projectName, topicIdAsWritten, version) {
       const { id, scanned, topic } = await find(projectName, topicIdAsWritten);
-      const last = id && latestVersion(scanned, id, topic);
+      const last = id && await latestVersion(scanned, id, topic);
       if (!topic && !last) throw topicNotFound();
       const { row, name } = storedVersion(projectName, id, topic, version, last);
       const described = await describe(scanned, topic || { id, name: id, fileName: id, file: null, spelled: true, duplicates: [] }, new Map(), { given: row });
@@ -361,7 +436,7 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, limits 
       const { diffTopics } = await (changesModule ||= import('./design-changes.mjs'));
       const { noticeList } = await format();
       const { id, scanned, topic } = await find(projectName, topicIdAsWritten);
-      const last = id && latestVersion(scanned, id, topic);
+      const last = id && await latestVersion(scanned, id, topic);
       if (!topic && !last) throw topicNotFound();
       const sides = [from, to ?? last].map(version => storedVersion(projectName, id, topic, version, last));
       const texts = [];
