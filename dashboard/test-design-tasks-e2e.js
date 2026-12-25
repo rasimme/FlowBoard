@@ -293,7 +293,7 @@ async function inThePanel(v, view, { name, ids, P, api }) {
     assert.doesNotMatch(await v.design(), /now version|current one|is not in/);
     v.answer = null;
   });
-  await step(`${view}: a claim that holds on to a newer version shows in the open panel`, async () => {
+  await step(`${view}: a claim that holds on to a newer version, and another topic, show in the open panel`, async () => {
     const id = await api('POST', `${P}/tasks`, { title: 'To be taken', description: 'x', design: { topic: 'D-001', version: 1 } }).then(({ body }) => body.task.id);
     await v.open({ project: name });
     await v.section(id);
@@ -301,6 +301,9 @@ async function inThePanel(v, view, { name, ids, P, api }) {
     await api('POST', `${P}/tasks/${id}/claim`, { agent: 'builder' });
     await v.look();
     await v.says('Held at version 2, the current one');
+    await api('PUT', `${P}/tasks/${id}`, { design: { topic: 'D-002' } }); // nothing else of the task changes
+    await v.look();
+    await v.says('Everybody has a card.');
     await api('DELETE', `${P}/tasks/${id}`);
   });
   await step(`${view}: a topic that is gone, one that cannot be read, and one that still loads are told apart`, async () => {
@@ -500,7 +503,7 @@ async function onThePage(v, view, { name, ids, P, api }) {
   });
 }
 
-async function inTheList(v, view, { name, ids }) {
+async function inTheList(v, view, { name, ids, P, api }) {
   const { page } = v;
   await step(`${view}: the list says for each topic how many tasks are done, in progress and open`, async () => {
     await v.list(name);
@@ -518,6 +521,21 @@ async function inTheList(v, view, { name, ids }) {
     await v.isTab('tasks');
     await v.has('[data-task-filter]', '2 open tasks without a topic');
     assert.deepEqual((await page.$$eval('.task-card', nodes => nodes.map(node => node.dataset.taskId))).sort(), [ids.free, ids.busy].sort());
+  });
+  await step(`${view}: moving a task on that board changes its status, but not the order of tasks that are not in sight`, async () => {
+    const orders = async () => (await api('GET', `${P}/tasks`)).body.tasks.map(({ id, order }) => [id, order]);
+    const before = await orders();
+    const drag = async (...keys) => {
+      await page.evaluate(id => document.querySelector(`[data-task-id="${id}"]`).focus(), ids.free);
+      for (const key of ['Space', ...keys, 'Space']) await page.keyboard.press(key);
+    };
+    await drag('ArrowDown');
+    const answered = page.waitForResponse(response => v.pathOf(response.request()).startsWith(`/api/projects/${name}/tasks/${ids.free}`), WAIT);
+    await drag('ArrowRight');
+    await answered;
+    await page.waitForSelector(`.column[data-status="open"] [data-task-id="${ids.free}"]`, WAIT);
+    assert.deepEqual(await orders(), before);
+    assert.equal((await api('GET', `${P}/tasks/${ids.free}`)).body.task.status, 'open');
   });
   await step(`${view}: from a task on that board a topic opens, and back leads to the task on the same board`, async () => {
     await page.evaluate(id => document.querySelector(`[data-task-id="${id}"]`).click(), ids.free);
