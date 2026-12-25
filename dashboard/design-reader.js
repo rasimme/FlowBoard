@@ -33,6 +33,9 @@ const LIMITS = Object.freeze({
 const byCodePoint = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b));
 const byNumber = (a, b) => a.id.length - b.id.length || byCodePoint(a.id, b.id);
 
+// No file has a longer path, and normalizing one takes quadratic time.
+const MAX_PATH = 4096;
+
 // Why a text was not interpreted, by the code of the parser host.
 const REASONS = Object.freeze({
   PARSE_TIMEOUT: 'it takes too long to interpret',
@@ -56,23 +59,35 @@ function within(promise, deadline) {
 function leavesContext(projectDir, relative) {
   let area;
   try { area = path.join(fs.realpathSync(projectDir), 'context'); } catch { return false; }
-  let current = area;
-  const rest = relative.split('/').slice(1);
+  // This runs on the main thread for paths as long as a topic: every step has to
+  // cost the same, however long the way already is.
+  let current = area;       // the part of the way that is there
+  const beyond = [];        // the names after it that are not
+  const rest = relative.split('/').slice(1).reverse();   // the next one is last
   for (let links = 0; rest.length;) {
-    const part = rest.shift();
+    const part = rest.pop();
     if (part === '' || part === '.') continue;
-    if (part === '..') { current = path.dirname(current); continue; }
+    if (part === '..') { if (!beyond.pop()) current = path.dirname(current); continue; }
+    // Nothing is below what is not there, so there is nothing to ask.
+    if (beyond.length) { beyond.push(part); continue; }
     const next = path.join(current, part);
     let target;
-    try { target = fs.readlinkSync(next); } catch { current = next; continue; }
+    try {
+      target = fs.readlinkSync(next);
+    } catch (error) {
+      if (error.code === 'EINVAL') current = next;   // there, and no link
+      else beyond.push(part);
+      continue;
+    }
     if (++links > 40) return true;
     if (path.isAbsolute(target)) {
       current = path.parse(target).root;
       target = target.slice(current.length);
     }
-    rest.unshift(...target.split(path.sep));
+    rest.push(...target.split(path.sep).reverse());
   }
-  return current !== area && !current.startsWith(area + path.sep);
+  const end = path.join(current, beyond.join(path.sep));
+  return end !== area && !end.startsWith(area + path.sep);
 }
 
 function statOrNull(target) {
@@ -225,6 +240,7 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
     return reference => {
       let found = seen.get(reference);
       if (found) return found;
+      if (reference.length > MAX_PATH) return { state: 'missing', path: reference };
       const relative = path.posix.normalize(path.posix.join('context', reference));
       const inside = !path.posix.isAbsolute(reference) && relative.startsWith('context/');
       found = { state: 'outside', path: reference };
@@ -300,11 +316,24 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
       }
       const topicFiles = new Map([...topics.values()].flatMap(t => [t.fileName, ...t.duplicates]
         .map(fileName => [`context/${fileName}`, t.id])));
+      // Thousands of references take long together: other requests are answered
+      // in between. resolveTopic then finds every one already looked up.
+      const file = fileLookup(projectDir);
+      let since = Date.now();
+      for (const element of loaded.parsed.elements) {
+        for (const reference of element.references) {
+          if (reference.kind === 'code') continue;
+          file(reference.path);
+          if (Date.now() - since < 20) continue;
+          await new Promise(setImmediate);
+          since = Date.now();
+        }
+      }
       const resolved = resolveTopic(loaded.parsed, {
         id: topic.id,
         elementIdsOf: id => linked.get(id),
-        file: fileLookup(projectDir),
-        topicAt: target => topicFiles.get(path.posix.normalize(path.posix.join('context', target))) || null,
+        file,
+        topicAt: target => (target.length <= MAX_PATH && topicFiles.get(path.posix.normalize(path.posix.join('context', target)))) || null,
       });
       result.elements = resolved.elements;
       notices.merge(resolved.notices.export());

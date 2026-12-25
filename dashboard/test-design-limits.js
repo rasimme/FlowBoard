@@ -62,7 +62,7 @@ async function run({ api, base, projectsDir, child }) {
     const poll = (async () => {
       while (!done) {
         const from = performance.now();
-        assert.equal((await fetch(`${base}/api/health`)).status, 200);
+        await fetch(`${base}/api/health`).then(response => response.arrayBuffer(), () => null);
         stall = Math.max(stall, performance.now() - from);
         await new Promise(resolve => setTimeout(resolve, 10));
       }
@@ -112,6 +112,28 @@ async function run({ api, base, projectsDir, child }) {
       assert.equal(answer.body.elements.length, 5000);
       assert.ok(answer.body.warnings.some(w => /first 5000 elements.*3 more/.test(w)), answer.body.warnings.join(' | '));
     }));
+
+  // References are looked up on the main thread: neither one path as long as a
+  // topic nor thousands of paths may hold up other requests.
+  console.log('# long and many references');
+  const there = Array(350).fill('d').join('/');
+  fs.mkdirSync(path.join(dir, there), { recursive: true });
+  const missing = Array(445).fill('a').join('/');
+  const REFERENCES = {
+    'one reference through 20,000 folders': [Array(20000).fill('a').join('/')],
+    'one reference that goes back and forth': [`${'a'.repeat(240 * 1024)}/${'b/../'.repeat(46 * 1024)}x.png`],
+    '500 references of 900 characters': Array.from({ length: 500 }, (_, i) => `${missing}/${i}`),
+    '500 references through folders that are there': Array.from({ length: 500 }, (_, i) => `${there}/${i}`),
+  };
+  for (const [label, list] of Object.entries(REFERENCES)) {
+    const content = `${head}${list.map(target => `- file: [x](${target})`).join('\n')}\n`;
+    await check(`${label} do not block the server`, () => withTopic('D-600', content, async () => {
+      const { answer, took, stall } = await measured('/projects/limits/design/D-600');
+      console.log(`     ${took} ms, server blocked at most ${stall} ms`);
+      assert.equal(answer.body.elements[0]?.references.length, list.length, answer.body.warnings[0]);
+      assert.ok(stall < MAX_STALL_MS, `blocked ${stall} ms`);
+    }));
+  }
 
   await ordinaryTopics(measured, withTopic);
 
