@@ -2,6 +2,7 @@ import { useState } from 'react';
 import Alert from '../Alert.jsx';
 import Button from '../Button.jsx';
 import Modal from '../Modal.jsx';
+import ScrollArea from '../ScrollArea.jsx';
 import { REPLACED } from '../DesignImagePreview.jsx';
 import { useDesignData } from '../../hooks/useDesignData.js';
 import { useDesignImage } from '../../hooks/useDesignImage.js';
@@ -96,7 +97,7 @@ export default function ChangesDialog({ project, topic, title, from, to, current
       onClose={onClose}
       actions={<Button className="design-outline" variant="secondary" onClick={onClose}>Close</Button>}
     >
-      <div className="design-changes" tabIndex={0} role="region" aria-label="Changes">
+      <ScrollArea innerClassName="design-changes" tabIndex={0} role="region" aria-label="Changes">
         <p className="design-changes-head">
           <strong>Version {from} → version {to}{to === current && ', the current one'}</strong>
           {summary && <span className="design-hint">{summary}</span>}
@@ -114,7 +115,7 @@ export default function ChangesDialog({ project, topic, title, from, to, current
         {shown.length < changes.length && (
           <Button className="design-outline" variant="secondary" size="sm" onClick={() => setAll(true)}>Show {countOf(changes.length - shown.length, 'more change')}</Button>
         )}
-      </div>
+      </ScrollArea>
     </Modal>
   );
 }

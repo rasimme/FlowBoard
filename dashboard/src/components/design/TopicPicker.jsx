@@ -3,6 +3,7 @@ import Alert from '../Alert.jsx';
 import Button from '../Button.jsx';
 import Input from '../Input.jsx';
 import Modal from '../Modal.jsx';
+import ScrollArea from '../ScrollArea.jsx';
 import { useDesignData } from '../../hooks/useDesignData.js';
 import { stateLabel } from '../../utils/designTopics.mjs';
 import StateMark from './StateMark.jsx';
@@ -11,29 +12,18 @@ import StateMark from './StateMark.jsx';
 const SEARCH_FROM = 9;
 
 /**
- * Choose the topic of a task, or take it away (T-543-13). `onChoose(topic)`, with
- * null to remove it, resolves to `{ ok, message }`; the dialog stays open with the
- * message if the server did not do it.
+ * Choose the topic of a task, or take it away: `onChoose(topic)`, with null to
+ * remove it (T-543-13). `saving` is the topic on its way to the server, `refused`
+ * what the server said if it did not do it; the dialog stays open then.
  */
-export default function TopicPicker({ project, task, parentDesign, stamp, onChoose, onClose }) {
+export default function TopicPicker({ project, task, parentDesign, stamp, saving, refused, onChoose, onClose }) {
   const { data, error, loading, reload } = useDesignData(`/api/projects/${project}/design`, { stamp });
-  const [saving, setSaving] = useState(null); // the topic that is being saved, 'none' for removing
-  const [refused, setRefused] = useState(null);
   const [search, setSearch] = useState('');
   const { design, designCheck } = task;
   const own = design && !design.inheritedFrom;
   const topics = data?.topics || [];
   const words = search.trim().toLowerCase();
   const found = words ? topics.filter(({ id, title, goal }) => `${id} ${title} ${goal}`.toLowerCase().includes(words)) : topics;
-
-  async function choose(topic) {
-    if (saving) return;
-    setSaving(topic || 'none');
-    setRefused(null);
-    const { ok, message } = await onChoose(topic);
-    setSaving(null);
-    if (!ok) setRefused(message);
-  }
 
   return (
     <Modal
@@ -44,7 +34,7 @@ export default function TopicPicker({ project, task, parentDesign, stamp, onChoo
       actions={(
         <>
           {own && (
-            <Button className="design-outline mr-auto" variant="secondary" onClick={() => choose(null)} disabled={Boolean(saving)}>
+            <Button className="design-outline mr-auto" variant="secondary" onClick={() => onChoose(null)} disabled={Boolean(saving)}>
               {saving === 'none' ? 'Saving…' : parentDesign ? `Use the topic of ${task.parentId}` : 'Remove topic'}
             </Button>
           )}
@@ -52,7 +42,7 @@ export default function TopicPicker({ project, task, parentDesign, stamp, onChoo
         </>
       )}
     >
-      <div className="design-picker">
+      <ScrollArea innerClassName="design-picker">
         {refused && <Alert variant="warn" title="The topic was not changed">{refused}</Alert>}
         {design?.inheritedFrom && <p className="design-hint">Now it is {design.topic}, from the parent task {design.inheritedFrom}. A topic you choose here counts for this task instead.</p>}
         {own && designCheck?.agent && <p className="design-hint">What was reported on {design.topic} is removed with it.</p>}
@@ -78,7 +68,7 @@ export default function TopicPicker({ project, task, parentDesign, stamp, onChoo
               const current = own && design.topic === id;
               return (
                 <li key={id}>
-                  <button type="button" data-choice={id} aria-current={current || undefined} disabled={Boolean(saving) || current} onClick={() => choose(id)}>
+                  <button type="button" data-choice={id} aria-current={current || undefined} disabled={Boolean(saving) || current} onClick={() => onChoose(id)}>
                     <span className="design-choice-head">
                       <strong>{title}</strong>
                       <code>{id}</code>
@@ -91,7 +81,7 @@ export default function TopicPicker({ project, task, parentDesign, stamp, onChoo
             })}
           </ul>
         )}
-      </div>
+      </ScrollArea>
     </Modal>
   );
 }

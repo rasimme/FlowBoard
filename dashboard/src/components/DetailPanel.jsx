@@ -241,7 +241,7 @@ export default function DetailPanel() {
   const openedRef = useRef(null);
   openedRef.current = taskId === null ? null : opened;
   // T-543-13: a dialog of the design section takes Escape for itself.
-  const designDialogOpen = useRef(false);
+  const designDialogOpen = useRef(null);
   // Where the keyboard goes on after closing, if the panel took it along.
   const returnFocusRef = useRef(null);
   // T-161-4 Activity Feed: sticky-to-bottom flag. Starts true so the
@@ -463,8 +463,12 @@ export default function DetailPanel() {
   // closes the panel.
   useEffect(() => {
     if (!isOpen) return;
+    // T-543-13: the Escape that closes a dialog of the design section must not close
+    // the panel too, so who it belongs to is settled before anybody acts on it.
+    let forDialog = false;
+    const settle = () => { forDialog = Boolean(designDialogOpen.current); };
     const handler = (e) => {
-      if (e.key !== 'Escape' || isEditingTitle || designDialogOpen.current) return;
+      if (e.key !== 'Escape' || isEditingTitle || forDialog) return;
       if (headerPopover.type || routePopover.open) {
         if (headerPopover.type) closeHeaderPopover();
         if (routePopover.open) closeRoutePopover();
@@ -472,8 +476,12 @@ export default function DetailPanel() {
       }
       close();
     };
+    document.addEventListener('keydown', settle, true);
     document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
+    return () => {
+      document.removeEventListener('keydown', settle, true);
+      document.removeEventListener('keydown', handler);
+    };
   }, [isOpen, isEditingTitle, headerPopover.type, routePopover.open]);
 
   function close() {

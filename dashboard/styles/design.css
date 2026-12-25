@@ -223,7 +223,7 @@
 .design-state.is-check-warn::before { background: var(--warn); }
 
 /* --- What changed --- */
-.design-changes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; max-height: calc(100dvh - 190px); overflow: auto; padding-right: 4px; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.design-changes.design-changes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; max-height: calc(100dvh - 190px); padding: 0 14px 0 3px; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
 .design-changes > .btn, .design-changes > button { justify-self: start; }
 .design-changes-head { display: flex; flex-wrap: wrap; gap: 2px 16px; align-items: baseline; color: var(--text-strong); }
 .design-change { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding-top: 14px; border-top: 1px solid var(--border); }
@@ -249,7 +249,7 @@
 .design-diff-images img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 
 /* --- Choose a topic --- */
-.design-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; max-height: calc(100dvh - 220px); overflow: auto; padding: 3px; }
+.design-picker.design-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; max-height: calc(100dvh - 220px); padding: 3px 14px 3px 3px; }
 .design-choices { display: grid; gap: 6px; list-style: none; }
 .design-choices button { display: grid; gap: 3px; width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); cursor: pointer; text-align: left; color: var(--text); font-size: 13px; line-height: 1.45; }
 .design-choices button:hover:not(:disabled) { border-color: var(--border-strong); background: var(--bg-hover); }
