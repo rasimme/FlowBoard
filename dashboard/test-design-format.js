@@ -168,7 +168,7 @@ async function served({ api }) {
   ok(says(rule, /never|not/i, /required|prerequisite/i) && says(rule, /without a topic/i), 'it says that work without a topic is normal');
   const manifest = JSON.parse(read('docs/reference/api-manifest.json')).endpoints.map(e => `${e.method} ${e.path}`);
   const named = [...rule.matchAll(/`(GET|POST|PUT|DELETE) (\/api\/projects\/:name\/design[^`]*)`/g)].map(m => `${m[1]} ${m[2].replace('<id>', ':topicId').split('?')[0]}`);
-  ok(new Set(named).size === 5 && named.every(endpoint => manifest.includes(endpoint)), `it names the design endpoints that exist (${named.join(', ')})`);
+  ok(new Set(named).size === 7 && named.every(endpoint => manifest.includes(endpoint)), `it names the design endpoints that exist (${named.join(', ')})`);
   ok(rule && !/`design\b|\bdesign[`"']?\s*:/.test(rule), 'it names no task field that does not exist yet');
   ok(SECTIONS.every(s => rule.includes(`## ${s}`)), 'it shows every section of the format');
 

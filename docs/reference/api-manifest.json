@@ -197,6 +197,22 @@
     },
     {
       "method": "GET",
+      "path": "/api/projects/:name/design/:topicId/assets",
+      "auth": "user",
+      "group": "design",
+      "description": "One image a design topic or a version of it refers to, as type, size and base64 content.",
+      "doc": "api/design.md"
+    },
+    {
+      "method": "POST",
+      "path": "/api/projects/:name/design/:topicId/assets",
+      "auth": "user",
+      "group": "design",
+      "description": "Store a PNG, JPEG or WebP image of up to 5 MB for a design topic; never overwrites a file.",
+      "doc": "api/design.md"
+    },
+    {
+      "method": "GET",
       "path": "/api/projects/:name/files",
       "auth": "user",
       "group": "files",
