@@ -3,7 +3,8 @@
 /**
  * T-543-3: the design endpoints alone, in this process, over throwaway
  * projects and a database of their own. What tasks know about versions and the
- * time a version was made can be set, which the whole dashboard does not allow.
+ * time a version was made can be set, and `onResolve` sees every path that is
+ * looked up, which the whole dashboard does not allow.
  */
 
 const fs = require('node:fs');
@@ -23,7 +24,7 @@ function resolveFile(projectDir, filePath, { forWrite }) {
   return real === area || real.startsWith(area + path.sep) ? { ok: true, resolved: target } : { ok: false, code: 403, error: 'outside' };
 }
 
-async function withDesignApp(fn, { taskReferences } = {}) {
+async function withDesignApp(fn, { taskReferences, onResolve } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-design-app-'));
   const projectsDir = path.join(root, 'projects');
   const context = path.join(projectsDir, 'p', 'context');
@@ -34,7 +35,11 @@ async function withDesignApp(fn, { taskReferences } = {}) {
 
   const app = express();
   const { reader, versions, writer } = registerDesignRoutes(app, {
-    projectsDir, isProjectVisible: () => true, resolveFile, getDb: () => db, taskReferences,
+    projectsDir, isProjectVisible: () => true, getDb: () => db, taskReferences,
+    resolveFile: (projectDir, filePath, options) => {
+      onResolve?.(filePath);
+      return resolveFile(projectDir, filePath, options);
+    },
   });
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
   const base = `http://127.0.0.1:${server.address().port}/api/projects/p/design`;

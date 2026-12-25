@@ -234,7 +234,7 @@ FlowBoard numbers the texts of a topic: 1, 2, 3 and so on. A number is never use
 - White space alone is no change. It is saved, and the version stays.
 - Edits of the file within two minutes are one version. Not if the version before them is used by a task or a check, was written through the API, or is the first one: then they make a new one.
 - A correction of language can be saved as `editorial`: it replaces the text of the current version.
-- Versions belong to the number. They stay when the file is renamed or deleted, and a file with that number continues them.
+- Versions belong to the number. They stay when the file is renamed or deleted, and a file with that number continues them. A deleted project gets them back when it is restored; a new project starts without any.
 
 The file stays the source. FlowBoard keeps the earlier texts in its database, and if they cannot be reached, topics are read without a version, with a notice.
 

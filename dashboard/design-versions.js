@@ -256,4 +256,17 @@ function createDesignVersions({ getDb, taskReferences = NO_TASK_REFERENCES, now 
   };
 }
 
-module.exports = { LIMITS, NO_TASK_REFERENCES, createDesignVersions };
+/**
+ * A project that is being created inherits nothing: versions already kept under
+ * its name belong to a directory that was never a project, or to one FlowBoard
+ * no longer knows. They stay in the table, under a name no project can have.
+ */
+function setAsideVersions(db, project) {
+  try {
+    db.prepare('UPDATE design_versions SET project = ? WHERE project = ?').run(`${project}#${new Date().toISOString()}`, project);
+  } catch (error) {
+    if (!/no such table/.test(error.message)) throw error;
+  }
+}
+
+module.exports = { LIMITS, NO_TASK_REFERENCES, createDesignVersions, setAsideVersions };

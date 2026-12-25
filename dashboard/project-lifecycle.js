@@ -6,6 +6,7 @@
 const path = require('path');
 const fs = require('fs');
 const taskDiscipline = require('./task-discipline.js');
+const { setAsideVersions } = require('./design-versions.js');
 
 // Slug validation: lowercase letters, digits, hyphens; must start with a letter or digit
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -226,6 +227,14 @@ function createProject(input, { hzlService, fbMeta, projectsDir }) {
     hzlService.canvasMarkMigrated(name);
   } catch (e) {
     warnings.push(`Could not mark canvas as DB-native: ${e.message}`);
+  }
+
+  // 7. Topic versions left under this name are not this project's (T-543-3).
+  try {
+    const db = hzlService.getEventsDb?.();
+    if (db) setAsideVersions(db, name);
+  } catch (e) {
+    warnings.push(`Could not set aside earlier design topic versions of this name: ${e.message}`);
   }
 
   const project = {

@@ -379,10 +379,136 @@ async function together() {
   }, { taskReferences });
 }
 
+// A topic with many references lets other requests in while they are looked up.
+async function whileLookingUp() {
+  console.log('# 7. while the references of a topic are looked up');
+  const during = { first: null };
+  const onResolve = filePath => {
+    if (!filePath.startsWith('context/ref-')) return;
+    // Slow enough that the lookups are interrupted several times.
+    for (const until = performance.now() + 1; performance.now() < until;);
+    const act = during.first;
+    during.first = null;
+    act?.();
+  };
+  await withDesignApp(async app => {
+    const text = n => `# Text ${n}\n\n## Parts\n\n### A\n\n${Array.from({ length: 200 }, (_, i) => `- file: [x](ref-${i}.md)`).join('\n')}\n`;
+    const shown = ({ content, revision, version }) => ({ content, revision, version });
+    const state = (content, version) => ({ content, revision: sha(content), version });
+    const order = [];
+    const noted = (name, request) => request.then(answer => { order.push(name); return answer.body; });
+    app.write('D-001-a.md', text(1));
+
+    await check('a text written meanwhile does not mix with the one being answered', async () => {
+      let put;
+      during.first = () => { put = noted('put', app.api('PUT', '/D-001', { content: '# Text 2\n', expectedRevision: sha(text(1)) })); };
+      const first = await noted('get', app.api('GET', '/D-001'));
+      assert.equal((await put).version, 2);
+      assert.deepEqual(order, ['put', 'get'], 'the write really came in between');
+      assert.deepEqual(shown(first), state(text(1), 1));
+      assert.deepEqual(app.stored('D-001').map(v => v.text), [text(1), '# Text 2\n']);
+    });
+    await check('nor does an edit on disk that another request finds first', async () => {
+      order.length = 0;
+      app.age(3);
+      app.write('D-001-a.md', text(3));
+      let other;
+      during.first = () => {
+        app.age(3);
+        app.write('D-001-a.md', '# Text 4\n');
+        other = noted('other', app.api('GET', '/D-001'));
+      };
+      const list = await noted('list', app.api('GET', ''));
+      assert.deepEqual(shown(await other), state('# Text 4\n', 4));
+      assert.deepEqual(order, ['other', 'list']);
+      assert.deepEqual([list.topics[0].title, list.topics[0].version], ['Text 3', 3]);
+      assert.equal((await app.api('GET', '/D-001')).body.version, 4);
+      assert.deepEqual(app.stored('D-001').map(v => v.text), [text(1), '# Text 2\n', text(3), '# Text 4\n']);
+    });
+  }, { onResolve });
+}
+
+async function projects({ api, base, projectsDir, dbPath }) {
+  console.log('# 8. deleted, restored and new projects');
+  const design = (name, end = '') => `/projects/${name}/design${end}`;
+  const exists = async (name, end) => (await api('GET', design(name, end))).status;
+  const hardDelete = async name => {
+    await api('PUT', `/projects/${name}`, { archived: true });
+    const answer = await api('DELETE', `/projects/${name}?confirm=${name}&hardDelete=true`);
+    assert.equal(answer.status, 200, JSON.stringify(answer.body));
+  };
+  await api('POST', '/projects', { name: 'demo' });
+  const { revision } = (await api('POST', design('demo'), { title: 'Old' })).body;
+  await api('PUT', design('demo', '/D-001'), { content: '# Old two\n', expectedRevision: revision });
+  await api('POST', design('demo'), { title: 'Gone' });
+  fs.rmSync(path.join(projectsDir, 'demo/context/D-002-gone.md'));
+  const bundle = await (await fetch(`${base}/api/projects/demo/export`)).text();
+  const importAs = async name => {
+    const response = await fetch(`${base}/api/projects/import?targetName=${name}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/vnd.flowboard.project+json' }, body: bundle,
+    });
+    return { status: response.status, body: await response.json() };
+  };
+  await hardDelete('demo');
+
+  await check('the name of a deleted project is not given to a new one, nor to an import', async () => {
+    assert.equal((await api('POST', '/projects', { name: 'demo' })).status, 409);
+    const refused = await importAs('demo');
+    assert.deepEqual([refused.status, refused.body.code], [409, 'IMPORT_TARGET_CONFLICT']);
+    assert.ok(!fs.existsSync(path.join(projectsDir, 'demo')));
+  });
+  await check('a directory made by hand under that name shows and continues nothing', async () => {
+    fs.mkdirSync(path.join(projectsDir, 'demo/context'), { recursive: true });
+    for (const end of ['', '/D-001?version=1', '/D-001/changes?from=1&to=2']) assert.equal(await exists('demo', end), 404, end);
+    assert.equal((await api('POST', design('demo'), { title: 'New' })).status, 404);
+    fs.rmSync(path.join(projectsDir, 'demo'), { recursive: true });
+  });
+  await check('a restored project has every version, also of a deleted topic, and counts on', async () => {
+    assert.equal((await api('POST', '/projects/demo/restore')).status, 200);
+    const now = (await api('GET', design('demo', '/D-001'))).body;
+    assert.deepEqual([now.content, now.version], ['# Old two\n', 2]);
+    assert.equal((await api('GET', design('demo', '/D-001?version=1'))).body.content, '# Old\n');
+    assert.equal((await api('GET', design('demo', '/D-002?version=1'))).body.content, '# Gone\n');
+    assert.equal((await api('PUT', design('demo', '/D-001'), { content: '# Three\n', expectedRevision: now.revision })).body.version, 3);
+    assert.equal((await api('POST', design('demo'), { title: 'Next' })).body.id, 'D-003');
+  });
+  const leaveVersions = async name => {
+    const context = path.join(projectsDir, name, 'context');
+    fs.mkdirSync(context, { recursive: true });
+    fs.writeFileSync(path.join(context, 'D-001-a.md'), '# Not yours\n');
+    assert.equal(await exists(name, '/D-001'), 200);
+    fs.rmSync(path.dirname(context), { recursive: true });
+  };
+  await check('a new project inherits nothing from a directory that had its name', async () => {
+    await leaveVersions('loose');
+    const created = await api('POST', '/projects', { name: 'loose' });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    assert.equal(await exists('loose', '/D-001?version=1'), 404);
+    const topic = (await api('POST', design('loose'), { title: 'Mine' })).body;
+    assert.deepEqual([topic.id, topic.version], ['D-001', 1]);
+    assert.equal((await api('GET', design('loose', '/D-001?version=1'))).body.content, '# Mine\n');
+    // Set aside, not destroyed.
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const kept = db.prepare("SELECT content FROM design_versions WHERE project LIKE 'loose#%'").all();
+      assert.deepEqual(kept.map(row => Buffer.from(row.content).toString()), ['# Not yours\n']);
+    } finally { db.close(); }
+  });
+  await check('neither does an imported one', async () => {
+    await leaveVersions('copy');
+    const imported = await importAs('copy');
+    assert.equal(imported.status, 201, JSON.stringify(imported.body));
+    const topic = (await api('GET', design('copy', '/D-001'))).body;
+    assert.deepEqual([topic.content, topic.version], ['# Old two\n', 1]);
+  });
+}
+
 (async () => {
   await withIsolatedDashboard(dashboard, { prefix: 'flowboard-design-write-' });
   await unusual();
   await together();
+  await whileLookingUp();
+  await withIsolatedDashboard(projects, { prefix: 'flowboard-design-projects-' });
 })().catch(error => { failed += 1; console.error(error.stack || error); }).finally(() => {
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

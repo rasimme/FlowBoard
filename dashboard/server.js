@@ -3938,7 +3938,9 @@ hzlService.setSpecFileAccess({
 // /api/projects/:name/design[/:topicId[/changes]] — design topics (T-543-2, T-543-3)
 registerDesignRoutes(app, {
   projectsDir: PROJECTS_DIR,
-  isProjectVisible: projectVisibleToFileApi,
+  // The versions of a deleted project wait for its restore: a directory made by
+  // hand under its name neither shows nor continues them.
+  isProjectVisible: name => projectVisibleToFileApi(name) && !fbMeta.isProjectDeleted(name),
   resolveFile: resolveEditableProjectFile,
   getDb: () => hzlService.getEventsDb(),
 });
