@@ -60,7 +60,7 @@ export default function TopicPage({ project, topicId, element: wantedElement, on
     `/api/projects/${project}/design/${encodeURIComponent(topicId)}${version ? `?version=${version}` : ''}`, imagesPending);
   const [image, setImage] = useState(null);
   const [expanded, setExpanded] = useState(() => new Set());
-  const [goal, setGoal] = useState(null); // { id }: the element to go to next
+  const [jump, setJump] = useState(null); // { id }: the element to go to next
   const scrollRef = useRef(null);
   const titleRef = useRef(null);
   const ready = Boolean(topic);
@@ -75,14 +75,14 @@ export default function TopicPage({ project, topicId, element: wantedElement, on
       return;
     }
     setExpanded(before => (before.has(section.id) ? before : new Set(before).add(section.id)));
-    setGoal({ id });
+    setJump({ id });
   }, [sections]);
 
   // After the render that made sure the element is there.
   useEffect(() => {
-    if (!goal) return undefined;
+    if (!jump) return undefined;
     // By comparison, not by selector or DOM id: the id comes from the file.
-    const node = [...scrollRef.current.querySelectorAll('[data-design-element]')].find(({ dataset }) => dataset.designElement === goal.id);
+    const node = [...scrollRef.current.querySelectorAll('[data-design-element]')].find(({ dataset }) => dataset.designElement === jump.id);
     if (!node) return undefined;
     const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     node.focus({ preventScroll: true });
@@ -93,15 +93,17 @@ export default function TopicPage({ project, topicId, element: wantedElement, on
       clearTimeout(timer);
       node.classList.remove('is-target');
     };
-  }, [goal]);
+  }, [jump]);
 
   // An element that was asked for is asked for once: coming back from a file,
-  // the reading position counts.
+  // the reading position counts. What an older answer does not have may be in the
+  // one that is on its way.
   useEffect(() => {
     if (!ready || !wantedElement) return;
+    if (loading && !topic.elements.some(({ id }) => id === wantedElement)) return;
     goTo(wantedElement);
     onElementShown();
-  }, [ready, wantedElement, goTo, onElementShown]);
+  }, [ready, loading, topic, wantedElement, goTo, onElementShown]);
 
   // The card that was clicked is gone: the keyboard goes on at the title.
   useEffect(() => {

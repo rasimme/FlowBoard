@@ -489,6 +489,14 @@ async function troubles(page, context) {
     await d.has('.is-notices', 'is gone; this is a stored version');
     assert.deepEqual(await d.texts('.design-crumbs button'), ['All topics']);
   });
+  await step('a link to a part that was added since the topic was last open goes there', async () => {
+    fs.appendFileSync(path.join(context, 'D-001-members.md'), '\n### Added later\n\nNew.\n');
+    fs.appendFileSync(path.join(context, 'D-002-loans.md'), '\nSee [the new part](D-001#added-later).\n');
+    await d.list();
+    await d.topic('D-002');
+    await d.click('.design-topic a', 'the new part');
+    await d.at('added-later');
+  });
   await step('a file that is gone is named when a link leads to it', async () => {
     await d.list();
     fs.rmSync(path.join(context, 'opening-hours.md'));
