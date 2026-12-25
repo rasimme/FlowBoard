@@ -106,6 +106,7 @@ const { updateSpawnEnv } = require('./update-env.js');
 const overview = require('./overview.js');
 const github = require('./github.js');
 const { isEditorVisible } = require('./file-visibility.js');
+const { createReferenceRequests } = require('./design-references.js');
 const { hasOwnParser: isDesignWrite, registerDesignRoutes } = require('./design-routes.js');
 const { isDirectLoopbackRequest, isLoopbackHost } = require('./host-utils.js');
 const { createCrossSiteReadGuard, createHostGuard } = require('./host-allowlist.js');
@@ -3178,8 +3179,12 @@ function getProjectDiscipline(projectName) {
   return taskDiscipline.normalize(config.taskDiscipline);
 }
 
+// T-543-4: reads `design` before the two routes below start; see fromBody in
+// design-references.js. The topics are registered further down.
+const taskDesign = currentOf => (req, res, next) => designRequests.fromBody(currentOf)(req, res, next);
+
 // POST /api/projects/:name/tasks
-app.post('/api/projects/:name/tasks', (req, res) => {
+app.post('/api/projects/:name/tasks', taskDesign(), (req, res) => {
   if (!projectExists(req.params.name)) return res.status(404).json({ error: 'Project not found' });
   // T-449-4: structured parent + subtask creation. Validate the complete
   // shape before writing, then roll back every created task on any failure.
@@ -3210,12 +3215,12 @@ app.post('/api/projects/:name/tasks', (req, res) => {
           const priority = item.priority !== undefined
             ? normalizePriority(item.priority)
             : (parentId ? normalizePriority(batchParent.priority) : 'medium');
-          return create({ title: item.title.trim(), priority: priority || 'medium', parentId, status: item.status || 'backlog', description: item.description || '', ...(item.tags !== undefined ? { tags: item.tags } : {}), ...(reasons.length ? { structureReview: taskDiscipline.review(reasons) } : {}) }, { origin: 'tasks-api', principal: governance.resolvePrincipal(req), governanceMode: 'compat', taskDiscipline: discipline });
+          return create({ title: item.title.trim(), priority: priority || 'medium', parentId, status: item.status || 'backlog', description: item.description || '', ...req.taskDesign.fields(item), ...(item.tags !== undefined ? { tags: item.tags } : {}), ...(reasons.length ? { structureReview: taskDiscipline.review(reasons) } : {}) }, { origin: 'tasks-api', principal: governance.resolvePrincipal(req), governanceMode: 'compat', taskDiscipline: discipline });
         };
         const { id } = createBatchItem(batchParent, null);
         for (const item of batchChildren) createBatchItem(item, id);
       });
-      return res.json({ ok: true, batch: true, parent: taskWithSpecStatus(req.params.name, parent), subtasks: subtasks.map(t => taskWithSpecStatus(req.params.name, t)) });
+      return res.json({ ok: true, batch: true, parent: taskWithSpecStatus(req.params.name, parent), subtasks: subtasks.map(t => taskWithSpecStatus(req.params.name, t)), ...req.taskDesign.answer() });
     } catch (err) {
       return res.status(err.status || 400).json({ error: err.message, code: err.code || 'BATCH_CREATE_FAILED', leftoverTaskIds: err.leftoverTaskIds });
     }
@@ -3303,6 +3308,7 @@ app.post('/api/projects/:name/tasks', (req, res) => {
       staleAfterMinutes,
       ...(req.body.tags !== undefined ? { tags: req.body.tags } : {}),
       ...(req.body.description !== undefined ? { description: req.body.description } : {}),
+      ...req.taskDesign.fields(req.body),
       ...(Object.prototype.hasOwnProperty.call(req.body, 'workState') ? { workState: req.body.workState } : {}),
       ...(Object.prototype.hasOwnProperty.call(req.body, 'workStateDetails') ? { workStateDetails: req.body.workStateDetails } : {}),
       ...(structureReasons.length ? { structureReview: taskDiscipline.review(structureReasons) } : {}),
@@ -3316,7 +3322,7 @@ app.post('/api/projects/:name/tasks', (req, res) => {
       sourceContext: req.body.sourceContext,
       structuredDecisions: req.body.structuredDecisions,
     }));
-    const response = { ok: true, task: taskWithSpecStatus(req.params.name, created) };
+    const response = { ok: true, task: taskWithSpecStatus(req.params.name, created), ...req.taskDesign.answer() };
     try {
       const r = getTaskReminder(created, 'create', null, null, structureReasons, req.params.name);
       if (r) response.reminder = r;
@@ -3331,7 +3337,7 @@ app.post('/api/projects/:name/tasks', (req, res) => {
 });
 
 // PUT /api/projects/:name/tasks/:id
-app.put('/api/projects/:name/tasks/:id', (req, res) => {
+app.put('/api/projects/:name/tasks/:id', taskDesign(req => hzlService.getTask(req.params.name, req.params.id, { includeArchived: true })?.design), (req, res) => {
   const task = hzlService.getTask(req.params.name, req.params.id, { includeArchived: true });
   if (!task) return res.status(404).json({ error: 'Task not found' });
   const updates = req.body;
@@ -3500,6 +3506,7 @@ app.put('/api/projects/:name/tasks/:id', (req, res) => {
     }
     hzlUpdates.trashedAt = raw || null;
   }
+  Object.assign(hzlUpdates, req.taskDesign.fields(updates, task.design));
 
   try {
     const updatedTask = hzlService.updateTask(req.params.name, req.params.id, hzlUpdates);
@@ -3587,7 +3594,7 @@ app.put('/api/projects/:name/tasks/:id', (req, res) => {
       console.warn('[structure-review-retire]', e);
     }
 
-    const response = { ok: true, task: taskWithSpecStatus(req.params.name, finalTask) };
+    const response = { ok: true, task: taskWithSpecStatus(req.params.name, finalTask), ...req.taskDesign.answer() };
     if (parentUpdated) response.parentUpdated = parentUpdated;
     try {
       const r = getTaskReminder(updatedTask, 'status-change', updates.status, prevStatus);
@@ -3937,14 +3944,16 @@ hzlService.setSpecFileAccess({
 });
 
 // /api/projects/:name/design[/:topicId[/changes]] — design topics (T-543-2, T-543-3)
-registerDesignRoutes(app, {
+const designTopics = registerDesignRoutes(app, {
   projectsDir: PROJECTS_DIR,
   // The versions of a deleted project wait for its restore: a directory made by
   // hand under its name neither shows nor continues them.
   isProjectVisible: name => projectVisibleToFileApi(name) && !fbMeta.isProjectDeleted(name),
   resolveFile: resolveEditableProjectFile,
   getDb: () => hzlService.getEventsDb(),
+  taskReferences: hzlService.designReferenceQuestions,
 });
+const designRequests = createReferenceRequests(designTopics);
 
 // GET /api/projects/:name/files/{*filePath} — read file content
 app.get('/api/projects/:name/files/{*filePath}', (req, res) => {

@@ -18,6 +18,7 @@ const taskDiscipline = require('./task-discipline.js');
 const policyLedger = require('./policy-ledger.js');
 const { stuckIndicatorMateriallyEqual } = require('./hzl-compaction.js');
 const { stageSpecTransfer, syncDirectory, writeNewFileSynced } = require('./spec-links.js');
+const designReferences = require('./design-references.js');
 
 // =============================================================================
 // T-248: Stuck-Task Notification Contract
@@ -81,6 +82,11 @@ const _ulidToFb  = new Map(); // ULID → "T-042"
 // ULID → listed id, for a task whose stored id another task of the project
 // holds (T-545). Such an id exists only in memory.
 const _aliasIds = new Map();
+
+// Which design topics the tasks refer to, for the versions of topics (T-543-4).
+// Follows the stored metadata, so tasks that are trashed or deleted but still
+// in the database count too.
+const _referenceIndex = designReferences.createReferenceIndex();
 
 // specs/_index.json cache: projectName → { "T-042": "specs/T-042-foo.md" }
 const _specsIndex = new Map();
@@ -298,6 +304,8 @@ function _toFbTask(hzlTask, project) {
     parentId: _listedParentId(hzlTask, project, fb.parentId || null),
     subtaskIds: [], // populated by _populateSubtaskIds after full build
     specFile: null, // populated from specs index
+    // T-543-4: the task's own reference; _publicTask adds an inherited one.
+    design: designReferences.ownReference(fb.design),
     created: fb.created || null,
     // T-379: when the task entered its current status (recency sort). Falls back
     // to created for legacy tasks predating the field.
@@ -658,13 +666,18 @@ function _updateMetadata(ulid, newMetadata) {
   }
   // T-533: no-op guard. Nothing changed, so nothing is appended; the
   // projection already reflects this exact value.
-  if (_jsonDeepEqual(oldMeta, mergedMetadata)) return false;
+  const indexReference = () => _referenceIndex.set(ulid, current.project, mergedMetadata.flowboard?.design);
+  if (_jsonDeepEqual(oldMeta, mergedMetadata)) {
+    indexReference(); // the project may have changed
+    return false;
+  }
   const event = _eventStore.append({
     task_id: ulid,
     type: _EventType.TaskUpdated,
     data: { field: 'metadata', old_value: oldMeta, new_value: mergedMetadata },
   });
   _projectionEngine.applyEvent(event);
+  indexReference();
   return true;
 }
 
@@ -814,6 +827,7 @@ async function rebuildCache() {
   _fbToUlid.clear();
   _ulidToFb.clear();
   _aliasIds.clear();
+  _referenceIndex.clear();
 
   // Every task with its full record (listTasks returns no metadata). T-443:
   // legacy rows are repaired as they enter the read model, so every API
@@ -835,6 +849,7 @@ async function rebuildCache() {
 
   // Every id is assigned before the first task is built: a parent is named by its listed id.
   _assignIds([...active, ...archived]);
+  for (const t of [...active, ...archived]) _referenceIndex.set(t.task_id, t.project, t.metadata?.flowboard?.design);
 
   // Collect tasks per project to group them
   const byProject = new Map();
@@ -1173,6 +1188,8 @@ function _publicTask(t) {
   // before removing internal fields.
   const cloned = _cloneJson(t) || {};
   const { _ulid, _project, ...pub } = cloned;
+  // Cached tasks hold their own reference only; a public one is complete.
+  if (_project) pub.design = designReferences.visibleReference(t.design, t.parentId && _cache.get(`${_project}:${t.parentId}`));
   const normalized = _normalizeTaskWorkState({
     workState: pub.workState,
     workStateDetails: pub.workStateDetails,
@@ -1301,6 +1318,7 @@ function workflowHandoff(project, opts = {}) {
     title,
     priority: source?.priority || 'medium',
     status: 'open',
+    design: designReferences.copyReference(source?.design),
   }, {
     origin: 'handoff',
     principal: workflowPrincipal(sourceAgent),
@@ -1357,6 +1375,8 @@ function workflowDelegate(project, opts = {}) {
     priority: source?.priority || 'medium',
     parentId: noDepends ? null : fromTaskId,
     status: 'open',
+    // A subtask inherits it.
+    design: noDepends ? designReferences.copyReference(source?.design) : null,
   }, {
     origin: 'delegate',
     principal: workflowPrincipal(sourceAgent),
@@ -1426,6 +1446,7 @@ function _purgeTaskForCreationRollback(project, task) {
   }
   _cache.delete(`${project}:${flowboardId}`);
   _ulidToFb.delete(ulid);
+  _referenceIndex.remove(ulid);
   // Unlike a user-requested hard delete, this ID was never a durable task and
   // must not be retained as an anti-reuse tombstone.
   _fbToUlid.delete(`${project}:${flowboardId}`);
@@ -1618,6 +1639,7 @@ function createTaskRaw(project, opts) {
   const tags = opts.tags !== undefined ? _cleanTags(opts.tags) : [];
   const links = opts.links !== undefined ? _cleanTags(opts.links) : [];
   const description = typeof opts.description === 'string' ? opts.description : ''; // T-396
+  const design = designReferences.ownReference(opts.design);
   const workStateResolved = opts.preserveImportedWorkStateDetails
     ? {
       workState: opts.workState || DEFAULT_WORK_STATE,
@@ -1688,6 +1710,7 @@ function createTaskRaw(project, opts) {
         ...(opts.exceptionReview ? { exceptionReview: _cloneJson(opts.exceptionReview) } : {}),
         ...(opts.structureReview ? { structureReview: _cloneJson(opts.structureReview) } : {}),
         ...(staleAfterMinutes !== null ? { staleAfterMinutes } : {}),
+        ...(design ? { design } : {}),
       }
     },
     priority: _priorityToInt(priority),
@@ -1720,6 +1743,7 @@ function createTaskRaw(project, opts) {
     parentId,
     subtaskIds: [],
     specFile: null,
+    design,
     created,
     enteredStatusAt,
     completed,
@@ -1740,6 +1764,7 @@ function createTaskRaw(project, opts) {
   _fbToUlid.set(`${project}:${newId}`, hzlTask.task_id);
   _ulidToFb.set(hzlTask.task_id, `${project}:${newId}`);
   _cache.set(`${project}:${newId}`, fbTask);
+  _referenceIndex.set(hzlTask.task_id, project, design);
 
   // If subtask: add to parent's subtaskIds in cache
   if (parentId) {
@@ -1922,6 +1947,11 @@ function updateTask(project, flowboardId, updates) {
     metaUpdates.flowboard.order = v;
   }
 
+  // T-543-4: a new reference replaces the old one as a whole; null removes it.
+  if (Object.prototype.hasOwnProperty.call(updates, 'design')) {
+    metaUpdates.flowboard.design = designReferences.referencePatch(metaUpdates.flowboard.design, updates.design);
+  }
+
   // Write scalar updates (title, priority, etc.) via updateTask — metadata handled separately
   if (Object.keys(hzlUpdates).length > 0) {
     _taskService.updateTask(ulid, hzlUpdates);
@@ -2031,6 +2061,38 @@ function updateTask(project, flowboardId, updates) {
   return _publicTask(refreshed || cached);
 }
 
+// Every subtask of a task, ulid -> current id: those the database links, also
+// deleted ones, which the cache no longer lists (T-545), and those the cache
+// links by parentId only.
+function _childrenOf(project, ulid, flowboardId) {
+  const children = new Map();
+  for (const child of _taskService.getSubtasks(ulid)) {
+    const childId = _aliasIds.get(child.task_id) || child.metadata?.flowboard?.id;
+    if (childId) children.set(child.task_id, childId);
+  }
+  for (const [k, c] of _cache) {
+    if (c._project === project && c.parentId === flowboardId) {
+      const u = _fbToUlid.get(k);
+      if (u) children.set(u, c.id);
+    }
+  }
+  return children;
+}
+
+// Call before a parent goes: the subtasks that stay get the design reference
+// they show as their own, or it would be gone with the parent (T-543-4).
+function _keepInheritedReferences(project, ulid, flowboardId, leaving = new Set()) {
+  const design = designReferences.copyReference(_taskService.getTaskById(ulid)?.metadata?.flowboard?.design);
+  if (!design) return;
+  for (const childUlid of _childrenOf(project, ulid, flowboardId).keys()) {
+    const child = leaving.has(childUlid) ? null : _taskService.getTaskById(childUlid);
+    if (!child || child.project !== project || designReferences.ownReference(child.metadata?.flowboard?.design)) continue;
+    _updateMetadata(childUlid, { flowboard: { design } });
+    const cached = _cache.get(_ulidToFb.get(childUlid));
+    if (cached) cached.design = design;
+  }
+}
+
 /**
  * T-161-4: Empty the Trash for a project — hard-delete every task whose
  * metadata.flowboard.trashedAt is set.
@@ -2072,6 +2134,8 @@ function emptyTrash(project) {
   _markRemainingHolders(project, stored, victims.map(v => v.ulid));
 
   const taskIds = victims.map(v => v.ulid);
+  const leaving = new Set(taskIds);
+  for (const { id, ulid } of victims) _keepInheritedReferences(project, ulid, id, leaving);
   const cacheDb = _taskService.db;
   const eventsDb = _taskService.eventsDb;
 
@@ -2097,6 +2161,7 @@ function emptyTrash(project) {
     for (const { id, ulid } of victims) {
       _cache.delete(`${project}:${id}`);
       _ulidToFb.delete(ulid);
+      _referenceIndex.remove(ulid);
       // Note: _fbToUlid entry intentionally kept — _nextTaskId scans it
       // to prevent ID reuse of deleted tasks.
       removed.push(id);
@@ -2134,9 +2199,14 @@ function deleteTask(project, flowboardId, mode) {
   const cached = _cache.get(`${project}:${flowboardId}`);
   if (!cached) throw new Error(`Task not found in cache: ${flowboardId}`);
 
-  if (cached.subtaskIds && cached.subtaskIds.length > 0) {
-    if (!mode) throw Object.assign(new Error('Task has subtasks'), { subtaskCount: cached.subtaskIds.length });
+  const hasSubtasks = Boolean(cached.subtaskIds && cached.subtaskIds.length > 0);
+  if (hasSubtasks && !mode) throw Object.assign(new Error('Task has subtasks'), { subtaskCount: cached.subtaskIds.length });
+  if (hasSubtasks && mode !== 'all' && mode !== 'keep-children') throw new Error('Invalid mode. Use "all" or "keep-children"');
+  // Also without listed subtasks: archived ones are not listed after a restart.
+  _keepInheritedReferences(project, ulid, flowboardId,
+    new Set(mode === 'all' ? (cached.subtaskIds || []).map(id => _fbToUlid.get(`${project}:${id}`)) : []));
 
+  if (hasSubtasks) {
     if (mode === 'all') {
       // Delete all subtasks first
       for (const subId of [...cached.subtaskIds]) {
@@ -2154,7 +2224,7 @@ function deleteTask(project, flowboardId, mode) {
         _cache.delete(`${project}:${subId}`);
         // Note: _fbToUlid entry kept intentionally — _nextTaskId scans it to prevent ID reuse
       }
-    } else if (mode === 'keep-children') {
+    } else {
       try { _taskService.orphanSubtasks(ulid); } catch (e) { console.warn('[hzl-service] orphanSubtasks:', e.message); }
       // Update metadata + RAM cache for each child so parentId=null survives restart
       for (const subId of cached.subtaskIds) {
@@ -2171,8 +2241,6 @@ function deleteTask(project, flowboardId, mode) {
         const subCached = _cache.get(`${project}:${subId}`);
         if (subCached) subCached.parentId = null;
       }
-    } else {
-      throw new Error('Invalid mode. Use "all" or "keep-children"');
     }
   } else if (cached.parentId) {
     // Remove from parent's subtaskIds in cache
@@ -2497,6 +2565,8 @@ function _stageSpecMove(project, toProject, moving) {
 // Move the task records and renumber them. All or nothing: a failure half way
 // puts them back before it is reported, and marks the error `notRolledBack`
 // when even that failed.
+// Design topics belong to their project, so a reference does not go along;
+// returns what was removed.
 function _moveTaskRecords(project, toProject, moving) {
   const rootUlid = moving[0].ulid;
   const originals = moving.map(t => ({
@@ -2512,8 +2582,11 @@ function _moveTaskRecords(project, toProject, moving) {
         id: t.newId,
         parentId: t.parentId,
         movedFrom: `${project}:${t.oldId}`,
+        design: undefined,
       } });
     }
+    return originals.map(({ flowboard }, i) => ({ oldId: moving[i].oldId, design: designReferences.ownReference(flowboard.design) }))
+      .filter(({ design }) => design);
   } catch (err) {
     try {
       if (_taskService.getTaskById(rootUlid).project !== project) _taskService.moveWithSubtasks(rootUlid, project);
@@ -2554,21 +2627,9 @@ function moveTaskToProject(project, flowboardId, toProject) {
   catch { try { _projectService.createProject(toProject); } catch (e) { console.warn('[move] createProject:', e.message); } }
 
   // moveWithSubtasks takes every child the database holds, so each of them
-  // needs a new id: also deleted ones, which the cache no longer lists
-  // (T-545), and trashed ones. The cache adds children linked by parentId only.
-  const children = new Map(); // ulid -> current id
-  for (const child of _taskService.getSubtasks(ulid)) {
-    const childId = _aliasIds.get(child.task_id) || child.metadata?.flowboard?.id;
-    if (childId) children.set(child.task_id, childId);
-  }
-  for (const [k, c] of _cache) {
-    if (c._project === project && c.parentId === flowboardId) {
-      const u = _fbToUlid.get(k);
-      if (u) children.set(u, c.id);
-    }
-  }
+  // needs a new id: also deleted and trashed ones.
   const subtaskNumber = id => parseInt(id.split('-').pop(), 10) || 0;
-  const subtasks = [...children].sort(([, a], [, b]) => subtaskNumber(a) - subtaskNumber(b));
+  const subtasks = [..._childrenOf(project, ulid, flowboardId)].sort(([, a], [, b]) => subtaskNumber(a) - subtaskNumber(b));
 
   const newId = _nextTaskId(toProject);
   // Numbers the target already uses under this id are skipped.
@@ -2583,8 +2644,9 @@ function moveTaskToProject(project, flowboardId, toProject) {
   _markRemainingHolders(project, stored, moving.map(t => t.ulid));
 
   const specs = _stageSpecMove(project, toProject, moving);
+  let removedReferences;
   try {
-    _moveTaskRecords(project, toProject, moving);
+    removedReferences = _moveTaskRecords(project, toProject, moving);
   } catch (err) {
     // If the records could not be put back, both sides keep files and links.
     if (!err.notRolledBack) specs.abort();
@@ -2607,7 +2669,8 @@ function moveTaskToProject(project, flowboardId, toProject) {
 
   try {
     const lost = specs.skipped.map(s => ` Spec link "${s.link}" of ${s.oldId} was not carried over (${s.reason}).`).join('')
-      + specs.kept.map(s => _keptLinkNote(project, s.oldId, s.link)).join('');
+      + specs.kept.map(s => _keptLinkNote(project, s.oldId, s.link)).join('')
+      + removedReferences.map(r => ` The design reference of ${r.oldId} (${designReferences.nameReference(r.design)}) was removed: topics belong to project "${project}".`).join('');
     addComment(toProject, newId, { message: `Moved from project "${project}" (was ${flowboardId}).${lost}`, author: 'system' });
   } catch (e) { console.warn('[move] audit comment failed:', e.message); }
 
@@ -2657,6 +2720,8 @@ function setTaskParent(project, flowboardId, newParentId) {
   const indexChanged = Boolean(link) || newId in index;
   if (indexChanged) _saveSpecsIndex(project, staged);
 
+  // A reference it only inherits would stay with the old parent.
+  const inherited = cached.design ? null : designReferences.copyReference(_publicTask(cached).design);
   const previous = _cloneJson(_taskService.getTaskById(ulid)?.metadata?.flowboard || {});
   try {
     _taskService.setParent(ulid, parentUlid);
@@ -2665,6 +2730,7 @@ function setTaskParent(project, flowboardId, newParentId) {
       ...(hzlTask.metadata?.flowboard || {}),
       id: newId,
       parentId: target,
+      ...(inherited ? { design: inherited } : {}),
     } });
   } catch (err) {
     try {
@@ -5589,6 +5655,7 @@ module.exports = {
   getTaskSummary,
   getTaskCounts,
   getProjectStats,
+  designReferenceQuestions: _referenceIndex.questions,
   setSpecLink,
   getSpecsIndex,
   assertSpecsIndexReadable,

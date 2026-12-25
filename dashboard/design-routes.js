@@ -91,7 +91,7 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
       versionNumber(from, 'from'), to === undefined ? undefined : versionNumber(to, 'to')));
   }));
 
-  return { reader, writer, versions };
+  return { reader, writer, versions, projectFound };
 }
 
 module.exports = { hasOwnParser, registerDesignRoutes };

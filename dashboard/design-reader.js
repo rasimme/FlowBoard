@@ -339,6 +339,33 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, limits 
       return describe(scanned, topic, new Map());
     },
 
+    /**
+     * What a task has to know to refer to a topic (T-543-4), without
+     * interpreting it: `{ id, version, gone }`, or null if there is no such
+     * topic. `version` is null if it is not known at the moment.
+     */
+    async identify(projectName, topicIdAsWritten) {
+      const { id, scanned, topic } = await find(projectName, topicIdAsWritten);
+      const state = topic ? current(scanned, topic, { patient: true }) : null;
+      let version = state?.version ?? null;
+      // An unread edit has no number yet, and the one before it would be wrong.
+      if (!version && !state?.unversioned) {
+        try {
+          version = (id && versions?.latest(projectName, id)?.version) || null;
+        } catch (error) {
+          if (error.code !== 'VERSIONS_UNAVAILABLE') throw error;
+        }
+      }
+      return topic || version ? { id, version, gone: !topic } : null;
+    },
+
+    /** The ids of the elements of a stored version, null if it is not interpreted. */
+    async elementIds(projectName, topicId, version) {
+      const row = versions?.get(projectName, topicId, version);
+      const { parsed } = row ? await interpret(row, { notices: (await format()).noticeList(), name: topicId }) : {};
+      return parsed ? new Set(parsed.elements.map(element => element.id)) : null;
+    },
+
     /** The file of a topic, for writing it. */
     async locate(projectName, topicIdAsWritten) {
       const { scanned, topic } = await locate(projectName, topicIdAsWritten);
