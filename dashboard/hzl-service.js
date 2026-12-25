@@ -6,6 +6,7 @@ const os = require('os');
 const { parseQuery, rankTasks } = require('./smart-search');
 const { DEFAULT_DASHBOARD_PORT } = require('./flowboard-url.cjs');
 const { buildAssignment, closeOpenFence, delimitParentBlock, doubtfulSpecNote, oversizedSpecNote } = require('./task-assignment.js');
+const { topicSection } = require('./design-handoff.js');
 const {
   DEFAULT_WORK_STATE,
   normalizeStoredWorkState,
@@ -4737,6 +4738,8 @@ function _buildGitPolicy(projectMd, options = {}) {
  * - targetAgentId: concrete agent id expected to own the handoff
  * - maxSpecSize: Max characters per spec (default: 10000, 0 = unlimited)
  * - gitPolicy: Optional project-specific Git policy override (string or object)
+ * - assignment: the assignment with the design topic in it, which only the
+ *   dashboard can read; without it the package names the topic and its address
  */
 function buildHandoffMarkdown(project, flowboardId, options = {}) {
   const cached = _cache.get(`${project}:${flowboardId}`);
@@ -4769,7 +4772,7 @@ function buildHandoffMarkdown(project, flowboardId, options = {}) {
 
   const apiBase = options.apiBase || `http://127.0.0.1:${DEFAULT_DASHBOARD_PORT}`;
   const targetAgentId = options.targetAgentId || '<YOUR_AGENT_ID>';
-  const assignment = getTaskAssignment(project, flowboardId, { apiBase, maxSpecChars: options.maxSpecSize });
+  const assignment = options.assignment || getTaskAssignment(project, flowboardId, { apiBase, maxSpecChars: options.maxSpecSize });
   const statusQuery = `agentId=${encodeURIComponent(targetAgentId)}&sessionKey=<YOUR_SESSION_KEY>`;
   const gitPolicy = _buildGitPolicy(projectMd, options);
   const lines = [];
@@ -4846,6 +4849,8 @@ function buildHandoffMarkdown(project, flowboardId, options = {}) {
 
   if (assignment.spec) pushSpec(lines, '## Spec', assignment.spec);
 
+  if (assignment.design) lines.push(...topicSection(assignment.design, 'Design Topic'));
+
   // Delimited, so headings inside the parent's texts cannot pass for this
   // task's own goals or for rules of the package.
   const parent = assignment.parent;
@@ -4858,6 +4863,7 @@ function buildHandoffMarkdown(project, flowboardId, options = {}) {
     if (parent.spec) pushSpec(block, '### Parent Spec', parent.spec);
     lines.push(...delimitParentBlock(parent.id, block));
     lines.push('');
+    if (parent.design) lines.push(...topicSection(parent.design, 'Design Topic of the Parent Task'));
   }
 
   if (context.repo) {
@@ -4915,7 +4921,7 @@ function buildHandoffMarkdown(project, flowboardId, options = {}) {
   lines.push('');
   lines.push('### Re-read the Assignment');
   lines.push('Re-read it whenever you need to, for example after your context was summarized, and before you complete the task.');
-  lines.push(`\`GET ${apiBase}/api/projects/${project}/tasks/${flowboardId}/handoff?format=json\` returns the current version in \`assignment\`; while you hold the task, claiming it again does too, also once it has subtasks.`);
+  lines.push(`\`GET ${apiBase}/api/projects/${project}/tasks/${flowboardId}/handoff?format=json\` returns the current version in \`assignment\`; while you hold the task, claiming it again does too, also once it has subtasks.${assignment.design ? ' That includes the design topic in `assignment.design`: the version the task holds on to, and in `changes` what is newer.' : ''}`);
   lines.push('');
   lines.push('### Record Checkpoint');
   lines.push(`\`\`\`json`);

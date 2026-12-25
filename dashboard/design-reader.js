@@ -7,6 +7,8 @@
  * references against the project. It never writes a file. The version of what
  * it reads comes from design-versions.js, which records a new text (T-543-3).
  * The images of a topic are looked at by design-images.js (T-543-6).
+ * What a task gets along when it is taken over is put together by
+ * design-assignment.js (T-543-5).
  */
 
 const path = require('node:path');
@@ -82,7 +84,8 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
   let noting = Promise.resolve();   // the images identify has noted, in a row
   let formatModule = null;
   let changesModule = null;
-  const format = () => (formatModule ||= import('./design-format.mjs'));
+  let rules = null;                 // the format, once it is loaded
+  const format = () => (formatModule ||= import('./design-format.mjs').then(loaded => (rules = loaded)));
 
   function forget(key) {
     const entry = cache.get(key);
@@ -131,7 +134,8 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
     return entry;
   }
 
-  const scan = async projectName => scanTopics((await format()).readTopicFileName, projectsDir, projectName);
+  const scanNow = projectName => scanTopics(rules.readTopicFileName, projectsDir, projectName);
+  const scan = async projectName => { await format(); return scanNow(projectName); };
 
   /**
    * The text a topic file has now, with its version. Read and recorded without
@@ -235,7 +239,10 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
   async function lookAtImages(scanned, topicId, state, parsed, lookup, budget) {
     if (!images || !parsed) return { images: [], notices: [] };
     await lookUpFiles(parsed, lookup);
-    const references = filesOf(parsed).map(({ path: written, kind }) => ({ ...lookup(written), kind }));
+    return lookAt(scanned, topicId, state, filesOf(parsed).map(({ path: written, kind }) => ({ ...lookup(written), kind })), budget);
+  }
+
+  async function lookAt(scanned, topicId, state, references, budget) {
     const { quote } = await format();
     const started = Date.now();
     const checked = await images.check({
@@ -332,11 +339,13 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
     return result;
   }
 
-  async function find(projectName, topicIdAsWritten) {
-    const id = (await format()).normalizeTopicId(topicIdAsWritten);
-    const scanned = await scan(projectName);
+  function findNow(projectName, topicIdAsWritten) {
+    const id = rules.normalizeTopicId(topicIdAsWritten);
+    const scanned = scanNow(projectName);
     return { id, scanned, topic: scanned.topics.get(id) };
   }
+
+  const find = async (...wanted) => { await format(); return findNow(...wanted); };
 
   const topicNotFound = last => (last
     ? refusal(404, 'TOPIC_NOT_FOUND', `The file of this topic is gone. Its versions are kept: ask for one with ?version=${last.version}`, { version: last.version })
@@ -365,6 +374,38 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
     const { noticeList } = await format();
     const { parsed } = await interpret(state, { notices: noticeList(), name: topic.fileName, ...options });
     await lookAtImages(scanned, id, state, parsed, fileLookup(scanned.projectDir), { left: limit.imageMs });
+  }
+
+  /**
+   * The text and the version a topic has at this moment, without interpreting
+   * it. Synchronous, so that what a caller does with it next belongs to the same
+   * moment. `version` is null if it is not known, `state` if there is no file.
+   * `wait.patient` says whether to wait for the versions, and is unset once that
+   * was in vain.
+   *
+   * This can be the first look at an edit, so its images are noted as for
+   * every other one. Nobody waits for that; one topic after the other, so that
+   * many of them do not hold up the parser.
+   */
+  function look(projectName, { id, scanned, topic }, wait) {
+    const state = topic ? current(scanned, topic, wait) : null;
+    if (images && state?.version) {
+      const options = { deadline: Date.now() + limit.noteMs, giveUp: true };
+      noting = noting.then(() => noteImages(scanned, id, topic, state, options))
+        .catch(error => console.warn('[design] images not noted:', error.message));
+    }
+    let version = state?.version ?? null;
+    if (state?.unversioned) wait.patient = false;
+    // An unread edit has no number yet, and the one before it would be wrong.
+    else if (!version && wait.patient) {
+      try {
+        version = (id && versions?.latest(projectName, id)?.version) || null;
+      } catch (error) {
+        if (error.code !== 'VERSIONS_UNAVAILABLE') throw error;
+        wait.patient = false;
+      }
+    }
+    return { id, scanned, topic, state, version };
   }
 
   function storedVersion(projectName, id, topic, version, last) {
@@ -401,36 +442,42 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
     },
 
     /**
-     * What a task has to know to refer to a topic (T-543-4), without
-     * interpreting it: `{ id, version, gone }`, or null if there is no such
-     * topic. `version` is null if it is not known at the moment, `gone` says that
-     * the file is not there or not read. `wait.patient` says whether to wait for
-     * the versions, and is unset once that was in vain.
-     *
-     * This can be the first look at an edit, so its images are noted as for
-     * every other one. Nobody waits for that; one topic after the other, so that
-     * many of them do not hold up the parser.
+     * What a task has to know to refer to a topic (T-543-4): `{ id, version,
+     * gone }`, or null if there is no such topic. `gone` says that the file is
+     * not there or not read. See look for the rest.
      */
     async identify(projectName, topicIdAsWritten, wait) {
-      const { id, scanned, topic } = await find(projectName, topicIdAsWritten);
-      const state = topic ? current(scanned, topic, wait) : null;
-      if (images && state?.version) {
-        const options = { deadline: Date.now() + limit.noteMs, giveUp: true };
-        noting = noting.then(() => noteImages(scanned, id, topic, state, options))
-          .catch(error => console.warn('[design] images not noted:', error.message));
-      }
-      let version = state?.version ?? null;
-      if (state?.unversioned) wait.patient = false;
-      // An unread edit has no number yet, and the one before it would be wrong.
-      else if (!version && wait.patient) {
-        try {
-          version = (id && versions?.latest(projectName, id)?.version) || null;
-        } catch (error) {
-          if (error.code !== 'VERSIONS_UNAVAILABLE') throw error;
-          wait.patient = false;
-        }
-      }
+      const { id, topic, state, version } = look(projectName, await find(projectName, topicIdAsWritten), wait);
       return topic || version ? { id, version, gone: !topic || Boolean(state.why) } : null;
+    },
+
+    /** Resolves once lookNow can be used; the format is loaded only once. */
+    ready: async () => { await format(); },
+
+    /** See look. For a caller that has to act on it at once (T-543-5). */
+    lookNow: (projectName, topicIdAsWritten, wait) => look(projectName, findNow(projectName, topicIdAsWritten), wait),
+
+    /**
+     * A text as far as it is interpreted by `deadline`, with notices on the text
+     * as a whole: `{ content, parsed, notices }`.
+     */
+    async read(row, name, deadline) {
+      const notices = (await format()).noticeList();
+      const { content, parsed, late } = await interpret(row, { notices, name, deadline, giveUp: true });
+      if (late) notices.add(0, 'The text is delivered but not interpreted: there was no time for it.');
+      return { content, parsed, notices: notices.strings() };
+    },
+
+    /**
+     * The images at `paths`, references of the text `row`, looked at for `waitMs`
+     * at most: `{ files, notices }` with one of `files` per path, see fileLookup.
+     */
+    async imagesAt({ id, scanned }, row, paths, waitMs) {
+      const lookup = fileLookup(scanned.projectDir);
+      const files = paths.map(lookup);
+      const there = files.filter(file => file.state === 'ok').map(file => ({ ...file, kind: 'image' }));
+      const { notices } = images && there.length ? await lookAt(scanned, id, row, there, { left: waitMs }) : { notices: [] };
+      return { files, notices };
     },
 
     /** The ids of the elements of a stored version, null if it is not interpreted by `deadline`. */

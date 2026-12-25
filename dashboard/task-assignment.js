@@ -2,7 +2,9 @@
 
 /**
  * The assignment an agent receives for a task: title, description and spec,
- * plus the same three of the parent task when it is a subtask (T-542-1).
+ * plus the same three of the parent task when it is a subtask (T-542-1), and
+ * the design topic the task refers to (T-543-5), which design-assignment.js
+ * reads and puts in place of the pointer given here.
  *
  * Claim, workflows/start and the handoff package all deliver this one shape, so
  * what an agent knows does not depend on the route it came in by. The only
@@ -11,7 +13,8 @@
  */
 
 const { isEditorVisible } = require('./file-visibility.js');
-const { contentNonce } = require('./project-knowledge.cjs');
+const { topicPointer } = require('./design-assignment.js');
+const { contentNonce, foldForMatch } = require('./project-knowledge.cjs');
 const { SPEC_FILE_MAX_BYTES } = require('./spec-links.js');
 
 const SPEC_MAX_CHARS = 10000;
@@ -64,24 +67,25 @@ function closeOpenFence(text) {
   return open ? `${text}\n${open.indent}${open.fence}` : text;
 }
 
-// Imitations of the parent block markers, also with look-alike or invisible
-// characters.
+// Imitations of the block markers, also with look-alike or invisible characters.
 function defuseMarker(line) {
-  const folded = line.normalize('NFKC').replace(/\p{Cf}/gu, '');
-  if (!/parent[\s_-]*task/i.test(folded) || !/<<<|>>>/.test(folded)) return line;
+  const folded = foldForMatch(line);
+  if (!/(?:parent[\s_-]*task|design[\s_-]*topic)/i.test(folded) || !/<<<|>>>/.test(folded)) return line;
   return folded.replace(/<<</g, '< < <').replace(/>>>/g, '> > >');
 }
 
 /**
- * Delimit the parent task's texts in a markdown package. Both markers carry a
- * hash of the enclosed text, which that text cannot contain, so it cannot close
- * the block itself (same scheme as project-knowledge.cjs).
+ * Delimit texts in a markdown package. Both markers carry a hash of the enclosed
+ * text, which that text cannot contain, so it cannot close the block itself
+ * (same scheme as project-knowledge.cjs).
  */
-function delimitParentBlock(parentId, lines) {
+function delimitBlock(name, id, lines) {
   const body = lines.join('\n');
-  const marker = `PARENT_TASK ${parentId} nonce=${contentNonce(body)}`;
+  const marker = `${name} ${id} nonce=${contentNonce(body)}`;
   return [`<<<${marker}>>>`, ...body.split('\n').map(defuseMarker), `<<<END_${marker}>>>`];
 }
+
+const delimitParentBlock = (parentId, lines) => delimitBlock('PARENT_TASK', parentId, lines);
 
 // Stands where the text of a spec too large to read would be (T-511).
 function oversizedSpecNote(file, bytes) {
@@ -141,8 +145,9 @@ function buildAssignment({ project, task, parent = null, readSpec, apiBase, maxS
   const options = { project, readSpec, apiBase, maxSpecChars, specInDoubt };
   return {
     ...describeTask(task, options),
+    design: task.design ? topicPointer(task.design, { project, apiBase }) : null,
     parent: parent ? describeTask(parent, options) : null,
   };
 }
 
-module.exports = { SPEC_MAX_CHARS, buildAssignment, closeOpenFence, delimitParentBlock, doubtfulSpecNote, oversizedSpecNote };
+module.exports = { SPEC_MAX_CHARS, buildAssignment, closeOpenFence, cutAt, defuseMarker, delimitBlock, delimitParentBlock, doubtfulSpecNote, oversizedSpecNote };

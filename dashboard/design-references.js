@@ -23,8 +23,9 @@ const isVersion = value => Number.isSafeInteger(value) && value > 0;
 
 /**
  * A task's own reference as stored, or null. `version` is null if it could not
- * be read when the reference was made. `pinned` says that the version was fixed
- * when an agent took the task over; nothing here sets it.
+ * be read when the reference was made. `pinned` says that an agent took the task
+ * over and holds on to this version (design-assignment.js); without a version
+ * there is nothing to hold on to.
  */
 function ownReference(value) {
   if (!isObject(value) || typeof value.topic !== 'string' || !value.topic) return null;
@@ -32,7 +33,7 @@ function ownReference(value) {
     topic: value.topic,
     version: isVersion(value.version) ? value.version : null,
     ...(typeof value.element === 'string' && value.element ? { element: value.element } : {}),
-    pinned: value.pinned === true,
+    pinned: value.pinned === true && isVersion(value.version),
   };
 }
 
@@ -193,11 +194,12 @@ function createReferenceRequests({ reader, versions, projectFound, checkMs = CHE
   }
 
   // The version a task gets: a stored one that was asked for, or, as long as
-  // the topic stays the same and none is asked for, the one it has.
+  // the topic stays the same and none is asked for, the one it has. The version
+  // an agent holds on to is only left for one that exists.
   function settleVersion({ topic, given, asked, current }, before) {
     if (given) return given;
     const kept = before?.topic === topic ? before.version : null;
-    return (asked ? current ?? kept : kept ?? current) ?? null;
+    return (asked && !before?.pinned ? current ?? kept : kept ?? current) ?? null;
   }
 
   // Edits of the file in a row are one version as long as no task refers to it,
@@ -217,7 +219,9 @@ function createReferenceRequests({ reader, versions, projectFound, checkMs = CHE
     const known = element && before?.topic === topic && before.version === version && before.element === element.id;
     const holds = element && (known || elementHolds(request, topic, version, element));
     if (element && !holds) warnings.push(element.warning);
-    return { fields: { design: { topic, version, ...(holds ? { element: element.id } : {}), pinned: false } }, warnings };
+    // Moving to another version is still holding on to one; another topic is not.
+    const pinned = before?.topic === topic && before.pinned === true;
+    return { fields: { design: { topic, version, ...(holds ? { element: element.id } : {}), pinned } }, warnings };
   }
 
   // An inherited reference that is sent back as it was read changes nothing.
