@@ -517,6 +517,7 @@ module.exports = {
   PROJECT_MD_MAX_CHARS,
   PROJECT_MD_SOURCE_MAX_CHARS,
   contentNonce,
+  foldForMatch,
   isControlHeading,
   prepareUntrustedProjectMd,
   renderUntrustedProjectMd,

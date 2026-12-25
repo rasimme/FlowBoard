@@ -106,6 +106,7 @@ const { updateSpawnEnv } = require('./update-env.js');
 const overview = require('./overview.js');
 const github = require('./github.js');
 const { isEditorVisible } = require('./file-visibility.js');
+const { createDesignAssignment } = require('./design-assignment.js');
 const { createReferenceRequests } = require('./design-references.js');
 const { hasOwnParser: isDesignWrite, registerDesignRoutes } = require('./design-routes.js');
 const { isDirectLoopbackRequest, isLoopbackHost } = require('./host-utils.js');
@@ -1858,8 +1859,13 @@ hzlService.configureProjectContent({ projectsDir: PROJECTS_DIR, readSpec: readTa
 // Base URL agents on this host use; named in handoffs and truncation notes.
 const AGENT_API_BASE = `http://127.0.0.1:${PORT}`;
 
-function taskAssignment(projectName, taskId) {
-  return hzlService.getTaskAssignment(projectName, taskId, { apiBase: AGENT_API_BASE });
+// The assignment with its design topic (T-543-5). Up to the first await this runs
+// in one step with what the caller did before: with `hold` the task holds on to
+// the version of the topic from then on, and `design` says so.
+async function deliverAssignment(projectName, taskId, { hold }) {
+  const topic = designAssignment.take(projectName, taskId, { hold });
+  const assignment = hzlService.getTaskAssignment(projectName, taskId, { apiBase: AGENT_API_BASE });
+  return { assignment: assignment && await topic.addTo(assignment), design: topic.reference };
 }
 
 function taskWithSpecStatus(projectName, task) {
@@ -3955,6 +3961,15 @@ const designTopics = registerDesignRoutes(app, {
   taskReferences: hzlService.designReferenceQuestions,
 });
 const designRequests = createReferenceRequests(designTopics);
+const designAssignment = createDesignAssignment({
+  ...designTopics,
+  tasks: {
+    get: (project, id) => hzlService.getTask(project, id, { includeArchived: true }),
+    update: (project, id, updates) => hzlService.updateTask(project, id, updates),
+    databases: () => [hzlService.getEventsDb(), hzlService.getCacheDb()],
+  },
+  apiBase: AGENT_API_BASE,
+});
 
 // GET /api/projects/:name/files/{*filePath} — read file content
 app.get('/api/projects/:name/files/{*filePath}', (req, res) => {
@@ -5371,8 +5386,9 @@ function refreshSessionBinding(agentId, sessionKey, project) {
   if (row && row.active_project === project) fbMeta.touchSessionLastSeen(agentId, sessionKey);
 }
 
-app.post('/api/projects/:name/tasks/:id/claim', (req, res) => {
+app.post('/api/projects/:name/tasks/:id/claim', async (req, res) => {
   try {
+    await designAssignment.ready();
     const { agent, lease } = req.body;
     const identity = agentIdentity.validateAgentId(agent, 'agent');
     if (!identity.ok) return res.status(400).json({ error: identity.error });
@@ -5384,9 +5400,11 @@ app.post('/api/projects/:name/tasks/:id/claim', (req, res) => {
     // T-366: claiming a subtask moves it to in-progress; pull the parent along
     // (backlog/open → in-progress) so a started subtask never sits under an
     // idle parent. claimTask bypasses the generic aggregation path.
-    const response = { ok: true, task, assignment: taskAssignment(req.params.name, task.id), agentIdentity: agentIdentity.responseMeta(identity) };
-    if (sessionBinding) response.sessionBinding = sessionBinding;
     const parentUpdated = recalcParentForResponse(req.params.name, task.parentId);
+    // Nothing above yields, so the claim and the version it holds are one step.
+    const { assignment, design } = await deliverAssignment(req.params.name, task.id, { hold: true });
+    const response = { ok: true, task: { ...task, design }, assignment, agentIdentity: agentIdentity.responseMeta(identity) };
+    if (sessionBinding) response.sessionBinding = sessionBinding;
     if (parentUpdated) response.parentUpdated = parentUpdated;
     res.json(response);
   } catch (err) {
@@ -5977,8 +5995,9 @@ app.get('/api/tasks/notifiable-stuck', (req, res) => {
 });
 
 // POST /api/workflows/start — resume current agent work or claim next eligible task
-app.post('/api/workflows/start', (req, res) => {
+app.post('/api/workflows/start', async (req, res) => {
   try {
+    await designAssignment.ready();
     const { agent, project, lease, resumePolicy, includeAlternates } = req.body || {};
     const identity = agentIdentity.validateAgentId(agent, 'agent');
     if (!identity.ok) return res.status(400).json({ error: identity.error });
@@ -5997,7 +6016,8 @@ app.post('/api/workflows/start', (req, res) => {
     const sessionBinding = (result.mode === 'resume' || result.mode === 'claim_next')
       ? bindSessionToProject(identity.id, session.key, project)
       : null;
-    const assignment = heldTaskId ? taskAssignment(project, heldTaskId) : null;
+    const { assignment, design } = heldTaskId ? await deliverAssignment(project, heldTaskId, { hold: true }) : {};
+    if (heldTaskId) (result.resumed || result.claimed).design = design;
     res.json({ ok: true, ...result, ...(assignment ? { assignment } : {}), ...(sessionBinding ? { sessionBinding } : {}), agentIdentity: agentIdentity.responseMeta(identity) });
   } catch (err) {
     const status = httpStatusForError(err);
@@ -6064,8 +6084,9 @@ app.post('/api/workflows/delegate', (req, res) => {
 });
 
 // GET /api/projects/:name/tasks/:id/handoff — handoff context for CC/ACP spawning
-app.get('/api/projects/:name/tasks/:id/handoff', (req, res) => {
+app.get('/api/projects/:name/tasks/:id/handoff', async (req, res) => {
   try {
+    await designAssignment.ready();
     // T-296: default to the markdown startup contract (what AGENTS.md tells
     // agents to fetch and follow). ?format=json returns the legacy structured
     // context. Previously this endpoint only returned JSON, so the markdown
@@ -6073,11 +6094,14 @@ app.get('/api/projects/:name/tasks/:id/handoff', (req, res) => {
     // reimplementing the route instead of exercising the real one.
     if (req.query.format === 'json') {
       const context = hzlService.getHandoffContext(req.params.name, req.params.id);
-      return res.json({ ok: true, ...context, assignment: taskAssignment(req.params.name, req.params.id) });
+      const { assignment } = await deliverAssignment(req.params.name, req.params.id, { hold: false });
+      return res.json({ ok: true, ...context, assignment });
     }
+    const { assignment } = await deliverAssignment(req.params.name, req.params.id, { hold: false });
     const markdown = hzlService.buildHandoffMarkdown(req.params.name, req.params.id, {
       apiBase: AGENT_API_BASE,
       targetAgentId: req.query.agentId || req.query.agent || undefined,
+      assignment,
     });
     res.type('text/markdown; charset=utf-8').send(markdown);
   } catch (err) {

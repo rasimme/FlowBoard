@@ -72,9 +72,9 @@ When reporting a blocker, stop the activation/context-loading flow and do not re
 
 Follow these steps in order for every task. Details and rules are in `agent-bridge`; load it before working on a task.
 
-1. **Start:** `POST /api/workflows/start` with `{ agent, project, sessionKey? }`. It returns your task with its full `assignment` (description, spec, parent task). `claim` is for one specific task.
+1. **Start:** `POST /api/workflows/start` with `{ agent, project, sessionKey? }`. It returns your task with its full `assignment` (description, spec, parent task, design topic). `claim` is for one specific task.
 2. **Work + checkpoint:** `POST /api/projects/:name/tasks/:id/checkpoint` with `{ agent, message, progress? }` after every significant action (file change, test run, decision, sub-agent result); it keeps the task from going stale.
-3. **Re-read the assignment** after your conversation was summarized and before you complete.
+3. **Re-read the assignment**, with its design topic, after your conversation was summarized and before you complete.
 4. **Complete → review:** `POST /api/projects/:name/tasks/:id/complete` with `{ agent }`. The task then waits for the user: never approve your own work. For follow-on or child work use `workflows/handoff` or `workflows/delegate`.
 
 Task fields, status changes, trash and delete: `api-access`.

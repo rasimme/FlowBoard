@@ -37,6 +37,12 @@ never replaced; a new state gets a new name. The database keeps only a checksum
 per version and image, to notice a replaced or removed one. The images themselves
 are not copied there.
 
+A task keeps the version it was started with (T-543-5). Claiming it delivers the
+current text and notes its version on the task; from then on only an explicit
+change of the reference moves it. Topics reach agents in the answers to their own
+requests, never in the context FlowBoard injects, so that the model's prompt cache
+stays valid.
+
 This record sets the direction. Reading, versions and the task reference are
 built in separate steps; the `design` rule section describes only what works.
 

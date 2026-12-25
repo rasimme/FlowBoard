@@ -101,6 +101,7 @@ async function units() {
     assert.deepEqual(visibleReference(null, parent), { topic: 'D-001', version: 2, element: 'loan', pinned: false, inheritedFrom: 'T-001' });
     assert.deepEqual(visibleReference(parent.design, { id: 'T-9', design: { topic: 'D-009', version: 1 } }), parent.design);
     assert.equal(visibleReference(null, null), null);
+    assert.deepEqual(ownReference({ topic: 'D-001', version: null, pinned: true }), { topic: 'D-001', version: null, pinned: false }, 'nothing to hold on to');
     for (const broken of [undefined, null, 'D-001', [], {}, { topic: 5 }, { topic: '' }]) assert.equal(ownReference(broken), null);
   });
   await check('the index answers the three questions of the versions, per project', () => {
@@ -157,7 +158,7 @@ async function units() {
 }
 
 /** Reading `design` alone, over throwaway topics, with a parser that can be slow. */
-async function withRequests(fn, { checkMs, writeWaitMs = 1000 } = {}) {
+async function withRequests(fn, { checkMs, writeWaitMs = 1000, onResolve } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-reference-requests-'));
   const context = path.join(root, 'p', 'context');
   fs.mkdirSync(context, { recursive: true });
@@ -165,7 +166,10 @@ async function withRequests(fn, { checkMs, writeWaitMs = 1000 } = {}) {
   const db = new Database(dbPath);
   db.exec('PRAGMA journal_mode=WAL');
   const versions = createDesignVersions({ getDb: () => db, limits: { writeWaitMs } });
-  const resolveFile = (dir, file) => (fs.existsSync(path.join(dir, file)) ? { ok: true, resolved: path.join(dir, file) } : { ok: false, code: 404 });
+  const resolveFile = (dir, file) => {
+    onResolve?.();
+    return fs.existsSync(path.join(dir, file)) ? { ok: true, resolved: path.join(dir, file) } : { ok: false, code: 404 };
+  };
   const reader = createDesignReader({
     projectsDir: root, versions, resolveFile, images: createDesignImages({ resolveFile, versions, settleMs: 0 }),
     limits: { script: path.join(__dirname, 'test-support', 'design-parser-fake.mjs') },
@@ -257,7 +261,9 @@ async function reading() {
 
   await check('nobody joins a text whose time ran out just when it was to be started', () => withRequests(async ({ reader, versions, write }) => {
     write('D-001', LOAN);
-    await reader.identify('p', 'D-001', { patient: true });
+    // Read to the end, so that the parser has nothing to do and asks at once
+    // whether the next text is still wanted, before it is kept for others.
+    await reader.getTopic('p', 'D-001');
     const row = { ...versions.get('p', 'D-001', 1), revision: 'not read yet' };
     const { now } = Date;
     const start = now();
@@ -286,6 +292,17 @@ async function reading() {
     fs.writeFileSync(image, png({ size: 5000 }));
     assert.equal((await reader.getTopic('p', 'D-001')).images[0].replaced, true);
   }));
+  await check('noting thousands of references lets other requests in between', async () => {
+    const count = 10000;
+    let inOneGo = 0, most = 0, all = 0;
+    await withRequests(async ({ ask, reader, write }) => {
+      write('D-001', `${LOAN}\n${Array.from({ length: count }, (_, i) => `- file: [x](i/${i}.png)`).join('\n')}\n`);
+      await ask({ title: 'x', design: { topic: 'D-001' } });
+      while (all < count) { inOneGo = 0; await new Promise(resolve => setImmediate(resolve)); most = Math.max(most, inOneGo); }
+      await reader.getTopic('p', 'D-001');
+    }, { onResolve: () => { inOneGo += 1; all += 1; } });
+    assert.ok(most < count, `${most} files looked up in one go`);
+  });
   await check('edits, tasks and every way of reading at once: all are answered, no version is above the current one', () => withRequests(async ({ ask, context, reader, versions, write }) => {
     fs.writeFileSync(path.join(context, 'x.png'), png());
     const text = n => `${LOAN}\nText ${n}.\n\n- file: [x](x.png)\n\nfake:slow:${n % 5 ? 1 : 60}\n`;
@@ -617,9 +634,11 @@ async function family() {
       const follow = async (kind, fromTaskId, more) => ok('POST', `/workflows/${kind}`, { project: 'p', fromTaskId, title: 'Next', agent: 'worker', ...more });
       const running = async id => { await ok('POST', `${tasks}/${id}/claim`, { agent: 'worker' }); return id; };
       const top = await running(await parentWith());
-      assert.deepEqual((await follow('handoff', top)).followOnTask.design, LOAN);
+      // Running tasks hold on to the version that was current at the claim (T-543-5).
+      const held = { ...LOAN, version: 3 };
+      assert.deepEqual((await follow('handoff', top)).followOnTask.design, held);
       const sub = await running(await child(await parentWith()));
-      assert.deepEqual((await follow('handoff', sub)).followOnTask.design, LOAN);
+      assert.deepEqual((await follow('handoff', sub)).followOnTask.design, held);
       const source = await parentWith();
       assert.deepEqual((await follow('delegate', source)).delegatedTask.design, { ...LOAN, inheritedFrom: source });
       assert.deepEqual((await follow('delegate', source, { noDepends: true })).delegatedTask.design, LOAN);
@@ -653,15 +672,15 @@ async function family() {
       await put(parent.id, { design: LOAN });
       assert.equal((await design(sub.id)).inheritedFrom, parent.id);
     });
-    await check('claim, release, complete and approve leave it alone', async () => {
+    await check('claim holds on to the current version; release, complete and approve leave it alone', async () => {
       const { id } = (await create('Life', { design: LOAN, status: 'open' })).task;
       for (const [action, body] of [['claim', { agent: 'w2' }], ['release', { agent: 'w2' }], ['claim', { agent: 'w2' }], ['checkpoint', { agent: 'w2', message: 'm' }], ['complete', { agent: 'w2' }], ['reject', { reason: 'r' }]]) {
         await ok('POST', `${tasks}/${id}/${action}`, body);
-        assert.deepEqual(await design(id), LOAN, action);
+        assert.deepEqual(await design(id), { ...LOAN, version: 3, pinned: true }, action);
       }
       await put(id, { status: 'done' });
       await put(id, { status: 'archived' });
-      assert.deepEqual(await design(id), LOAN);
+      assert.deepEqual(await design(id), { ...LOAN, version: 3, pinned: true });
     });
 
     await check('deleting tasks touches neither topic, versions nor images', async () => {

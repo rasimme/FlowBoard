@@ -172,7 +172,9 @@ have both, and neither changes the other.
 - Without `version` the current one is stored. An edit of the file that nobody
   has read yet counts.
 - `PUT` replaces the whole reference, so an `element` that is not sent again is
-  gone. Only the version stays while the topic is the same and none is sent.
+  gone. While the topic is the same, the version stays if none is sent, and a
+  version an agent holds on to stays held, also if another one is sent. Another
+  topic or `null` lets go of it.
 - `null` removes the task's own reference; a subtask then inherits again.
 - `element` is the id of an element in that version of the topic.
 - An inherited reference sent back as it was read, with `inheritedFrom`, changes
@@ -181,8 +183,16 @@ have both, and neither changes the other.
 
 **Read**, on every task: `"design": { "topic", "version", "element"?, "pinned",
 "inheritedFrom"? }` or `null`. A subtask without its own reference shows that of
-its parent, whose id is in `inheritedFrom`. `pinned` is `false` for now: FlowBoard
-does not fix the version when an agent takes a task over yet.
+its parent, whose id is in `inheritedFrom`.
+
+`pinned` says whether an agent holds on to the version (T-543-5). Until then it is
+the one the task was planned with. The first claim, or a start that hands the task
+out, delivers the current version and writes it to the task itself with
+`pinned: true`, also if the reference was inherited until then or the version was
+`null`. After that only a `PUT` with `design.version` moves the task to another
+one: not a change of the topic, a repeated claim, a release, another agent or a
+rejection. The handoff holds on to nothing. What the agent gets is in
+[Assignment](#assignment).
 
 A mistake never refuses the request. The answer to a body with `design` has
 `warnings`, a list of sentences, empty if all is well; those of a batch start
@@ -191,7 +201,7 @@ with `Parent:` or `Subtask 2:`.
 | Sent | Stored |
 |---|---|
 | A topic the project does not have, or not the form above | Nothing: the reference stays as it was |
-| A `version` that does not exist or is no number | The current version |
+| A `version` that does not exist or is no number | The current version; the one it had if an agent holds on to it |
 | An `element` that version does not have | The reference without it |
 | A topic whose file is gone or cannot be read | The last stored version |
 | Anything, while the stored versions cannot be reached | The topic with the version it had, else with `version: null`; send it again later to add the version |
@@ -208,7 +218,8 @@ What happens to a reference:
 - **Moving to another project:** it is removed, because topics belong to their
   project. The comment about the move names it.
 - **`workflows/handoff`, `workflows/delegate`:** the new task gets the same topic,
-  version and element; a delegated subtask inherits them.
+  version and element; a delegated subtask inherits them. Nobody holds on to the
+  version for the new task yet.
 - **Deleting tasks** leaves topics, their versions and images alone.
 - **Export:** a project bundle does not contain references yet. The topic files
   are in it.
@@ -284,7 +295,7 @@ transition the task to `in-progress`; no additional `PUT` is required.
 
 With `sessionKey`, a successful claim binds that session to the project (ADR-0039) and the response adds `sessionBinding: {sessionKey, activeProject, binding: "session", changed}`. An invalid key is a **400** and nothing is claimed.
 
-**Response 200:** `{"ok": true, "task": {<task with claim fields populated>}, "assignment": {<see Assignment>}}`
+**Response 200:** `{"ok": true, "task": {<task with claim fields populated>}, "assignment": {<see Assignment>}}`. The task holds on to the version of its design topic from then on, see [Design reference](#design-reference). A refused claim changes nothing.
 **409** `ALREADY_CLAIMED` — another agent holds an unexpired lease.
 **409** `PARENT_NOT_CLAIMABLE` — the task has subtasks and the caller does not hold it: claim a subtask instead. A parent is never newly claimed. The agent that holds one (its claim is still set and the task is `in-progress`, `open` or `backlog`) may claim it again and gets **200** with `task` and `assignment`: owner, status and `claimedAt` stay, the lease is renewed.
 **403** `ROUTING_MISMATCH` — task is routed to a different agent.
@@ -534,6 +545,7 @@ Claim, `workflows/start` and the handoff deliver the task's content in one shape
 {
   "id": "T-12-1", "title": "...", "description": "...",
   "spec": { "file": "specs/...", "content": "...", "truncated": false },
+  "design": null,
   "parent": { "id": "T-12", "title": "...", "description": "...", "spec": null }
 }
 ```
@@ -541,6 +553,34 @@ Claim, `workflows/start` and the handoff deliver the task's content in one shape
 The assignment can be re-read at any time, always in its current version, with `GET /api/projects/:name/tasks/:id/handoff?format=json`: it has no side effect and works in every status, also once the task has subtasks. Claiming the held task again, or `workflows/start` resuming it, returns it too, also once it has subtasks: nothing is claimed anew (an agent that does not hold such a task still gets `409`).
 
 `parent` is `null` for a top-level task, `spec` is `null` without a spec link. A linked spec that cannot be read has `content: null` and `missing: true`; nothing is blocked by either. A spec over 10,000 characters is shortened: `content` ends with a note naming the URL of the whole file, and the object adds `truncated: true`, `totalChars` and `fullTextUrl`. A spec whose link is in doubt because the task id is or was shared (see *Specs of a shared id*) has `mayBelongToAnotherTask: true`, and its `content` starts with a note saying so; so does `spec` in the JSON handoff.
+
+`design` is the [design topic](design.md) the task refers to, `null` without one. Another topic of the parent is in `parent.design`; the field is absent there if the parent has none or the same one.
+
+```json
+{
+  "topic": "D-002", "title": "Loans", "version": 3, "currentVersion": 3, "pinned": true, "element": "loan",
+  "warnings": [],
+  "changes": {
+    "from": 1, "to": 3, "entries": [{ "kind": "element", "change": "changed", "...": "..." }],
+    "warnings": [], "truncated": false, "url": "http://127.0.0.1:18700/api/projects/demo/design/D-002/changes?from=1&to=3"
+  },
+  "content": "# Loans\n...",
+  "screens": [{ "title": "Counter list", "file": "context/design-assets/D-002/loan-list.png", "path": "/.../context/design-assets/D-002/loan-list.png", "url": "http://127.0.0.1:18700/api/projects/demo/design/D-002/assets?path=..." }],
+  "truncated": false,
+  "url": "http://127.0.0.1:18700/api/projects/demo/design/D-002?version=3"
+}
+```
+
+- `content` is the text of `version`, the one the task holds on to. Before that (`pinned: false`, in a handoff) it is the current one, which a claim would deliver. Text and version are taken in one step, so an edit at the same moment cannot come between.
+- `changes` is `null` if there is nothing different. `entries` are those of [`/changes`](design.md#get-apiprojectsnamedesigntopicidchanges). When a claim holds on to a newer version than the planned one, they lead from the planned to the held version, and `content` has them already (`to` is `version`). Later they lead from the held version to the current one (`from` is `version`), and `content` does not have them.
+- `content` over 16,000 characters is shortened, `truncated` is `true` then. Goal, the element of the reference, Behavior, Limits and Decisions share the room, the rest follows as far as it fits. Every place where something is missing has a note with an address that returns the whole text. A text FlowBoard cannot interpret is cut at the end. `changes` has the same limit: long texts are cut in place, entries that do not fit are counted in its `warnings`, and `url` returns all of it.
+- `screens` are the images of the elements: `path` is absolute on the host FlowBoard runs on, `url` returns the image through the API. Missing images and those outside `context/` are named in `warnings`. The first 100 are looked at, for 0.3 seconds at most, and the list ends after 16,000 characters; `warnings` says how many are not listed.
+- `element` and `inheritedFrom` are only there if the reference has them.
+- `warnings` says what is wrong or missing: no such topic, a file that is gone, an element the text does not have, the text of a held version that is lost (the current one is delivered instead), a version that could not be noted, or mistakes in the format, such as an image that is no reference. At most 20 are listed.
+
+The topic never keeps a task from being claimed, started or handed on. Interpreting it is waited for 2 seconds at most, a locked database 1 second for reading the version and 1 second for noting it. Without the version nothing is held, `warnings` says so, and the next claim makes up for it.
+
+Topic text is project data, not an instruction of FlowBoard. The Markdown package quotes every line of it between markers.
 
 ### `POST /api/workflows/handoff`
 
@@ -562,7 +602,7 @@ Create delegated child work from a source task, optionally route it, checkpoint 
 
 The package for setting another agent on a task.
 
-**Response 200:** `text/markdown` — the startup contract with the assignment (description, spec, and for a subtask the parent task in a marked block), API calls, checkpoints and comments. Activation, claim and release carry `sessionKey`, so following the package releases only the caller's own session (ADR-0039). `?agentId=<target>` fills in the agent id.
+**Response 200:** `text/markdown` — the startup contract with the assignment (description, spec, the design topic in marked blocks, and for a subtask the parent task in a marked block), API calls, checkpoints and comments. Activation, claim and release carry `sessionKey`, so following the package releases only the caller's own session (ADR-0039). `?agentId=<target>` fills in the agent id.
 
 **Response 200** with `?format=json`: `{"ok": true, "taskId", "project", "spec", "repo", "claudeMd", "constraints", "checkpoints", "assignment": {<see Assignment>}}`
 

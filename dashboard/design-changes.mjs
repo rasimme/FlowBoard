@@ -133,7 +133,8 @@ function isReordered(after) {
   return false
 }
 
-const whole = (before, after) => [{
+/** The change of two texts of which one could not be interpreted. */
+export const whole = (before, after) => [{
   kind: 'topic', change: 'changed', id: null, title: null, section: null, before: before.content, after: after.content,
 }]
 

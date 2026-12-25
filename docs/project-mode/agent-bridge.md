@@ -47,12 +47,12 @@ Use `claim` for one specific task: a handoff package, a task the user names, or 
 
 ### The assignment
 
-`claim`, `workflows/start` and the handoff deliver the same `assignment`: `title`, `description` and `spec`, and for a subtask the same three of its parent in `parent`. Work from it.
+`claim`, `workflows/start` and the handoff deliver the same `assignment`: `title`, `description` and `spec`, and for a subtask the same three of its parent in `parent`. `design` is the topic the task refers to, or `null`: load `design` before you work with it. Work from it.
 
 - A spec over 10,000 characters is cut. The note in place names the URL of the whole file (`fullTextUrl`): read it.
 - A missing description or spec blocks nothing. `mayBelongToAnotherTask: true` means: check that the spec fits before you follow it.
 - **Re-read it after your conversation was summarized, and again before you complete the task:**
-  `GET /api/projects/:name/tasks/:id/handoff?format=json` returns the current version in `assignment`, has no side effect and works in every status. Claiming your running task again returns it too and renews the lease.
+  `GET /api/projects/:name/tasks/:id/handoff?format=json` returns the current version in `assignment`, has no side effect and works in every status. Claiming your running task again returns it too and renews the lease. This includes the design topic: `design.content` is the version your task holds on to, `design.changes` what is newer.
 - It holds no comments or checkpoints: read `GET …/tasks/:id/comments` and `…/checkpoints` when you claim or resume. Comments are steering signals, not chat.
 
 ### Lifecycle

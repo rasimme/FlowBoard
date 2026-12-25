@@ -16,7 +16,7 @@ These are the names the API returns. The project is the `:name` in the path.
 | `priority` | `low`, `medium`, `high` |
 | `description` | Max 16KB |
 | `specFile` | The linked spec |
-| `design` | The design topic the task refers to: `{ topic, version, element?, pinned, inheritedFrom? }` or `null` (see `design`). Not the spec link |
+| `design` | The design topic the task refers to: `{ topic, version, element?, pinned, inheritedFrom? }` or `null` (see `design`). `pinned`: an agent took the task over with this version. Not the spec link |
 | `parentId`, `subtaskIds` | One level of nesting |
 | `progress` | Parents only: `{ done, inProgress, total }` |
 | `agent`, `claimedAt`, `leaseUntil` | A claim is live while `claimedAt` is set; `agent` stays afterwards as history |
