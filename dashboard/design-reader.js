@@ -27,6 +27,9 @@ const LIMITS = Object.freeze({
 
 const byNumber = (a, b) => a.id.length - b.id.length || byCodePoint(a.id, b.id);
 
+// No file has a longer path, and normalizing one takes quadratic time.
+const MAX_PATH = 4096;
+
 // Why a text was not interpreted, by the code of the parser host.
 const REASONS = Object.freeze({
   PARSE_TIMEOUT: 'it takes too long to interpret',
@@ -42,7 +45,7 @@ function within(promise, deadline) {
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
-// Lets other requests in between the topics of a list.
+// Lets other requests in between, in work that takes long together.
 const breathe = () => new Promise(resolve => setImmediate(resolve));
 
 /**
@@ -163,6 +166,7 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, limits 
     return reference => {
       let found = seen.get(reference);
       if (found) return found;
+      if (reference.length > MAX_PATH) return { state: 'missing', path: reference };
       const relative = path.posix.normalize(path.posix.join('context', reference));
       const inside = !path.posix.isAbsolute(reference) && relative.startsWith('context/');
       found = { state: 'outside', path: reference };
@@ -252,11 +256,24 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, limits 
       }
       const topicFiles = new Map([...topics.values()].flatMap(t => [t.fileName, ...t.duplicates]
         .map(fileName => [`context/${fileName}`, t.id])));
+      // Thousands of references take long together: other requests are answered
+      // in between. resolveTopic then finds every one already looked up.
+      const file = fileLookup(projectDir);
+      let since = Date.now();
+      for (const element of loaded.parsed.elements) {
+        for (const reference of element.references) {
+          if (reference.kind === 'code') continue;
+          file(reference.path);
+          if (Date.now() - since < 20) continue;
+          await breathe();
+          since = Date.now();
+        }
+      }
       const resolved = resolveTopic(loaded.parsed, {
         id: topic.id,
         elementIdsOf: id => linked.get(id),
-        file: fileLookup(projectDir),
-        topicAt: target => topicFiles.get(path.posix.normalize(path.posix.join('context', target))) || null,
+        file,
+        topicAt: target => (target.length <= MAX_PATH && topicFiles.get(path.posix.normalize(path.posix.join('context', target)))) || null,
       });
       result.elements = resolved.elements;
       notices.merge(resolved.notices.export());

@@ -33,23 +33,35 @@ const stateOf = bytes => ({ bytes, revision: crypto.createHash('sha256').update(
 function leavesContext(projectDir, relative) {
   let area;
   try { area = path.join(fs.realpathSync(projectDir), 'context'); } catch { return false; }
-  let current = area;
-  const rest = relative.split('/').slice(1);
+  // This runs on the main thread for paths as long as a topic: every step has to
+  // cost the same, however long the way already is.
+  let current = area;       // the part of the way that is there
+  const beyond = [];        // the names after it that are not
+  const rest = relative.split('/').slice(1).reverse();   // the next one is last
   for (let links = 0; rest.length;) {
-    const part = rest.shift();
+    const part = rest.pop();
     if (part === '' || part === '.') continue;
-    if (part === '..') { current = path.dirname(current); continue; }
+    if (part === '..') { if (!beyond.pop()) current = path.dirname(current); continue; }
+    // Nothing is below what is not there, so there is nothing to ask.
+    if (beyond.length) { beyond.push(part); continue; }
     const next = path.join(current, part);
     let target;
-    try { target = fs.readlinkSync(next); } catch { current = next; continue; }
+    try {
+      target = fs.readlinkSync(next);
+    } catch (error) {
+      if (error.code === 'EINVAL') current = next;   // there, and no link
+      else beyond.push(part);
+      continue;
+    }
     if (++links > 40) return true;
     if (path.isAbsolute(target)) {
       current = path.parse(target).root;
       target = target.slice(current.length);
     }
-    rest.unshift(...target.split(path.sep));
+    rest.push(...target.split(path.sep).reverse());
   }
-  return current !== area && !current.startsWith(area + path.sep);
+  const end = path.join(current, beyond.join(path.sep));
+  return end !== area && !end.startsWith(area + path.sep);
 }
 
 /** The names in context/. One that is a link to somewhere else holds no topics. */

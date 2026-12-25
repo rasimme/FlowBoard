@@ -277,8 +277,11 @@ async function run({ api, base, projectsDir, cacheDbPath }) {
   fs.symlinkSync('../../outside', path.join(ways, 'context/relative'));
   fs.symlinkSync('away', path.join(ways, 'context/twice'));
   fs.symlinkSync('loop', path.join(ways, 'context/loop'));
+  // Through a folder that is not there, and back out: judged by where it points.
+  fs.symlinkSync('nope/../../../../outside/secret.md', path.join(ways, 'context/round'));
+  fs.symlinkSync('nope/../../../../outside/gone.md', path.join(ways, 'context/round-gone'));
   const pairs = [['away/secret.md', 'away/gone.md'], ['there.md', 'gone.md'], ['relative/secret.md', 'relative/no/gone.md'],
-    ['twice/secret.md', 'twice/gone.md'], ['loop', 'loop/gone.md'], ['../PROJECT.md', '../gone.md']];
+    ['twice/secret.md', 'twice/gone.md'], ['loop', 'loop/gone.md'], ['../PROJECT.md', '../gone.md'], ['round', 'round-gone']];
   write(ways, 'PROJECT.md', 'x\n');
   write(ways, 'context/D-001-refs.md', `# Refs\n\n## Parts\n\n### A\n\n${pairs.flat().map(r => `- file: [x](${r})`).join('\n')}\n`);
   fs.symlinkSync(path.join(outsideDir, 'secret.md'), path.join(ways, 'context/D-002-there.md'));
