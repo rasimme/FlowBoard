@@ -35,7 +35,7 @@ async function withDesignApp(fn, { taskReferences, taskStandings, onResolve, lim
   db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;');
 
   const app = express();
-  const { reader, versions, writer } = registerDesignRoutes(app, {
+  const { images, reader, versions, writer } = registerDesignRoutes(app, {
     projectsDir, isProjectVisible: () => true, getDb: () => db, taskReferences, taskStandings, limits,
     resolveFile: (projectDir, filePath, options) => {
       onResolve?.(filePath);
@@ -51,7 +51,7 @@ async function withDesignApp(fn, { taskReferences, taskStandings, onResolve, lim
   const sql = (text, ...values) => db.prepare(text).all(...values);
   try {
     await fn({
-      api, base, context, db, dbPath, reader, versions, writer, sql,
+      api, base, context, db, dbPath, images, projectsDir, reader, versions, writer, sql,
       write: (file, content) => fs.writeFileSync(path.join(context, file), content),
       stored: topic => sql('SELECT version, content, source FROM design_versions WHERE topic = ? ORDER BY version', topic)
         .map(row => ({ version: row.version, source: row.source, text: Buffer.from(row.content).toString('utf8') })),

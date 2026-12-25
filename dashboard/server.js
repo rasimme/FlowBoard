@@ -2,6 +2,8 @@ const express = require('express');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { Readable } = require('stream');
+const { pipeline } = require('stream/promises');
 const jwt = require('jsonwebtoken');
 const cookieParser = require('cookie-parser');
 const rateLimit = require('express-rate-limit');
@@ -133,6 +135,8 @@ const {
   createProjectBundleImporter,
 } = require('./project-bundle-import.js');
 const { importLockKey } = require('./project-bundle-safety.js');
+const { createBundleDesign } = require('./project-bundle-design.js');
+const { canonicalPieces } = require('./project-bundle-schema.js');
 const projectLifecycle = require('./project-lifecycle.js');
 
 const projectBundleImporter = createProjectBundleImporter({
@@ -141,6 +145,7 @@ const projectBundleImporter = createProjectBundleImporter({
   projectsDir: PROJECTS_DIR,
   overview,
   lifecycle: projectLifecycle,
+  designTopics: () => designBundles,
 });
 const { formatSessionEntry, insertEntry } = require('./session-log.js');
 const { freeSpecPath, moveToNewName, soleSpecFile, writeNewFileSynced } = require('./spec-links.js');
@@ -2396,7 +2401,10 @@ app.get('/api/projects', (req, res) => {
   }
 });
 
-function buildProjectReviewBundle(projectName, { includeHistory = false, allowSensitiveCanonicalData = false } = {}) {
+async function buildProjectReviewBundle(projectName, { includeHistory = false, allowSensitiveCanonicalData = false } = {}) {
+  const { bundles } = designBundles;
+  await bundles.ready();
+  // One step without yielding: tasks, texts and versions of the same moment.
   const project = fbMeta.listProjects(hzlService.listHzlProjects())
     .find(candidate => candidate.name === projectName);
   const tasks = enrichTasks(projectName, hzlService.listTasks(projectName, { includeArchived: true }));
@@ -2405,7 +2413,7 @@ function buildProjectReviewBundle(projectName, { includeHistory = false, allowSe
   const history = includeHistory
     ? hzlService.getProjectHistory(projectName, tasks.map(task => task.id))
     : undefined;
-  return exportProjectReviewBundle({
+  const result = exportProjectReviewBundle({
     projectName,
     project,
     tasks,
@@ -2413,12 +2421,15 @@ function buildProjectReviewBundle(projectName, { includeHistory = false, allowSe
     overview: projectOverview,
     history,
     projectDir: path.join(PROJECTS_DIR, projectName),
+    topicVersions: bundles.topicVersions,
     options: {
       producerVersion: _packageVersion,
       includeHistory,
       allowSensitiveCanonicalData,
     },
   });
+  await bundles.addImages(projectName, result.bundle);
+  return result;
 }
 
 function safeExportDiagnostics(error) {
@@ -2467,7 +2478,7 @@ function shouldAuditExport(req, auditAction) {
   return true;
 }
 
-function sendProjectExportResponse(req, res, result, auditAction) {
+async function sendProjectExportResponse(req, res, result, auditAction) {
   const filename = safeDownloadFilename(result.bundle.project.slug);
   if (shouldAuditExport(req, auditAction)) {
     audit({ action: auditAction, project: req.params.name, target: filename }, req);
@@ -2477,11 +2488,18 @@ function sendProjectExportResponse(req, res, result, auditAction) {
     'Content-Disposition': `attachment; filename="${filename}"`,
     'Cache-Control': 'no-store',
   });
-  return res.send(`${JSON.stringify(result.bundle)}\n`);
+  if (!result.bundle.designImages?.images.length) return res.send(`${JSON.stringify(result.bundle)}\n`);
+  // Tens of megabytes: in pieces, so that other requests are answered meanwhile.
+  try {
+    await pipeline(Readable.from([...canonicalPieces(result.bundle), '\n']), res);
+  } catch (error) {
+    // The download was cancelled; there is nobody left to tell.
+    console.warn('[project-export] not delivered:', error.code || 'unknown error');
+  }
 }
 
 function sendProjectExportError(req, res, error) {
-  const code = error instanceof ProjectBundleExportError
+  const code = error instanceof ProjectBundleExportError || ['BUNDLE_INVALID', 'PROJECT_CHANGED'].includes(error?.code)
     ? error.code
     : 'PROJECT_EXPORT_FAILED';
   // Do not log error messages or causes: canonical content and filesystem
@@ -2497,14 +2515,14 @@ function sendProjectExportError(req, res, error) {
 // This route is intentionally read-only: all task/canvas/overview data comes
 // from the canonical server-owned read functions, while the exporter applies
 // explicit portable DTO allowlists and the project-file boundary.
-app.get('/api/projects/:name/export', (req, res) => {
+app.get('/api/projects/:name/export', async (req, res) => {
   if (!projectExists(req.params.name)) return res.status(404).json({ error: 'Project not found' });
   try {
     const includeHistory = String(req.query.includeHistory || '').toLowerCase() === 'true';
-    return sendProjectExportResponse(
+    return await sendProjectExportResponse(
       req,
       res,
-      buildProjectReviewBundle(req.params.name, { includeHistory }),
+      await buildProjectReviewBundle(req.params.name, { includeHistory }),
       'project.export',
     );
   } catch (error) {
@@ -2517,7 +2535,7 @@ app.get('/api/projects/:name/export', (req, res) => {
 // direct-loopback action with a typed acknowledgement and audit label. It is
 // not an authenticated remote export and never broadens file inclusion: the
 // ordinary optional-file exclusions still apply.
-app.post('/api/projects/:name/export', (req, res) => {
+app.post('/api/projects/:name/export', async (req, res) => {
   if (!isDirectLoopbackRequest(req)) {
     return res.status(403).json({
       error: 'Sensitive project export is only available from a direct loopback connection.',
@@ -2528,10 +2546,10 @@ app.post('/api/projects/:name/export', (req, res) => {
   if (!projectExists(req.params.name)) return res.status(404).json({ error: 'Project not found' });
   try {
     const includeHistory = String(req.query.includeHistory || '').toLowerCase() === 'true';
-    return sendProjectExportResponse(
+    return await sendProjectExportResponse(
       req,
       res,
-      buildProjectReviewBundle(req.params.name, {
+      await buildProjectReviewBundle(req.params.name, {
         includeHistory,
         allowSensitiveCanonicalData: true,
       }),
@@ -2572,7 +2590,7 @@ app.post('/api/projects/import/preview', (req, res, next) => {
     }
     return res.status(400).json({ error: 'Project bundle body could not be read.', code: 'BODY_READ_FAILED' });
   });
-}, (req, res) => {
+}, async (req, res) => {
   let parsed;
   try {
     parsed = parseJsonBody(req.body);
@@ -2588,6 +2606,13 @@ app.post('/api/projects/import/preview', (req, res, next) => {
   const requestedTarget = req.query.targetName;
   const effectiveTarget = requestedTarget || parsed.bundle?.project?.slug;
   const canCheckDirectory = typeof effectiveTarget === 'string' && TARGET_NAME_RE.test(effectiveTarget);
+  let design;
+  try {
+    design = await designBundles.bundles.inspect(parsed.bundle);
+  } catch (error) {
+    console.error('[project-import-preview] design topics not inspected:', error.message);
+    return res.status(500).json({ error: 'Project import preview unavailable.', code: 'DESIGN_INSPECTION_FAILED' });
+  }
   let existingProjects;
   let deletedProjects;
   try {
@@ -2606,6 +2631,7 @@ app.post('/api/projects/import/preview', (req, res, next) => {
     deletedProjects,
     directoryExists: canCheckDirectory && fs.existsSync(path.join(PROJECTS_DIR, effectiveTarget)),
     importProjectMd: String(req.query.importProjectMd || '').toLowerCase() === 'true',
+    design,
   });
   if (!result.ok) {
     return res.status(422).json({
@@ -2733,7 +2759,7 @@ app.post('/api/projects/import', (req, res, next) => {
     const testCorruption = process.env.NODE_ENV === 'test'
       ? String(req.headers['x-flowboard-test-import-corrupt'] || '')
       : '';
-    const importer = ['staging', 'staging-write', 'project', 'task', 'file', 'canvas', 'finalize'].includes(testFailure)
+    const importer = ['staging', 'staging-write', 'project', 'task', 'file', 'images', 'canvas', 'finalize'].includes(testFailure)
       || ['canvas-content', 'overview-content'].includes(testCorruption)
       ? createProjectBundleImporter({
         hzlService,
@@ -2741,6 +2767,7 @@ app.post('/api/projects/import', (req, res, next) => {
         projectsDir: PROJECTS_DIR,
         overview,
         lifecycle: projectLifecycle,
+        designTopics: () => designBundles,
         hooks: { failAt: testFailure, corruptAt: testCorruption },
       })
       : projectBundleImporter;
@@ -3965,6 +3992,8 @@ const designTopics = registerDesignRoutes(app, {
   taskStandings: hzlService.designStandings,
 });
 const designRequests = createReferenceRequests(designTopics);
+// T-543-8: topics in project bundles.
+const designBundles = { bundles: createBundleDesign({ projectsDir: PROJECTS_DIR, ...designTopics }), versions: designTopics.versions };
 const designAssignment = createDesignAssignment({
   ...designTopics,
   tasks: {

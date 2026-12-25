@@ -224,6 +224,44 @@ row IDs, ULIDs, sessions, claims and leases are never exported. History is
 scanned with the same value-blind secret scanner as canonical task content and
 the export fails closed if credential-like content is found.
 
+#### Design topics in a bundle
+
+The texts of [design topics](design.md) are among the Markdown files. A task has
+its own reference as `design: { topic, version, element?, pinned }`; an inherited
+one is inherited again after the import. Two optional sections hold the rest:
+
+- `designTopics`: `[{ id, version }]`, the version each topic has.
+- `designImages.images`: `[{ path, encoding: "base64", content }]`, the PNG, JPEG
+  and WebP images the topics refer to, and those in
+  `context/design-assets/D-<number>/` that no text refers to at the moment.
+- `designImages.omitted`: `[{ path, topic?, reason }]`, every image and file of a
+  topic that is not in the bundle.
+
+| `reason` | Meaning |
+|---|---|
+| `MISSING` | The file is not there, or cannot be read. |
+| `OUTSIDE` | The reference leads out of `context/`. |
+| `NOT_AN_IMAGE`, `TOO_LARGE` | Its content is none of the three types, or over 5 MB. |
+| `NAME` | A name or folder that bundles do not carry, or another file has that name, apart from upper and lower case. |
+| `SENSITIVE` | It contains credential-like text. |
+| `NO_ROOM` | With it, the bundle would be over the 72 MB an import accepts. |
+| `FILE_TYPE` | Neither an image nor Markdown, such as an HTML draft. |
+| `NO_TOPIC` | Its topic is not in the bundle, or no topic refers to it. |
+| `NOT_INTERPRETED` | `path` is the topic itself: its text was not interpreted, so images it refers to outside its own folder are not known. |
+| `NOT_IN_BUNDLE` | Only in a preview: a topic refers to it, and the bundle does not say why it is missing. |
+
+A `path` that looks like a credential is given as `[redacted]`. The texts of
+earlier versions and the results of design checks are never in a bundle, not in its
+history either; what a person answered to such a result stays as a comment. If the
+version of a topic is not known at the moment, `manifest.warnings` names the topic
+with `DESIGN_VERSION_UNKNOWN`. Reading the topics for an export records a new text
+as a version, like every other read. A topic that is changed on disk at that very
+moment ends the export with `PROJECT_CHANGED`; ask again.
+
+FlowBoard 5.4.3, which has no design topics, imports such a bundle and ignores both
+sections and the references; its preview shows the warning
+`DESIGN_NEEDS_TOPIC_SUPPORT`.
+
 ### POST /api/projects/:name/export
 
 Explicitly retries a reviewed export when canonical project content contains
@@ -267,12 +305,23 @@ availability. `fileList` names every content path the import would write
 optional `importProjectMd=true` query parameter previews the opted-in
 placement.
 
+`design` is `null` for a bundle that has nothing to do with design topics, otherwise
+`{ topics, images, imageBytes, omitted, warnings, notIncluded }`: the topics with
+their versions, how many images are imported, everything that is missing by name
+(see [above](#design-topics-in-a-bundle)), references of tasks to a topic, version
+or element that is not there, and what never travels. Sensitive images are listed
+as left out, which is what the recommended mode does. A bundle made before
+FlowBoard had topics is looked at the same way.
+
 Content outside the import boundary is a **422** preview error
 (`IMPORT_PATH_FORBIDDEN`): `files` entries must be Markdown (`.md`) at the root
 (`PROJECT.md`, `DECISIONS.md`) or below `context/` / `specs/`, and the spec
 index (`_index.json`, any case, any section) is server-managed runtime state.
 History in which an answer has no question, or precedes its question in replay
-order, is reported as `REFERENCE_MISSING` / `REFERENCE_ORDER_INVALID`. A body
+order, is reported as `REFERENCE_MISSING` / `REFERENCE_ORDER_INVALID`. So is what
+could not be stored: a file in the place of a folder (`PATH_CONFLICT`), a name the
+file system does not allow (`PATH_TOO_LONG`), and a title, tag, link, checkpoint or
+design reference that is too long for a task (`LIMIT_EXCEEDED`). A body
 nested deeper than 64 levels is a **400** `BUNDLE_TOO_DEEP`. Preview is read-only: it does not append HZL events/audits,
 write metadata or files, or activate a project.
 
@@ -318,9 +367,19 @@ stores bundle content. While an import journal is non-committed, the same
 destination is reserved against ordinary `POST /api/projects` creation; a
 matching failed import can resume when its lifecycle-start marker permits it.
 
+**Design topics.** Each topic gets the version the bundle names, so that the
+references of tasks fit and the next change counts on from there. A version is a
+number from 1 to 1,000,000. A reference to a higher version than the topic has is
+imported without a version; one to a topic or element that is not there is kept,
+as it is when the topic goes missing in a project. Images pass the check of an
+[upload](design.md#images) and are only written where a topic of the bundle refers
+to them, or to the folder of one in `context/design-assets/`. An invalid image
+refuses the bundle (**422**). The answer contains `design` like the preview, for
+what was imported.
+
 When sensitive findings exist, `sensitiveMode=redact` is the default and
 replaces only detected values with a stable redaction marker while preserving
-the surrounding portable text. `sensitiveMode=allow` imports unchanged content
+the surrounding portable text; an image with a finding is left out. `sensitiveMode=allow` imports unchanged content
 only with the exact `X-FlowBoard-Sensitive-Confirmation` header value
 `I UNDERSTAND AND WANT TO IMPORT UNCHANGED`. Journal provenance records the
 chosen mode and a finding count only — never secret values or snippets.

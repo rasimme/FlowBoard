@@ -222,8 +222,11 @@ What happens to a reference:
   version and element; a delegated subtask inherits them. Nobody holds on to the
   version for the new task yet.
 - **Deleting tasks** leaves topics, their versions and images alone.
-- **Export:** a project bundle does not contain references yet. The topic files
-  are in it.
+- **Export and import:** a project bundle contains a task's own reference with
+  version, element and `pinned`, and the version number of each topic, so the
+  tasks of the imported project refer to the same versions. The texts of earlier
+  versions are not in it: a task that holds on to one gets the current text and a
+  notice. See [export](projects.md#design-topics-in-a-bundle).
 
 As long as a task refers to a topic or version, or has a result on one, also from the
 trash, the number of the topic is not given away and an edit of the file does not
@@ -283,8 +286,10 @@ subtask that only inherited its reference gets it as its own when it is complete
 a result, so a change at the parent does not touch it.
 
 The comment with the note and the question have `design: { project, topic, version,
-result, scope, element? }`, which tells them from others. It is not part of a project
-bundle yet, and neither is `designCheck`. An earlier FlowBoard version ignores results:
+result, scope, element?, at }`, which tells them from others. None of this is in a
+project bundle: not `designCheck`, nor these comments and questions in its history.
+What a person answered stays, as a comment. So no topic is `checked` after an import,
+and no deviation is asked again. An earlier FlowBoard version ignores results:
 one it leaves on a task it opened, or gave another topic, does not count here, but it
 does if that version also completed the task again.
 

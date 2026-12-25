@@ -629,10 +629,13 @@ async function projects({ api, base, projectsDir, dbPath }) {
     assert.equal((await api('POST', '/projects', { name: 'stuck' })).status, 201);
     assert.equal(await exists('stuck', '/D-001?version=1'), 404);
   });
+  // The bundle was made when the topic had version 2, and brings that number
+  // (T-543-8). Version 1 would be one that was left under the name.
   await check('an import that is stopped and continued inherits nothing either', async () => {
     const whole = async name => {
       const topic = (await api('GET', design(name, '/D-001'))).body;
-      assert.deepEqual([topic.content, topic.version], ['# Old two\n', 1], name);
+      assert.deepEqual([topic.content, topic.version], ['# Old two\n', 2], name);
+      assert.equal(await exists(name, '/D-001?version=1'), 404, name);
     };
     await leaveVersions('stopped');
     await cannotSetAside(async () => assert.equal((await importAs('stopped')).status, 503));
@@ -668,7 +671,8 @@ async function projects({ api, base, projectsDir, dbPath }) {
     const imported = await importAs('copy');
     assert.equal(imported.status, 201, JSON.stringify(imported.body));
     const topic = (await api('GET', design('copy', '/D-001'))).body;
-    assert.deepEqual([topic.content, topic.version], ['# Old two\n', 1]);
+    assert.deepEqual([topic.content, topic.version], ['# Old two\n', 2]);
+    assert.equal(await exists('copy', '/D-001?version=1'), 404);
   });
 }
 
