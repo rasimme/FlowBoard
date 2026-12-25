@@ -238,8 +238,11 @@ function createReferenceRequests({ reader, versions, projectFound, checkMs = CHE
    * Middleware for the routes that create and change tasks. Topics are read
    * here, before the route starts, so that the route itself does not yield.
    * It leaves on `req.taskDesign`:
-   *   fields(task, before)  what the route passes on for this part of the body:
-   *                         `{}`, `{ design: null }` or `{ design: {…} }`
+   *   fields(task, before, inheritable)
+   *                         what the route passes on for this part of the body:
+   *                         `{}`, `{ design: null }` or `{ design: {…} }`.
+   *                         `before` is what an existing task shows,
+   *                         `inheritable` what its parent does
    *   answer()              `{ warnings }` if the body had a `design`, else `{}`
    * @param {(req: object) => object|null} [currentOf] what the task shows now
    */
@@ -266,13 +269,13 @@ function createReferenceRequests({ reader, versions, projectFound, checkMs = CHE
       read.set(task, { prepared, label });
     }
     req.taskDesign = {
-      fields(task, before = null) {
+      fields(task, before = null, inheritable = null) {
         if (!read.has(task)) return {};
         if (isInherited(task.design, before)) return {};
         const { prepared, label } = read.get(task);
         const settled = settle(request, prepared, before);
         if (settled.fields.design && task.design.inheritedFrom) {
-          settled.warnings.push('design has inheritedFrom, but is not what the task inherits now: it was saved as its own reference. Send null to inherit again.');
+          settled.warnings.push(`design has inheritedFrom, but it was saved as the task's own reference and does not follow a parent.${inheritable ? ' Send null to inherit again.' : ''}`);
         }
         warnings.push(...settled.warnings.map(text => label + text));
         return settled.fields;

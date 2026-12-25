@@ -24,6 +24,7 @@ const LIMITS = Object.freeze({
   idleMs: 60 * 1000,             // the parser process ends after this
   imageMs: 2000,                 // one topic waits this long for its images
   listImageMs: 500,              // and a whole list this long
+  noteMs: 5000,                  // a text waits this long for its images to be noted for a task
   referMs: 3000,                 // earlier versions are searched this long for a path
   cacheBytes: 16 * 1024 * 1024,
   cacheEntries: 500,
@@ -78,6 +79,7 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
   const cache = new Map();
   const slow = new Set();      // files whose text could not be interpreted
   let cachedBytes = 0;
+  let noting = Promise.resolve();   // the images identify has noted, in a row
   let formatModule = null;
   let changesModule = null;
   const format = () => (formatModule ||= import('./design-format.mjs'));
@@ -102,8 +104,10 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
     forget(revision);
     const entry = { bytes, failedAt: 0, value: null, until };
     const drop = () => { if (cache.get(revision) === entry) forget(revision); };
+    let unwanted = false;
     const wanted = () => {
       if (Date.now() < entry.until) return true;
+      unwanted = true;
       drop(); // at once, so nobody joins it
       return false;
     };
@@ -117,6 +121,7 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
         return { reason: REASONS[error.code] || 'it cannot be interpreted', failed: error.code !== 'PARSE_START' };
       },
     ).then(value => (entry.value = value));
+    if (unwanted) return entry; // its time was up on the way here
     cache.set(revision, entry);
     cachedBytes += bytes;
     for (const key of cache.keys()) {
@@ -352,10 +357,11 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
   }
 
   // The checksums of the images a text refers to that was recorded just now.
-  async function noteImages(scanned, id, topic, state) {
+  // `options`: a deadline of the caller, see interpret.
+  async function noteImages(scanned, id, topic, state, options) {
     if (!state?.version || !images) return;
     const { noticeList } = await format();
-    const { parsed } = await interpret(state, { notices: noticeList(), name: topic.fileName });
+    const { parsed } = await interpret(state, { notices: noticeList(), name: topic.fileName, ...options });
     await lookAtImages(scanned, id, state, parsed, fileLookup(scanned.projectDir), { left: limit.imageMs });
   }
 
@@ -398,10 +404,19 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
      * topic. `version` is null if it is not known at the moment, `gone` says that
      * the file is not there or not read. `wait.patient` says whether to wait for
      * the versions, and is unset once that was in vain.
+     *
+     * This can be the first look at an edit, so its images are noted as for
+     * every other one. Nobody waits for that; one topic after the other, so that
+     * many of them do not hold up the parser.
      */
     async identify(projectName, topicIdAsWritten, wait) {
       const { id, scanned, topic } = await find(projectName, topicIdAsWritten);
       const state = topic ? current(scanned, topic, wait) : null;
+      if (images && state?.version) {
+        const options = { deadline: Date.now() + limit.noteMs, giveUp: true };
+        noting = noting.then(() => noteImages(scanned, id, topic, state, options))
+          .catch(error => console.warn('[design] images not noted:', error.message));
+      }
       let version = state?.version ?? null;
       if (state?.unversioned) wait.patient = false;
       // An unread edit has no number yet, and the one before it would be wrong.

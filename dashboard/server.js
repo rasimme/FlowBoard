@@ -3506,7 +3506,8 @@ app.put('/api/projects/:name/tasks/:id', taskDesign(req => hzlService.getTask(re
     }
     hzlUpdates.trashedAt = raw || null;
   }
-  Object.assign(hzlUpdates, req.taskDesign.fields(updates, task.design));
+  const parent = task.parentId && hzlService.getTask(req.params.name, task.parentId, { includeArchived: true });
+  Object.assign(hzlUpdates, req.taskDesign.fields(updates, task.design, parent?.design));
 
   try {
     const updatedTask = hzlService.updateTask(req.params.name, req.params.id, hzlUpdates);

@@ -15,9 +15,11 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { DatabaseSync } = require('node:sqlite');
 const Database = require('libsql');
+const { createDesignImages } = require('./design-images.js');
 const { createDesignReader } = require('./design-reader.js');
 const { NO_TASK_REFERENCES, createDesignVersions } = require('./design-versions.js');
 const { createReferenceIndex, createReferenceRequests, ownReference, referencePatch, visibleReference } = require('./design-references.js');
+const { png } = require('./test-support/images.js');
 const { withIsolatedDashboard } = require('./test-support/server-harness.js');
 
 let passed = 0, failed = 0;
@@ -163,9 +165,10 @@ async function withRequests(fn, { checkMs, writeWaitMs = 1000 } = {}) {
   const db = new Database(dbPath);
   db.exec('PRAGMA journal_mode=WAL');
   const versions = createDesignVersions({ getDb: () => db, limits: { writeWaitMs } });
+  const resolveFile = (dir, file) => (fs.existsSync(path.join(dir, file)) ? { ok: true, resolved: path.join(dir, file) } : { ok: false, code: 404 });
   const reader = createDesignReader({
-    projectsDir: root, versions, limits: { script: path.join(__dirname, 'test-support', 'design-parser-fake.mjs') },
-    resolveFile: (dir, file) => (fs.existsSync(path.join(dir, file)) ? { ok: true, resolved: path.join(dir, file) } : { ok: false, code: 404 }),
+    projectsDir: root, versions, resolveFile, images: createDesignImages({ resolveFile, versions, settleMs: 0 }),
+    limits: { script: path.join(__dirname, 'test-support', 'design-parser-fake.mjs') },
   });
   const ask = async (body, before, reading = reader) => {
     const { fromBody } = createReferenceRequests({ reader: reading, versions, projectFound: () => true, checkMs });
@@ -175,7 +178,7 @@ async function withRequests(fn, { checkMs, writeWaitMs = 1000 } = {}) {
     return { designs: items.map(item => req.taskDesign.fields(item, before).design), warnings: req.taskDesign.answer().warnings };
   };
   try {
-    await fn({ dbPath, reader, ask, write: (id, text) => fs.writeFileSync(path.join(context, `${id}-x.md`), text) });
+    await fn({ context, db, dbPath, reader, versions, ask, write: (id, text) => fs.writeFileSync(path.join(context, `${id}-x.md`), text) });
   } finally {
     reader.close();
     db.close();
@@ -218,6 +221,29 @@ async function reading() {
       assert.deepEqual(topics.map(t => t.elements.length), [1, 1, 1, 1, 1]);
       await asked;
     });
+    await check('whichever way it is read: a version, changes, an image, and the noting of images', async () => {
+      const image = '- file: [x](x.png)\n';
+      const some = ids.slice(5, 9);
+      const text = (id, more) => `${LOAN}\n${image}\nfake:slow:300 ${more} ${id}\n`;
+      for (const id of some) write(id, text(id, 'older'));
+      await reader.listTopics('p');
+      const numbers = [];
+      for (const id of some) {
+        write(id, text(id, 'newer'));
+        const { version } = await reader.identify('p', id, { patient: true });
+        numbers.push(version);
+      }
+      const asked = Promise.all(some.map(id => ask(wanting(id))));
+      const [a, b, c, d] = some;
+      const [version, changes, referring, topic] = await Promise.all([
+        reader.getVersion('p', a, numbers[0]), reader.getChanges('p', b, numbers[1] - 1), reader.referring('p', c, 'x.png'), reader.getTopic('p', d),
+      ]);
+      assert.deepEqual([version.elements.length, version.version, version.currentVersion], [1, numbers[0], numbers[0]]);
+      assert.deepEqual([changes.to, changes.warnings, changes.changes.every(x => x.kind !== 'topic')], [numbers[1], [], true]);
+      assert.equal(referring?.id, c);
+      assert.equal(topic.elements.length, 1);
+      await asked;
+    });
     await check('an element the task already refers to in that version stays, a new one is left out', async () => {
       write('D-001', `${LOAN}\nfake:slow:1500\n`);
       const { version } = await reader.identify('p', 'D-001', { patient: true });
@@ -229,6 +255,59 @@ async function reading() {
     });
   }, { checkMs: 500 });
 
+  await check('nobody joins a text whose time ran out just when it was to be started', () => withRequests(async ({ reader, versions, write }) => {
+    write('D-001', LOAN);
+    await reader.identify('p', 'D-001', { patient: true });
+    const row = { ...versions.get('p', 'D-001', 1), revision: 'not read yet' };
+    const { now } = Date;
+    const start = now();
+    let calls = 0;
+    Date.now = () => start + calls++; // in time when the request looks, too late for the parser
+    try {
+      const gaveUp = reader.elementIds(row, 'D-001', start + 1);
+      const waits = reader.elementIds(row, 'D-001', start + 1e6);
+      assert.equal(await gaveUp, null);
+      assert.deepEqual([...await waits || []], ['loan']);
+    } finally { Date.now = now; }
+  }));
+  await check('a version that is first seen when a task refers to it keeps the checksums of its images', () => withRequests(async ({ ask, context, db, reader, write }) => {
+    const image = path.join(context, 'x.png');
+    const rows = () => { try { return db.prepare('SELECT version, path FROM design_images').all().map(r => `${r.version} ${r.path}`); } catch { return []; } };
+    write('D-001', LOAN);
+    await reader.getTopic('p', 'D-001');
+    fs.writeFileSync(image, png());
+    write('D-001', `${LOAN}\n- file: [x](x.png)\n\nfake:slow:200\n`);
+    const from = performance.now();
+    const { designs, warnings } = await ask({ title: 'x', design: { topic: 'D-001' } });
+    assert.ok(performance.now() - from < 150, 'the task does not wait for it');
+    assert.deepEqual([designs[0].version, warnings], [2, []]);
+    for (let i = 0; i < 100 && !rows().length; i++) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepEqual(rows(), ['2 x.png']);
+    fs.writeFileSync(image, png({ size: 5000 }));
+    assert.equal((await reader.getTopic('p', 'D-001')).images[0].replaced, true);
+  }));
+  await check('edits, tasks and every way of reading at once: all are answered, no version is above the current one', () => withRequests(async ({ ask, context, reader, versions, write }) => {
+    fs.writeFileSync(path.join(context, 'x.png'), png());
+    const text = n => `${LOAN}\nText ${n}.\n\n- file: [x](x.png)\n\nfake:slow:${n % 5 ? 1 : 60}\n`;
+    write('D-001', text(0));
+    await reader.getTopic('p', 'D-001');
+    const work = [];
+    for (let n = 1; n <= 60; n++) {
+      write('D-001', text(n));
+      const { version } = versions.latest('p', 'D-001');
+      work.push(
+        ask(wanting('D-001'), n % 2 ? null : { topic: 'D-001', version: 1 }).then(({ designs }) => assert.ok(designs[0].version >= 1)),
+        reader.getVersion('p', 'D-001', version).then(v => assert.ok(v.currentVersion >= v.version && v.elements.length === 1, `${v.version} of ${v.currentVersion}`)),
+        reader.getChanges('p', 'D-001', 1).then(c => assert.ok(c.currentVersion >= c.to && !c.warnings.length)),
+        reader.referring('p', 'D-001', 'x.png').then(found => assert.ok(found)),
+        reader.getTopic('p', 'D-001').then(t => assert.equal(t.elements.length, 1)),
+      );
+      if (n % 3 === 0) await new Promise(resolve => setImmediate(resolve));
+    }
+    let timer;
+    const late = new Promise((_, reject) => { timer = setTimeout(reject, 20000, new Error('not all are answered')); });
+    await Promise.race([Promise.all(work), late]).finally(() => clearTimeout(timer));
+  }, { checkMs: 30 }));
   await check('a topic that changes while its element is checked: saved without the element, with a notice', () => withRequests(async ({ ask, reader, write }) => {
     write('D-001', 'found\n');
     await reader.getTopic('p', 'D-001');
@@ -442,8 +521,26 @@ async function family() {
         const { task, warnings } = await put(sub, { design: shown });
         assert.deepEqual(task.design, LOAN);
         assert.equal(warnings.length, 1);
-        assert.match(warnings[0], /not what the task inherits now.*its own/);
+        assert.match(warnings[0], /saved as the task's own reference/);
+        assert.equal(/Send null to inherit again/.test(warnings[0]), now !== null, 'only if there is something to inherit');
       }
+    });
+    await check('the notice does not advise to remove what is the only reference left', async () => {
+      const parent = await parentWith();
+      const sub = await child(parent);
+      const shown = await design(sub);
+      await ok('DELETE', `${tasks}/${parent}?mode=keep-children`);
+      const { task, warnings } = await put(sub, { design: shown });
+      assert.deepEqual([task.design, warnings.length], [LOAN, 1]);
+      assert.match(warnings[0], /saved as the task's own reference/);
+      assert.doesNotMatch(warnings[0], /null/);
+    });
+    await check('nor does it when a subtask is created as a copy of another', async () => {
+      const parent = await parentWith();
+      const { task, warnings } = await create('Copy', { parentId: parent, design: await design(await child(parent)) });
+      assert.deepEqual([task.design, warnings.length], [LOAN, 1]);
+      assert.match(warnings[0], /saved as the task's own reference/);
+      assert.doesNotMatch(warnings[0], /null|inherits now/);
     });
     await check('naming the inherited topic without a version stays with the version it showed', async () => {
       const sub = await child(await parentWith());
