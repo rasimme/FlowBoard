@@ -118,6 +118,7 @@ function createParserHost({ startMs, parseMs, parseRssMb, parseHeapMb, idleMs, s
     if (!child) return;
     child.unref();
     child.channel?.unref();
+    clearTimeout(idle); // it may be resting already; run() ends only the last one
     idle = setTimeout(stop, idleMs);
     idle.unref();
   }
@@ -154,7 +155,13 @@ function createParserHost({ startMs, parseMs, parseRssMb, parseHeapMb, idleMs, s
         pump();
       });
     },
-    close: stop,
+    /** Whoever still waits is answered; stop() alone would leave them waiting. */
+    close() {
+      const open = [current, ...queue.splice(0)].filter(Boolean);
+      current = null;
+      stop();
+      for (const job of open) job.reject(failure('PARSE_FAILED'));
+    },
   };
 }
 

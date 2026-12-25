@@ -271,6 +271,9 @@ function createReferenceRequests({ reader, versions, projectFound, checkMs = CHE
         if (isInherited(task.design, before)) return {};
         const { prepared, label } = read.get(task);
         const settled = settle(request, prepared, before);
+        if (settled.fields.design && task.design.inheritedFrom) {
+          settled.warnings.push('design has inheritedFrom, but is not what the task inherits now: it was saved as its own reference. Send null to inherit again.');
+        }
         warnings.push(...settled.warnings.map(text => label + text));
         return settled.fields;
       },

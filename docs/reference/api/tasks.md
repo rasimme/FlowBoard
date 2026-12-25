@@ -176,7 +176,8 @@ have both, and neither changes the other.
 - `null` removes the task's own reference; a subtask then inherits again.
 - `element` is the id of an element in that version of the topic.
 - An inherited reference sent back as it was read, with `inheritedFrom`, changes
-  nothing: the subtask goes on inheriting. Otherwise other fields are ignored.
+  nothing: the subtask goes on inheriting. If the parent has another one by now, it
+  becomes the subtask's own, and `warnings` says so. Other fields are ignored.
 
 **Read**, on every task: `"design": { "topic", "version", "element"?, "pinned",
 "inheritedFrom"? }` or `null`. A subtask without its own reference shows that of

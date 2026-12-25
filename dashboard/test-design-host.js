@@ -121,6 +121,26 @@ async function usedProcess() {
       assert.equal(received().length - before, 1);
     } finally { host.close(); }
   });
+  const answered = promise => Promise.race([outcome(promise), sleep(2500).then(() => 'never answered')]);
+  await check('the end of an idle time never meets a text, also if texts nobody wants came in between', async () => {
+    const host = createParserHost({ ...LIMITS, idleMs: 200, script: FAKE });
+    try {
+      await host.parse('# first');
+      for (let i = 0; i < 2; i++) assert.equal(await outcome(host.parse('# unwanted', () => false)), 'PARSE_UNWANTED');
+      assert.equal(await answered(host.parse('# fake:slow:600')), 'ok');
+      assert.equal(await answered(host.parse('# next')), 'ok');
+    } finally { host.close(); }
+  });
+  await check('closing answers the text at work and those that wait, and the next one is read', async () => {
+    const host = createParserHost({ ...LIMITS, script: FAKE });
+    try {
+      await host.parse('# first');
+      const open = ['# fake:slow:1000', '# waiting'].map(text => answered(host.parse(text)));
+      host.close();
+      assert.deepEqual(await Promise.all(open), ['PARSE_FAILED', 'PARSE_FAILED']);
+      assert.equal(await answered(host.parse('# later')), 'ok');
+    } finally { host.close(); }
+  });
   await check('a text that takes too long is not tried again', async () => {
     const host = fake();
     try {

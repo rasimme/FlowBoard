@@ -666,14 +666,20 @@ function _updateMetadata(ulid, newMetadata) {
   }
   // T-533: no-op guard. Nothing changed, so nothing is appended; the
   // projection already reflects this exact value.
-  if (_jsonDeepEqual(oldMeta, mergedMetadata)) return false;
+  const indexReference = () => _referenceIndex.set(ulid, current.project, mergedMetadata.flowboard?.design);
+  if (_jsonDeepEqual(oldMeta, mergedMetadata)) {
+    // The project may be another one all the same: taking back a failed move
+    // brings a subtask that was elsewhere into the project of its parent.
+    indexReference();
+    return false;
+  }
   const event = _eventStore.append({
     task_id: ulid,
     type: _EventType.TaskUpdated,
     data: { field: 'metadata', old_value: oldMeta, new_value: mergedMetadata },
   });
   _projectionEngine.applyEvent(event);
-  _referenceIndex.set(ulid, current.project, mergedMetadata.flowboard?.design);
+  indexReference();
   return true;
 }
 

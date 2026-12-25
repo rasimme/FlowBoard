@@ -433,6 +433,18 @@ async function family() {
       const { task } = await put(sub, { design: { ...await design(sub), version: 1 } });
       assert.deepEqual(task.design, { ...LOAN, version: 1 }, 'with another version it is a reference of its own');
     });
+    await check('one that is no longer what the parent has becomes its own, and the answer says so', async () => {
+      for (const now of [{ topic: 'D-002' }, null]) {
+        const parent = await parentWith();
+        const sub = await child(parent);
+        const shown = await design(sub);
+        await put(parent, { design: now });
+        const { task, warnings } = await put(sub, { design: shown });
+        assert.deepEqual(task.design, LOAN);
+        assert.equal(warnings.length, 1);
+        assert.match(warnings[0], /not what the task inherits now.*its own/);
+      }
+    });
     await check('naming the inherited topic without a version stays with the version it showed', async () => {
       const sub = await child(await parentWith());
       assert.deepEqual((await put(sub, { design: { topic: 'D-001', element: 'tool' } })).task.design, { ...LOAN, element: 'tool' });
@@ -729,10 +741,10 @@ async function indexed() {
   const { EventStore } = await import('hzl-core/events/store.js');
   try {
     await hzl.init(path.join(root, 'flowboard.db'));
-    for (const name of ['p', 'other']) { fs.mkdirSync(path.join(root, 'projects', name, 'specs'), { recursive: true }); hzl.createProject(name); }
+    for (const name of ['p', 'other', 'third']) { fs.mkdirSync(path.join(root, 'projects', name, 'specs'), { recursive: true }); hzl.createProject(name); }
     const compare = () => {
       const { topicIds, highestVersion, holdsVersion } = hzl.designReferenceQuestions;
-      for (const project of ['p', 'other']) {
+      for (const project of ['p', 'other', 'third']) {
         const rows = hzl.getCacheDb().prepare("SELECT json_extract(metadata, '$.flowboard.design') AS design FROM tasks_current WHERE project = ?").all(project)
           .filter(row => row.design).map(row => JSON.parse(row.design));
         assert.deepEqual(topicIds(project).sort(), [...new Set(rows.map(r => r.topic))].sort(), project);
@@ -766,6 +778,18 @@ async function indexed() {
       hzl.moveTaskToProject('p', parent, 'other');
       compare();
       assert.deepEqual(hzl.designReferenceQuestions.topicIds('p'), ['D-001']);
+    });
+    await check('after such a move with a subtask that was in another project than its parent', async () => {
+      const parent = make('Parent of a stray', 'D-001', 8);
+      const stray = make('Stray', 'D-003', 9, { parentId: parent });
+      hzl.getCacheDb().prepare("UPDATE tasks_current SET project = 'third' WHERE task_id = ?").run(hzl.getTaskUlid('p', stray));
+      await hzl.rebuildCache();
+      compare();
+      assert.ok(hzl.designReferenceQuestions.holdsVersion('third', 'D-003', 9));
+      failing(1, () => hzl.moveTaskToProject('p', parent, 'other'));
+      compare();
+      hzl.moveTaskToProject('p', parent, 'other');
+      compare();
     });
     await check('after a re-parent that is taken back', () => {
       const parent = make('Second parent', 'D-002', 3);
