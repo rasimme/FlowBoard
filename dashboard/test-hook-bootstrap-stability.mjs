@@ -83,8 +83,9 @@ try {
   writeFileSync(projectMd, '')
   binding = 'session'
   const sessionContent = await run()
-  assert.notEqual(sessionContent, first, 'binding changes intentionally change context')
-  assert.equal(await run(), sessionContent, 'session-bound context is deterministic too')
+  assert.equal(sessionContent, first, 'another binding layer for the same project leaves the document byte-identical (T-543-5)')
+  binding = null
+  assert.notEqual(await run(), first, 'without a reported binding there is no binding line')
   activeProject = null
   const noProject = await run()
   assert(noProject.includes('FlowBoard: activate project <name>'))

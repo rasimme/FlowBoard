@@ -3,7 +3,8 @@
  * the rules manifest) stays the same, character for character, whatever happens
  * to topics, versions, references and tasks. A change there would make the model
  * read the whole conversation anew. Topics reach an agent only in the answers to
- * its own requests.
+ * its own requests. Nor does it change when a session is bound to the project its
+ * agent already has, or lets go of it (ADR-0039).
  *
  * Against a running dashboard of its own, with the real project-context hook. A
  * change of PROJECT.md is the counter-check: that one has to show.
@@ -24,6 +25,8 @@ const { png } = require('./test-support/images.js')
 
 const AGENT = 'context-reader'
 const SESSION = `agent:${AGENT}:main`
+// Sessions that have the project from their agent until the step named here.
+const UNBOUND = Object.fromEntries(['claim', 'start', 'activation'].map(by => [by, `agent:${AGENT}:first-${by}`]))
 
 await withIsolatedDashboard(async ({ api, base, projectsDir }) => {
   const ok = async (method, url, body) => {
@@ -42,6 +45,7 @@ await withIsolatedDashboard(async ({ api, base, projectsDir }) => {
   const everything = async () => ({
     session: await injected(SESSION),
     agent: await injected(undefined),
+    ...Object.fromEntries(await Promise.all(Object.entries(UNBOUND).map(async ([by, key]) => [`first ${by}`, await injected(key)]))),
     rules: (await ok('GET', '/projects/p/rules')).manifest,
   })
 
@@ -52,11 +56,15 @@ await withIsolatedDashboard(async ({ api, base, projectsDir }) => {
   await ok('PUT', '/status', { agentId: AGENT, project: 'p', sessionKey: SESSION })
 
   const before = await everything()
-  for (const [name, binding] of [['session', 'session'], ['agent', 'agent']]) {
+  const texts = Object.keys(before).filter(part => part !== 'rules')
+  for (const name of texts) {
     assert.ok(before[name].startsWith('# Active Project: p\n'), `the active project is injected: ${before[name].slice(0, 200)}`)
-    assert.ok(before[name].includes(`Binding: ${binding} `) && before[name].includes('KNOWLEDGE-OF-THE-PROJECT'))
+    assert.ok(before[name].includes('\nBinding: ') && before[name].includes('KNOWLEDGE-OF-THE-PROJECT'))
     assert.ok(before[name].includes(before.rules.split('\n')[0]) && before[name].includes('- `design` — '), 'with the rules manifest')
   }
+
+  const layer = async key => (await ok('GET', `/status?agentId=${AGENT}&sessionKey=${key}`)).binding
+  for (const key of [SESSION, ...Object.values(UNBOUND)]) assert.equal(await layer(key), key === SESSION ? 'session' : 'agent')
 
   let steps = 0
   const step = async (what, work) => {
@@ -93,12 +101,30 @@ await withIsolatedDashboard(async ({ api, base, projectsDir }) => {
   await step('moving the task to the new version', () => ok('PUT', `${tasks}/${task.id}`, { design: { topic: topic.id, version: 3 } }))
   await step('a comment', () => ok('POST', `${tasks}/${task.id}/comment`, { agent: AGENT, message: 'COMMENT-TEXT' }))
   await step('completing the task', () => ok('POST', `${tasks}/${task.id}/complete`, { agent: AGENT, sessionKey: SESSION }))
+
+  // The layer changes and the project does not.
+  const binds = (what, key, work) => step(`${what}, which binds the session`, async () => {
+    assert.equal(await layer(key), 'agent')
+    await work()
+    assert.equal(await layer(key), 'session')
+  })
+  const [one, two] = [await ok('POST', tasks, { title: 'One', status: 'open' }), await ok('POST', tasks, { title: 'Two', status: 'open' })]
+  await binds('the first claim with a session key', UNBOUND.claim, () => ok('POST', `${tasks}/${one.task.id}/claim`, { agent: AGENT, sessionKey: UNBOUND.claim }))
+  await ok('POST', `${tasks}/${one.task.id}/complete`, { agent: AGENT })
+  await binds('the first start with a session key', UNBOUND.start, async () => {
+    assert.equal((await ok('POST', '/workflows/start', { agent: AGENT, project: 'p', sessionKey: UNBOUND.start })).claimed.id, two.task.id)
+  })
+  await binds('activating the same project', UNBOUND.activation, () => ok('PUT', '/status', { agentId: AGENT, project: 'p', sessionKey: UNBOUND.activation }))
+  for (const key of [SESSION, ...Object.values(UNBOUND)]) {
+    await step(`letting go of the session binding (${key.split(':').pop()})`, () => ok('PUT', '/status', { agentId: AGENT, project: null, sessionKey: key }))
+    assert.equal(await layer(key), 'agent')
+  }
   await step('an entry about the session', () => ok('POST', '/projects/p/sessions', { agent: AGENT, summary: 'SESSION-TEXT' }))
   await step('removing the topic file', async () => { fs.rmSync(path.join(projectsDir, 'p', topic.file)); await ok('GET', '/projects/p/design') })
 
   fs.writeFileSync(projectMd, '# P\n\n## Goal\n\nOTHER-KNOWLEDGE\n')
   const after = await everything()
-  for (const part of ['session', 'agent']) {
+  for (const part of texts) {
     assert.notEqual(after[part], before[part])
     assert.ok(after[part].includes('OTHER-KNOWLEDGE'), 'the counter-check: a change of PROJECT.md shows')
   }

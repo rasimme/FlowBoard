@@ -149,6 +149,21 @@ without it are unaffected, and the agent-level binding is never written on
 these paths. A new binding changes the injected context once, on the next run.
 The claim itself does not record which session made it.
 
+## Amendment: the injected context does not name the layer (T-543-5)
+
+The hook rendered `Binding: session` or `Binding: agent` (Decision 7). Which layer
+answers changes in the middle of a session although the project stays the same: on
+the first claim or start with a session key, on `PUT /api/status` for the project
+the agent already has, on deactivating it for the session and on idle expiry. Each time the injected
+context changed, and with it the start of the prompt, so the model's prompt cache
+was lost. The hook now renders one fixed sentence for both layers; it says that the
+project is active for this run and names the `GET /api/status` call whose `binding`
+tells the layer. This replaces the rendering in Decision 7, and it narrows a
+sentence of the T-520 amendment: a new binding changes the injected context only
+if it changes the project. Bindings, their resolution and the API stay as they are,
+and without a reported binding there is still no line. Installing this version
+changes the context once.
+
 ## See also
 
 - [ADR-0001](0001-live-inject-bootstrap.md) — live-injected bootstrap from the canonical row

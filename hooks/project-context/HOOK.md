@@ -27,9 +27,10 @@ the local API.
    recovery windows. An authoritative `null` from the API means "no project
    active" and never triggers the file fallback.
 4. Builds the bootstrap document in memory:
-   - `# Active Project: <name>` header, followed by a `Binding: session|agent`
-     line when the server reports which binding layer answered (ADR-0039).
-     The raw session key is never written into the document.
+   - `# Active Project: <name>` header, followed by a `Binding:` line
+     when the server reports a binding (ADR-0039). The line is the same for both
+     layers and says how to ask which one answers, so that a change of the layer
+     alone leaves the document as it is. The raw session key is never written into the document.
    - `## Identity` section with the agent's canonical id
    - Rules manifest (lazy-load index — see `dashboard/rules-api.js`)
    - Static Task State directive: fetch tasks live via the workflow or Tasks API;

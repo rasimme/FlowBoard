@@ -4,7 +4,7 @@
  *
  * `agent:bootstrap` carries an optional `sessionKey`. The hook must pass it to
  * `GET /api/status` so a session-scoped activation reaches the run that made
- * it, render `Binding: session|agent` in the injected bootstrap, and never
+ * it, render the same `Binding:` line for both layers (T-543-5), and never
  * print the raw session key into model context. The T-168 workspace-first
  * agentId precedence must stay exactly as it is.
  *
@@ -56,6 +56,10 @@ async function runHook({ context, status }) {
   }
 }
 
+// T-543-5: what the line promises has to be true for either layer.
+const bindingLine = (content) => content.split('\n').find(line => line.startsWith('Binding:')) || '';
+const rendered = {};
+
 const statusUrl = (urls) => urls.find(u => u.includes('/api/status')) || '';
 
 // ---------------------------------------------------------------------------
@@ -70,7 +74,8 @@ section('no sessionKey in context — today\'s request, unchanged');
   check(url.includes('agentId=main'), 'status request carries the agentId');
   check(!url.includes('sessionKey'), 'no sessionKey parameter when the context has none');
   check(content.includes('# Active Project: flowboard'), 'active project header is rendered');
-  check(content.includes('Binding: agent'), 'agent binding is rendered');
+  rendered.agent = bindingLine(content);
+  check(rendered.agent !== '', 'the binding line is rendered for an agent binding');
 }
 
 // ---------------------------------------------------------------------------
@@ -84,7 +89,10 @@ section('sessionKey in context — forwarded and encoded');
   const url = statusUrl(urls);
   check(url.includes(`sessionKey=${encodeURIComponent(SESSION_KEY)}`), 'sessionKey is appended URL-encoded');
   check(url.includes('agentId=dev-botti'), 'agentId is still the workspace-derived id');
-  check(content.includes('Binding: session'), 'session binding is rendered');
+  rendered.session = bindingLine(content);
+  check(rendered.session !== '' && rendered.session === rendered.agent, 'the same line is rendered for a session binding');
+  check(/this OpenClaw session or through the agent as a whole/.test(rendered.session) && /can change/.test(rendered.session), 'it says that it may be either layer');
+  check(/`GET \/api\/status\?agentId=<agentId>&sessionKey=<[^>]+>`/.test(rendered.session) && /`binding`/.test(rendered.session), 'it names the call that tells the layer');
   check(!content.includes(SESSION_KEY), 'the raw session key is NOT printed into the bootstrap text');
   check(!content.includes('4711'), 'no fragment of the session key leaks into the bootstrap text');
 }

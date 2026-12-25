@@ -85,16 +85,19 @@ function normalizeSessionKey(value) {
   return key;
 }
 
-// T-487-2: tell the agent which layer its context came from, WITHOUT printing
-// the raw session key — the key is routing context, not model-facing content.
+// T-487-2: tell the agent how far its context reaches, WITHOUT printing the raw
+// session key — the key is routing context, not model-facing content.
+// T-543-5: the same sentence for both layers. Which one answers changes while a
+// session works (a first claim or start with a session key, deactivating it for the
+// session, the idle expiry), and a line that changed with it would make the model read the whole
+// conversation anew although the project is the same (ADR-0039, amendment).
+const BINDING_LINE = "Binding: this project is active for this run, through this OpenClaw session or through the agent as a whole. "
+  + "Which of the two can change while you work: `binding` in the answer to "
+  + "`GET /api/status?agentId=<agentId>&sessionKey=<this run's OpenClaw session key>` says `session` or `agent` "
+  + "(omit `sessionKey` only when this run has none).";
+
 function buildBindingLine(binding) {
-  if (binding === "session") {
-    return "Binding: session — this project is active for the current OpenClaw session only; other sessions of this agent keep their own context.";
-  }
-  if (binding === "agent") {
-    return "Binding: agent — this project is active for every session of this agent that has no session-scoped binding.";
-  }
-  return "";
+  return binding === "session" || binding === "agent" ? BINDING_LINE : "";
 }
 
 function buildIdentitySection(agentId) {
@@ -454,8 +457,8 @@ async function buildBootstrapContent(workspaceDir, agentId, pluginConfig = {}, s
   } catch {}
 
   // T-487-2: the binding line sits directly under the header so the agent sees
-  // in one place *which* project is active and *how far* that activation
-  // reaches. Only rendered when the server reported a binding.
+  // in one place *which* project is active and where to ask *how far* that
+  // activation reaches. Only rendered when the server reported a binding.
   const bindingLine = buildBindingLine(apiResult.binding);
   const header = bindingLine ? `# Active Project: ${projectName}\n\n${bindingLine}\n` : `# Active Project: ${projectName}\n`;
 
