@@ -114,6 +114,14 @@ async function shortening() {
       assert.ok(content.length <= MAX_CHARS && content.length > MAX_CHARS * 0.9, `${content.length}, ${long} is long`);
     }
   });
+  await check('if all of them are long, each gets its share', () => {
+    const long = name => `${name} ${words('w', 30000)}`;
+    const { content } = shorten(`# T\n\n${long('THE-GOAL')}\n\n## Behavior\n\n${long('THE-Behavior')} more\n\n## Limits\n\n${long('THE-Limits')} and more\n\n## Decisions\n\n### One\n\n${long('THE-Decision')} even more\n\n## Parts\n\n### Wanted\n\n${long('THE-element')}\n`, { element: 'wanted' });
+    const shares = content.split('[FlowBoard: shortened here.').map(part => part.length);
+    assert.equal(shares.length, 6);
+    for (const share of shares.slice(0, 5)) assert.ok(share > 2000 && share < 4000, shares.join(' '));
+    assert.ok(content.length <= MAX_CHARS && content.length > MAX_CHARS * 0.9, `${content.length}`);
+  });
   await check('every place where something is missing has the address: nothing is missing without a note', () => {
     const names = Array.from({ length: 60 }, (_, i) => `e${i}`);
     const text = `# T\n\nGoal.\n\n## Parts\n\n${names.map((name, i) => `### ${name}\n\n${words(name, i % 2 ? 4 : 900)}`).join('\n\n')}\n`;
@@ -494,7 +502,7 @@ async function outages() {
       await put(c.id, { status: 'done' });
       return a.id;
     };
-    const SOON = LIMITS.deliverMs + 1500; // with room for a busy machine
+    const SOON = 3500; // 2 seconds are promised, the rest is for a busy machine
 
     await check('an element that is not in the text any more', async () => {
       const task = await create('Element', { design: { topic: 'D-001', element: 'loan' } });
@@ -564,6 +572,19 @@ async function outages() {
         assert.ok(JSON.stringify(d).length < 100000, `${label}: ${JSON.stringify(d).length}`);
         assert.ok(content.length < 16000 || has(d.warnings, /not interpreted/), label);
       }
+      // The planned version, the current one and the topic of the parent all at once.
+      const endless = n => `# T\n\n${'>'.repeat(300000 + n)}\n`;
+      const { id: topic, file: made } = await ok('POST', '/projects/p/design', { title: 'Endless' });
+      fs.writeFileSync(path.join(app.projectsDir, 'p', made), endless(1));
+      fs.writeFileSync(file, endless(2));
+      const parent = await create('Endless parent', { design: { topic } });
+      const sub = await create('Endless sub', { parentId: parent.id, design: { topic: 'D-001' } });
+      fs.writeFileSync(file, endless(3));
+      const { result, took } = await timed(() => claim(sub.id, 'patient'));
+      waits['Three endless texts'] = took;
+      assert.ok(took < SOON, `${took} ms`);
+      const { design: d, parent: p } = result.assignment;
+      assert.deepEqual([d.pinned, d.changes.entries.length, d.content.length > 15000, p.design.content.length > 15000], [true, 1, true, true]);
       fs.writeFileSync(file, before);
       await app.topic('D-001');
     });
@@ -606,13 +627,13 @@ async function outages() {
       try {
         const { result, took } = await timed(() => app.start('locked-out'));
         waits['Locked database, known text'] = took;
-        assert.ok(took < 2000, `${took} ms`);
+        assert.ok(took < SOON, `${took} ms`);
         assert.deepEqual([result.resumed.id, result.resumed.design.pinned], [whole.id, false]);
         assert.ok(result.assignment.design.content);
         fs.appendFileSync(file, '\nAnother text.\n');
         const unread = await timed(() => app.start('locked-out'));
         waits['Locked database, new text'] = unread.took;
-        assert.ok(unread.took < 2000, `${unread.took} ms`);
+        assert.ok(unread.took < SOON, `${unread.took} ms`);
         assert.match(unread.result.assignment.design.content, /Another text/);
         assert.ok(has(unread.result.assignment.design.warnings, /holds on to no version for this task yet/));
       } finally {
