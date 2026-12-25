@@ -255,6 +255,7 @@ async function gone() {
   });
 }
 
+process.exitCode = 1; // until the end is reached: a promise that never settles ends the process
 (async () => {
   await editing();
   await numbers();

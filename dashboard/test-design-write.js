@@ -671,6 +671,7 @@ async function projects({ api, base, projectsDir, dbPath }) {
   });
 }
 
+process.exitCode = 1; // until the end is reached: a promise that never settles ends the process
 (async () => {
   await withIsolatedDashboard(dashboard, { prefix: 'flowboard-design-write-' });
   await unusual();

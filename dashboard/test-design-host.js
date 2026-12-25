@@ -241,6 +241,7 @@ async function orphan() {
   });
 }
 
+process.exitCode = 1; // until the end is reached: a promise that never settles ends the process
 (async () => {
   try {
     await usedProcess();

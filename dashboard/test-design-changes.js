@@ -227,6 +227,7 @@ async function speed() {
   });
 }
 
+process.exitCode = 1; // until the end is reached: a promise that never settles ends the process
 (async () => {
   ({ parseTopic } = await import('./design-format.mjs'));
   ({ diffTopics } = await import('./design-changes.mjs'));

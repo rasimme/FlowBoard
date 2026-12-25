@@ -214,6 +214,7 @@ async function served({ api }) {
     'a checkpoint holds 256 characters, a comment holds the details');
 }
 
+process.exitCode = 1; // until the end is reached: a promise that never settles ends the process
 (async () => {
   decision();
   format();
