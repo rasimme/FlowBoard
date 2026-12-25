@@ -158,7 +158,7 @@ async function units() {
 }
 
 /** Reading `design` alone, over throwaway topics, with a parser that can be slow. */
-async function withRequests(fn, { checkMs, writeWaitMs = 1000, onResolve } = {}) {
+async function withRequests(fn, { checkMs, writeWaitMs = 1000, onResolve, limits } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-reference-requests-'));
   const context = path.join(root, 'p', 'context');
   fs.mkdirSync(context, { recursive: true });
@@ -172,7 +172,7 @@ async function withRequests(fn, { checkMs, writeWaitMs = 1000, onResolve } = {})
   };
   const reader = createDesignReader({
     projectsDir: root, versions, resolveFile, images: createDesignImages({ resolveFile, versions, settleMs: 0 }),
-    limits: { script: path.join(__dirname, 'test-support', 'design-parser-fake.mjs') },
+    limits: { script: path.join(__dirname, 'test-support', 'design-parser-fake.mjs'), ...limits },
   });
   const ask = async (body, before, reading = reader) => {
     const { fromBody } = createReferenceRequests({ reader: reading, versions, projectFound: () => true, checkMs });
@@ -298,9 +298,16 @@ async function reading() {
     await withRequests(async ({ ask, reader, write }) => {
       write('D-001', `${LOAN}\n${Array.from({ length: count }, (_, i) => `- file: [x](i/${i}.png)`).join('\n')}\n`);
       await ask({ title: 'x', design: { topic: 'D-001' } });
-      while (all < count) { inOneGo = 0; await new Promise(resolve => setImmediate(resolve)); most = Math.max(most, inOneGo); }
+      const until = Date.now() + 60000;
+      while (all < count) {
+        assert.ok(Date.now() < until, `only ${all} of ${count} files looked up in a minute`);
+        inOneGo = 0;
+        await new Promise(resolve => setImmediate(resolve));
+        most = Math.max(most, inOneGo);
+      }
       await reader.getTopic('p', 'D-001');
-    }, { onResolve: () => { inOneGo += 1; all += 1; } });
+      // The reader gives up noting after a while, which a busy computer can reach.
+    }, { onResolve: () => { inOneGo += 1; all += 1; }, limits: { noteMs: 60000 } });
     assert.ok(most < count, `${most} files looked up in one go`);
   });
   await check('edits, tasks and every way of reading at once: all are answered, no version is above the current one', () => withRequests(async ({ ask, context, reader, versions, write }) => {

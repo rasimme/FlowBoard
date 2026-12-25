@@ -68,9 +68,9 @@ async function run({ api, base, projectsDir, child }) {
       }
     })();
     const from = performance.now();
-    const answer = await api('GET', url);
+    let answer;
+    try { answer = await api('GET', url); } finally { done = true; }
     const took = performance.now() - from;
-    done = true;
     await poll;
     return { answer, took: Math.round(took), stall: Math.round(stall) };
   }
