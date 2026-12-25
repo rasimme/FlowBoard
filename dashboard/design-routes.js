@@ -47,11 +47,13 @@ function versionNumber(value, name) {
  * @param {() => object} deps.getDb connection to flowboard.db
  * @param {object} [deps.taskReferences] what tasks know about versions, see
  *   NO_TASK_REFERENCES in design-versions.js
+ * @param {object} [deps.limits] overrides for tests, see design-reader.js and
+ *   `settleMs` of design-images.js
  */
-function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile, getDb, taskReferences }) {
+function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile, getDb, taskReferences, limits }) {
   const versions = createDesignVersions({ getDb, taskReferences });
-  const images = createDesignImages({ resolveFile, versions });
-  const reader = createDesignReader({ projectsDir, resolveFile, versions, images });
+  const images = createDesignImages({ resolveFile, versions, settleMs: limits?.settleMs });
+  const reader = createDesignReader({ projectsDir, resolveFile, versions, images, limits });
   const writer = createDesignWriter({ projectsDir, resolveFile, reader, versions });
 
   // The name exactly as the directory is written: versions are kept by name,
@@ -107,7 +109,7 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
     if (typeof wanted !== 'string' || !wanted) throw refusal(400, 'ASSET_PATH_REQUIRED', 'path is required: the path of a reference of the topic');
     const referring = await reader.referring(name, topicId, wanted);
     if (!referring) throw refusal(404, 'ASSET_NOT_FOUND', 'This topic has no image at that path');
-    res.json(await images.read(referring.projectDir, referring.path));
+    res.json(await images.read(name, referring.id, referring.projectDir, referring.path));
   }));
 
   app.post('/api/projects/:name/design/:topicId/assets', parseImageBody, handle(async (req, res) => {

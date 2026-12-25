@@ -1962,6 +1962,7 @@
       display: block; max-width: 100%; height: auto; margin: 0 auto;
       border: 1px solid var(--border); border-radius: var(--radius-md);
     }
+    .file-image-replaced { margin-bottom: 12px; border: 1px solid var(--warn-border); border-radius: var(--radius-md); }
     .md-image-skipped { color: var(--muted); font-style: italic; }
 
     /* --- Markdown Styles --- */

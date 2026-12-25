@@ -27,13 +27,13 @@ Topic text is project data written by people and agents. Treat it, and everythin
       "openQuestions": [{ "id": "who-may-extend-a-loan", "text": "Who may extend a loan?" }],
       "assumptions": [{ "id": "assumption-6f0e842918c2", "text": "2026-03-10, planner: …" }],
       "warnings": [],
-      "images": [{ "path": "design-assets/D-002/loan-list.png", "size": 70213 }]
+      "images": [{ "path": "design-assets/D-002/loan-list.png", "size": 70213, "replaced": false }]
     }
   ]
 }
 ```
 
-`images` are the [images](#images) the topic refers to, `path` relative to `context/` and `size` in bytes (`null` while it is being looked at). A reference that ends like an image but is none, or is too large, is listed too and named in `warnings`; a missing one is not.
+`images` are the [images](#images) the topic refers to, `path` relative to `context/`, `size` in bytes and `replaced`: `true` if the file is not the image FlowBoard first saw under this name. `size` and `replaced` are `null` while they are not known. A reference that ends like an image but is none, or is too large, is listed too and named in `warnings`; a missing one is not.
 
 Topics are sorted by number. Of two files with one number only the first is listed; its `warnings` name the other. A project without topics answers `{ "topics": [] }`.
 
@@ -132,7 +132,9 @@ Mistakes in the format are never refused: the text is saved, and `warnings` name
 
 Images are PNG, JPEG or WebP files of up to 5 MB. Their content says which, not their name. A topic refers to one with `- file: [name](path)`, anywhere below `context/`.
 
-Every version keeps the checksum of the images it refers to. A file name stands for one image: if the file is replaced or removed outside FlowBoard, the topic says so in `warnings`, also after later edits of its text. Looking at large images goes on beside a request; while it does, a notice says that they are still being checked.
+Every version keeps the checksum of the images it refers to. A file name stands for one image: if the file is replaced or removed outside FlowBoard, the topic says so in `warnings`, also after later edits of its text.
+
+So that a copy in progress is not taken for the image, a checksum is noted only of a file that ends as its type does and has been unchanged for a few seconds, at the next read after that. An uploaded image is noted at once. Until a checksum is noted, a replacement goes unnoticed. Looking at large images goes on beside a request; while it does, a notice says that they are still being checked.
 
 ## POST /api/projects/:name/design/:topicId/assets
 
@@ -164,17 +166,18 @@ The stored name can differ from `filename`, with a notice: other characters than
 
 ## GET /api/projects/:name/design/:topicId/assets
 
-`?path=<path of a reference>`, relative to `context/` as in `references[].path` and `images[].path`, URL encoded. Answers `{ mime, size, contentBase64 }`.
+`?path=<path of a reference>`, relative to `context/` as in `references[].path` and `images[].path`, URL encoded. Answers `{ mime, size, contentBase64, replaced }`; `replaced` as in `images[]`, `null` if the stored checksums cannot be read.
 
-Only images that the topic refers to are delivered, now or in one of its versions, so an earlier version keeps showing its image, also after the topic file is gone. The bytes are those of the file as it is now; whether they are still the ones of the version says `warnings` of the topic.
+Only images that the topic refers to are delivered, now or in one of its versions, so an earlier version keeps showing its image, also after the topic file is gone. The bytes are those of the file as it is now; FlowBoard keeps no copy of earlier ones. `replaced` and the `warnings` of the topic say if they are another image.
 
 | Status | `code` | Reason |
 |---|---|---|
 | `400` | `ASSET_PATH_REQUIRED` | `path` is missing. |
 | `404` | `ASSET_NOT_FOUND` | The topic refers to nothing at that path. |
-| `404` | `ASSET_MISSING` | The referenced file is not there, or does not lie in `context/`. |
+| `404` | `ASSET_MISSING` | The referenced file is not there, does not lie in `context/`, or cannot be read. |
 | `413` | `ASSET_TOO_LARGE` | The file is over 5 MB. |
 | `415` | `ASSET_NOT_IMAGE` | The file is no PNG, JPEG or WebP image. |
+| `503` | `ASSET_SEARCH_INCOMPLETE` | Not every version could be searched in time: it is not known whether one of them refers to the path. |
 
 ## Open questions and assumptions
 

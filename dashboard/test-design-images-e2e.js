@@ -139,6 +139,12 @@ async function fileView(page, view, outsideRequests) {
     await waitForImage(page, 120);
     assert.equal(await page.$$eval('.file-preview-actions button', buttons => buttons.length), 0);
   });
+  await step(`${view}: a replaced image is marked at the image, others are not`, async () => {
+    assert.equal(await page.$('.file-image-replaced'), null);
+    await clickTree(page, 'changed.png');
+    await waitForImage(page, 64);
+    await waitForText(page, '.file-image-replaced', 'Replaced outside FlowBoard');
+  });
   await step(`${view}: an image over 5 MB gives a notice instead of an empty area`, async () => {
     await clickTree(page, 'big.png');
     await waitForText(page, '.file-preview-body [role="status"]', 'larger than 5 MB');
@@ -169,16 +175,18 @@ async function main() {
   try {
     const result = await withDashboard(async ({ api, page, base: dashboard }) => {
       await api('POST', '/projects', { name: 'shots' });
+      await api('POST', '/projects', { name: 'other' });
       const created = await api('POST', '/projects/shots/design', {
         title: 'Screens',
         content: [
           '# Screens', '', 'The look.', '', `![Somewhere else](${external})`, '', '## Screens', '', '### List', '', 'The list.', '',
-          '- file: [list](design-assets/D-001/list.png)', '- file: [big](big.png)', '- file: [broken](broken.png)', '',
+          '- file: [list](design-assets/D-001/list.png)', '- file: [big](big.png)', '- file: [broken](broken.png)',
+          '- file: [changed](design-assets/D-001/changed.png)', '',
         ].join('\n'),
       });
       assert.equal(created.status, 201, JSON.stringify(created.body));
       const image = png({ width: 120, height: 80 });
-      for (const name of ['list.png', 'unused.png']) {
+      for (const name of ['list.png', 'unused.png', 'changed.png']) {
         const uploaded = await api('POST', '/projects/shots/design/D-001/assets', { filename: name, contentBase64: base64(image) });
         assert.equal(uploaded.status, 201, JSON.stringify(uploaded.body));
       }
@@ -186,6 +194,9 @@ async function main() {
       fs.writeFileSync(path.join(context, 'big.png'), png({ size: 5 * 1024 * 1024 + 1 }));
       fs.writeFileSync(path.join(context, 'broken.png'), Buffer.concat([image.subarray(0, 8), Buffer.from('cut off')]));
       assert.ok(fs.existsSync(path.join(projects, 'shots', TOPIC)));
+      // Read once, so that the checksums are noted; then one image is replaced.
+      assert.equal((await api('GET', '/projects/shots/design/D-001')).status, 200);
+      fs.writeFileSync(path.join(context, 'design-assets/D-001/changed.png'), png({ width: 64, height: 48 }));
 
       await page.goto(`${dashboard}/?agentId=e2e`, { waitUntil: 'networkidle2' });
       await fileView(page, 'dashboard', outsideRequests);
@@ -197,6 +208,26 @@ async function main() {
         await new Promise(resolve => setTimeout(resolve, 500));
         await waitForImage(page, 120);
         assert.ok((await treeNames(page)).includes('list.png'));
+      });
+      const openImage = async () => {
+        await page.waitForSelector('#tabBar .tab[data-tab="files"]', { timeout: 8000 });
+        await page.click('#tabBar .tab[data-tab="files"]');
+        await waitForImage(page, 120);
+        assert.equal(await page.$eval('.file-preview-name', node => node.textContent), 'context/design-assets/D-001/list.png');
+      };
+      await step('dashboard: an open image is still open after the page was loaded again', async () => {
+        await page.reload({ waitUntil: 'networkidle2' });
+        await page.waitForSelector('[data-project="shots"]', { timeout: 8000 });
+        await page.click('[data-project="shots"]');
+        await openImage();
+      });
+      await step('dashboard: and after a look at another project', async () => {
+        await page.click('[data-project="other"]');
+        await page.waitForFunction(() => window.appState?.viewedProject === 'other', { timeout: 8000 });
+        await page.click('#tabBar .tab[data-tab="files"]');
+        await waitForText(page, '.file-preview-name', 'PROJECT.md');
+        await page.click('[data-project="shots"]');
+        await openImage();
       });
       await step('dashboard: on a narrow window the image fits', async () => {
         await page.setViewport({ width: 375, height: 800 });

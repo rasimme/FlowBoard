@@ -4,6 +4,9 @@ import { flattenFiles } from './fileRuntime.mjs';
 
 const TOPIC_FILE = /^context\/D-\d+-.+\.md$/;
 const NOT_RELATIVE = /^(?:[a-z][a-z0-9+.-]*:|[\\/#?])/i;
+const IMAGE_NAME = /\.(?:png|jpe?g|webp)$/i;
+
+export const isImageName = file => IMAGE_NAME.test(file || '');
 
 export const hasTopics = entries => flattenFiles(entries).some(entry => TOPIC_FILE.test(entry.path));
 
@@ -13,14 +16,17 @@ export function imagesOfTopics(topics = []) {
   for (const topic of topics) {
     for (const image of topic.images || []) {
       const file = `context/${image.path}`;
-      if (!images.has(file)) images.set(file, { topic: topic.id, path: image.path, size: image.size });
+      // Of several topics, one that says the image was replaced.
+      if (!images.has(file) || (image.replaced && !images.get(file).replaced)) {
+        images.set(file, { topic: topic.id, path: image.path, size: image.size, replaced: image.replaced });
+      }
     }
   }
   return images;
 }
 
 /** What tells two states of an image apart, for the tree and the preview. */
-export const imageVersion = image => `image:${image.size}`;
+export const imageVersion = image => `image:${image.size}:${!!image.replaced}`;
 
 const imageEntry = (file, image) => ({
   name: file.split('/').pop(), path: file, type: 'file', size: image.size,

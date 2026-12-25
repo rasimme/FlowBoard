@@ -200,7 +200,7 @@
       "path": "/api/projects/:name/design/:topicId/assets",
       "auth": "user",
       "group": "design",
-      "description": "One image a design topic or a version of it refers to, as type, size and base64 content.",
+      "description": "One image a design topic or a version of it refers to, as type, size, base64 content and whether it was replaced.",
       "doc": "api/design.md"
     },
     {

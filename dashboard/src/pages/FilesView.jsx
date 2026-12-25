@@ -15,7 +15,7 @@ import {
   getFileVersion,
 } from '../utils/fileRuntime.mjs';
 import { createFileTargetRuntime } from '../utils/fileTargetRuntime.mjs';
-import { hasTopics, imagesOfTopics, imageVersion, linkedImage, withImageTotals, withTopicImages } from '../utils/designImages.mjs';
+import { hasTopics, imagesOfTopics, imageVersion, isImageName, linkedImage, withImageTotals, withTopicImages } from '../utils/designImages.mjs';
 
 const MarkdownEditor = lazy(() => import('../components/MarkdownEditor.jsx'));
 const MarkdownPreview = lazy(() => import('../components/MarkdownPreview.jsx'));
@@ -613,19 +613,21 @@ export default function FilesView() {
   // Asked for beside the tree, which does not wait for it. A failed request
   // keeps what is known.
   const fetchTopicImages = useCallback(async (project, entries, isCurrent) => {
+    let images = NO_IMAGES;
     try {
-      let images = NO_IMAGES;
       if (hasTopics(entries)) {
         const res = await apiFetch(`/api/projects/${project}/design`);
-        if (!res.ok) return;
+        if (!res.ok) throw new Error(`topics not listed (${res.status})`);
         images = imagesOfTopics((await res.json()).topics);
       }
-      if (!isCurrent()) return;
-      topicImagesRef.current = { project, images };
-      setTopicImages(topicImagesRef.current);
     } catch (err) {
       console.warn('[file-images]', err);
+      // What is known stays; with nothing known there are no images for now.
+      if (topicImagesRef.current.project === project) return;
     }
+    if (!isCurrent()) return;
+    topicImagesRef.current = { project, images };
+    setTopicImages(topicImagesRef.current);
   }, []);
 
   // Load file tree
@@ -1098,10 +1100,13 @@ export default function FilesView() {
 
   useEffect(() => {
     if (!viewedProject || treeLoading || !fileTree?.tree?.length) return;
+    const preferredPath = lastOpenedRef.current[viewedProject];
+    // T-543-6: an image that was open is listed only once the topics are read.
+    if (!selectedFile && isImageName(preferredPath) && topicImages.project !== viewedProject) return;
     const action = getDefaultFileSelectionAction({
       entries: tree,
       selectedPath: selectedFile,
-      preferredPath: lastOpenedRef.current[viewedProject],
+      preferredPath,
       dirty: dirtyRef.current,
       conflict: fileConflict,
       pendingSpecFile: window.appState?.pendingSpecFile,
@@ -1111,7 +1116,7 @@ export default function FilesView() {
     // open. Reconciliation selects (e.g. a renamed/deleted current file) still
     // run; only the "pick a default for an empty selection" case is suppressed.
     if (action.type === 'select' && !(isNarrow && !selectedFile)) selectFile(action.path);
-  }, [fileConflict, fileTree, tree, selectedFile, selectFile, treeLoading, viewedProject, isNarrow]);
+  }, [fileConflict, fileTree, tree, topicImages, selectedFile, selectFile, treeLoading, viewedProject, isNarrow]);
 
   const totals = fileTree ? withImageTotals(fileTree, tree) : null;
 

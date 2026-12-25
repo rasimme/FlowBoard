@@ -10,6 +10,10 @@
  * of a name is therefore the first one its topic ever saw, and every later
  * version that refers to the name keeps that one.
  *
+ * A file that was copied only halfway must not count as that image. A checksum
+ * is therefore noted only of a file that ends as its type does and has been
+ * unchanged for a while; an upload is complete when it is written.
+ *
  * Image files are read asynchronously and a piece at a time, and a checksum is
  * kept while the file stays as it is, so that looking at many large images
  * neither blocks the server nor is repeated.
@@ -30,10 +34,14 @@ const STEM_MAX = 80;
 const EXTENSIONS = Object.freeze({ 'image/png': ['.png'], 'image/jpeg': ['.jpg', '.jpeg'], 'image/webp': ['.webp'] });
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const HEADER_BYTES = 12;
+const PNG_END = Buffer.from([0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+const JPEG_END = Buffer.from([0xff, 0xd9]);
 const CHUNK_BYTES = 1024 * 1024;
 const READING_AT_ONCE = 2;
 const LOOKING_AT_ONCE = 16;
 const REMEMBERED_FILES = 10000;
+/** How long a file has to be unchanged before its checksum is noted. */
+const SETTLE_MS = 5000;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS design_images (
@@ -84,19 +92,33 @@ async function headerOf(handle) {
   return header.subarray(0, bytesRead);
 }
 
+// Does the file end as its type does? A copy that stopped halfway does not.
+async function endsWhole(handle, header, mime, size) {
+  // A WebP file says in its header how long it is.
+  if (mime === 'image/webp') return header.readUInt32LE(4) + 8 <= size;
+  const end = mime === 'image/png' ? PNG_END : JPEG_END;
+  if (size < end.length) return false;
+  const tail = Buffer.alloc(end.length);
+  await handle.read(tail, 0, end.length, size - end.length);
+  return tail.equals(end);
+}
+
 /**
- * What a file is: `{ size, mime, sha }`, `sha` only for an image that is shown.
- * Null if it is no regular file, cannot be read, or changes while it is read.
+ * What a file is: `{ size, mime, sha, whole }`, `sha` and `whole` only for an
+ * image that is shown. Null if it is no regular file, cannot be read, or is not
+ * (or does not stay) the file of `stamp` while it is read.
  */
-async function readImage(file) {
+async function readImage(file, stamp) {
   let handle;
   try {
     handle = await openFile(file);
     const before = await handle.stat({ bigint: true });
     if (!before.isFile()) return null;
     const size = Number(before.size);
-    const mime = imageType(await headerOf(handle));
+    const header = await headerOf(handle);
+    const mime = imageType(header);
     if (!mime || size > IMAGE_MAX_BYTES) return { size, mime, sha: null };
+    const whole = await endsWhole(handle, header, mime, size);
     const hash = crypto.createHash('sha256');
     const chunk = Buffer.alloc(Math.min(size, CHUNK_BYTES));
     let position = 0;
@@ -107,7 +129,7 @@ async function readImage(file) {
       position += bytesRead;
     }
     // A file that is being written would give the checksum of half an image.
-    return stampOf(await handle.stat({ bigint: true })) === stampOf(before) ? { size, mime, sha: hash.digest('hex') } : null;
+    return stampOf(await handle.stat({ bigint: true })) === stamp ? { size, mime, sha: hash.digest('hex'), whole } : null;
   } catch {
     return null;
   } finally {
@@ -141,26 +163,40 @@ const tooLarge = () => refusal(413, 'ASSET_TOO_LARGE', `The image is larger than
  * @param {object} options
  * @param {Function} options.resolveFile the path guard of the file API
  * @param {object} options.versions from createDesignVersions
+ * @param {number} [options.settleMs] for tests
  */
-function createDesignImages({ resolveFile, versions }) {
+function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
   const { withDb, inTransaction, rows } = versions.database;
-  const files = new Map();     // absolute path → { stamp, result }
+  const files = new Map();     // absolute path → { stamp, result, since, trusted }
   const reading = limiter(READING_AT_ONCE);
   const looking = limiter(LOOKING_AT_ONCE);
 
+  function remember(file, entry) {
+    files.delete(file);
+    files.set(file, entry);
+    if (files.size > REMEMBERED_FILES) files.delete(files.keys().next().value);
+  }
+
+  // What readImage says, and whether the file has been unchanged long enough.
   async function look(file) {
     let stat;
     try { stat = await looking(() => fs.promises.stat(file, { bigint: true })); } catch { return null; }
     if (!stat.isFile()) return null;
     const stamp = stampOf(stat);
-    const hit = files.get(file);
-    if (hit?.stamp === stamp) return hit.result;
-    const entry = { stamp, result: reading(() => readImage(file)) };
-    files.delete(file);
-    files.set(file, entry);
-    if (files.size > REMEMBERED_FILES) files.delete(files.keys().next().value);
-    entry.result.then(value => { if (!value && files.get(file) === entry) files.delete(file); });
-    return entry.result;
+    let entry = files.get(file);
+    if (entry?.stamp !== stamp) {
+      entry = { stamp, since: performance.now(), trusted: false, result: reading(() => readImage(file, stamp)) };
+      remember(file, entry);
+      const added = entry;
+      added.result.then(value => { if (!value && files.get(file) === added) files.delete(file); });
+    }
+    // By the time of its last change, or by what this process has seen itself,
+    // so that a time ahead of this clock does not count for ever.
+    const settled = entry.trusted
+      || Date.now() - Number(stat.ctimeMs) >= settleMs
+      || performance.now() - entry.since >= settleMs;
+    const value = await entry.result;
+    return value && { ...value, settled, whole: entry.trusted || value.whole };
   }
 
   // The checksum every image name of a topic stands for: that of its first version.
@@ -179,12 +215,13 @@ function createDesignImages({ resolveFile, versions }) {
       if (!missing.length) return;
       inTransaction(db, () => {
         db.exec(SCHEMA);
-        const first = db.prepare('SELECT sha256 FROM design_images WHERE project = ? AND topic = ? AND path = ? ORDER BY version LIMIT 1');
+        // All at once: one search per image would take the square of their number.
+        const first = new Map(rows(db, 'SELECT path, sha256 FROM design_images WHERE project = ? AND topic = ? ORDER BY version DESC', projectName, topicId)
+          .map(row => [row.path, row.sha256]));
         const insert = db.prepare(`INSERT INTO design_images (project, topic, version, path, sha256, revision) VALUES (?, ?, ?, ?, ?, ?)
           ON CONFLICT (project, topic, version, path) DO UPDATE SET revision = excluded.revision`);
         for (const image of missing) {
-          insert.run(projectName, topicId, version, image.path,
-            first.all(projectName, topicId, image.path)[0]?.sha256 ?? image.sha, revision);
+          insert.run(projectName, topicId, version, image.path, first.get(image.path) ?? image.sha, revision);
         }
       });
     });
@@ -202,10 +239,11 @@ function createDesignImages({ resolveFile, versions }) {
 
     const shown = image => image.file?.mime && image.file.size <= IMAGE_MAX_BYTES;
     const notices = [];
-    let before = new Map();
+    let before = null;      // null: the stored checksums cannot be read
     try {
       before = checksums(state.projectName, state.topicId);
-      const allowed = found.filter(shown).map(image => ({ path: image.path, sha: image.file.sha }));
+      const allowed = found.filter(image => shown(image) && image.file.whole && image.file.settled)
+        .map(image => ({ path: image.path, sha: image.file.sha }));
       if (state.version && allowed.length) record(state, allowed);
     } catch (error) {
       if (error.code !== 'VERSIONS_UNAVAILABLE') throw error;
@@ -214,21 +252,27 @@ function createDesignImages({ resolveFile, versions }) {
 
     const images = [];
     for (const image of found) {
-      const known = before.get(image.path);
+      const known = before?.get(image.path);
       const name = quote(image.path);
       if (image.state !== 'ok') {
         if (known) notices.push(`The image ${name} that this topic had is gone.`);
         continue;
       }
       const { file } = image;
-      if (image.kind === 'image' || file?.mime) images.push({ path: image.path, size: file?.size ?? null });
-      if (!file) continue;
-      if (known && (!shown(image) || file.sha !== known)) {
+      const replaced = !file || !before ? null : !!known && (!shown(image) || file.sha !== known);
+      if (image.kind === 'image' || file?.mime) images.push({ path: image.path, size: file?.size ?? null, replaced });
+      if (!file) {
+        if (image.kind === 'image') notices.push(`The image ${name} cannot be read at the moment.`);
+        continue;
+      }
+      if (replaced) {
         notices.push(`The image ${name} was replaced since FlowBoard first saw it; a new state needs a new file name.`);
       } else if (!file.mime) {
         if (image.kind === 'image') notices.push(`The file ${name} is not a ${ALLOWED} image and is not shown.`);
       } else if (file.size > IMAGE_MAX_BYTES) {
         notices.push(`The image ${name} is larger than ${SIZE_WORDS} and is not shown.`);
+      } else if (!known && !file.whole) {
+        notices.push(`The image ${name} does not end like a complete file; no checksum is kept of it until it does.`);
       }
     }
     return { images, notices };
@@ -242,7 +286,8 @@ function createDesignImages({ resolveFile, versions }) {
    * @param {{ projectName, projectDir, topicId, version, revision }} state
    * @param {{ path: string, kind: string, state: string }[]} references files
    *   the text refers to, `path` relative to context/
-   * @returns {Promise<{ images: { path: string, size: number|null }[], notices: string[] }>}
+   * @returns {Promise<{ images: { path: string, size: number|null, replaced: boolean|null }[], notices: string[] }>}
+   *   `size` and `replaced` are null while they are not known
    */
   async function check(state, references, quote, waitMs) {
     if (!references.length) return { images: [], notices: [] };
@@ -254,7 +299,7 @@ function createDesignImages({ resolveFile, versions }) {
     const late = new Promise(resolve => { timer = setTimeout(resolve, waitMs, null); });
     const result = await Promise.race([done, late]).finally(() => clearTimeout(timer));
     if (result) return result;
-    const images = new Map(references.filter(r => r.kind === 'image' && r.state === 'ok').map(r => [r.path, { path: r.path, size: null }]));
+    const images = new Map(references.filter(r => r.kind === 'image' && r.state === 'ok').map(r => [r.path, { path: r.path, size: null, replaced: null }]));
     return { images: [...images.values()], notices: ['The images of this topic are still being checked; read it again for their notices.'] };
   }
 
@@ -271,10 +316,21 @@ function createDesignImages({ resolveFile, versions }) {
       .map(row => ({ revision: row.revision, bytes: Buffer.from(row.content) })));
   }
 
+  // Is `bytes` another image than the one the topic first saw under `relative`?
+  function isReplaced(project, topic, relative, bytes) {
+    try {
+      const known = checksums(project, topic).get(relative);
+      return !!known && sha256(bytes) !== known;
+    } catch (error) {
+      if (error.code !== 'VERSIONS_UNAVAILABLE') throw error;
+      return null;
+    }
+  }
+
   // The image at `relative` (to context/), read for delivery. Says the same for
   // what is missing and what leads outside, whatever lies there.
-  async function read(projectDir, relative) {
-    const missing = () => refusal(404, 'ASSET_MISSING', 'The referenced image is not there');
+  async function read(project, topic, projectDir, relative) {
+    const missing = (message = 'The referenced image is not there') => refusal(404, 'ASSET_MISSING', message);
     const inContext = `context/${relative}`;
     if (leavesContext(projectDir, inContext)) throw missing();
     const safe = resolveFile(projectDir, inContext, { forWrite: false });
@@ -295,11 +351,12 @@ function createDesignImages({ resolveFile, versions }) {
         if (!bytesRead) break;
         length += bytesRead;
       }
-      return { mime, size: length, contentBase64: buffer.toString('base64', 0, length) };
+      const bytes = buffer.subarray(0, length);
+      return { mime, size: length, contentBase64: bytes.toString('base64'), replaced: isReplaced(project, topic, relative, bytes) };
     } catch (error) {
       if (error.details) throw error;
       console.warn('[design] image not read:', error.message);
-      throw missing();
+      throw ['EACCES', 'EPERM'].includes(error.code) ? missing('The referenced image cannot be read') : missing();
     } finally {
       await handle?.close().catch(() => {});
     }
@@ -336,11 +393,12 @@ function createDesignImages({ resolveFile, versions }) {
     };
 
     const name = `${stem}${extension}`;
+    let file;
     try {
       if (taken(name)) throw exists(name);
       fs.mkdirSync(path.dirname(target(name)), { recursive: true });
       // Looked at again: the folders exist now.
-      const file = target(name);
+      file = target(name);
       const draft = path.join(path.dirname(file), `._asset.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`);
       try {
         writeNewFileSynced(draft, bytes);
@@ -356,6 +414,12 @@ function createDesignImages({ resolveFile, versions }) {
       console.error('[design] writing an image failed:', error.message);
       throw refusal(500, 'ASSET_WRITE_FAILED', `The image could not be written (${error.code || 'unknown error'})`);
     }
+
+    // Written by this process, so complete: its checksum need not wait.
+    try {
+      const stamp = stampOf(fs.statSync(file, { bigint: true }));
+      remember(file, { stamp, since: performance.now(), trusted: true, result: Promise.resolve({ size: bytes.length, mime, sha, whole: true }) });
+    } catch { /* it is read like any other file */ }
 
     const warnings = name === filename ? [] : [`The image is stored as ${name}.`];
     return { ok: true, path: `${folder}/${name}`, file: `context/${folder}/${name}`, mime, size: bytes.length, warnings };

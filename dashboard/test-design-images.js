@@ -19,6 +19,7 @@ const { createDesignImages } = require('./design-images.js');
 const { createDesignVersions, setAsideVersions } = require('./design-versions.js');
 const { withDesignApp } = require('./test-support/design-app.js');
 const { jpeg, png, webp } = require('./test-support/images.js');
+const { onlyFetch } = require('./test-support/only-fetch.js');
 const { withIsolatedDashboard } = require('./test-support/server-harness.js');
 
 const MB = 1024 * 1024;
@@ -45,7 +46,9 @@ const put = (app, file, bytes) => {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, bytes);
 };
-const noted = app => app.sql('SELECT version, path FROM design_images ORDER BY version, path').map(row => `${row.version} ${row.path}`);
+// The table is there once something was noted.
+const noted = app => (app.sql("SELECT 1 FROM sqlite_master WHERE name = 'design_images'").length
+  ? app.sql('SELECT version, path FROM design_images ORDER BY version, path').map(row => `${row.version} ${row.path}`) : []);
 
 async function uploading() {
   console.log('# 1. upload: PNG, JPEG and WebP up to 5 MB, by content');
@@ -172,7 +175,7 @@ async function delivering() {
       for (const [file, bytes, mime] of [['shots/one.png', png(), 'image/png'], ['design-assets/D-001/two two.webp', webp(), 'image/webp'], ['photo.bin', jpeg(), 'image/jpeg']]) {
         const answer = await asset(app, file);
         assert.equal(answer.status, 200, `${file}: ${JSON.stringify(answer.body)}`);
-        assert.deepEqual(Object.keys(answer.body).sort(), ['contentBase64', 'mime', 'size']);
+        assert.deepEqual(Object.keys(answer.body).sort(), ['contentBase64', 'mime', 'replaced', 'size']);
         assert.deepEqual([answer.body.mime, answer.body.size], [mime, bytes.length]);
         assert.ok(bytesOf(answer).equals(bytes));
       }
@@ -450,8 +453,261 @@ async function cost() {
   });
 }
 
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+/** Puts `replacement` in place of `object[name]` while `fn` runs. */
+async function replacing(object, name, replacement, fn) {
+  const original = object[name];
+  object[name] = replacement(original);
+  try { return await fn(); } finally { object[name] = original; }
+}
+
+async function halfCopies() {
+  console.log('# 8. a checksum is only noted of a whole file that stays as it is');
+  await withDesignApp(async app => {
+    const whole = png({ size: 4000 });
+    put(app, 'a.png', whole.subarray(0, 2000));
+    app.write('D-001-a.md', topicText('a.png'));
+    const read = () => get(app, '/D-001');
+
+    await check('a copy that pauses halfway is never taken for the image', async () => {
+      await read();
+      await sleep(400);
+      const paused = await read();
+      assert.deepEqual(noted(app), []);
+      assert.ok(has(paused.warnings, /"a\.png" does not end like a complete file/), paused.warnings.join(' | '));
+      put(app, 'a.png', whole);
+      await read();
+      assert.deepEqual(noted(app), [], 'it has only just changed');
+      await sleep(400);
+      const done = await read();
+      assert.deepEqual([noted(app), about(done.warnings), done.images[0].replaced], [['1 a.png'], [], false]);
+    });
+    await check('the same for the other types', async () => {
+      put(app, 'b.jpg', jpeg().subarray(0, 20));
+      put(app, 'c.webp', webp().subarray(0, 20));
+      app.write('D-002-b.md', topicText('b.jpg', 'c.webp'));
+      await get(app, '/D-002');
+      await sleep(400);
+      const topic = await get(app, '/D-002');
+      assert.equal(topic.warnings.filter(warning => /does not end like a complete file/.test(warning)).length, 2, topic.warnings.join(' | '));
+      put(app, 'b.jpg', jpeg());
+      put(app, 'c.webp', webp());
+      await get(app, '/D-002');
+      await sleep(400);
+      assert.deepEqual(about((await get(app, '/D-002')).warnings), []);
+      assert.equal(app.sql("SELECT count(*) AS n FROM design_images WHERE topic = 'D-002'")[0].n, 2);
+    });
+    await check('a file that changes again within the waiting time is not noted as it was', async () => {
+      put(app, 'd.png', png({ color: [1, 1, 1] }));
+      app.write('D-003-c.md', topicText('d.png'));
+      await get(app, '/D-003');
+      put(app, 'd.png', png({ color: [2, 2, 2] }));
+      await sleep(400);
+      await get(app, '/D-003');
+      const topic = await get(app, '/D-003');
+      assert.deepEqual([about(topic.warnings), topic.images[0].replaced], [[], false]);
+      assert.equal(app.sql("SELECT count(*) AS n FROM design_images WHERE topic = 'D-003'")[0].n, 1);
+    });
+    await check('times ahead of the clock do not keep a file from ever being noted', async () => {
+      await replacing(Date, 'now', now => () => now() - 3600000, async () => {
+        put(app, 'e.png', png({ color: [3, 3, 3] }));
+        app.write('D-004-d.md', topicText('e.png'));
+        const count = () => noted(app).filter(row => row.endsWith(' e.png')).length;
+        await get(app, '/D-004');
+        assert.equal(count(), 0);
+        await sleep(400);
+        await get(app, '/D-004');
+        assert.equal(count(), 1);
+      });
+    });
+  }, { limits: { settleMs: 300 } });
+
+  await withDesignApp(async app => {
+    await check('an uploaded image is complete and noted at once, a copied one waits', async () => {
+      app.write('D-001-a.md', '# A\n');
+      await upload(app, 'up.png', png());
+      put(app, 'copied.png', png());
+      app.write('D-001-a.md', topicText('design-assets/D-001/up.png', 'copied.png'));
+      await get(app, '/D-001');
+      assert.deepEqual(noted(app), ['1 design-assets/D-001/up.png']);
+    });
+  }, { limits: { settleMs: 60000 } });
+
+  await withDesignApp(async app => {
+    const file = path.join(app.context, 'a.png');
+    app.write('D-001-a.md', topicText('a.png'));
+    const changedOnce = async (when) => {
+      let changed = false;
+      const change = () => { if (!changed) { changed = true; fs.writeFileSync(file, png({ size: 3000 })); } };
+      put(app, 'a.png', png({ size: 2000 }));
+      await replacing(fs.promises, 'open', open => async (target, ...rest) => {
+        if (String(target) !== file) return open(target, ...rest);
+        if (when === 'before it is opened') change();
+        const handle = await open(target, ...rest);
+        const read = handle.read.bind(handle);
+        // The piece that is hashed: longer than the header and the end.
+        handle.read = async (buffer, offset, length, position) => {
+          const result = await read(buffer, offset, length, position);
+          if (when === 'while it is read' && length > 100) change();
+          return result;
+        };
+        return handle;
+      }, () => get(app, '/D-001'));
+      assert.ok(changed);
+      assert.deepEqual(noted(app), [], when);
+    };
+
+    await check('a file that changes while it is read gives no checksum', async () => {
+      await changedOnce('while it is read');
+      await changedOnce('before it is opened');
+      await get(app, '/D-001');
+      assert.deepEqual(noted(app), ['1 a.png']);
+    });
+  });
+}
+
+async function afterReview() {
+  console.log('# 9. a version and what is current belong together; replaced images are marked');
+  await withDesignApp(async app => {
+    put(app, 'a.png', png());
+    app.write('D-001-a.md', topicText('a.png'));
+    let { revision } = await get(app, '/D-001');
+
+    // While one request looks at the image, another writes the topic.
+    const whileWriting = async (url, text) => {
+      let release, entered;
+      const gate = new Promise(resolve => { release = resolve; });
+      const held = new Promise(resolve => { entered = resolve; });
+      let holding = true;
+      return replacing(fs.promises, 'stat', stat => async (target, ...rest) => {
+        if (holding && String(target).endsWith('a.png')) { holding = false; entered(); await gate; }
+        return stat(target, ...rest);
+      }, async () => {
+        const answer = app.api('GET', url);
+        await Promise.race([held, answer]);
+        holding = false;
+        const written = await app.api('PUT', '/D-001', { content: `${topicText('a.png')}\n${text}\n`, expectedRevision: revision });
+        assert.equal(written.status, 200, JSON.stringify(written.body));
+        revision = written.body.revision;
+        release();
+        return answer;
+      });
+    };
+
+    await check('currentVersion of a version is never below it, also while the topic is written', async () => {
+      const answer = await whileWriting('/D-001?version=2', 'Second.');
+      if (answer.status !== 404) assert.ok(answer.body.currentVersion >= answer.body.version, `version ${answer.body.version}, current ${answer.body.currentVersion}`);
+      const later = await whileWriting('/D-001?version=2', 'Third.');
+      assert.deepEqual([later.status, later.body.version], [200, 2]);
+      assert.ok(later.body.currentVersion >= later.body.version);
+    });
+    await check('changes are never newer than what they call current', async () => {
+      const next = (await get(app, '/D-001')).version + 1;
+      const answer = await whileWriting(`/D-001/changes?from=${next}`, 'Fourth.');
+      if (answer.status !== 404) assert.ok(answer.body.currentVersion >= Math.max(answer.body.from, answer.body.to), JSON.stringify(answer.body));
+    });
+  });
+
+  await withDesignApp(async app => {
+    put(app, 'a.png', png());
+    put(app, 'b.png', png({ color: [5, 5, 5] }));
+    app.write('D-001-a.md', topicText('a.png', 'b.png'));
+    const marks = async (url = '/D-001') => (await get(app, url)).images.map(image => image.replaced);
+    const delivered = async file => (await asset(app, file)).body.replaced;
+
+    await check('images and the delivery say whether an image was replaced', async () => {
+      assert.equal(await delivered('a.png'), false, 'nothing noted yet');
+      assert.deepEqual(await marks(), [false, false]);
+      put(app, 'a.png', png({ color: [0, 200, 0] }));
+      assert.deepEqual(await marks(), [true, false]);
+      assert.deepEqual((await get(app, '')).topics[0].images.map(image => image.replaced), [true, false]);
+      assert.deepEqual(await marks('/D-001?version=1'), [true, false]);
+      assert.deepEqual([await delivered('a.png'), await delivered('b.png')], [true, false]);
+      put(app, 'a.png', png());
+      assert.deepEqual([await marks(), await delivered('a.png')], [[false, false], false]);
+    });
+    await check('it is unknown while the stored checksums cannot be read', async () => {
+      app.db.exec('DROP TABLE design_images; CREATE TABLE design_images (something TEXT);');
+      assert.deepEqual(await marks(), [null, null]);
+      assert.equal(await delivered('a.png'), null);
+    });
+  });
+
+  console.log('# 10. smaller gaps');
+  await withDesignApp(async app => {
+    const file = path.join(app.context, 'locked.png');
+    put(app, 'locked.png', png());
+    app.write('D-001-a.md', topicText('locked.png'));
+    // Root and Windows read it anyway.
+    if (process.platform !== 'win32' && process.getuid() !== 0) {
+      await check('an image that cannot be read has a notice', async () => {
+        fs.chmodSync(file, 0);
+        try {
+          const topic = await get(app, '/D-001');
+          assert.ok(has(topic.warnings, /"locked\.png" cannot be read/), topic.warnings.join(' | '));
+          const answer = await asset(app, 'locked.png');
+          assert.deepEqual([answer.status, answer.body.error], [404, 'The referenced image cannot be read']);
+        } finally {
+          fs.chmodSync(file, 0o644);
+        }
+      });
+    }
+    await check('an upload that fails leaves no draft and names no path of the server', async () => {
+      const failing = call => () => (from, to) => {
+        throw Object.assign(new Error(`ENOSPC: no space left on device, ${call} '${from}' -> '${to}'`), { code: 'ENOSPC', syscall: call });
+      };
+      const answer = await replacing(fs, 'linkSync', failing('link'), () => replacing(fs, 'renameSync', failing('rename'),
+        () => upload(app, 'full.png', png())));
+      assert.deepEqual([answer.status, answer.body.code], [500, 'ASSET_WRITE_FAILED']);
+      assert.ok(!JSON.stringify(answer.body).includes(path.dirname(path.dirname(app.context))), answer.body.error);
+      assert.deepEqual(fs.readdirSync(path.join(app.context, 'design-assets/D-001')), []);
+    });
+  });
+
+  await withDesignApp(async app => {
+    for (let i = 0; i < 5; i++) {
+      put(app, `shots/${i}.png`, png());
+      app.write(`D-00${i + 1}-t.md`, topicText(`shots/${i}.png`));
+    }
+    await check('a list waits for images once, not once for every topic', async () => {
+      await replacing(fs.promises, 'open', open => async (target, ...rest) => {
+        if (String(target).includes('shots')) await sleep(400);
+        return open(target, ...rest);
+      }, async () => {
+        const started = Date.now();
+        const { topics } = await get(app, '');
+        const took = Date.now() - started;
+        assert.equal(topics.filter(topic => has(topic.warnings, /still being checked/)).length, 5);
+        assert.ok(took < 1500, `${took} ms`);
+        await sleep(1500);
+      });
+    });
+  }, { limits: { settleMs: 0, imageMs: 5000, listImageMs: 50 } });
+
+  await withDesignApp(async app => {
+    put(app, 'old.png', png());
+    put(app, 'new.png', png());
+    app.write('D-001-a.md', topicText('old.png'));
+    await get(app, '/D-001');
+    app.age(3);
+    app.write('D-001-a.md', topicText('new.png'));
+    await get(app, '/D-001');
+    app.db.exec('DROP TABLE design_images');
+
+    await check('a search through the versions that takes too long does not say there is no such image', async () => {
+      for (const wanted of ['old.png', 'never.png']) {
+        const answer = await asset(app, wanted);
+        assert.deepEqual([answer.status, answer.body.code], [503, 'ASSET_SEARCH_INCOMPLETE'], wanted);
+        assert.match(answer.body.error, /not known whether/);
+      }
+      assert.equal((await asset(app, 'new.png')).status, 200, 'the current text needs no search');
+    });
+  }, { limits: { settleMs: 0, referMs: 0 } });
+}
+
 async function throughTheServer() {
-  console.log('# 8. through the dashboard and the Gateway passthrough');
+  console.log('# 11. through the dashboard and the Gateway passthrough');
   const load = file => import(pathToFileURL(path.join(__dirname, '..', 'openclaw', file)).href);
   const { createFlowBoardAdapter } = await load('adapter.js');
   const { createGatewayTransport } = await load('native-ui/gateway-transport.js');
@@ -483,13 +739,7 @@ async function throughTheServer() {
     const file = path.join(projectsDir, 'shots/context/D-001-screens.md');
     fs.writeFileSync(file, topicText('design-assets/D-001/full.png'));
 
-    // Only ever this dashboard: without the right setting the adapter would use
-    // the default address, where another one may be listening.
-    const onlyHere = (url, options) => {
-      assert.ok(String(url).startsWith(`${base}/`), `the passthrough left the test dashboard: ${url}`);
-      return fetch(url, options);
-    };
-    const adapter = createFlowBoardAdapter({ dashboardBaseUrl: base }, { fetch: onlyHere });
+    const adapter = createFlowBoardAdapter({ dashboardBaseUrl: base }, { fetch: onlyFetch(base) });
     assert.equal(adapter.dashboardUrl(), base);
     const sizes = [];
     const transport = createGatewayTransport(async (method, params) => {
@@ -526,6 +776,8 @@ async function throughTheServer() {
   await delivering();
   await checksums();
   await cost();
+  await halfCopies();
+  await afterReview();
   await throughTheServer();
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
