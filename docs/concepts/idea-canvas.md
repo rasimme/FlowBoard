@@ -2,7 +2,7 @@
 
 ## What
 
-The Idea Canvas is FlowBoard's visual brainstorming surface — a 2D space where you place sticky-note-style notes, draw connections between them, group connected notes into clusters, and *promote* a selected set of notes into tasks. Promoting hands a structured payload to an agent (via the Specify Workflow) that decides task structure, writes spec files, creates tasks, and cleans up the canvas notes.
+The Idea Canvas is FlowBoard's visual brainstorming surface, shown under **Design → Ideas** — a 2D space where you place sticky-note-style notes, draw connections between them, group connected notes into clusters, and *promote* a selected set of notes into tasks. Promoting hands a structured payload to an agent (via the Specify Workflow) that decides task structure, writes spec files, creates tasks, and cleans up the canvas notes.
 
 It is the only FlowBoard surface where new work originates from a non-textual interaction. Everywhere else (Kanban, task creation API), work begins as a title and metadata. On the canvas, work begins as connected ideas in space.
 

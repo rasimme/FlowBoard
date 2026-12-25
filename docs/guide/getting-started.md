@@ -29,7 +29,7 @@ You can drag cards between columns, reorder within a column, and open any card f
 
 ## 4. Brainstorm on the Idea Canvas
 
-Open the **Canvas** to think visually: drop sticky notes, connect them into clusters, then select notes and click **Create Task**. The Specify stepper turns them into a task (or a parent task with subtasks and specs) right in the browser.
+Open **Design → Ideas** to think visually: drop sticky notes, connect them into clusters, then select notes and click **Create Task**. The Specify stepper turns them into a task (or a parent task with subtasks and specs) right in the browser.
 
 ## 5. Shape the project overview
 

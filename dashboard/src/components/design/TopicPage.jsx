@@ -1,0 +1,203 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Alert from '../Alert.jsx';
+import Button from '../Button.jsx';
+import ScrollArea from '../ScrollArea.jsx';
+import { useDesignData } from '../../hooks/useDesignData.js';
+import { useScrollMemory } from '../../hooks/useScrollMemory.js';
+import { copyText } from '../../utils/clipboard.js';
+import { copyablePath, dateOf, fileAction, isPending, pageSections, readNotice, stateSentence } from '../../utils/designTopics.mjs';
+import { showToast } from '../../utils/toast.js';
+import StateMark from './StateMark.jsx';
+import { ImageDialog } from './TopicImage.jsx';
+import TopicSection, { TopicContext, TopicText } from './TopicSection.jsx';
+
+const NOTICES_AT_FIRST = 3;
+// A goal is one or two sentences. A longer one is set as text, not as a headline.
+const GOAL_AS_HEADLINE = 240;
+const PLAIN_TEXT_SHOWN = 200 * 1000;
+
+const imagesPending = ({ images }) => images.some(isPending);
+
+function Notices({ warnings }) {
+  const [all, setAll] = useState(false);
+  if (!warnings.length) return null;
+  const shown = all ? warnings : warnings.slice(0, NOTICES_AT_FIRST);
+  return (
+    <section className="design-panel is-notices" aria-label="Notices">
+      <h2>Notices about this file</h2>
+      <p className="design-hint">They block nothing. The topic is shown as far as it can be read.</p>
+      <ul>
+        {shown.map((warning, index) => {
+          const { line, message } = readNotice(warning);
+          return <li key={index}>{line && <span className="design-hint">Line {line} </span>}{message}</li>;
+        })}
+      </ul>
+      {warnings.length > NOTICES_AT_FIRST && (
+        <button type="button" className="design-link" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? 'Show fewer' : `Show all ${warnings.length}`}
+        </button>
+      )}
+    </section>
+  );
+}
+
+function PlainText({ content }) {
+  if (!content.trim()) return null;
+  return (
+    <>
+      <p className="design-hint">
+        {content.length > PLAIN_TEXT_SHOWN ? 'The beginning of the text as it is written; all of it is in the file.' : 'The text as it is written.'}
+      </p>
+      <pre className="design-plain">{content.slice(0, PLAIN_TEXT_SHOWN)}</pre>
+    </>
+  );
+}
+
+/** One topic to read. `element` is where to start, if it was asked for. */
+export default function TopicPage({ project, topicId, element: wantedElement, onElementShown, onAllTopics, onOpenTopic, onOpenFile }) {
+  const [version, setVersion] = useState(null);
+  const { data: topic, error, loading, reload } = useDesignData(
+    `/api/projects/${project}/design/${encodeURIComponent(topicId)}${version ? `?version=${version}` : ''}`, imagesPending);
+  const [image, setImage] = useState(null);
+  const [expanded, setExpanded] = useState(() => new Set());
+  const [goal, setGoal] = useState(null); // { id }: the element to go to next
+  const scrollRef = useRef(null);
+  const titleRef = useRef(null);
+  const ready = Boolean(topic);
+  useScrollMemory(scrollRef, `${project}/${topicId}`, ready);
+
+  const sections = useMemo(() => (topic ? pageSections(topic) : []), [topic]);
+
+  const goTo = useCallback((id) => {
+    const section = sections.find(({ elements }) => elements.some(element => element.id === id));
+    if (!section) {
+      showToast('That place is not in this topic, or not any more.', 'warn');
+      return;
+    }
+    setExpanded(before => (before.has(section.id) ? before : new Set(before).add(section.id)));
+    setGoal({ id });
+  }, [sections]);
+
+  // After the render that made sure the element is there.
+  useEffect(() => {
+    if (!goal) return undefined;
+    // By comparison, not by selector or DOM id: the id comes from the file.
+    const node = [...scrollRef.current.querySelectorAll('[data-design-element]')].find(({ dataset }) => dataset.designElement === goal.id);
+    if (!node) return undefined;
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    node.focus({ preventScroll: true });
+    node.scrollIntoView({ block: 'start', behavior: still ? 'auto' : 'smooth' });
+    node.classList.add('is-target');
+    const timer = setTimeout(() => node.classList.remove('is-target'), 2500);
+    return () => {
+      clearTimeout(timer);
+      node.classList.remove('is-target');
+    };
+  }, [goal]);
+
+  // An element that was asked for is asked for once: coming back from a file,
+  // the reading position counts.
+  useEffect(() => {
+    if (!ready || !wantedElement) return;
+    goTo(wantedElement);
+    onElementShown();
+  }, [ready, wantedElement, goTo, onElementShown]);
+
+  // The card that was clicked is gone: the keyboard goes on at the title.
+  useEffect(() => {
+    if (ready && document.activeElement === document.body) titleRef.current.focus({ preventScroll: true });
+  }, [ready]);
+
+  const actions = useMemo(() => ({
+    project,
+    topic,
+    openFile: onOpenFile,
+    showImage: setImage,
+    async follow(link) {
+      if (link.type === 'element') {
+        if (link.topic !== topicId) onOpenTopic(link.topic, link.element);
+        else if (link.element) goTo(link.element);
+        else scrollRef.current.scrollTo({ top: 0 });
+        return;
+      }
+      if (link.type !== 'file') {
+        showToast('This link leads nowhere FlowBoard can go.', 'warn');
+        return;
+      }
+      const action = fileAction(link.path, topic.images);
+      if (action === 'open') onOpenFile(`context/${link.path}`);
+      else if (action === 'show') setImage({ path: link.path, name: link.path.split('/').pop() });
+      else {
+        const path = copyablePath(link.path.startsWith('..') || link.path.startsWith('/') ? link.path : `context/${link.path}`);
+        if (await copyText(path)) showToast(`Path copied: ${path}`, 'success');
+        else showToast(`Not copied. The path is ${path}`, 'warn');
+      }
+    },
+  }), [project, topic, topicId, goTo, onOpenFile, onOpenTopic]);
+
+  const crumbs = (
+    <nav className="design-crumbs" aria-label="Topic">
+      <button type="button" onClick={onAllTopics}>All topics</button>
+      {topic?.file && <><span aria-hidden="true">/</span><button type="button" onClick={() => onOpenFile(topic.file)}>Open file</button></>}
+    </nav>
+  );
+  const retry = <Button className="design-outline" variant="secondary" size="sm" onClick={reload} disabled={loading}>Try again</Button>;
+
+  if (!topic) {
+    const gone = error?.code === 'TOPIC_NOT_FOUND';
+    return (
+      <>
+        {crumbs}
+        {!error && <div className="design-status" role="status">Loading {topicId}…</div>}
+        {gone && (
+          <Alert
+            variant="warn"
+            title={`${topicId} is not there`}
+            action={error.version && <Button className="design-outline" variant="secondary" size="sm" onClick={() => setVersion(error.version)}>Show version {error.version}</Button>}
+          >
+            {error.version ? 'Its file was deleted or renamed. FlowBoard kept the text of its versions.' : 'There is no file for this topic in context/.'}
+          </Alert>
+        )}
+        {error && !gone && <Alert variant="error" title={`${topicId} cannot be shown`} action={retry}>{error.message}</Alert>}
+      </>
+    );
+  }
+
+  const headline = topic.goal && topic.goal.length <= GOAL_AS_HEADLINE && !topic.goal.includes('\n\n');
+  const date = dateOf(topic.versionAt);
+  return (
+    <TopicContext.Provider value={actions}>
+      {crumbs}
+      <ScrollArea className="design-scroll" innerClassName="design-scroll-inner" ref={scrollRef} tabIndex={0} role="region" aria-label={topic.title}>
+        <div className="design-topic">
+          {error && <Alert variant="warn" title="This page may be out of date" action={retry} className="mb-3">{error.message}</Alert>}
+          <header className="design-topic-head">
+            <h1 ref={titleRef} tabIndex={-1} className={topic.goal ? '' : 'is-goal'}>{topic.title}</h1>
+            {topic.goal && <div className={`design-goal${headline ? ' is-headline' : ''}`}><TopicText text={topic.goal} /></div>}
+            <p className="design-meta">
+              <StateMark state={topic.state}>{stateSentence(topic)}</StateMark>
+              <span>{topic.version ? `Version ${topic.version}${date && `, ${date}`}` : 'Version not known at the moment'}</span>
+              <span>{topic.id}</span>
+            </p>
+          </header>
+          <div className="design-columns">
+            <div className="design-sheet">
+              {!topic.interpreted && <PlainText content={topic.content} />}
+              {topic.interpreted && !sections.length && <p className="design-hint">Nothing but the title{topic.goal && ' and the goal'} is written yet.</p>}
+              {sections.map(section => (
+                <TopicSection
+                  key={section.id ?? ''}
+                  section={section}
+                  all={expanded.has(section.id)}
+                  onShowAll={() => setExpanded(before => new Set(before).add(section.id))}
+                />
+              ))}
+            </div>
+            {topic.warnings.length > 0 && <aside className="design-side"><Notices warnings={topic.warnings} /></aside>}
+          </div>
+        </div>
+      </ScrollArea>
+      {image && <ImageDialog project={project} topic={topic.id} image={image} onClose={() => setImage(null)} />}
+    </TopicContext.Provider>
+  );
+}

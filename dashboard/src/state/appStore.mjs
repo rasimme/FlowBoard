@@ -26,6 +26,8 @@ const INITIAL = {
   viewedProject: null,
   tasks: [],
   currentTab: 'overview',
+  // What the design area shows: { project, view: 'topics'|'ideas', topic, element }.
+  design: null,
   agents: [],
   staleThresholdMinutes: initialStaleThresholdMinutes,
   agentId: null,

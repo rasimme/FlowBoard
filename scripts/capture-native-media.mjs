@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Capture the demo media of FlowBoard running as a native page inside the
-// OpenClaw Control UI: the tour GIF (Overview -> Ideas -> Tasks -> Files) and
+// OpenClaw Control UI: the tour GIF (Overview -> Design -> Tasks -> Files) and
 // three stills (page, "Needs me" widget, session task panel).
 //
 // Run it against a DISPOSABLE Gateway and dashboard, never your own instance:
@@ -109,7 +109,7 @@ try {
     await frames(14);
     for (let i = 1; i <= 12; i += 1) { await scrollOverview(i * 40); await frames(1, 40); }
     await frames(12);
-    // Ideas: select a note, open "create task"
+    // Design, which shows the ideas without topics: select a note, open "create task"
     await tab('ideas'); await frames(10);
     await page.click(`${ROOT} .note.color-teal`); await wait(600); await frames(6);
     await page.click(`${ROOT} .canvas-promote-btn`); await wait(900); await frames(10);

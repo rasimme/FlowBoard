@@ -1,0 +1,98 @@
+/**
+ * T-543-10: what the design area makes of the data of the design API, without a
+ * browser: the order of the page, texts without what is given as data, where a
+ * link leads and what a click on a file does. See test-design-area-e2e.js for
+ * the pages themselves.
+ *
+ * Run: node test-design-view.mjs
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import visibility from './file-visibility.js'
+import { parseTopic, resolveTopic } from './design-format.mjs'
+import {
+  copyablePath, countOf, dateOf, fileAction, isPending, pageSections, readLink, readNotice, readTarget, SECTION_ORDER,
+  sortTopics, stateLabel, stateSentence, withoutListed,
+} from './src/utils/designTopics.mjs'
+
+process.exitCode = 1 // until the end is reached
+
+let passed = 0
+const check = (name, fn) => {
+  fn()
+  passed += 1
+  console.log(`  ok - ${name}`)
+}
+
+const read = (text) => {
+  const parsed = parseTopic(text)
+  const { elements } = resolveTopic(parsed, { id: 'D-002', elementIdsOf: () => new Set(['member']), file: path => ({ state: 'ok', path }), topicAt: () => null })
+  return { ...parsed, elements }
+}
+
+check('the page of the example has its sections in the order of the page', () => {
+  const topic = read(readFileSync(new URL('../docs/reference/design-topic-example/context/D-002-loans.md', import.meta.url), 'utf8'))
+  const page = pageSections(topic)
+  assert.deepEqual(page.map(section => section.title), SECTION_ORDER)
+  const loan = page.find(section => section.title === 'Parts').elements[0]
+  assert.equal(withoutListed(loan.text, loan.listed), 'One tool, one member, a start and a due date. It ends when the tool is back and is kept after that.')
+  const assumptions = page.find(section => section.title === 'Assumptions')
+  assert.deepEqual([assumptions.text, assumptions.assumptions.length], ['', 2])
+})
+check('unknown sections follow in the order of the file, then what is in none; empty ones are left out', () => {
+  const page = pageSections(read('# T\n\n### Loose\n\n## Wishes\n\nA.\n\n## why\n\nB.\n\n## Limits\n\n## Also\n\n### In it\n'))
+  assert.deepEqual(page.map(section => [section.title, section.text, section.elements.map(element => element.id)]),
+    [['Why', 'B.', []], ['Wishes', 'A.', []], ['Also', '', ['in-it']], ['In no section', '', ['loose']]])
+})
+check('text around items that are given as data stays, whatever it is', () => {
+  const [a] = read('# T\n\n## Parts\n\n### A\n\nBefore.\n\n- to: [B](#b)\n- see [B](#b)\n- code: `x`\n\nAfter.\n\n### B\n').elements
+  assert.equal(withoutListed(a.text, a.listed).replace(/\n+/g, '\n'), 'Before.\n- see [B](#b)\nAfter.')
+  assert.equal(withoutListed('  indented', []), '  indented')
+  assert.equal(withoutListed('no list'), 'no list')
+})
+
+check('links are read as the server reads them', () => {
+  const lead = href => readLink(href, 'D-002')
+  assert.deepEqual(lead('#R%C3%BCckmeldung'), { type: 'element', topic: 'D-002', element: 'rückmeldung' })
+  assert.deepEqual(lead('D-1#Member'), { type: 'element', topic: 'D-001', element: 'member' })
+  assert.deepEqual(lead('D-001'), { type: 'element', topic: 'D-001', element: null })
+  for (const href of ['https://example.org', 'HTTP://example.org', 'mailto:a@example.org', '//example.org']) assert.equal(lead(href).type, 'web', href)
+  for (const href of ['', undefined, 'javascript:alert(1)', 'data:text/html,x', 'file:///etc/hosts', '/etc/hosts', '.']) assert.equal(lead(href).type, 'none', String(href))
+  assert.deepEqual(lead('./a/../no%20such.md#part'), { type: 'file', path: 'no such.md' })
+  assert.deepEqual(lead('../specs/x.md'), { type: 'file', path: '../specs/x.md' })
+  assert.deepEqual(readTarget('#loan', 'D-002'), { type: 'element', topic: 'D-002', element: 'loan' })
+  assert.equal(readTarget(null, 'D-002').type, 'none')
+})
+const { isEditorVisible } = visibility
+check('only Markdown directly in context/ opens in Files, as the file API allows', () => {
+  for (const file of ['notes.md', 'NOTES.MD', 'a b.md', 'design-assets/D-002/x.md', 'x.html', 'x.pen', 'x.json', '../specs/T-001.md', 'a\\b.md']) {
+    assert.equal(fileAction(file) === 'open', isEditorVisible(`context/${file}`) && !file.includes('\\'), file)
+  }
+  assert.equal(fileAction('a/list.png', [{ path: 'a/list.png' }]), 'show')
+  assert.equal(fileAction('a/list.png', []), 'copy')
+})
+check('a copied path cannot press Enter in a terminal', () => assert.equal(copyablePath('a\nrm\u001b x'), 'arm x'))
+
+check('states, versions and dates in words', () => {
+  assert.equal(stateLabel('changed'), 'Changed since last check')
+  assert.equal(stateLabel('something new'), 'State not known')
+  assert.equal(stateSentence({ state: 'changed', lastCheck: { version: 3 }, version: 4 }), 'Version 3 checked, version 4 open')
+  assert.equal(stateSentence({ state: 'changed', lastCheck: { version: null }, version: 4 }), 'Changed since last check')
+  assert.equal(stateSentence({ state: 'checked', lastCheck: { version: 4 }, version: 4 }), 'Checked')
+  assert.match(dateOf('2026-03-14T12:00:00.000Z'), /^14 Mar 2026$/)
+  assert.deepEqual([dateOf(null), dateOf('nonsense')], ['', ''])
+  assert.deepEqual([countOf(1, 'open question'), countOf(2, 'open question')], ['1 open question', '2 open questions'])
+})
+check('topics that need a look come first, otherwise the order stays', () => {
+  const topics = [['D-001', 'checked'], ['D-002', 'draft'], ['D-003', undefined], ['D-004', 'changed'], ['D-005', 'building'], ['D-006', 'changed']].map(([id, state]) => ({ id, state }))
+  assert.deepEqual(sortTopics(topics).map(topic => topic.id), ['D-004', 'D-006', 'D-005', 'D-002', 'D-001', 'D-003'])
+  assert.equal(topics[0].id, 'D-001', 'the given list stays')
+})
+check('a notice is split from its line; an image nobody looked at yet is known', () => {
+  assert.deepEqual(readNotice('Line 12: Odd: this.'), { line: 12, message: 'Odd: this.' })
+  assert.deepEqual(readNotice('The file is empty.'), { line: null, message: 'The file is empty.' })
+  assert.deepEqual([isPending({ size: null, replaced: null }), isPending({ size: 3, replaced: null })], [true, false])
+})
+
+console.log(`\n${passed} passed, 0 failed`)
+process.exitCode = 0

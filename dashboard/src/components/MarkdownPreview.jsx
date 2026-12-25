@@ -1,3 +1,4 @@
+import { useMemo, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
@@ -28,35 +29,48 @@ function isElsewhere(src) {
 
 // `trackSource` adds data-sourceline attributes (opt-in; off by default).
 // `resolveLink(href)` may return what a click on that link does instead.
-export default function MarkdownPreview({ content, breaks = false, trackSource = false, resolveLink }) {
+// `loadImages={false}` names every image instead of loading it, and
+// `links={false}` keeps only the text of links, for a preview that is a link itself.
+export default function MarkdownPreview({ content, breaks = false, trackSource = false, resolveLink, loadImages = true, links = true }) {
+  const resolve = useRef(resolveLink);
+  resolve.current = resolveLink;
+  // The same components in every render: with new ones React would replace every
+  // link, and the keyboard would lose its place.
+  const components = useMemo(() => ({
+    a({ href, children, node, ...props }) {
+      // The address was taken out because it could run a script.
+      if (!href) return <span>{children}</span>;
+      const follow = resolve.current?.(href);
+      return (
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          {...props}
+          onClick={follow ? (event) => { event.preventDefault(); resolve.current?.(href)?.(); } : undefined}
+        >
+          {children}
+        </a>
+      );
+    },
+    img({ src, alt, node, ...props }) {
+      if (!src || isElsewhere(src)) {
+        return <span className="md-image-skipped" title={src}>{alt || 'Image'} (external image, not loaded)</span>;
+      }
+      if (!loadImages) return <span className="md-image-skipped" title={src}>{alt || 'Image'} (image, not loaded)</span>;
+      return <img src={src} alt={alt} {...props} />;
+    },
+    ...(trackSource ? SOURCE_COMPONENTS : {}),
+  }), [loadImages, trackSource]);
+
   return (
     <div className="md-content">
       <ReactMarkdown
         remarkPlugins={breaks ? [remarkGfm, remarkBreaks] : [remarkGfm]}
         rehypePlugins={[rehypeSanitize]}
-        components={{
-          a({ href, children, node, ...props }) {
-            const follow = resolveLink?.(href);
-            return (
-              <a
-                href={href}
-                target="_blank"
-                rel="noopener noreferrer"
-                {...props}
-                onClick={follow ? (event) => { event.preventDefault(); follow(); } : undefined}
-              >
-                {children}
-              </a>
-            );
-          },
-          img({ src, alt, node, ...props }) {
-            if (!src || isElsewhere(src)) {
-              return <span className="md-image-skipped" title={src}>{alt || 'Image'} (external image, not loaded)</span>;
-            }
-            return <img src={src} alt={alt} {...props} />;
-          },
-          ...(trackSource ? SOURCE_COMPONENTS : {}),
-        }}
+        disallowedElements={links ? undefined : ['a', 'img', 'input']}
+        unwrapDisallowed={!links}
+        components={components}
       >
         {content}
       </ReactMarkdown>

@@ -49,7 +49,7 @@ On OpenClaw 2026.9.2 or newer, FlowBoard is a page in the OpenClaw sidebar — t
 
 | | |
 |---|---|
-| ![The FlowBoard page in the OpenClaw sidebar](https://raw.githubusercontent.com/rasimme/FlowBoard/main/docs/screenshot-openclaw-page.png) | **The whole dashboard, native.** Overview, Ideas, Tasks and Files, following your OpenClaw theme (light, dark or custom). |
+| ![The FlowBoard page in the OpenClaw sidebar](https://raw.githubusercontent.com/rasimme/FlowBoard/main/docs/screenshot-openclaw-page.png) | **The whole dashboard, native.** Overview, Design, Tasks and Files, following your OpenClaw theme (light, dark or custom). |
 | ![The "Needs me" widget on a session dashboard](https://raw.githubusercontent.com/rasimme/FlowBoard/main/docs/screenshot-openclaw-widget.png) | **"Needs me" widget.** Reviews waiting for you and blocked or stalled work, across all projects, on any session dashboard. |
 | ![The task panel next to a session](https://raw.githubusercontent.com/rasimme/FlowBoard/main/docs/screenshot-openclaw-panel.png) | **Task panel.** The task a session is working on, next to the chat: activity, comments, approve. |
 

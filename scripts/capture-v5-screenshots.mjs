@@ -296,7 +296,7 @@ async function captureFiles(client) {
 }
 
 async function captureCanvas(client) {
-  await clickText(client, 'Ideas');
+  await clickText(client, 'Design'); // opens the ideas in a project without topics
   await waitFor(client, `document.body.innerText.includes('Hero direction') || document.querySelector('canvas') || document.querySelector('.canvas-note')`, 'canvas content');
   await anonymizeSidebar(client);
   await sleep(800);

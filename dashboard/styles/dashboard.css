@@ -1938,6 +1938,7 @@
 
     .file-conflict-banner {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 8px;
       padding: 8px 18px;
@@ -1947,7 +1948,7 @@
       font-size: 12px;
       flex-shrink: 0;
     }
-    .file-conflict-banner span { flex: 1; color: var(--text-strong); }
+    .file-conflict-banner span { flex: 1 1 260px; color: var(--text-strong); }
 
     .file-preview-body {
       flex: 1; overflow-y: auto; padding: 18px 24px;
@@ -2204,6 +2205,10 @@
       /* CRITICAL: span full width — sidebar is out of grid flow (position:fixed) */
       .content, .cscroll-wrap.content-wrapper { grid-column: 1 / -1; }
       .tab-bar { grid-column: 1 / -1; }
+
+      /* Inside a host page the tools share this bar with the tabs. */
+      .tab-bar:has([data-host-chrome-tools]) { gap: 2px; }
+      .tab-bar:has([data-host-chrome-tools]) .tab { padding-inline: 9px; }
 
       /* T-367-3: Files master-detail — show the list OR the open file full
          width, never the cramped split. data-view is set by FilesView from

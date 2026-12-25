@@ -1,0 +1,124 @@
+import { memo, useContext, createContext } from 'react';
+import Button from '../Button.jsx';
+import MarkdownPreview from '../MarkdownPreview.jsx';
+import { countOf, fileAction, MAX_RENDERED, readLink, readTarget, withoutListed } from '../../utils/designTopics.mjs';
+import CopyPath from './CopyPath.jsx';
+import { TopicImage } from './TopicImage.jsx';
+
+/**
+ * What the parts of a page share: `{ project, topic, follow, showImage, openFile }`.
+ * `follow(link)` goes where a link leads, see readLink.
+ */
+export const TopicContext = createContext(null);
+
+/** Text of a topic. It is untrusted: no HTML, no scripts, nothing loaded. */
+export const TopicText = memo(function TopicText({ text }) {
+  const { topic, follow } = useContext(TopicContext);
+  if (!text) return null;
+  if (text.length > MAX_RENDERED) {
+    return (
+      <>
+        <p className="design-hint">This text is very long and shown as it is written.</p>
+        <pre className="design-plain">{text}</pre>
+      </>
+    );
+  }
+  return (
+    <MarkdownPreview
+      content={text}
+      loadImages={false}
+      resolveLink={(href) => {
+        const link = readLink(href, topic.id);
+        return link.type === 'web' ? null : () => follow(link);
+      }}
+    />
+  );
+});
+
+function Relations({ relations }) {
+  const { topic, follow } = useContext(TopicContext);
+  if (!relations.length) return null;
+  return (
+    <ul className="design-relations">
+      {relations.map(({ label, name, target }, index) => {
+        const link = readTarget(target, topic.id);
+        const elsewhere = link.topic && link.topic !== topic.id;
+        const text = name || link.element || target || 'unnamed';
+        return (
+          <li key={index}>
+            {label}{' '}
+            {link.type === 'element'
+              ? <button type="button" className="design-link" onClick={() => follow(link)}>{text}</button>
+              : <span className="design-lost" title="This link leads nowhere">{text} (not found)</span>}
+            {elsewhere && text !== link.topic && <span className="design-hint"> in {link.topic}</span>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function References({ references }) {
+  const { openFile } = useContext(TopicContext);
+  if (!references.length) return null;
+  return (
+    <ul className="design-references">
+      {references.map(({ label, name, path, kind }, index) => (
+        <li key={index}>
+          <span className="design-hint">{label}</span>{' '}
+          {kind === 'code' && <CopyPath path={path} />}
+          {kind !== 'code' && (fileAction(path) === 'open'
+            ? <button type="button" className="design-link" onClick={() => openFile(`context/${path}`)}>{name || path}</button>
+            : <CopyPath path={`context/${path}`} />)}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Element({ element }) {
+  const { project, topic, showImage } = useContext(TopicContext);
+  const { id, kind, title, text, relations, references, listed } = element;
+  const imageOf = path => topic.images.find(image => image.path === path);
+  const isImage = reference => reference.kind === 'image' || (reference.kind === 'file' && Boolean(imageOf(reference.path)));
+  return (
+    <article className={`design-element is-${kind}`} data-design-element={id} tabIndex={-1}>
+      <h3>{title || 'Untitled'}</h3>
+      {references.filter(isImage).map(({ name, path }, index) => (
+        <TopicImage key={index} project={project} topic={topic.id} path={path} name={title || name || path} image={imageOf(path)} onShow={showImage} />
+      ))}
+      <TopicText text={withoutListed(text, listed)} />
+      <Relations relations={relations} />
+      <References references={references.filter(reference => !isImage(reference))} />
+    </article>
+  );
+}
+
+/** Thousands of entries are possible; more than this many are shown on request. */
+export const SHOWN_AT_FIRST = 100;
+
+export default function TopicSection({ section, all, onShowAll }) {
+  const { title, text, elements, assumptions } = section;
+  const shown = list => (all ? list : list.slice(0, SHOWN_AT_FIRST));
+  const more = Math.max(elements.length, assumptions.length) - SHOWN_AT_FIRST;
+  return (
+    <section className="design-section" data-section={title}>
+      <h2>{title}</h2>
+      <div className="design-section-body">
+        {title === 'Assumptions' && <p className="design-hint">Agents assumed this to keep going. Nobody has decided it yet.</p>}
+        {assumptions.length > 0 && (
+          <ul className="design-assumptions">
+            {shown(assumptions).map(assumption => <li key={assumption.id} data-assumption={assumption.id}><TopicText text={assumption.text} /></li>)}
+          </ul>
+        )}
+        <TopicText text={text} />
+        {elements.length > 0 && (
+          <div className={title === 'Screens' ? 'design-screens' : 'design-elements'}>
+            {shown(elements).map(element => <Element key={element.id} element={element} />)}
+          </div>
+        )}
+        {!all && more > 0 && <Button className="design-outline" variant="secondary" size="sm" onClick={onShowAll}>Show {countOf(more, 'more entry', 'more entries')}</Button>}
+      </div>
+    </section>
+  );
+}

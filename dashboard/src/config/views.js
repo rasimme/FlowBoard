@@ -1,6 +1,6 @@
 import { lazy } from 'react';
 
-const CanvasView = lazy(() => import('../pages/CanvasView.jsx'));
+const DesignView = lazy(() => import('../pages/DesignView.jsx'));
 const TasksView = lazy(() => import('../pages/TasksView.jsx'));
 const OverviewView = lazy(() => import('../pages/OverviewView.jsx'));
 const FilesView = lazy(() => import('../pages/FilesView.jsx'));
@@ -12,7 +12,9 @@ const FilesView = lazy(() => import('../pages/FilesView.jsx'));
  */
 export const VIEWS = [
   { id: 'overview', label: 'Overview', component: OverviewView },
-  { id: 'ideas', label: 'Ideas', component: CanvasView },
+  // Topics and ideas (T-543-10). The id is older than the name: links, widgets
+  // and saved state use it.
+  { id: 'ideas', label: 'Design', component: DesignView },
   { id: 'tasks', label: 'Tasks', component: TasksView },
   { id: 'files', label: 'Files', component: FilesView },
 ];

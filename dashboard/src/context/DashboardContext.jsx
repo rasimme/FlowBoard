@@ -610,6 +610,15 @@ export function DashboardProvider({ children }) {
     haptic('light');
   }, []);
 
+  // T-543-10: show the design area, one topic in it, or an element of that. It
+  // belongs to the viewed project; another project starts with its own.
+  const openDesign = useCallback(({ view = 'topics', topic = null, element = null } = {}) => {
+    dispatch({
+      design: { project: window.appState?.viewedProject || null, view, topic, element },
+      currentTab: 'ideas',
+    });
+  }, [dispatch]);
+
   const openSpec = useCallback((specPath, taskId, opts) => {
     if (!specPath) {
       showToast(`No spec linked${taskId ? ` for ${taskId}` : ''}`, 'warn');
@@ -769,11 +778,12 @@ export function DashboardProvider({ children }) {
     refreshProjectsOnly,
     refreshTasks,
     retryConnection,
+    openDesign,
     openSpec,
     applyTelegramTheme: applyTelegramThemeImpl,
     haptic,
     hapticNotification,
-  }), [state, viewProject, activateProject, deactivateProject, switchTab, toggleSidebar, refreshProjectsOnly, refreshTasks, retryConnection, openSpec]);
+  }), [state, viewProject, activateProject, deactivateProject, switchTab, toggleSidebar, refreshProjectsOnly, refreshTasks, retryConnection, openDesign, openSpec]);
 
   return (
     <DashboardContext.Provider value={value}>

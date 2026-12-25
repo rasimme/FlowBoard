@@ -1,0 +1,115 @@
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useAppState } from '../context/AppStateContext.jsx';
+import { useDashboard } from '../context/DashboardContext.jsx';
+import { useNavigation } from '../context/NavigationContext.jsx';
+import { useDesignData } from '../hooks/useDesignData.js';
+import { forgetScroll } from '../hooks/useScrollMemory.js';
+import '../../styles/design.css';
+
+const CanvasView = lazy(() => import('./CanvasView.jsx'));
+const TopicList = lazy(() => import('../components/design/TopicList.jsx'));
+const TopicPage = lazy(() => import('../components/design/TopicPage.jsx'));
+
+const waiting = <div className="design-status">Loading…</div>;
+
+// Topics that were not read within the time of one list come with the next one.
+const someUnread = ({ topics }) => topics.some(topic => !topic.interpreted);
+
+/**
+ * The design area (T-543-10): the topics of a project and its ideas. Its tab
+ * keeps the id `ideas`. Without topics it opens the ideas, as before.
+ *
+ * What is shown is in `state.design` once somebody chose it. Until then it
+ * follows from whether there are topics, and stays while the area is open, so
+ * that nothing changes under the reader's hands.
+ */
+export default function DesignView() {
+  const { state } = useAppState();
+  const { openDesign, openSpec, switchTab } = useDashboard();
+  const { intent } = useNavigation();
+  const project = state?.viewedProject || null;
+  const chosen = project && state.design?.project === project ? state.design : null;
+  const topicId = chosen?.view === 'topics' ? chosen.topic : null;
+
+  const list = useDesignData(project ? `/api/projects/${project}/design` : null, someUnread);
+  const topics = list.data?.topics;
+
+  const [first, setFirst] = useState({ project: null, view: null });
+  // An empty list from before may be out of date, a topic it has is there.
+  const known = topics?.length || !list.loading;
+  const firstView = first.project === project ? first.view : (known ? (topics?.length ? 'topics' : 'ideas') : null);
+  useEffect(() => {
+    if (project && firstView && first.project !== project) setFirst({ project, view: firstView });
+  }, [project, firstView, first.project]);
+  const view = project ? chosen?.view || firstView : 'ideas';
+
+  // A new note or a note that was searched for is shown by the canvas.
+  const { pendingNewNote, scrollToNote } = intent;
+  useLayoutEffect(() => {
+    if (pendingNewNote || scrollToNote) openDesign({ view: 'ideas' });
+  }, [pendingNewNote, scrollToNote, project, openDesign]);
+
+  const canvas = useDesignData(project && view === 'topics' && !topicId ? `/api/projects/${project}/canvas` : null);
+  const ideas = canvas.data?.notes?.length;
+
+  // The card to go back to, so that the keyboard goes on where it was.
+  const lastTopic = useRef(null);
+  useEffect(() => { if (topicId) lastTopic.current = topicId; }, [topicId]);
+
+  const openTopic = useCallback((topic, element = null) => {
+    forgetScroll(`${project}/${topic}`);
+    openDesign({ topic, element });
+  }, [project, openDesign]);
+  const openFile = useCallback(file => openSpec(file, null, { backTab: 'ideas' }), [openSpec]);
+
+  if (view === 'topics' && topicId) {
+    return (
+      <div className="design-view" data-design-view="topic">
+        <Suspense fallback={waiting}>
+          <TopicPage
+            key={`${project}/${topicId}`}
+            project={project}
+            topicId={topicId}
+            element={chosen.element}
+            onAllTopics={() => openDesign({})}
+            onOpenTopic={openTopic}
+            onElementShown={() => openDesign({ topic: topicId })}
+            onOpenFile={openFile}
+          />
+        </Suspense>
+      </div>
+    );
+  }
+
+  const tab = (id, label) => (
+    <button
+      type="button"
+      className={`design-switch-option${view === id ? ' is-active' : ''}`}
+      aria-pressed={view === id}
+      onClick={() => openDesign({ view: id })}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <div className="design-view" data-design-view={view || 'loading'}>
+      {project && (
+        <div className="design-bar">
+          <div className="design-switch" role="group" aria-label="Design">
+            {tab('topics', 'Topics')}
+            {tab('ideas', view === 'topics' && ideas ? <>Ideas <span className="design-switch-count">{ideas}</span></> : 'Ideas')}
+          </div>
+        </div>
+      )}
+      <div className="design-body">
+        <Suspense fallback={waiting}>
+          {view === 'ideas' && <CanvasView />}
+          {view === 'topics' && (
+            <TopicList project={project} list={list} returnTo={lastTopic} onOpenTopic={openTopic} onOpenFiles={() => switchTab('files')} />
+          )}
+          {!view && waiting}
+        </Suspense>
+      </div>
+    </div>
+  );
+}
