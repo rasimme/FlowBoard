@@ -3,15 +3,18 @@ import Alert from '../Alert.jsx';
 import Button from '../Button.jsx';
 import MarkdownPreview from '../MarkdownPreview.jsx';
 import ScrollArea from '../ScrollArea.jsx';
+import { useAppState } from '../../context/AppStateContext.jsx';
 import { useScrollMemory } from '../../hooks/useScrollMemory.js';
+import { countsByTopic, openWithoutTopic } from '../../utils/designTasks.mjs';
 import { countOf, sortTopics, stateLabel } from '../../utils/designTopics.mjs';
 import KeepPlace from './KeepPlace.jsx';
 import StateMark from './StateMark.jsx';
+import TaskMarks from './TaskMarks.jsx';
 
 // A card shows a few lines; the rest of a long goal is on the page.
 const GOAL_ON_CARD = 600;
 
-function TopicCard({ topic, onOpen }) {
+function TopicCard({ topic, counts, onOpen }) {
   const { id, title, goal, state, interpreted, openQuestions } = topic;
   const questions = openQuestions.length;
   return (
@@ -27,8 +30,11 @@ function TopicCard({ topic, onOpen }) {
         </div>
       )}
       <div className="design-card-foot">
-        {!interpreted && 'Not interpreted; open it to see why'}
-        {interpreted && (questions ? countOf(questions, 'open question') : 'No open questions')}
+        {counts ? <TaskMarks counts={counts} /> : <span>No tasks yet</span>}
+        <span>
+          {!interpreted && 'Not interpreted; open it to see why'}
+          {interpreted && (questions ? countOf(questions, 'open question') : 'No open questions')}
+        </span>
       </div>
     </li>
   );
@@ -51,10 +57,26 @@ function NoTopics({ onOpenFiles }) {
   );
 }
 
-export default function TopicList({ project, list, returnTo, onOpenTopic, onOpenFiles }) {
+/** Tasks without a topic are normal: a number to look at, nothing to do. */
+function WithoutTopic({ count, onOpen }) {
+  return (
+    <section className="design-aside-part" aria-label="Without a topic">
+      <h2>Without a topic</h2>
+      {count > 0
+        ? <button type="button" className="design-link is-quiet" onClick={onOpen}>{countOf(count, 'open task')}</button>
+        : <p>No open tasks</p>}
+      <p className="design-hint">Fine for small fixes. Nothing to do here.</p>
+    </section>
+  );
+}
+
+export default function TopicList({ project, list, returnTo, onOpenTopic, onOpenFiles, onOpenWithoutTopic }) {
   const { data, error, loading, reload } = list;
   const scrollRef = useRef(null);
   const topics = useMemo(() => sortTopics(data?.topics || []), [data]);
+  const { tasks } = useAppState().state;
+  const counts = useMemo(() => countsByTopic(tasks || []), [tasks]);
+  const without = useMemo(() => openWithoutTopic(tasks || []).length, [tasks]);
   useScrollMemory(scrollRef, `${project}/`, topics.length > 0);
 
   // Back from a topic, the keyboard goes on at its card.
@@ -78,9 +100,12 @@ export default function TopicList({ project, list, returnTo, onOpenTopic, onOpen
       <KeepPlace page={scrollRef} content={[topics, error]} />
       {error && <Alert variant="warn" title="This list may be out of date" action={retry} className="mb-3">{error.message}</Alert>}
       {topics.length ? (
-        <ul className={`design-cards${topics.length < 5 ? ' is-few' : ''}`} aria-label="Topics">
-          {topics.map(topic => <TopicCard key={topic.id} topic={topic} onOpen={onOpenTopic} />)}
-        </ul>
+        <div className="design-overview">
+          <ul className={`design-cards${topics.length < 5 ? ' is-few' : ''}`} aria-label="Topics">
+            {topics.map(topic => <TopicCard key={topic.id} topic={topic} counts={counts.get(topic.id)} onOpen={onOpenTopic} />)}
+          </ul>
+          <aside className="design-aside"><WithoutTopic count={without} onOpen={onOpenWithoutTopic} /></aside>
+        </div>
       ) : <NoTopics onOpenFiles={onOpenFiles} />}
     </ScrollArea>
   );

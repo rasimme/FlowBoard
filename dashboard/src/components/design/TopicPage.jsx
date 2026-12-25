@@ -2,14 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Alert from '../Alert.jsx';
 import Button from '../Button.jsx';
 import ScrollArea from '../ScrollArea.jsx';
+import { useAppState } from '../../context/AppStateContext.jsx';
 import { useDesignData } from '../../hooks/useDesignData.js';
 import { leaveScroll, useScrollMemory } from '../../hooks/useScrollMemory.js';
 import { copyText } from '../../utils/clipboard.js';
 import { copyablePath, dateOf, fileAction, isPending, pageSections, projectPath, readNotice, slug, stateSentence } from '../../utils/designTopics.mjs';
+import { lastChecked, tasksOfTopic } from '../../utils/designTasks.mjs';
 import { showToast } from '../../utils/toast.js';
+import ChangesDialog from './ChangesDialog.jsx';
 import KeepPlace from './KeepPlace.jsx';
 import StateMark from './StateMark.jsx';
 import { ImageDialog } from './TopicImage.jsx';
+import TopicTasks from './TopicTasks.jsx';
 import TopicSection, { TopicContext, TopicText } from './TopicSection.jsx';
 
 const NOTICES_AT_FIRST = 3;
@@ -42,6 +46,14 @@ function Notices({ warnings }) {
   );
 }
 
+/** What was found when a version was checked, for the comparison with it. */
+function checkedNote({ version, result, task, agent, at }) {
+  const by = [agent && `by ${agent}`, dateOf(at) && `on ${dateOf(at)}`, task && `with ${task}`].filter(Boolean).join(' ');
+  return `Version ${version} was checked last${by && `, ${by}`}. The result ${result === 'matches' ? 'matched it' : 'deviated from it'}. What is listed here was not checked yet.`;
+}
+
+const openTask = id => window.openTaskDetail?.(id, { focus: true });
+
 function PlainText({ content }) {
   if (!content.trim()) return null;
   return (
@@ -65,6 +77,9 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
   const { data: topic, error, loading, reload } = useDesignData(
     `/api/projects/${project}/design/${encodeURIComponent(topicId)}${version ? `?version=${version}` : ''}`, { unfinished: imagesPending, stamp });
   const [image, setImage] = useState(null);
+  const [comparing, setComparing] = useState(false);
+  const allTasks = useAppState().state.tasks;
+  const tasks = useMemo(() => tasksOfTopic(allTasks || [], topicId), [allTasks, topicId]);
   const [expanded, setExpanded] = useState(() => new Set());
   const [jump, setJump] = useState(null); // { id, asked }: the element to go to next, `asked` by a link
   const [missing, setMissing] = useState(null); // the element a link asked for in vain
@@ -195,12 +210,14 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
 
   const headline = topic.goal && topic.goal.length <= GOAL_AS_HEADLINE && !topic.goal.includes('\n\n');
   const date = dateOf(topic.versionAt);
+  const latest = topic.currentVersion ?? topic.version;
+  const checked = lastChecked(topic);
   return (
     <TopicContext.Provider value={actions}>
       {crumbs}
       <ScrollArea className="design-scroll" innerClassName="design-scroll-inner" ref={scrollRef} tabIndex={0} role="region" aria-label={topic.title}>
         <div className="design-topic">
-          <KeepPlace page={scrollRef} content={[topic, error, missing]} target={onTheWay} />
+          <KeepPlace page={scrollRef} content={[topic, error, missing, tasks]} target={onTheWay} />
           {missing && !sectionWith(missing) && (
             <Alert variant="warn" title={`“${missing}” is not in this topic`} className="mb-3">
               The link names a part this topic does not have. Its heading may have been changed or removed. This is the whole topic.
@@ -214,6 +231,7 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
               <StateMark state={topic.state}>{stateSentence(topic)}</StateMark>
               <span>{topic.version ? `Version ${topic.version}${date && `, ${date}`}` : 'Version not known at the moment'}</span>
               <span>{topic.id}</span>
+              {checked && <button type="button" className="design-link is-quiet" onClick={() => setComparing(true)}>Compare with version {checked}</button>}
             </p>
           </header>
           <div className="design-columns">
@@ -229,10 +247,26 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
                 />
               ))}
             </div>
-            {topic.warnings.length > 0 && <aside className="design-side"><Notices warnings={topic.warnings} /></aside>}
+            <aside className="design-side">
+              <TopicTasks tasks={tasks} version={latest} onOpenTask={openTask} />
+              <Notices warnings={topic.warnings} />
+            </aside>
           </div>
         </div>
       </ScrollArea>
+      {comparing && checked && (
+        <ChangesDialog
+          project={project}
+          topic={topic.id}
+          title={topic.title}
+          from={checked}
+          to={latest}
+          current={loading || error ? null : latest}
+          about={checkedNote(topic.lastCheck)}
+          stamp={stamp}
+          onClose={() => setComparing(false)}
+        />
+      )}
       {image && <ImageDialog project={project} topic={topic.id} image={image} onClose={() => setImage(null)} />}
     </TopicContext.Provider>
   );

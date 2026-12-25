@@ -2,9 +2,9 @@ import { useEffect, useRef } from 'react';
 import { useDashboard } from '../context/DashboardContext.jsx';
 import { restoreScroll, scrollKept, scrollToKeep } from '../hooks/useScrollMemory.js';
 import { getState } from '../state/appStore.mjs';
-import { addressOf, createPageHistory, placeOf, topicKey, topicOnScreen } from '../state/pageHistory.mjs';
+import { addressOf, createPageHistory, placeOf, taskOnScreen, topicKey, topicOnScreen } from '../state/pageHistory.mjs';
 import { getPageAddress } from '../utils/pageAddress.js';
-import { readPageParams } from '../utils/pageLink.mjs';
+import { readPageParams, TASK_PARAM } from '../utils/pageLink.mjs';
 import { showToast } from '../utils/toast.js';
 
 // Outside the component: a host page mounts the dashboard anew each time
@@ -26,9 +26,11 @@ function write(step) {
   const params = addressOf(shown);
   const before = steps.current?.params || {};
   const otherTopic = topicKey(params) !== topicKey(before);
-  // An address with a project names the one on screen, and a task only in it:
-  // every project has a T-001.
-  if (otherTopic || (before.project && before.project !== params.project)) {
+  // An address with a project names the one on screen, and a task only in it, while
+  // it is open: every project has a T-001, and going back must not open one that
+  // was closed.
+  const otherTask = before[TASK_PARAM] && before[TASK_PARAM] !== taskOnScreen(shown);
+  if (otherTopic || otherTask || (before.project && before.project !== params.project)) {
     leave();
     // An address that named a part the topic does not have is put right.
     const corrected = topicOnScreen(shown)?.corrected && before.topic === params.topic && before.project === params.project;
@@ -48,12 +50,12 @@ function write(step) {
  */
 export default function PageLinks() {
   const { state, showIn, showTopic, switchTab, refreshProjectsOnly } = useDashboard();
-  const { currentTab, viewedProject, design } = state;
+  const { currentTab, viewedProject, design, openTask, taskFilter } = state;
   const going = useRef({}); // set while the screen follows the address
 
   useEffect(() => {
     if (!going.current) write(true);
-  }, [currentTab, viewedProject, design]);
+  }, [currentTab, viewedProject, design, openTask, taskFilter]);
 
   async function show(link, place, start, wanted) {
     if (link.invalid) showToast(`This link leads nowhere: its ${link.invalid} is missing or not valid.`, 'warn');
@@ -72,7 +74,11 @@ export default function PageLinks() {
     }
     if (place && (!link.project || place.project === link.project)) {
       if (place.design?.topic && place.scroll !== null) restoreScroll(scrollKey(place.design), place.scroll);
-      await showIn(place.project, { currentTab: place.tab, design: place.design });
+      await showIn(place.project, { currentTab: place.tab, design: place.design, taskFilter: place.filter, openTask: null });
+      if (place.task) {
+        if (wanted() && getState().viewedProject === place.project) window.openTaskDetail?.(place.task);
+        return;
+      }
     } else if (link.topic) {
       await showTopic(project, link.topic, link.element);
     } else {

@@ -79,7 +79,9 @@ async function mutate(project, taskId, optimisticPatch, mutationFn, { requireCan
       validateTaskPayload(result.task, `/projects/${project}/tasks/${taskId}`)
     }
 
-    if (!onBoard()) return { ok: true, task: result.task }
+    // What was saved in another way than it was sent.
+    const notices = Array.isArray(result.warnings) ? { warnings: result.warnings } : {}
+    if (!onBoard()) return { ok: true, task: result.task, ...notices }
 
     // Merge server response
     const currentTasks = bridge.getTasks()
@@ -91,7 +93,7 @@ async function mutate(project, taskId, optimisticPatch, mutationFn, { requireCan
     // release that intentionally return only `{ok}`.
     lastMutationAt.set(taskId, Date.now())
 
-    return { ok: true, task: result.task }
+    return { ok: true, task: result.task, ...notices }
   } catch (err) {
     if (!onBoard()) return { ok: false, error: err.message }
 
@@ -212,6 +214,22 @@ export async function updateTaskPriority(project, taskId, priority) {
       'PUT',
       { priority }
     )
+  )
+}
+
+/**
+ * T-543-13: refer to a design topic, `{ topic, version?, element? }`, or null to
+ * remove the reference. Not optimistic: version, element and what is inherited are
+ * for the server to say, and `warnings` of the result names what it did not use.
+ */
+export async function updateTaskDesign(project, taskId, design) {
+  return mutate(project, taskId, null, () =>
+    apiRequest(
+      `/api/projects/${encodeURIComponent(project)}/tasks/${encodeURIComponent(taskId)}`,
+      'PUT',
+      { design }
+    ),
+    { requireCanonicalTask: true },
   )
 }
 

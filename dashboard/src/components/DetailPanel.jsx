@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useState, useEffect, useRef, useCallback, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Send, MessageSquare, CheckCircle2, ArrowRight, Inbox, ChevronDown, FileText, FilePlus, Archive as ArchiveIcon, Trash2, UserPlus, RotateCcw, FolderInput } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext.jsx';
@@ -33,6 +33,8 @@ import {
 } from '../utils/workState.js';
 import { getOverlayRoot } from '../utils/portalRoot.js';
 import { shellQuery } from '../utils/shell.js';
+
+const TaskDesign = lazy(() => import('./design/TaskDesign.jsx'));
 
 // Shared Tailwind class strings for the Zone 1 / Zone 2 buttons. The
 // critical parts are the resets (`border-0 outline-none`) — without
@@ -185,6 +187,7 @@ function showToast(msg, type = 'info') {
 export default function DetailPanel() {
   const { state, version, dispatch } = useAppState();
   const { openSpec, viewProject, refreshTasks } = useDashboard();
+  const { showTopic } = useDashboard();
   const { goToTask } = useNavigation();
   const taskActions = useTaskActions();
   const [taskId, setTaskId] = useState(null);
@@ -237,6 +240,10 @@ export default function DetailPanel() {
   const [opened, setOpened] = useState(null);
   const openedRef = useRef(null);
   openedRef.current = taskId === null ? null : opened;
+  // T-543-13: a dialog of the design section takes Escape for itself.
+  const designDialogOpen = useRef(false);
+  // Where the keyboard goes on after closing, if the panel took it along.
+  const returnFocusRef = useRef(null);
   // T-161-4 Activity Feed: sticky-to-bottom flag. Starts true so the
   // feed anchors to the latest entry on first open, but flips to false
   // as soon as the user scrolls up, which stops the 12 s poll from
@@ -271,9 +278,15 @@ export default function DetailPanel() {
 
   // --- window.openTaskDetail: imperative "open the panel for task <id>" command
   // used by sibling React surfaces (task cards, ActiveAgentsBar, Files back-to-task).
+  // `focus`: the keyboard goes on in the panel, and where it was after closing.
   useEffect(() => {
-    const handler = (id) => {
-      setOpened({ project: getState().viewedProject, id });
+    let count = 0;
+    const handler = (id, { focus = false } = {}) => {
+      const openTask = { project: getState().viewedProject, id };
+      if (focus) returnFocusRef.current = document.activeElement;
+      else if (!getState().openTask) returnFocusRef.current = null; // from task to task it stays
+      dispatch({ openTask });
+      setOpened({ ...openTask, focus: Boolean(returnFocusRef.current), key: ++count });
       setTaskId(id);
       setTask(null);
       setFeed([]);
@@ -283,8 +296,21 @@ export default function DetailPanel() {
       resetPanelOverlays();
     };
     window.openTaskDetail = handler;
-    return () => { delete window.openTaskDetail; };
+    return () => {
+      delete window.openTaskDetail;
+      if (getState().openTask) dispatch({ openTask: null });
+    };
   }, []);
+
+  // T-543-13: the back button leads to where no task was open.
+  const openTask = state?.openTask;
+  useEffect(() => {
+    if (taskId !== null && !openTask) close();
+  }, [openTask, taskId]);
+
+  useEffect(() => {
+    if (opened?.focus) panelRef.current?.focus({ preventScroll: true });
+  }, [opened]);
 
   // --- Fetch task when taskId changes ---
   useEffect(() => {
@@ -304,6 +330,8 @@ export default function DetailPanel() {
         const found = tasks.find((t) => t.id === taskId);
         if (cancelled) return;
         if (!found) throw new Error('Task not found');
+        // The topic is at the top; the latest activity must not scroll it away.
+        if (found.design) stickToBottomRef.current = false;
         setTask(found);
         setLoading(false);
       } catch (err) {
@@ -336,6 +364,8 @@ export default function DetailPanel() {
         && prev.blocked === live.blocked && prev.workState === live.workState
         && JSON.stringify(prev.workStateDetails || null) === JSON.stringify(live.workStateDetails || null)
         && JSON.stringify(prev.stuckIndicator || null) === JSON.stringify(live.stuckIndicator || null)
+        && JSON.stringify(prev.design || null) === JSON.stringify(live.design || null)
+        && JSON.stringify(prev.designCheck || null) === JSON.stringify(live.designCheck || null)
         && prev.agent === live.agent
         && prev.routedAgent === live.routedAgent && prev.title === live.title
         && prev.specFile === live.specFile && prev.completed === live.completed
@@ -434,7 +464,7 @@ export default function DetailPanel() {
   useEffect(() => {
     if (!isOpen) return;
     const handler = (e) => {
-      if (e.key !== 'Escape' || isEditingTitle) return;
+      if (e.key !== 'Escape' || isEditingTitle || designDialogOpen.current) return;
       if (headerPopover.type || routePopover.open) {
         if (headerPopover.type) closeHeaderPopover();
         if (routePopover.open) closeRoutePopover();
@@ -453,6 +483,9 @@ export default function DetailPanel() {
     setSyntheticItems([]);
     clearInterval(pollRef.current);
     resetPanelOverlays();
+    if (getState().openTask) dispatch({ openTask: null });
+    if (returnFocusRef.current?.isConnected) returnFocusRef.current.focus({ preventScroll: true });
+    returnFocusRef.current = null;
   }
 
   // For what runs after an answer: `opened` and `project` are those of the click.
@@ -565,6 +598,27 @@ export default function DetailPanel() {
     } catch (err) {
       showToast('Steal failed: ' + (err.message || 'Unknown error'), 'error');
     }
+  }
+
+  // T-543-13: what the server did with it is for the design section to say; also if
+  // it was asked from a panel that is closed by now.
+  async function saveDesign(design) {
+    const t = taskRef.current;
+    if (!t) return { ok: false, error: 'The task is not loaded.' };
+    const result = await taskActions.updateDesign(t.id, design);
+    if (result.ok) {
+      await syncActionResult(result, t);
+      // Its subtasks may show the topic of this task.
+      if (t.subtaskIds?.length) refreshSharedTasks();
+    }
+    return result;
+  }
+
+  // The topic opens where the panel was; the back button leads to both again.
+  function openTopic(topic, element) {
+    returnFocusRef.current = null;
+    showTopic(opened.project, topic, element);
+    close();
   }
 
   // T-161-4: status change via the Zone-1 picker. PUT /tasks/:id {status}.
@@ -1030,7 +1084,7 @@ export default function DetailPanel() {
       />
 
       {/* Panel */}
-      <div ref={panelRef} data-detail-panel="true" className="fixed top-0 right-0 z-[1600] h-full w-full max-w-[480px] bg-card border-l border-border shadow-[-4px_0_24px_rgba(0,0,0,0.3)] flex flex-col animate-slide-in-right">
+      <div ref={panelRef} data-detail-panel="true" tabIndex={-1} className="outline-none fixed top-0 right-0 z-[1600] h-full w-full max-w-[480px] bg-card border-l border-border shadow-[-4px_0_24px_rgba(0,0,0,0.3)] flex flex-col animate-slide-in-right">
         {/* Header */}
         <div className="px-5 pt-5 pb-3 border-b border-border">
           <div className="flex justify-between items-start mb-3">
@@ -1506,6 +1560,23 @@ export default function DetailPanel() {
                 </span>
               </button>
             </div>
+          )}
+
+          {/* T-543-13: the design topic. A project without topics has no such
+              section; `designStamp` is null then. */}
+          {task && opened?.project === project && (task.design || (state.designStamp?.project === project && state.designStamp.value)) && (
+            <Suspense fallback={null}>
+              <TaskDesign
+                key={opened.key}
+                project={project}
+                task={task}
+                parentDesign={(task.parentId && getTasks().find(t => t.id === task.parentId)?.design) || null}
+                dialogOpen={designDialogOpen}
+                onOpenTopic={openTopic}
+                onOpenTask={navigateToTask}
+                onSave={saveDesign}
+              />
+            </Suspense>
           )}
 
           {/* Description */}

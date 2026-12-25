@@ -33,10 +33,23 @@ export function addressOf(state) {
   return buildPageParams({ project: state.viewedProject, ...(topic ? { topic: topic.topic, element: topic.element } : {}) });
 }
 
-/** What going back has to bring onto the screen again. */
-export function placeOf({ currentTab, viewedProject, design }, scroll = null) {
+/** The task in the panel over what an app state shows, or null. */
+export const taskOnScreen = ({ viewedProject, openTask }) => (openTask && openTask.project === viewedProject ? openTask.id : null);
+
+/**
+ * What going back has to bring onto the screen again: also the task that was open
+ * in the panel, and whether the board was limited to some tasks (T-543-13).
+ */
+export function placeOf({ currentTab, viewedProject, design, openTask, taskFilter }, scroll = null) {
   const { project, view, topic, element } = design || {};
-  return { project: viewedProject, tab: currentTab, design: design ? { project, view, topic, element } : null, scroll };
+  return {
+    project: viewedProject,
+    tab: currentTab,
+    design: design ? { project, view, topic, element } : null,
+    task: taskOnScreen({ viewedProject, openTask }),
+    filter: currentTab === 'tasks' && taskFilter?.project === viewedProject ? taskFilter : null,
+    scroll,
+  };
 }
 
 export function createPageHistory() {

@@ -7,6 +7,7 @@ import '../../styles/design.css';
 
 const CanvasView = lazy(() => import('./CanvasView.jsx'));
 const TopicList = lazy(() => import('../components/design/TopicList.jsx'));
+const MarkLegend = lazy(() => import('../components/design/TaskMarks.jsx').then(({ MarkLegend: legend }) => ({ default: legend })));
 const TopicPage = lazy(() => import('../components/design/TopicPage.jsx'));
 
 const waiting = <div className="design-status">Loading…</div>;
@@ -24,7 +25,7 @@ const someUnread = ({ topics }) => topics.some(topic => !topic.interpreted);
  */
 export default function DesignView() {
   const { state } = useAppState();
-  const { openDesign, openSpec, showTopic, switchTab, watchDesign } = useDashboard();
+  const { openDesign, openSpec, openTasksWithoutTopic, showTopic, switchTab, watchDesign } = useDashboard();
   const { intent } = useNavigation();
   const project = state?.viewedProject || null;
   const chosen = project && state.design?.project === project ? state.design : null;
@@ -105,13 +106,14 @@ export default function DesignView() {
             {tab('topics', 'Topics')}
             {tab('ideas', view === 'topics' && ideas ? <>Ideas <span className="design-switch-count">{ideas}</span></> : 'Ideas')}
           </div>
+          {view === 'topics' && topics?.length > 0 && <Suspense fallback={null}><MarkLegend /></Suspense>}
         </div>
       )}
       <div className="design-body">
         <Suspense fallback={waiting}>
           {view === 'ideas' && <CanvasView />}
           {view === 'topics' && (
-            <TopicList project={project} list={list} returnTo={lastTopic} onOpenTopic={openTopic} onOpenFiles={() => switchTab('files')} />
+            <TopicList project={project} list={list} returnTo={lastTopic} onOpenTopic={openTopic} onOpenFiles={() => switchTab('files')} onOpenWithoutTopic={openTasksWithoutTopic} />
           )}
           {!view && waiting}
         </Suspense>
