@@ -9,6 +9,7 @@ import { useDashboard } from '../context/DashboardContext.jsx';
 import { useNavigation } from '../context/NavigationContext.jsx';
 import { apiFetch } from '../utils/apiFetch.js';
 import { getPortalRoot } from '../utils/portalRoot.js';
+import { getState } from '../state/appStore.mjs';
 
 /**
  * SearchPalette — global unified search (T-301, T-349).
@@ -18,7 +19,7 @@ import { getPortalRoot } from '../utils/portalRoot.js';
  * card, a note opens its project's Ideas canvas, a project is activated.
  */
 export default function SearchPalette({ open, onClose, projects = [] }) {
-  const { viewProject, switchTab } = useDashboard();
+  const { viewProject, switchTab, openDesign } = useDashboard();
   const { goToTask, goToNote } = useNavigation();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
@@ -67,7 +68,7 @@ export default function SearchPalette({ open, onClose, projects = [] }) {
     return () => clearTimeout(debounceRef.current);
   }, [query, open]);
 
-  const pick = useCallback((r) => {
+  const pick = useCallback(async (r) => {
     onClose?.();
     if (r.kind === 'task') {
       viewProject(r.project);
@@ -78,13 +79,16 @@ export default function SearchPalette({ open, onClose, projects = [] }) {
       switchTab('tasks');
       goToTask(r.id);
     } else if (r.kind === 'note') {
-      viewProject(r.project);
-      switchTab('ideas');
+      // Only then: notes of two projects can have the same id, and the canvas of
+      // the project before would take the request for its own.
+      await viewProject(r.project);
+      if (getState().viewedProject !== r.project) return;
+      openDesign({ view: 'ideas' });
       goToNote(r.id); // canvas consumes if it supports it
     } else if (r.kind === 'project') {
       viewProject(r.name);
     }
-  }, [onClose, viewProject, switchTab, goToTask, goToNote]);
+  }, [onClose, viewProject, switchTab, openDesign, goToTask, goToNote]);
 
   const handleKeyDown = (e) => {
     if (e.key === 'Escape') { onClose?.(); return; }

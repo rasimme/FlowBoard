@@ -279,7 +279,7 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
     });
     const late = () => {
       notices.add(0, 'This topic was not interpreted within the time of this list; ask for the list again, or for the topic itself.');
-      return { id: topic.id, title: topic.name, goal: '', file: topic.file, version, versionAt, openQuestions: [], assumptions: [], warnings: notices.strings(), images: [] };
+      return { id: topic.id, title: topic.name, goal: '', file: topic.file, version, versionAt, interpreted: false, openQuestions: [], assumptions: [], warnings: notices.strings(), images: [] };
     };
     if (loaded.late) return late();
     // Copies: the parsed text is shared by every request for the same content.
@@ -293,8 +293,9 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
       revision: state.revision || null,
       version,
       versionAt,
+      interpreted: Boolean(loaded.parsed),
       elements: [],
-      sections: (loaded.parsed?.sections || []).map(({ id, title, text }) => ({ id, title, text })),
+      sections: (loaded.parsed?.sections || []).map(({ id, title, text, listed }) => ({ id, title, text, listed })),
       openQuestions: copies(loaded.parsed?.openQuestions),
       assumptions: copies(loaded.parsed?.assumptions),
       warnings: [],
@@ -429,8 +430,8 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
       })).sort((a, b) => a.failed - b.failed || a.size - b.size || byNumber(a.topic, b.topic));
       const list = [];
       for (const { topic } of order) {
-        const { id, title, goal, file, version, versionAt, openQuestions, assumptions, warnings, images: shown } = await describe(scanned, topic, shared, { deadline, imageBudget });
-        list.push({ id, title, goal, file, version, versionAt, openQuestions, assumptions, warnings, images: shown });
+        const { id, title, goal, file, version, versionAt, interpreted, openQuestions, assumptions, warnings, images: shown } = await describe(scanned, topic, shared, { deadline, imageBudget });
+        list.push({ id, title, goal, file, version, versionAt, interpreted, openQuestions, assumptions, warnings, images: shown });
       }
       return list.sort(byNumber);
     },

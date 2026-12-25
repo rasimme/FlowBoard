@@ -160,7 +160,7 @@ try {
   // is re-anonymized before every frame so no real project name appears.
   const DWELL = 18;            // frames per view
   const INTERVAL = 160;        // ms between frames
-  const tabs = ['Overview', 'Ideas', 'Tasks', 'Files'];
+  const tabs = ['Overview', 'Design', 'Tasks', 'Files'];
   // let the Overview's GitHub widgets settle before the first frame
   await clickText(client, 'Overview');
   await sleep(3500);

@@ -18,6 +18,7 @@ Task-oriented answers to "how do I …?":
 - [Customize the project overview](how-to/customize-overview.md) — edit the widget grid, presets, GitHub binding.
 - [Review task discipline](how-to/roll-out-task-governance.md) — find and acknowledge non-blocking structure reviews.
 - [Brainstorm on the canvas and promote to tasks](how-to/canvas-and-promote.md) — notes, clusters, the Specify stepper.
+- [Read the design of a project](how-to/read-design-topics.md) — topics, their state, notices, images.
 
 **Projects & files**
 

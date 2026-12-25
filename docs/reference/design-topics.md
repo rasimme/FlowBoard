@@ -2,7 +2,7 @@
 
 A design topic is a Markdown file that says what should be true in the end. The [concept](../concepts/design-topics.md) explains why topics exist and what they are not. This page describes the file.
 
-> **State:** FlowBoard reads topics as this page says: the [design endpoints](api/design.md) return their text, elements, relations and notices. They also create and change topics, keep every version, and say from the tasks how far a topic is. The dashboard has no view of its own for them yet.
+> **State:** FlowBoard reads topics as this page says: the [design endpoints](api/design.md) return their text, elements, relations and notices. They also create and change topics, keep every version, and say from the tasks how far a topic is. The dashboard [shows them](../guide/how-to/read-design-topics.md) under Design.
 
 A complete example lies next to this page: [`D-002-loans.md`](design-topic-example/context/D-002-loans.md) uses everything described here, [`D-001-members.md`](design-topic-example/context/D-001-members.md) is a short topic it links to.
 
@@ -102,7 +102,7 @@ An element is a third-level heading with everything below it up to the next head
 
 The id of an element is made from its heading:
 
-1. Take the visible text: formatting is dropped, a link or code counts with its text, images and HTML tags count as nothing.
+1. Take the visible text: formatting is dropped, a link or code counts with its text, images and HTML tags count as nothing. The title given for the heading keeps its HTML, as text.
 2. Change it to lower case, independent of the language.
 3. Keep letters, combining marks and digits of every language (Unicode categories L, M and N), `-` and `_`. Every white-space character becomes one `-`. Everything else is dropped, invisible variation selectors too.
 4. Bring the result into Unicode form NFC.

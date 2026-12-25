@@ -4,7 +4,7 @@ FlowBoard can appear as its own page in the OpenClaw **Control UI** — the
 Gateway's own web interface — instead of only as a separate dashboard tab. The
 page is the FlowBoard dashboard itself, running natively in the Control UI:
 
-- the same **Overview**, **Ideas**, **Tasks** and **Files** tabs, the project
+- the same **Overview**, **Design**, **Tasks** and **Files** tabs, the project
   list, search, the task detail panel, Specify, export and import;
 - the same code as the standalone dashboard, so a feature that works there
   works here;

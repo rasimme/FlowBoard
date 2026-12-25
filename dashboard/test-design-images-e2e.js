@@ -13,85 +13,18 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const { pathToFileURL } = require('node:url');
 const { withDashboard, reporter } = require('./test-support/browser-harness.js');
+const { bundleDir, close, listen, pageHost } = require('./test-support/native-page.js');
 const { png } = require('./test-support/images.js');
 
 process.exitCode = 1; // until the end is reached: a promise that never settles ends the process
 
-const ROOT = path.join(__dirname, '..');
 const r = reporter('Topic images in the file view (T-543-6)');
 const TOPIC = 'context/D-001-screens.md';
 
-const listen = handler => new Promise(resolve => {
-  const server = http.createServer(handler);
-  server.listen(0, '127.0.0.1', () => resolve(server));
-});
-const close = server => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
 const base64 = bytes => bytes.toString('base64');
-
-// The built page bundle, or null if the plugin was not built.
-function bundleDir() {
-  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'openclaw.plugin.json'), 'utf8'));
-  const entry = manifest.controlUi?.entry;
-  return entry && fs.existsSync(path.join(ROOT, entry)) ? path.dirname(path.join(ROOT, entry)) : null;
-}
-
-/** Serves the page bundle with a host that forwards to the passthrough. */
-async function pageHost(dir, dashboard) {
-  const { createFlowBoardAdapter } = await import(pathToFileURL(path.join(ROOT, 'openclaw/adapter.js')).href);
-  const adapter = createFlowBoardAdapter({ dashboardBaseUrl: dashboard }, {
-    fetch: (url, options) => {
-      assert.ok(String(url).startsWith(`${dashboard}/`), `the passthrough left the test dashboard: ${url}`);
-      return fetch(url, options);
-    },
-  });
-  const html = `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/index.css">
-<div id="page" style="height:860px;display:flex;flex-direction:column"></div>
-<script type="module" src="/host.js"></script>`;
-  const script = `import plugin from '/index.js';
-const pages = {};
-const none = () => () => {};
-const host = {
-  pluginId: 'flowboard',
-  request: async (method, params) => (await fetch('/gateway', { method: 'POST', body: JSON.stringify({ method, params }) })).json(),
-  ui: { registerNavigation: none, registerPage: page => { pages[page.id] = page; return () => {}; }, registerWidget: none, registerPanel: none },
-  connection: { connected: true },
-  subscribe: none,
-  navigation: {},
-};
-plugin.activate(host);
-pages.flowboard.mount(document.getElementById('page'), { props: {}, host });`;
-  return listen((req, res) => {
-    const send = (type, body) => {
-      // Like the Control UI, the page may load images from any https address,
-      // here http too: only the page itself keeps them out.
-      res.writeHead(200, { 'Content-Type': type, 'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:" });
-      res.end(body);
-    };
-    if (req.url === '/gateway') {
-      let text = '';
-      req.on('data', chunk => { text += chunk; });
-      req.on('end', async () => {
-        const { method, params } = JSON.parse(text);
-        const answer = method.startsWith('flowboard.api.')
-          ? await adapter.passthrough({}, params, { allowWrite: method === 'flowboard.api.write' })
-          : null;
-        send('application/json', JSON.stringify(answer));
-      });
-      return;
-    }
-    if (req.url === '/index.js') return send('text/javascript', fs.readFileSync(path.join(dir, 'index.js')));
-    if (req.url === '/index.css') return send('text/css', fs.readFileSync(path.join(dir, 'index.css')));
-    if (req.url === '/host.js') return send('text/javascript', script);
-    if (req.url.startsWith('/?') || req.url === '/') return send('text/html', html);
-    res.writeHead(404);
-    res.end();
-  });
-}
 
 const clickTree = (page, name) => page.evaluate(label => {
   const item = [...document.querySelectorAll('.tree-item')].find(node => node.querySelector('.tree-name')?.textContent === label);

@@ -147,6 +147,15 @@ async function allowListTests() {
     const largest = Math.ceil(5 * 1024 * 1024 / 3) * 4 + 1024;
     assert.ok(largest < p.MAX_REQUEST_BODY && largest < p.MAX_RESPONSE_BODY);
   });
+  await check('everything the design area asks for is let through (T-543-10)', () => {
+    const project = '/api/projects/demo';
+    for (const request of [`${project}/design`, `${project}/design/D-002`, `${project}/design/D-002?version=3`,
+      `${project}/design/D-002/assets?path=design-assets%2FD-002%2Flist.png`, `${project}/canvas`, `${project}/files/context/D-002-loans.md`]) {
+      assert.equal(verdict({ path: request }, false).ok, true, request);
+    }
+    const save = { method: 'PUT', path: `${project}/files/context/D-002-loans.md`, body: '{"content":"x","expectedVersion":"1:1"}', contentType: 'application/json' };
+    assert.equal(verdict(save, true).ok, true);
+  });
   await check('excluded routes stay excluded in any letter case (T-540)', () => {
     // Express 5 routes case-insensitively; the allow-list must not be easier to pass.
     for (const variant of ['batch', 'BATCH', 'Batch', 'bAtCh']) {

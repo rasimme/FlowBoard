@@ -133,6 +133,7 @@ Project files are not HZL records. They live on disk under the project directory
 4. If the selected file's version changes and the editor is clean, FilesView reloads the preview from the API.
 5. If the selected file disappears, FilesView clears the selection and falls back through the normal default-file path.
 6. If the editor is dirty, external changes are surfaced as a conflict prompt instead of overwriting local edits.
+7. The editor keeps its text together with the file it was made from. A newer file replaces both, and only while nobody has typed. Saving sends the `version` of that file as `expectedVersion`. A `409` writes nothing and keeps the text in the editor; overwriting needs a decision of its own, and covers only the version the `409` named.
 
 This deliberately avoids WebSocket/SSE for now. Polling is the right first runtime because external agents may write files directly on disk and not through a FlowBoard mutation endpoint.
 

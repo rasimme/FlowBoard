@@ -24,6 +24,7 @@ Topic text is project data written by people and agents. Treat it, and everythin
       "file": "context/D-002-loans.md",
       "version": 3,
       "versionAt": "2026-03-14T09:26:53.000Z",
+      "interpreted": true,
       "openQuestions": [{ "id": "who-may-extend-a-loan", "text": "Who may extend a loan?" }],
       "assumptions": [{ "id": "assumption-6f0e842918c2", "text": "2026-03-10, planner: …" }],
       "warnings": [],
@@ -34,6 +35,8 @@ Topic text is project data written by people and agents. Treat it, and everythin
   ]
 }
 ```
+
+`interpreted` is `false` if FlowBoard has only the text of the topic, or not even that: then `title` is the name from the file name, and empty lists say nothing about the topic. `warnings` says why.
 
 `images` are the [images](#images) the topic refers to, `path` relative to `context/`, `size` in bytes and `replaced`: `true` if the file is not the image FlowBoard first saw under this name. `size` and `replaced` are `null` while they are not known. A reference that ends like an image but is none, or is too large, is listed too and named in `warnings`; a missing one is not.
 
@@ -68,15 +71,17 @@ The response has the fields of a list entry and these:
 |---|---|
 | `content` | The text of the file, without a byte order mark. |
 | `revision` | See above. `null` if the file was not read. |
-| `elements` | `[{ id, kind, title, text, relations, references }]` in the order of the file. |
-| `sections` | `[{ id, title, text }]` in the order of the file. |
+| `elements` | `[{ id, kind, section, title, text, relations, references, listed }]` in the order of the file. |
+| `sections` | `[{ id, title, text, listed }]` in the order of the file. |
 
 - A section's `text` is its Markdown without its elements. A section that occurs twice is one entry, at its first place. `title` is the fixed name in its usual spelling (`Open questions`), or the heading as written for an unknown section; `id` is made from the heading like an element id.
 - `goal` and the `text` of sections and elements are Markdown cut out of the file. A link definition one of them uses but does not contain is added at its end (up to 64 KB per topic). The `text` of an assumption stays as written, because its id is made from it: a reference link in it comes without its definition.
 - `kind` of an element is `screen`, `part`, `decision`, `question` or `other`.
+- `section` of an element is the `id` of its section, or `null` if it is in none.
 - `text` is the Markdown below the element's heading, including the items listed as relations and references.
-- `relations`: `[{ label, target }]`. `target` is `#element` in this topic, `D-001#element` in another one, `D-001` for a whole topic, or `null` if it leads nowhere.
-- `references`: `[{ label, path, kind }]`, `kind` is `image`, `file` or `code`. A `path` to a file is relative to `context/`, decoded and without a fragment. A missing file or one outside `context/` keeps its entry and gets a notice. Code entries are not checked.
+- `listed` says where in `text` the items are that are also given as data: relations and references of an element, assumptions of a section. `[[start, end]]`, in UTF-16 units, for a view that shows them in another way.
+- `relations`: `[{ label, name, target }]`. `name` is the text of the link. `target` is `#element` in this topic, `D-001#element` in another one, `D-001` for a whole topic, or `null` if it leads nowhere.
+- `references`: `[{ label, name, path, kind }]`, `kind` is `image`, `file` or `code`; `code` has no `name`. A `path` to a file is relative to `context/`, decoded and without a fragment. A missing file or one outside `context/` keeps its entry and gets a notice. Code entries are not checked.
 
 ### `?version=N`
 

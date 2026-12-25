@@ -16,8 +16,8 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { withIsolatedDashboard } = require('./test-support/server-harness.js');
 
-const LIST_KEYS = ['assumptions', 'file', 'goal', 'id', 'images', 'openQuestions', 'title', 'version', 'versionAt', 'warnings', 'lastCheck', 'state'].sort();
-const TOPIC_KEYS = ['assumptions', 'content', 'elements', 'file', 'goal', 'id', 'images', 'openQuestions', 'revision', 'sections', 'title', 'version', 'versionAt', 'warnings', 'lastCheck', 'state'].sort();
+const LIST_KEYS = ['assumptions', 'file', 'goal', 'id', 'images', 'interpreted', 'openQuestions', 'title', 'version', 'versionAt', 'warnings', 'lastCheck', 'state'].sort();
+const TOPIC_KEYS = ['assumptions', 'content', 'elements', 'file', 'goal', 'id', 'images', 'interpreted', 'openQuestions', 'revision', 'sections', 'title', 'version', 'versionAt', 'warnings', 'lastCheck', 'state'].sort();
 const SECRET = 'outside-content-that-must-not-be-served';
 
 let passed = 0, failed = 0;
@@ -96,10 +96,10 @@ async function run({ api, base, projectsDir, cacheDbPath }) {
     assert.equal(topic.content, bytes.toString('utf8'));
     assert.equal(topic.revision, sha(bytes));
     assert.deepEqual(topic.sections, [
-      { id: 'open-questions', title: 'Open questions', text: '' },
-      { id: 'assumptions', title: 'Assumptions', text: '- Assumed.' },
+      { id: 'open-questions', title: 'Open questions', text: '', listed: [] },
+      { id: 'assumptions', title: 'Assumptions', text: '- Assumed.', listed: [[0, 10]] },
     ]);
-    assert.deepEqual(topic.elements, [{ id: 'why', kind: 'question', title: 'Why?', text: '', relations: [], references: [] }]);
+    assert.deepEqual(topic.elements, [{ id: 'why', kind: 'question', section: 'open-questions', title: 'Why?', text: '', relations: [], references: [], listed: [] }]);
     assert.equal((await get('files', 'D-2')).id, 'D-002');
     assert.equal((await get('files', 'D-0002')).id, 'D-002');
   });
@@ -134,7 +134,7 @@ async function run({ api, base, projectsDir, cacheDbPath }) {
   await check('a number not written with three digits is read, with a notice; links are read the same way', async () => {
     assert.ok(has((await get('numbers', 'D-007')).warnings, /not written with three digits; it is read as D-007/));
     assert.ok(has((await get('numbers', 'D-008')).warnings, /read as D-008/));
-    assert.deepEqual((await get('numbers', 'D-1000')).elements[0].relations, [{ label: 'uses', target: 'D-007' }]);
+    assert.deepEqual((await get('numbers', 'D-1000')).elements[0].relations, [{ label: 'uses', name: 'B', target: 'D-007' }]);
   });
 
   console.log('# 3. mistakes lead to notices, the text is delivered');
@@ -202,10 +202,12 @@ async function run({ api, base, projectsDir, cacheDbPath }) {
     assert.equal(topic.content.length, 5 * 1024 * 1024);
     assert.ok(has(topic.warnings, /larger than 512 KB: the text is delivered but not interpreted/));
     assert.deepEqual([topic.title, topic.elements], ['five', []]);
+    const listed = (await list('odd')).filter(t => !t.interpreted).map(t => t.id);
+    assert.deepEqual([topic.interpreted, listed.includes('D-006'), listed.includes('D-009')], [false, true, false], 'the list and the topic say so (T-543-10)');
   });
   await check('a link into a topic that is not interpreted says so', async () => {
     const topic = await get('odd', 'D-009');
-    assert.deepEqual(topic.elements[0].relations, [{ label: 'on', target: 'D-006' }]);
+    assert.deepEqual(topic.elements[0].relations, [{ label: 'on', name: 'x', target: 'D-006' }]);
     assert.ok(has(topic.warnings, /cannot be checked: D-006 is not interpreted/));
   });
   await check('a file over 5 MB answers 200 without its text', async () => {
@@ -257,8 +259,8 @@ async function run({ api, base, projectsDir, cacheDbPath }) {
     for (let i = 0; i < 5; i++) assert.ok(has(line(i), /leads outside context\//), `${references[i]}: ${line(i)}`);
     for (const i of [6, 7, 10]) assert.equal(line(i).length, 1, references[i].slice(0, 20));
     for (const i of [8, 9, 11]) assert.deepEqual(line(i), [], references[i]);
-    assert.deepEqual(topic.elements[0].references[8], { label: 'file', path: 'real.md', kind: 'file' });
-    assert.deepEqual(topic.elements[0].references[10], { label: 'file', path: 'no such.png', kind: 'image' });
+    assert.deepEqual(topic.elements[0].references[8], { label: 'file', name: 'x', path: 'real.md', kind: 'file' });
+    assert.deepEqual(topic.elements[0].references[10], { label: 'file', name: 'x', path: 'no such.png', kind: 'image' });
     assert.ok(!JSON.stringify(topic).includes(SECRET));
   });
   await check('a context/ that is a link elsewhere holds no topics', async () => {

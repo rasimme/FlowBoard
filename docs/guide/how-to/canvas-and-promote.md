@@ -1,6 +1,6 @@
 # Brainstorm on the canvas and promote to tasks
 
-The Idea Canvas is a spatial place to think before things are structured work. When an idea is ready, one click turns it into a task — or a whole task tree.
+The Idea Canvas is a spatial place to think before things are structured work. You find it under **Design → Ideas**; in a project without [design topics](read-design-topics.md) the Design tab opens it directly. When an idea is ready, one click turns it into a task — or a whole task tree.
 
 ## Sketch ideas
 

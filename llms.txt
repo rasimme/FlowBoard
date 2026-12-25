@@ -106,6 +106,7 @@
 Human-facing how-to guides live under the user guide:
 
 - [Getting started](docs/guide/getting-started.md) — first project and first task
+- [Read the design of a project](docs/guide/how-to/read-design-topics.md) — the Design tab: topics, state, notices, images
 - [Work the Kanban](docs/guide/how-to/work-the-kanban.md) — lifecycle, work state, stuck indicators, review
 - [Update FlowBoard](docs/guide/how-to/update-flowboard.md) — service-preserving update and autostart verification
 - [Troubleshooting](docs/guide/how-to/troubleshooting.md) — visible auth/API failures and remote access recovery
