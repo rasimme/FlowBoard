@@ -106,7 +106,7 @@ const { updateSpawnEnv } = require('./update-env.js');
 const overview = require('./overview.js');
 const github = require('./github.js');
 const { isEditorVisible } = require('./file-visibility.js');
-const { registerDesignRoutes } = require('./design-routes.js');
+const { hasOwnParser: isDesignWrite, registerDesignRoutes } = require('./design-routes.js');
 const { isDirectLoopbackRequest, isLoopbackHost } = require('./host-utils.js');
 const { createCrossSiteReadGuard, createHostGuard } = require('./host-allowlist.js');
 const { buildStuckNotifications } = require('./stuck-notify.js');
@@ -764,6 +764,8 @@ app.use((req, res, next) => {
   if (req.method === 'POST' && CONTEXT_UPLOAD_PATH.test(req.path)) return next();
   // So does the spec update (T-511).
   if (req.method === 'PUT' && SPEC_UPDATE_PATH.test(req.path)) return next();
+  // And writing a design topic (T-543-3).
+  if (isDesignWrite(req)) return next();
   return globalJsonParser(req, res, next);
 });
 
@@ -3933,11 +3935,12 @@ hzlService.setSpecFileAccess({
   resolve: resolveEditableProjectFile,
 });
 
-// GET /api/projects/:name/design[/:topicId] — design topics, read-only (T-543-2)
+// /api/projects/:name/design[/:topicId[/changes]] — design topics (T-543-2, T-543-3)
 registerDesignRoutes(app, {
   projectsDir: PROJECTS_DIR,
   isProjectVisible: projectVisibleToFileApi,
   resolveFile: resolveEditableProjectFile,
+  getDb: () => hzlService.getEventsDb(),
 });
 
 // GET /api/projects/:name/files/{*filePath} — read file content

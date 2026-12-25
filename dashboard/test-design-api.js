@@ -16,8 +16,8 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { withIsolatedDashboard } = require('./test-support/server-harness.js');
 
-const LIST_KEYS = ['assumptions', 'file', 'goal', 'id', 'openQuestions', 'title', 'warnings'];
-const TOPIC_KEYS = ['assumptions', 'content', 'elements', 'file', 'goal', 'id', 'openQuestions', 'revision', 'sections', 'title', 'warnings'];
+const LIST_KEYS = ['assumptions', 'file', 'goal', 'id', 'openQuestions', 'title', 'version', 'versionAt', 'warnings'];
+const TOPIC_KEYS = ['assumptions', 'content', 'elements', 'file', 'goal', 'id', 'openQuestions', 'revision', 'sections', 'title', 'version', 'versionAt', 'warnings'];
 const SECRET = 'outside-content-that-must-not-be-served';
 
 let passed = 0, failed = 0;
@@ -315,7 +315,8 @@ async function run({ api, base, projectsDir, cacheDbPath }) {
       const answer = await api('GET', `/projects/files/design/${id}`);
       assert.deepEqual([answer.status, answer.body.code], [404, 'TOPIC_NOT_FOUND'], id);
     }
-    for (const url of ['/projects/no-such-project/design', '/projects/no-such-project/design/D-001']) {
+    // Also a name in another case, which some volumes would find.
+    for (const url of ['/projects/no-such-project/design', '/projects/no-such-project/design/D-001', '/projects/Files/design/D-002']) {
       assert.equal((await api('GET', url)).status, 404, url);
     }
     for (const url of ['/projects/a.b/design', '/projects/%2e%2e%2fx/design/D-001']) {
@@ -334,11 +335,9 @@ async function run({ api, base, projectsDir, cacheDbPath }) {
       assert.equal((await api('GET', url)).status, 404, url);
     }
   });
-  await check('there is no way to write', async () => {
-    for (const method of ['POST', 'PUT', 'DELETE']) {
-      const response = await fetch(`${base}/api/projects/files/design/D-002`, { method, headers: { 'Content-Type': 'application/json' }, body: '{}' });
-      assert.equal(response.status, 404, method);
-    }
+  await check('a topic is not deleted through these endpoints', async () => {
+    for (const url of ['/projects/files/design', '/projects/files/design/D-002']) assert.equal((await api('DELETE', url)).status, 404, url);
+    assert.equal((await api('POST', '/projects/files/design/D-002', {})).status, 404);
   });
 }
 

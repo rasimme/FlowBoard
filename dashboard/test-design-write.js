@@ -1,0 +1,389 @@
+'use strict';
+
+/**
+ * T-543-3: creating and changing design topics through the API: conflicts, what
+ * is kept of a text that is replaced, sizes, unusual files, and writers that
+ * meet each other, readers and edits made on disk.
+ *
+ * Run: node test-design-write.js
+ */
+
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { DatabaseSync } = require('node:sqlite');
+const { stateOf } = require('./design-files.js');
+const { withDesignApp } = require('./test-support/design-app.js');
+const { withIsolatedDashboard } = require('./test-support/server-harness.js');
+
+let passed = 0, failed = 0;
+async function check(name, fn) {
+  try { await fn(); passed += 1; console.log(`  ok - ${name}`); }
+  catch (error) { failed += 1; console.error(`  not ok - ${name}\n     ${error.stack}`); }
+}
+const has = (warnings, pattern) => warnings.some(warning => pattern.test(warning));
+const sha = text => stateOf(Buffer.from(text)).revision;
+const LIMIT = 100 * 1024;
+
+async function dashboard({ api, base, projectsDir, dbPath, cacheDbPath }) {
+  await api('POST', '/projects', { name: 'demo' });
+  const context = path.join(projectsDir, 'demo', 'context');
+  const read = file => fs.readFileSync(path.join(context, file), 'utf8');
+  const url = '/projects/demo/design';
+  const put = (id, body) => api('PUT', `${url}/${id}`, body);
+  const get = async id => (await api('GET', `${url}/${id}`)).body;
+
+  console.log('# 1. creating');
+  await check('title and goal make a topic without notices, also in a project without context/', async () => {
+    fs.rmSync(context, { recursive: true, force: true });
+    const answer = await api('POST', url, { title: '  Über die Ausleihe  ', goal: 'See which tool is out.\n' });
+    assert.equal(answer.status, 201, JSON.stringify(answer.body));
+    const { versionAt, ...rest } = answer.body;
+    assert.deepEqual(rest, {
+      ok: true, id: 'D-001', title: 'Über die Ausleihe', file: 'context/D-001-uber-die-ausleihe.md',
+      revision: sha(read('D-001-uber-die-ausleihe.md')), version: 1, warnings: [],
+    });
+    assert.ok(Date.parse(versionAt));
+    assert.equal(read('D-001-uber-die-ausleihe.md'), '# Über die Ausleihe\n\nSee which tool is out.\n');
+    const topic = await get('D-001');
+    assert.deepEqual([topic.goal, topic.version, topic.versionAt, topic.revision], ['See which tool is out.', 1, versionAt, rest.revision]);
+  });
+  await check('a title is plain text, whatever Markdown would make of it', async () => {
+    const titles = ['C#', 'F #', '*Star* and _line_', 'snake_case', '<b>Bold</b> & [link](x)', '# 1. ???', '&amp; `code`', 'हिन्दी', 'Two\nlines\u0000'];
+    for (const title of titles) {
+      const { status, body } = await api('POST', url, { title });
+      assert.equal(status, 201, title);
+      assert.equal(body.title, title.replace(/[\s\u0000]+/g, ' ').trim());
+      assert.deepEqual(body.warnings, [], title);
+      assert.match(body.file, /^context\/D-\d{3}-[a-z0-9-]+\.md$/);
+    }
+    assert.equal(read('D-005-snake-case.md'), '# snake_case\n');
+  });
+  await check('content is the whole text of the new topic', async () => {
+    const content = '# Loans\n\n## Why\n\nBecause.\n';
+    const { body } = await api('POST', url, { title: 'Loans', content });
+    assert.equal(read(path.basename(body.file)), content);
+    assert.deepEqual([body.title, body.warnings], ['Loans', []]);
+    const both = (await api('POST', url, { title: 'Both', goal: 'G', content: 'No heading.\n' })).body;
+    assert.ok(has(both.warnings, /goal was not used/) && has(both.warnings, /no title/));
+  });
+  await check('what cannot be a topic is refused and leaves nothing behind', async () => {
+    const before = fs.readdirSync(context).sort();
+    for (const body of [undefined, {}, [], 'x', { title: ' \n' }, { title: 5 }, { title: 'x'.repeat(201) }, { title: 'x', goal: 5 }, { title: 'x', content: {} }]) {
+      const answer = await api('POST', url, body);
+      assert.equal(answer.status, 400, JSON.stringify(body));
+    }
+    assert.deepEqual(fs.readdirSync(context).sort(), before);
+    assert.equal((await api('POST', '/projects/nothing/design', { title: 'x' })).status, 404);
+  });
+
+  console.log('# 2. changing');
+  const topic = (await api('POST', url, { title: 'Change me' })).body;
+  const file = path.basename(topic.file);
+  await check('without expectedRevision: 400 with the current revision and version', async () => {
+    for (const expectedRevision of [undefined, null, '', 5]) {
+      const { status, body } = await put(topic.id, { content: 'x', expectedRevision });
+      assert.deepEqual([status, body.code, body.revision, body.version], [400, 'TOPIC_REVISION_REQUIRED', topic.revision, 1]);
+    }
+    assert.equal(sha(read(file)), topic.revision);
+  });
+  let last;
+  await check('a change is a new version, the old text stays', async () => {
+    const content = '# Changed\n\n## Parts\n\n### Tool\n';
+    const { status, body } = await put(topic.id, { content, expectedRevision: topic.revision });
+    assert.deepEqual([status, body.version, body.revision, body.title, body.warnings], [200, 2, sha(content), 'Changed', []]);
+    assert.equal(read(file), content);
+    const first = (await api('GET', `${url}/${topic.id}?version=1`)).body;
+    assert.deepEqual([first.content, first.version, first.currentVersion, first.revision], ['# Change me\n', 1, 2, topic.revision]);
+    last = body;
+  });
+  await check('an old revision: 409 with the current one, nothing written', async () => {
+    const { status, body } = await put(topic.id, { content: 'x', expectedRevision: topic.revision });
+    assert.deepEqual([status, body.code, body.revision, body.version], [409, 'TOPIC_REVISION_CONFLICT', last.revision, 2]);
+    assert.equal(sha(read(file)), last.revision);
+  });
+  await check('the same content writes nothing', async () => {
+    const before = fs.statSync(path.join(context, file));
+    const { body } = await put(topic.id, { content: read(file), expectedRevision: last.revision });
+    assert.deepEqual([body.version, body.revision, body.versionAt], [2, last.revision, last.versionAt]);
+    const after = fs.statSync(path.join(context, file));
+    assert.deepEqual([after.mtimeMs, after.ino], [before.mtimeMs, before.ino]);
+  });
+  await check('editorial: the text of the version is replaced, its number and date stay', async () => {
+    const content = '# Changed\n\n## Parts\n\n### Tool\n\nSpelled right.\n';
+    const { body } = await put(topic.id, { content, expectedRevision: last.revision, editorial: true });
+    assert.deepEqual([body.version, body.versionAt, body.revision], [2, last.versionAt, sha(content)]);
+    assert.equal((await api('GET', `${url}/${topic.id}?version=2`)).body.content, content);
+    assert.equal((await get(topic.id)).version, 2);
+    for (const editorial of ['true', 1, null]) {
+      assert.equal((await put(topic.id, { content: 'x', expectedRevision: body.revision, editorial })).status, 400, String(editorial));
+    }
+    last = body;
+  });
+  await check('white space alone is written but is no version', async () => {
+    const content = read(file).replace(/\n\n/g, '\n\n\n');
+    const { body } = await put(topic.id, { content, expectedRevision: last.revision });
+    assert.deepEqual([body.version, read(file)], [2, content]);
+    last = body;
+  });
+  await check('mistakes in the format are written and named', async () => {
+    const content = 'No title\n\n## Wishes\n\n### A\n\n- on: [x](#nowhere)\n';
+    const { status, body } = await put(topic.id, { content, expectedRevision: last.revision });
+    assert.equal(status, 200);
+    for (const notice of [/no title/, /Unknown section "Wishes"/, /leads to no element/]) assert.ok(has(body.warnings, notice), String(notice));
+    assert.deepEqual((await get(topic.id)).warnings, body.warnings);
+    const empty = await put(topic.id, { content: '', expectedRevision: body.revision });
+    assert.deepEqual([empty.status, empty.body.version, read(file)], [200, 4, '']);
+    for (const wrong of [undefined, null, 5, ['x']]) {
+      assert.equal((await put(topic.id, { content: wrong, expectedRevision: empty.body.revision })).status, 400);
+    }
+    last = empty.body;
+  });
+
+  console.log('# 3. size');
+  await check('exactly 100 KB is written, also when every character is escaped', async () => {
+    for (const content of ['ü'.repeat(LIMIT / 2), '\u0001'.repeat(LIMIT), `# Big\n${'\n'.repeat(LIMIT - 6)}`]) {
+      assert.equal(Buffer.byteLength(content), LIMIT);
+      const created = await api('POST', url, { title: 'Big', content });
+      assert.equal(created.status, 201, JSON.stringify(created.body));
+      const changed = await put(topic.id, { content, expectedRevision: last.revision });
+      assert.equal(changed.status, 200, JSON.stringify(changed.body));
+      assert.equal(read(file), content);
+      last = changed.body;
+    }
+  });
+  await check('one byte more is refused with a clear message, and so is a body the server does not read', async () => {
+    for (const content of ['x'.repeat(LIMIT + 1), 'x'.repeat(3 * 1024 * 1024)]) {
+      for (const answer of [await api('POST', url, { title: 'Big', content }), await put(topic.id, { content, expectedRevision: last.revision })]) {
+        assert.deepEqual([answer.status, answer.body.code], [413, 'TOPIC_TOO_LARGE']);
+        assert.match(answer.body.error, /up to 100 KB/);
+      }
+    }
+    assert.equal(sha(read(file)), last.revision);
+  });
+  await check('other requests keep their limit, and a broken body its message', async () => {
+    assert.equal((await api('POST', '/projects/demo/tasks', { title: 'x', description: 'x'.repeat(LIMIT + 1) })).status, 413);
+    const broken = await fetch(`${base}/api${url}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{' });
+    assert.deepEqual([broken.status, (await broken.json()).code], [400, 'BODY_INVALID_JSON']);
+  });
+  await check('through the Gateway: exactly 100 KB passes, more gets the same message', async () => {
+    const load = (...parts) => import(pathToFileURL(path.join(__dirname, '..', 'openclaw', ...parts)).href);
+    const { createFlowBoardAdapter } = await load('adapter.js');
+    const { createGatewayTransport } = await load('native-ui', 'gateway-transport.js');
+    const adapter = createFlowBoardAdapter({ dashboardBaseUrl: base });
+    const transport = createGatewayTransport((method, params) => adapter.passthrough(null, params, { allowWrite: method === 'flowboard.api.write' }));
+    const send = async (method, end, body) => {
+      const response = await transport(`/api${url}${end}`, { method, body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
+      return { status: response.status, body: await response.json() };
+    };
+    const content = '\u0002'.repeat(LIMIT);
+    const created = await send('POST', '', { title: 'Gateway', content });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const changed = await send('PUT', `/${topic.id}`, { content, expectedRevision: last.revision });
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+    assert.equal((await (await transport(`/api${url}/${created.body.id}`)).json()).content, content);
+    assert.equal((await transport(`/api${url}/${topic.id}/changes?from=1`)).status, 200);
+    for (const more of [LIMIT + 1, 3 * 1024 * 1024]) {
+      const refused = await send('POST', '', { title: 'Gateway', content: 'x'.repeat(more) });
+      assert.deepEqual([refused.status, refused.body.code], [413, 'TOPIC_TOO_LARGE']);
+    }
+    last = changed.body;
+  });
+
+  console.log('# 4. where it is kept');
+  await check('the versions lie in flowboard.db, not in the cache, and are no events', async () => {
+    const tables = target => {
+      const db = new DatabaseSync(target, { readOnly: true });
+      try { return db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(row => row.name); } finally { db.close(); }
+    };
+    assert.ok(tables(dbPath).includes('design_versions'));
+    assert.ok(!tables(cacheDbPath).includes('design_versions'));
+    const events = () => {
+      const db = new DatabaseSync(dbPath, { readOnly: true });
+      try { return db.prepare('SELECT count(*) AS n FROM events').get().n; } finally { db.close(); }
+    };
+    const before = events();
+    await put(topic.id, { content: '# No event\n', expectedRevision: last.revision });
+    await api('POST', url, { title: 'No event' });
+    assert.equal(events(), before);
+  });
+}
+
+async function unusual() {
+  console.log('# 5. files on disk');
+  await withDesignApp(async app => {
+    app.write('real.md', '# Real\n');
+    fs.symlinkSync('real.md', path.join(app.context, 'D-001-link.md'));
+    app.write('D-002-huge.md', 'x'.repeat(5 * 1024 * 1024 + 1));
+    const get = async id => (await app.api('GET', `/${id}`)).body;
+    await check('a link is read but not written through', async () => {
+      const topic = await get('D-001');
+      assert.deepEqual([topic.title, topic.version], ['Real', 1]);
+      const answer = await app.api('PUT', '/D-001', { content: 'x', expectedRevision: topic.revision });
+      assert.deepEqual([answer.status, answer.body.code], [403, 'TOPIC_NOT_WRITABLE']);
+      assert.equal(fs.readFileSync(path.join(app.context, 'real.md'), 'utf8'), '# Real\n');
+    });
+    await check('a file that is not read has no version and is not replaced', async () => {
+      const topic = await get('D-002');
+      assert.deepEqual([topic.version, topic.versionAt, topic.revision], [null, null, null]);
+      const answer = await app.api('PUT', '/D-002', { content: 'x', expectedRevision: 'x' });
+      assert.deepEqual([answer.status, answer.body.code], [409, 'TOPIC_NOT_READABLE']);
+    });
+    await check('a topic without a file is not written, its versions stay', async () => {
+      app.write('D-003-x.md', '# X\n');
+      const { revision } = await get('D-003');
+      fs.rmSync(path.join(app.context, 'D-003-x.md'));
+      const answer = await app.api('PUT', '/D-003', { content: 'x', expectedRevision: revision });
+      assert.deepEqual([answer.status, answer.body.code, answer.body.version], [404, 'TOPIC_NOT_FOUND', 1]);
+    });
+    await check('a name that is taken by another file is passed over', async () => {
+      const taken = path.join(app.context, 'd-004-same.md');
+      fs.writeFileSync(taken, 'not a topic\n');
+      const insensitive = fs.existsSync(path.join(app.context, 'D-004-same.md'));
+      const { status, body } = await app.api('POST', '', { title: 'Same' });
+      assert.deepEqual([status, body.id], [201, insensitive ? 'D-005' : 'D-004']);
+      assert.equal(fs.readFileSync(taken, 'utf8'), 'not a topic\n');
+    });
+    await check('a disk that refuses: 500 without a path, no version, no leftovers', async () => {
+      if (process.getuid?.() === 0) return;
+      app.write('D-010-y.md', '# Y\n');
+      const { revision } = await get('D-010');
+      const [names, rows] = [fs.readdirSync(app.context), app.sql('SELECT count(*) AS n FROM design_versions')[0].n];
+      fs.chmodSync(app.context, 0o500);
+      try {
+        for (const [method, url, body] of [['POST', '', { title: 'Z' }], ['PUT', '/D-010', { content: 'z', expectedRevision: revision }]]) {
+          const answer = await app.api(method, url, body);
+          assert.deepEqual([answer.status, answer.body.code], [500, 'TOPIC_WRITE_FAILED'], method);
+          assert.ok(!answer.body.error.includes(app.context) && /EACCES|EPERM/.test(answer.body.error), answer.body.error);
+        }
+      } finally {
+        fs.chmodSync(app.context, 0o700);
+      }
+      assert.deepEqual(fs.readdirSync(app.context), names);
+      assert.equal(app.sql('SELECT count(*) AS n FROM design_versions')[0].n, rows);
+    });
+    await check('a context/ that leads elsewhere is not written to', async () => {
+      const elsewhere = path.join(app.context, '..', '..', '..', 'elsewhere');
+      fs.renameSync(app.context, `${app.context}-kept`);
+      fs.mkdirSync(elsewhere);
+      fs.symlinkSync(elsewhere, app.context);
+      const answer = await app.api('POST', '', { title: 'Out' });
+      assert.deepEqual([answer.status, fs.readdirSync(elsewhere)], [403, []]);
+    });
+  });
+}
+
+async function together() {
+  console.log('# 6. at the same time');
+  const during = { edit: null };
+  // Asked while a version is being recorded, after the file was read and before
+  // it is replaced: the moment in which an edit on disk is hardest to notice.
+  const taskReferences = {
+    topicIds: () => [],
+    highestVersion: () => { during.edit?.(); during.edit = null; return 0; },
+    holdsVersion: () => false,
+  };
+  await withDesignApp(async app => {
+    const file = path.join(app.context, 'D-001-a.md');
+    const disk = () => fs.readFileSync(file, 'utf8');
+    const get = async () => (await app.api('GET', '/D-001')).body;
+    const put = (content, expectedRevision) => app.api('PUT', '/D-001', { content, expectedRevision });
+    app.write('D-001-a.md', 'start\n');
+
+    await check('of two writers one wins, the other gets 409 and what is true now', async () => {
+      for (let round = 0; round < 15; round++) {
+        const { revision, version } = await get();
+        const texts = ['left', 'right'].map(side => `${side} ${round}\n`);
+        const answers = await Promise.all(texts.map(text => put(text, revision)));
+        assert.deepEqual(answers.map(a => a.status).sort(), [200, 409]);
+        const won = answers.findIndex(a => a.status === 200);
+        assert.equal(disk(), texts[won]);
+        assert.deepEqual([answers[1 - won].body.revision, answers[1 - won].body.version], [sha(texts[won]), version + 1]);
+        assert.equal(app.stored('D-001').at(-1).text, texts[won]);
+      }
+      assert.equal(app.stored('D-001').length, 16);
+    });
+    await check('an edit nobody has read yet: 409, and it is a version', async () => {
+      const { revision, version } = await get();
+      app.write('D-001-a.md', 'edited on disk\n');
+      const answer = await put('lost?\n', revision);
+      assert.deepEqual([answer.status, answer.body.revision, answer.body.version], [409, sha('edited on disk\n'), version + 1]);
+      assert.equal(disk(), 'edited on disk\n');
+      const next = await put('after it\n', answer.body.revision);
+      assert.equal(next.status, 200);
+      assert.deepEqual(app.stored('D-001').slice(-2).map(v => v.text), ['edited on disk\n', 'after it\n']);
+    });
+    await check('an edit between the check and the write: 409, the edit stays, the refused text is no version', async () => {
+      const { revision, version } = await get();
+      during.edit = () => app.write('D-001-a.md', 'at the last moment\n');
+      const answer = await put('too late\n', revision);
+      assert.deepEqual([answer.status, answer.body.code, answer.body.version], [409, 'TOPIC_REVISION_CONFLICT', version + 1]);
+      assert.equal(disk(), 'at the last moment\n');
+      assert.equal(answer.body.revision, sha('at the last moment\n'));
+      assert.ok(!app.stored('D-001').some(v => v.text === 'too late\n'));
+    });
+    await check('readers beside a writer never bring back a text it has replaced', async () => {
+      const from = app.stored('D-001').length;
+      let { revision } = await get();
+      let writing = true;
+      const readers = Array.from({ length: 8 }, async (_, i) => {
+        while (writing) assert.equal((await app.api('GET', i % 2 ? '/D-001' : '')).status, 200);
+      });
+      for (let n = 0; n < 60; n++) {
+        const answer = await put(`# Write ${n}\n`, revision);
+        assert.equal(answer.status, 200, `write ${n}`);
+        ({ revision } = answer.body);
+      }
+      writing = false;
+      await Promise.all(readers);
+      assert.deepEqual(app.stored('D-001').slice(from).map(v => v.text), Array.from({ length: 60 }, (_, n) => `# Write ${n}\n`));
+    });
+    await check('writers and an editor in another process: every accepted text is kept', async () => {
+      const editor = spawn(process.execPath, ['-e', `
+        const fs = require('fs'); let n = 0;
+        setInterval(() => fs.writeFileSync(process.argv[1], 'disk ' + n++ + '\\n'), 3);
+      `, file], { stdio: 'ignore' });
+      const accepted = new Map();
+      let refused = 0;
+      const until = Date.now() + 2500;
+      const writer = async name => {
+        for (let n = 0; Date.now() < until; n++) {
+          const text = `${name} ${n}\n`;
+          const answer = await put(text, (await get()).revision);
+          if (answer.status === 200) accepted.set(text, answer.body.version);
+          else { assert.equal(answer.status, 409); refused += 1; }
+        }
+      };
+      try { await Promise.all(['one', 'two', 'three'].map(writer)); } finally {
+        const ended = new Promise(resolve => editor.once('exit', resolve));
+        editor.kill('SIGKILL');
+        await ended;
+      }
+      console.log(`     ${accepted.size} accepted, ${refused} refused`);
+      const stored = new Map(app.stored('D-001').map(v => [v.version, v.text]));
+      assert.ok(accepted.size > 0 && refused > 0);
+      for (const [text, version] of accepted) assert.equal(stored.get(version), text);
+      assert.equal(stored.size, Math.max(...stored.keys()), 'every number is used once');
+      await get();
+      assert.equal(app.stored('D-001').at(-1).text, disk());
+    });
+    await check('topics created at the same time get numbers of their own', async () => {
+      const answers = await Promise.all(Array.from({ length: 12 }, (_, i) => app.api('POST', '', { title: i % 2 ? 'Same' : `Other ${i}` })));
+      assert.ok(answers.every(a => a.status === 201 && a.body.version === 1));
+      assert.deepEqual(answers.map(a => a.body.id).sort(), Array.from({ length: 12 }, (_, i) => `D-${String(i + 2).padStart(3, '0')}`));
+      for (const { body } of answers) assert.deepEqual((await app.api('GET', `/${body.id}`)).body.warnings, []);
+    });
+    await check('no drafts are left behind', () => assert.ok(fs.readdirSync(app.context).every(name => /^D-/.test(name))));
+  }, { taskReferences });
+}
+
+(async () => {
+  await withIsolatedDashboard(dashboard, { prefix: 'flowboard-design-write-' });
+  await unusual();
+  await together();
+})().catch(error => { failed += 1; console.error(error.stack || error); }).finally(() => {
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+});

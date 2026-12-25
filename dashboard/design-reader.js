@@ -2,18 +2,17 @@
 
 /**
  * T-543-2: the design topics of a project, read from context/. The format
- * itself is in design-format.mjs; this module finds the files, reads them
- * safely, keeps expensive texts away from the main thread and checks links and
- * references against the project. It never writes.
+ * itself is in design-format.mjs and finding the files in design-files.js; this
+ * module keeps expensive texts away from the main thread and checks links and
+ * references against the project. It never writes a file. The version of what
+ * it reads comes from design-versions.js, which records a new text (T-543-3).
  */
 
-const crypto = require('node:crypto');
-const fs = require('node:fs');
 const path = require('node:path');
+const { byCodePoint, leavesContext, readTopicFile, refusal, scanTopics, statOrNull } = require('./design-files.js');
 const { createParserHost } = require('./design-parse-host.js');
 
 const LIMITS = Object.freeze({
-  readBytes: 5 * 1024 * 1024,    // larger files are not read
   parseBytes: 512 * 1024,        // larger texts are delivered, not interpreted
   parseMs: 3000,                 // the same for a text that takes this long
   startMs: 30 * 1000,            // for the parser process to come up
@@ -26,11 +25,6 @@ const LIMITS = Object.freeze({
   cacheEntries: 500,
 });
 
-// ---------------------------------------------------------------------------
-// Files
-// ---------------------------------------------------------------------------
-
-const byCodePoint = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b));
 const byNumber = (a, b) => a.id.length - b.id.length || byCodePoint(a.id, b.id);
 
 // Why a text was not interpreted, by the code of the parser host.
@@ -48,51 +42,26 @@ function within(promise, deadline) {
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
-/**
- * Does the way to `relative` ("context/…") end somewhere else than in context/?
- * Followed link by link, so that the answer never depends on whether there is
- * something at the other end.
- */
-function leavesContext(projectDir, relative) {
-  let area;
-  try { area = path.join(fs.realpathSync(projectDir), 'context'); } catch { return false; }
-  let current = area;
-  const rest = relative.split('/').slice(1);
-  for (let links = 0; rest.length;) {
-    const part = rest.shift();
-    if (part === '' || part === '.') continue;
-    if (part === '..') { current = path.dirname(current); continue; }
-    const next = path.join(current, part);
-    let target;
-    try { target = fs.readlinkSync(next); } catch { current = next; continue; }
-    if (++links > 40) return true;
-    if (path.isAbsolute(target)) {
-      current = path.parse(target).root;
-      target = target.slice(current.length);
-    }
-    rest.unshift(...target.split(path.sep));
-  }
-  return current !== area && !current.startsWith(area + path.sep);
-}
-
-function statOrNull(target) {
-  try { return fs.statSync(target); } catch { return null; }
-}
+// Lets other requests in between the topics of a list.
+const breathe = () => new Promise(resolve => setImmediate(resolve));
 
 /**
  * @param {object} options
  * @param {string} options.projectsDir
  * @param {Function} options.resolveFile the path guard of the file API, used
  *   for reading (server.js resolveEditableProjectFile)
+ * @param {object} [options.versions] from createDesignVersions; without it no
+ *   topic has a version
  * @param {object} [options.limits] overrides for tests
  */
-function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
+function createDesignReader({ projectsDir, resolveFile, versions = null, limits = {} }) {
   const limit = { ...LIMITS, ...limits };
   const host = createParserHost(limit);
   const cache = new Map();
   const slow = new Set();      // files whose text could not be interpreted
   let cachedBytes = 0;
   let formatModule = null;
+  let changesModule = null;
   const format = () => (formatModule ||= import('./design-format.mjs'));
 
   function forget(key) {
@@ -132,60 +101,29 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
     return entry;
   }
 
-  /** The topic files of a project: one per number, the first name counts. */
-  async function scan(projectName) {
-    const { readTopicFileName } = await format();
-    const projectDir = path.join(projectsDir, projectName);
-    const contextDir = path.join(projectDir, 'context');
-    const topics = new Map();
-    let entries;
+  const scan = async projectName => scanTopics((await format()).readTopicFileName, projectsDir, projectName);
+
+  /**
+   * The text a topic file has now, with its version. Read and recorded without
+   * yielding in between, so of several requests that find a new text only the
+   * first records it, and none records one that has been replaced meanwhile.
+   */
+  function current({ projectName, projectDir }, topic, options) {
+    const state = readTopicFile(resolveFile, projectDir, topic);
+    if (state.why || !versions) return { version: null, versionAt: null, ...state };
     try {
-      // A context/ that is a link to somewhere else holds no topics.
-      if (fs.realpathSync(contextDir) !== path.join(fs.realpathSync(projectDir), 'context')) return { projectDir, topics };
-      entries = await fs.promises.readdir(contextDir, { withFileTypes: true });
-    } catch {
-      return { projectDir, topics };
+      return { ...state, ...versions.observe(projectName, topic.id, state, options) };
+    } catch (error) {
+      if (error.code !== 'VERSIONS_UNAVAILABLE') throw error;
+      return { ...state, version: null, versionAt: null, unversioned: true };
     }
-    const names = entries
-      .filter(entry => entry.isFile() || (entry.isSymbolicLink() && !statOrNull(path.join(contextDir, entry.name))?.isDirectory()))
-      .map(entry => entry.name)
-      .sort(byCodePoint);
-    for (const fileName of names) {
-      const read = readTopicFileName(fileName);
-      if (!read) continue;
-      const first = topics.get(read.id);
-      if (first) first.duplicates.push(fileName);
-      else topics.set(read.id, { ...read, fileName, file: `context/${fileName}`, duplicates: [] });
-    }
-    return { projectDir, topics };
   }
 
   /**
-   * Bytes, text and parse result of one topic file; never throws. `late` says
-   * that the text was not interpreted by `deadline`.
+   * Text and parse result of a state; never throws. `late` says that the text
+   * was not interpreted by `deadline`. `file` is the file it was just read from.
    */
-  async function load(projectDir, topic, notices, deadline) {
-    const { quote } = await format();
-    const empty = { content: '', revision: null, parsed: null };
-    const unreadable = why => {
-      notices.add(0, why);
-      return empty;
-    };
-    let bytes;
-    try {
-      const outside = 'The file does not lie in context/ and is not read.';
-      if (leavesContext(projectDir, topic.file)) return unreadable(outside);
-      const safe = resolveFile(projectDir, topic.file, { forWrite: false });
-      if (!safe.ok) return unreadable(safe.code === 404 ? 'The file cannot be read.' : outside);
-      const stat = await fs.promises.stat(safe.resolved);
-      // A pipe or device would block the read.
-      if (!stat.isFile()) return unreadable('This is not a regular file and is not read.');
-      if (stat.size > limit.readBytes) return unreadable(`The file is larger than ${limit.readBytes / 1024 / 1024} MB and is not read.`);
-      bytes = await fs.promises.readFile(safe.resolved);
-    } catch {
-      return unreadable('The file cannot be read.');
-    }
-
+  async function interpret({ bytes, revision }, { notices, name, deadline, file }) {
     let content;
     try {
       content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -195,29 +133,29 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
     }
     if (content.includes('\0')) notices.add(0, 'The file contains NUL bytes and may not be a text file.');
     if (!content.trim()) notices.add(0, 'The file is empty.');
-    const revision = crypto.createHash('sha256').update(bytes).digest('hex');
 
     if (bytes.length > limit.parseBytes) {
       notices.add(0, `The file is larger than ${limit.parseBytes / 1024} KB: the text is delivered but not interpreted.`);
-      return { content, revision, parsed: null };
+      return { content, parsed: null };
     }
     let entry = cached(revision);
-    if (!entry && deadline && Date.now() >= deadline) return { content, revision, parsed: null, late: true };
+    if (!entry && deadline && Date.now() >= deadline) return { content, parsed: null, late: true };
     entry ||= parse(revision, content, bytes.length);
     // Noted when the run ends, also if this request no longer waits for it.
-    const file = path.join(projectDir, topic.file);
-    entry.result.then(done => {
-      if (done.failed) slow.add(file);
-      else if (done.parsed) slow.delete(file);
-    });
+    if (file) {
+      entry.result.then(done => {
+        if (done.failed) slow.add(file);
+        else if (done.parsed) slow.delete(file);
+      });
+    }
     const value = entry.value || await within(entry.result, deadline);
-    if (!value) return { content, revision, parsed: null, late: true };
+    if (!value) return { content, parsed: null, late: true };
     const { parsed, reason } = value;
     if (!parsed) {
-      notices.add(0, `The text of ${quote(topic.fileName)} is delivered but not interpreted: ${reason}.`);
-      return { content, revision, parsed: null };
+      const { quote } = await format();
+      notices.add(0, `The text of ${quote(name)} is delivered but not interpreted: ${reason}.`);
     }
-    return { content, revision, parsed };
+    return { content, parsed };
   }
 
   function fileLookup(projectDir) {
@@ -248,9 +186,10 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
 
   /**
    * Everything known about one topic. `shared` spans the topics of one request.
-   * Past `deadline` only number, file and a notice are given.
+   * Past `deadline` only number, file, version and a notice are given. `given`
+   * is a text to describe instead of the one the file has now.
    */
-  async function describe(scanned, topic, shared, deadline) {
+  async function describe(scanned, topic, shared, { deadline, given } = {}) {
     const { noticeList, resolveTopic, quote } = await format();
     const { projectDir, topics } = scanned;
     const notices = noticeList();
@@ -262,10 +201,17 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
     }
     if (topic.duplicates.length > 5) notices.add(0, `${topic.duplicates.length - 5} more files use ${topic.id}.`);
 
-    const loaded = await load(projectDir, topic, notices, deadline);
+    if (!given) await breathe();
+    const state = given || current(scanned, topic);
+    const { version, versionAt } = state;
+    if (state.why) notices.add(0, state.why);
+    if (state.unversioned) notices.add(0, 'The version of this topic is not known at the moment: the stored versions cannot be reached. The text is the current one.');
+    const loaded = state.why ? { content: '', parsed: null } : await interpret(state, {
+      notices, name: topic.fileName, deadline, file: given ? null : path.join(projectDir, topic.file),
+    });
     const late = () => {
       notices.add(0, 'This topic was not interpreted within the time of this list; ask for the list again, or for the topic itself.');
-      return { id: topic.id, title: topic.name, goal: '', file: topic.file, openQuestions: [], assumptions: [], warnings: notices.strings() };
+      return { id: topic.id, title: topic.name, goal: '', file: topic.file, version, versionAt, openQuestions: [], assumptions: [], warnings: notices.strings() };
     };
     if (loaded.late) return late();
     // Copies: the parsed text is shared by every request for the same content.
@@ -276,7 +222,9 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
       goal: loaded.parsed?.goal || '',
       file: topic.file,
       content: loaded.content,
-      revision: loaded.revision,
+      revision: state.revision || null,
+      version,
+      versionAt,
       elements: [],
       sections: (loaded.parsed?.sections || []).map(({ id, title, text }) => ({ id, title, text })),
       openQuestions: copies(loaded.parsed?.openQuestions),
@@ -292,7 +240,11 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
         const other = id && id !== topic.id ? topics.get(id) : null;
         if (!other) continue;
         if (!shared.has(id)) {
-          const found = await load(projectDir, other, noticeList(), deadline);
+          await breathe();
+          const otherState = readTopicFile(resolveFile, projectDir, other);
+          const found = otherState.why ? { parsed: null } : await interpret(otherState, {
+            notices: noticeList(), name: other.fileName, deadline, file: path.join(projectDir, other.file),
+          });
           if (found.late) return late();
           shared.set(id, found.parsed ? new Set(found.parsed.elements.map(element => element.id)) : null);
         }
@@ -313,6 +265,37 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
     return result;
   }
 
+  async function find(projectName, topicIdAsWritten) {
+    const id = (await format()).normalizeTopicId(topicIdAsWritten);
+    const scanned = await scan(projectName);
+    return { id, scanned, topic: scanned.topics.get(id) };
+  }
+
+  const topicNotFound = last => (last
+    ? refusal(404, 'TOPIC_NOT_FOUND', `The file of this topic is gone. Its versions are kept: ask for one with ?version=${last.version}`, { version: last.version })
+    : refusal(404, 'TOPIC_NOT_FOUND', 'Topic not found'));
+
+  async function locate(projectName, topicIdAsWritten) {
+    const found = await find(projectName, topicIdAsWritten);
+    if (found.topic) return found;
+    let last = null;
+    try { last = found.id && versions?.latest(projectName, found.id); } catch { /* the answer is right without it */ }
+    throw topicNotFound(last);
+  }
+
+  // The latest version, after an edit of the file has been recorded.
+  function latestVersion(scanned, id, topic) {
+    if (!versions) return null;
+    const state = topic ? current(scanned, topic, { patient: true }) : null;
+    return state?.version ?? versions.latest(scanned.projectName, id)?.version ?? null;
+  }
+
+  function storedVersion(projectName, id, topic, version, last) {
+    const row = version && versions ? versions.get(projectName, id, version) : null;
+    if (!row) throw refusal(404, 'VERSION_NOT_FOUND', `${id} has no stored version ${version ?? ''}`.trim(), { version: last });
+    return { row, name: topic?.fileName || id };
+  }
+
   return {
     async listTopics(projectName) {
       const scanned = await scan(projectName);
@@ -327,20 +310,59 @@ function createDesignReader({ projectsDir, resolveFile, limits = {} }) {
       })).sort((a, b) => a.failed - b.failed || a.size - b.size || byNumber(a.topic, b.topic));
       const list = [];
       for (const { topic } of order) {
-        const { id, title, goal, file, openQuestions, assumptions, warnings } = await describe(scanned, topic, shared, deadline);
-        list.push({ id, title, goal, file, openQuestions, assumptions, warnings });
+        const { id, title, goal, file, version, versionAt, openQuestions, assumptions, warnings } = await describe(scanned, topic, shared, { deadline });
+        list.push({ id, title, goal, file, version, versionAt, openQuestions, assumptions, warnings });
       }
       return list.sort(byNumber);
     },
 
-    /** null when the project has no such topic. */
+    /** The topic as its file says now. */
     async getTopic(projectName, topicIdAsWritten) {
-      const { normalizeTopicId } = await format();
-      const id = normalizeTopicId(topicIdAsWritten);
-      if (!id) return null;
-      const scanned = await scan(projectName);
-      const topic = scanned.topics.get(id);
-      return topic ? describe(scanned, topic, new Map()) : null;
+      const { scanned, topic } = await locate(projectName, topicIdAsWritten);
+      return describe(scanned, topic, new Map());
+    },
+
+    /** The file of a topic, for writing it. */
+    async locate(projectName, topicIdAsWritten) {
+      const { scanned, topic } = await locate(projectName, topicIdAsWritten);
+      return { projectDir: scanned.projectDir, topic };
+    },
+
+    /** An earlier (or the current) version, in the shape of getTopic. */
+    async getVersion(projectName, topicIdAsWritten, version) {
+      const { id, scanned, topic } = await find(projectName, topicIdAsWritten);
+      const last = id && latestVersion(scanned, id, topic);
+      if (!topic && !last) throw topicNotFound();
+      const { row, name } = storedVersion(projectName, id, topic, version, last);
+      const described = await describe(scanned, topic || { id, name: id, fileName: id, file: null, spelled: true, duplicates: [] }, new Map(), { given: row });
+      if (!topic) described.warnings.unshift(`The file of ${name} is gone; this is a stored version.`);
+      return { ...described, currentVersion: last };
+    },
+
+    /** What changed between two versions; `to` is the current one if undefined. */
+    async getChanges(projectName, topicIdAsWritten, from, to) {
+      const { diffTopics } = await (changesModule ||= import('./design-changes.mjs'));
+      const { noticeList } = await format();
+      const { id, scanned, topic } = await find(projectName, topicIdAsWritten);
+      const last = id && latestVersion(scanned, id, topic);
+      if (!topic && !last) throw topicNotFound();
+      const sides = [from, to ?? last].map(version => storedVersion(projectName, id, topic, version, last));
+      const texts = [];
+      for (const { row, name } of sides) {
+        texts.push(await interpret(row, { notices: noticeList(), name }));
+      }
+      const { changes, reordered } = diffTopics(texts[0], texts[1]);
+      const warnings = sides.filter((_, i) => !texts[i].parsed && changes.length)
+        .map(({ row }) => `Version ${row.version} could not be interpreted, so the change is shown for the whole topic.`);
+      if (reordered) warnings.push('The order of sections or elements has changed too.');
+      return { topic: id, from: sides[0].row.version, to: sides[1].row.version, currentVersion: last, changes, warnings: [...new Set(warnings)] };
+    },
+
+    /** A text that was just written, described like any other. */
+    async describeWritten(projectName, topicId, state) {
+      const { scanned, topic } = await find(projectName, topicId);
+      const { bytes, revision, version, versionAt } = state;
+      return topic ? describe(scanned, topic, new Map(), { given: { bytes, revision, version, versionAt } }) : null;
     },
 
     close: () => host.close(),

@@ -328,7 +328,7 @@ export function parseTopic(text) {
       else if (section.title === 'Assumptions') note(node, `${quote(heading.name)} is a heading under Assumptions; it is read as an element of kind "other".`)
       noId(node, heading, 'element')
       idTaken(node, heading, 'element')
-      element = { id: heading.id, kind, title: heading.name, text: '', relations: [], references: [], from: endOf(node), to: endOf(node), blocks: [] }
+      element = { id: heading.id, kind, section: section ? section.id : null, title: heading.name, text: '', relations: [], references: [], from: endOf(node), to: endOf(node), blocks: [] }
       if (elements.length < LIMITS.elements) {
         elements.push(element)
         if (kind === 'question') openQuestions.push({ id: element.id, text: element.title })
@@ -360,6 +360,12 @@ export function parseTopic(text) {
     delete item.to
     delete item.blocks
   }
+
+  // What no title, goal, section or element holds, so that a comparison of two
+  // versions misses nothing: the header, and definitions before the sections.
+  const outside = blocks.filter((node, index) => node.type === 'definition' && !places[index].section && !places[index].element)
+    .map(node => body.slice(startOf(node), endOf(node)))
+  if (header) outside.unshift(whole.slice(0, header.length).trimEnd())
 
   // --- Links, images and list items ----------------------------------------
   const colons = []
@@ -523,6 +529,7 @@ export function parseTopic(text) {
     })),
     headings,
     elements,
+    outside: outside.join('\n'),
     openQuestions,
     assumptions,
     links,

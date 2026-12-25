@@ -79,7 +79,7 @@ export const ALLOW_RULES = Object.freeze([
   ['GET', `/api/projects/import/${SEG}`],
   ['GET', `${P}/(?:tasks|overview|canvas|files|github|task-discipline|activity|activity/daily|questions|export|stats|exceptions)`],
   ['GET', `${P}/files/.+`],
-  ['GET', `${P}/design(?:/${SEG})?`],
+  ['GET', `${P}/design(?:/${SEG}(?:/changes)?)?`],
   ['GET', T],
   ['GET', `${T}/(?:checkpoints|comments|events)`],
   // Global writes
@@ -98,6 +98,8 @@ export const ALLOW_RULES = Object.freeze([
   ['DELETE', P],
   ['POST', `${P}/(?:restore|export|tasks|files/context|overview/ops)`],
   ['POST', `${P}/specs/${SEG}`],
+  ['POST', `${P}/design`],
+  ['PUT', `${P}/design/${SEG}`],
   ['PUT', `${P}/(?:overview|github|task-discipline)`],
   ['PUT', `${P}/files/.+`],
   ['DELETE', `${P}/files/.+`],
