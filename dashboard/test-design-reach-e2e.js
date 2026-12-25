@@ -115,7 +115,13 @@ function driver(page, { base, prefix, asked }) {
       const search = new URLSearchParams({ agentId: 'e2e', ...Object.fromEntries(Object.entries(params).map(([name, value]) => [prefix + name, value])) });
       await page.goto('about:blank');
       await page.goto(`${base}/?${search}`, { waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('#tabBar .tab.active', WAIT);
+      // The tabs are there before any data. The page is ready once it shows the
+      // project of the address, if there is such a project, or else any.
+      await page.waitForFunction((wanted) => {
+        const { projects = [], viewedProject } = window.appState || {};
+        return document.querySelector('#tabBar .tab.active') && viewedProject
+          && (viewedProject === wanted || !projects.some(({ name }) => name === wanted));
+      }, WAIT, params.project || null);
     },
     address: () => page.evaluate(start => Object.fromEntries([...new URLSearchParams(location.search)]
       .filter(([name]) => (start ? name.startsWith(start) : !['agentId', 'theme'].includes(name))).map(([name, value]) => [name.slice(start.length), value])), prefix),
@@ -199,6 +205,16 @@ function driver(page, { base, prefix, asked }) {
         if (!url.includes(part)) return false;
         d.answer = null;
         resolve(() => request.continue().catch(() => {}));
+        return true;
+      };
+    }),
+    // The next change of this task waits: resolves to the request.
+    holdChange: (project, id) => new Promise((resolve) => {
+      d.answer = (request, url) => {
+        const changes = prefix ? request.postData()?.includes('"flowboard.api.write"') : request.method() !== 'GET';
+        if (!changes || !url.startsWith(`/api/projects/${project}/tasks/${id}`)) return false;
+        d.answer = null;
+        resolve(request);
         return true;
       };
     }),
@@ -517,6 +533,66 @@ async function sameNumbers(d, view, { name, task }, other) {
   });
 }
 
+/** The panel while the project changes below it. */
+async function panelAndProjects(d, view, { name, task, api }, other) {
+  const { page } = d;
+  const [mine, theirs] = [name, other.name].map(project => `Repair the shed of ${project}`);
+  await step(`${view}: from an open task the address leads to the task with the same number in another project`, async () => {
+    await d.open({ project: name, task });
+    await d.panel(mine);
+    await d.go({ project: other.name, task });
+    await d.panel(theirs);
+    assert.equal(await page.evaluate(() => window.appState.viewedProject), other.name);
+    await d.back();
+    await d.panel(mine);
+  });
+  const act = {
+    'a new title': async () => {
+      await d.click('[data-detail-panel] h2', mine);
+      await page.waitForFunction(() => document.activeElement?.matches('[data-detail-panel] textarea'), WAIT);
+      await page.keyboard.type('Another title');
+      await page.keyboard.press('Enter');
+    },
+    'a new status': async () => {
+      await page.evaluate(() => document.querySelector('[data-detail-panel] [aria-label="Change status"]').click());
+      await page.waitForFunction(() => [...document.querySelectorAll('button')].some(node => node.textContent === 'Open'), WAIT);
+      await page.evaluate(() => [...document.querySelectorAll('button')].find(node => node.textContent === 'Open').click());
+    },
+    'moving it to the trash': () => page.evaluate(() => document.querySelector('[data-detail-panel] [aria-label="Delete task"]').click()),
+  };
+  for (const [what, change] of Object.entries(act)) {
+    for (const refused of [false, true]) {
+      await step(`${view}: ${what}, ${refused ? 'refused' : 'saved'} only when another project is on screen, stays out of its board and its panel`, async () => {
+        try {
+          await d.open({ project: name, task });
+          await d.panel(mine);
+          const held = d.holdChange(name, task);
+          await change();
+          const request = await held;
+          await d.go({ project: other.name, task });
+          await d.panel(theirs);
+          const board = () => page.evaluate(() => JSON.stringify(window.appState.tasks.map(({ id, title, status, trashedAt }) => ({ id, title, status, trashedAt }))));
+          const before = await board();
+          assert.ok(before.includes(theirs));
+          const answered = page.waitForResponse(response => response.request() === request, WAIT);
+          if (refused) d.reply(request, 409, { error: 'Not now' });
+          else request.continue();
+          await answered;
+          if (refused || what !== 'a new status') await d.has('.toast'); // the answer is dealt with; a saved status says nothing
+          await d.frames();
+          assert.equal(await board(), before);
+          await d.panel(theirs);
+        } finally { // as it was, for the next step
+          await api('PUT', `/projects/${name}/tasks/${task}?agentId=human`, { trashedAt: null });
+          await api('PUT', `/projects/${name}/tasks/${task}?agentId=human`, { title: mine, status: 'backlog' });
+          const { body } = await api('GET', `/projects/${name}/tasks/${task}`);
+          assert.deepEqual([body.task.title, body.task.status, body.task.trashedAt], [mine, 'backlog', null]);
+        }
+      });
+    }
+  }
+}
+
 /** A newer address counts, also while the page is still on its way to an older one. */
 async function overtaken(d, view, { name }, other) {
   const { page } = d;
@@ -801,6 +877,7 @@ async function main() {
           await links(d, view, library);
           await goingBack(d, view, library, other);
           await sameNumbers(d, view, library, other);
+          await panelAndProjects(d, view, library, other);
           await overtaken(d, view, library, other);
           if (!prefix) await ownHistory(d, view, library, other);
           if (prefix) await hosted(d, library);

@@ -111,6 +111,10 @@ Every task mutation should follow the same sequence:
 7. On failure, roll back only unchanged optimistic fields (or perform an authoritative refresh); never restore a whole stale snapshot over a newer external task update. Work-state failures leave the shared task list untouched by the failed mutation.
 8. Let background polling reconcile later as a safety net.
 
+The answer belongs to the project it was asked in. If another project is on the board by then, nothing of it is
+merged or rolled back there: every project has a `T-001`. The task panel treats an answer the same way when it was
+closed or shows another task meanwhile.
+
 Polling is reconciliation. It is not the primary state propagation mechanism for a local action.
 
 Polling is also transactional at the shell-snapshot boundary: projects, agents,
