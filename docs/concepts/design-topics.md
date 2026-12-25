@@ -4,7 +4,7 @@
 
 A design topic describes what one area of a project should be in the end: why it exists, how it behaves, its limits, screens, parts and decisions. It is a Markdown file `context/D-<number>-<name>.md` in the project. The design says what should be true, tasks say what to do next for it.
 
-**State:** the decision, the format and the agent rules exist, and FlowBoard reads topics: the [design endpoints](../reference/api/design.md) return their elements, relations and notices. They also create and change topics, keep every version and show what changed between two of them. Images can be uploaded and are shown in the file view. A reference on the task and a view of the topics in the dashboard follow.
+**State:** the decision, the format and the agent rules exist, and FlowBoard reads topics: the [design endpoints](../reference/api/design.md) return their elements, relations and notices. They also create and change topics, keep every version and show what changed between two of them. Images can be uploaded and are shown in the file view. A task can [refer to a topic](../reference/api/tasks.md#design-reference). Handing the topic to the agent that takes the task over, and a view of the topics in the dashboard, follow.
 
 ## Why it exists
 
@@ -26,13 +26,14 @@ Without a fixed place, the intended result is spread over chats, tasks, specs an
 - Reading a topic compares the file with the latest version and records a new text. File and database are read in one step, so simultaneous requests record an edit once.
 - Writing records an unread edit on disk first, then the new text, and only then replaces the file. So whatever fails, no saved text is missing; after a crash in between, a text that never reached the file can be one version too many. If the versions cannot be reached, reading goes on and writing is refused.
 - Images lie beside the topics in `context/`, only images a topic refers to are delivered, and each version keeps their checksums in a table of its own, so a replaced or removed image is noticed.
+- A task refers to a topic with its own field `design`, stored with the task like its other fields: topic, version and, if wanted, an element. Subtasks inherit it. Where a subtask would lose the parent it inherits from, the reference becomes its own first.
 - Headings of the third level are elements, labelled links between them are relations. See the [format](../reference/design-topics.md) with a complete [example](../reference/design-topic-example/context/D-002-loans.md).
 - Agents learn from the `design` rule section when to read a topic, how to change one and how to check their result against it. The rules manifest, `/api/status` and the external trigger lead there.
 
 ## Consequences
 
 - A topic can be written in every editor, and works without a Git repository or an OpenClaw installation.
-- Until tasks carry their own reference, a task that belongs to a topic names it in its description or spec.
+- A task does not notice by itself that its topic has changed: it keeps the version it was planned with, and the agent compares.
 - A deviation from a topic is a question to the user, not something an agent settles by changing the topic.
 
 ## Where the code lives
@@ -41,11 +42,12 @@ Without a fixed place, the intended result is spread over chats, tasks, specs an
 - `dashboard/design-format.mjs` — the format as pure functions, without file access.
 - `dashboard/design-files.js` — finds the files and reads them safely.
 - `dashboard/design-reader.js` — reads topics and earlier versions, and checks links and references.
-- `dashboard/design-versions.js` — the table, and the rules for a new version and its number. `NO_TASK_REFERENCES` is where the references of tasks connect.
+- `dashboard/design-versions.js` — the table, and the rules for a new version and its number. `NO_TASK_REFERENCES` names what it asks about the references of tasks.
 - `dashboard/design-writer.js` — creates and changes topics.
+- `dashboard/design-references.js` — the reference on a task: its form, what a request may ask for, and the index the versions use. `hzl-service.js` stores it with the task.
 - `dashboard/design-images.js` — what an image is, upload, delivery and checksums.
 - `dashboard/design-changes.mjs` — what changed between two versions, as a pure function.
 - `dashboard/design-parse-host.js`, `design-parse-process.mjs` — parse in a process of their own, with a time and memory budget.
 - `dashboard/design-routes.js` — the endpoints.
-- `dashboard/test-design-format.js` checks format, example and rule against each other; `test-design-topics.js`, `test-design-api.js` and `test-design-limits.js` check the reading; `test-design-versions.js`, `test-design-write.js` and `test-design-changes.js` check versions, writing and changes; `test-design-images.js` and `test-design-images-e2e.js` check the images.
+- `dashboard/test-design-format.js` checks format, example and rule against each other; `test-design-topics.js`, `test-design-api.js` and `test-design-limits.js` check the reading; `test-design-versions.js`, `test-design-write.js` and `test-design-changes.js` check versions, writing and changes; `test-design-images.js` and `test-design-images-e2e.js` check the images; `test-design-references.js` checks the reference on a task.
 - Related: [Project File Structure](project-file-structure.md), [Lazy Loading](lazy-loading.md).

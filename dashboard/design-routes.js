@@ -118,7 +118,7 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
     res.status(201).json(images.write(name, projectDir, topic.id, req.body));
   }));
 
-  return { reader, writer, versions, images };
+  return { reader, writer, versions, images, projectFound };
 }
 
 module.exports = { hasOwnParser, registerDesignRoutes };

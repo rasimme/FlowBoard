@@ -344,6 +344,7 @@ async function run({ api, base, projectsDir, cacheDbPath }) {
   });
 }
 
+process.exitCode = 1; // until the end is reached: a promise that never settles ends the process
 (async () => {
   await withIsolatedDashboard(run, { prefix: 'flowboard-design-api-' });
 })().catch(error => { failed += 1; console.error(error.stack || error); }).finally(() => {

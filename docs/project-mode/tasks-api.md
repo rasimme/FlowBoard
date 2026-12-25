@@ -16,6 +16,7 @@ These are the names the API returns. The project is the `:name` in the path.
 | `priority` | `low`, `medium`, `high` |
 | `description` | Max 16KB |
 | `specFile` | The linked spec |
+| `design` | The design topic the task refers to: `{ topic, version, element?, pinned, inheritedFrom? }` or `null` (see `design`). Not the spec link |
 | `parentId`, `subtaskIds` | One level of nesting |
 | `progress` | Parents only: `{ done, inProgress, total }` |
 | `agent`, `claimedAt`, `leaseUntil` | A claim is live while `claimedAt` is set; `agent` stays afterwards as history |
@@ -65,10 +66,11 @@ POST /projects/:name/tasks
 | `status` | Default `backlog` |
 | `workState`, `workStateDetails`, `staleAfterMinutes` | Optional |
 | `tags` | string[] |
+| `design` | `{ topic, version?, element? }`, such as `{ "topic": "D-001" }`: the design topic the task is for. Without `version` the current one |
 
-The retired `blocked` is `400`; other fields are ignored. The answer is `{ ok, task }`.
+The retired `blocked` is `400`; other fields are ignored. The answer is `{ ok, task }`, with `warnings` if you sent `design`: what could not be used is named there, the task is saved anyway.
 
-**Parent and subtasks in one request:** `{ "parent": { ... }, "subtasks": [ ... ] }` with 1–50 subtasks. Each item takes `title`, `description`, `spec`, `priority`, `status` and `tags`; a subtask keeps its own priority or inherits the parent's. All or nothing; use it for structured work. A failed spec is `500 SPEC_WRITE_FAILED`; `leftoverTaskIds` names tasks to remove before a retry.
+**Parent and subtasks in one request:** `{ "parent": { ... }, "subtasks": [ ... ] }` with 1–50 subtasks. Each item takes `title`, `description`, `spec`, `priority`, `status`, `tags` and `design`; a subtask keeps its own priority or inherits the parent's. All or nothing; use it for structured work. A failed spec is `500 SPEC_WRITE_FAILED`; `leftoverTaskIds` names tasks to remove before a retry.
 
 **Subtasks:** one level only. A parent task (with subtasks) cannot be newly claimed — claim subtasks instead. The agent that already holds one can claim it again to get its assignment (`agent-bridge`, held parent). When every subtask is in `review` or `done`, the parent goes to `review`, never to `done`.
 
@@ -91,6 +93,7 @@ PUT /projects/:name/tasks/:id
 | `workState`, `workStateDetails` | `workStateDetails` replaces the whole object |
 | `tags` | Replaces the whole list |
 | `specFile` | Link an existing file in `specs/` or `context/`, or `null`. Spec text: see `files` |
+| `design` | `{ topic, version?, element? }` replaces the whole reference, `null` removes the task's own. The same topic without `version` keeps the version |
 | `trashedAt` | ISO time moves to the trash, `null` restores |
 | `agent` | Only `null` (clears it) |
 | `order`, `staleAfterMinutes`, `completed` | Board rank; threshold; date, set automatically on `done` |
@@ -136,7 +139,7 @@ Paths below start with `/projects/:name/tasks/:id`.
 | `POST` | `…/route` | `{ agent }`; empty clears |
 | `POST` | `…/approve` | `{ actor?, reason? }` — `review → done`. Only on the user's or their reviewer's decision, never your own work |
 | `POST` | `…/reject` | `{ actor?, reason, target? }` — same rule as `approve`; `reason` required; `target` `in-progress` (default) or `blocked`. `409` unless in `review` |
-| `POST` | `…/move` | `{ toProject }` — top-level task with subtasks; new ids, specs move along |
+| `POST` | `…/move` | `{ toProject }` — top-level task with subtasks; new ids, specs move along, `design` references are removed |
 | `POST` | `…/parent` | `{ parentId }` (`null` detaches); new id |
 | `GET` | `…/checkpoints`, `…/comments`, `…/events` | History |
 | `POST` | `…/stuck-indicator/retry`, `…/stuck-indicator/clear` | Re-evaluate or clear the stuck signal (use these, not a `PUT`); lifecycle and work state stay |

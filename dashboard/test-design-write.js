@@ -525,6 +525,21 @@ async function nothingLost() {
         }
       }
     });
+    await check('an editorial text that cannot be written is taken back: the version has the old one', async () => {
+      if (process.getuid?.() === 0) return;
+      const { revision, version } = await openEdit('as it was\n');
+      const before = app.stored('D-001');
+      fs.chmodSync(app.context, 0o500);
+      try {
+        assert.equal((await put('as it was, corrected\n', revision, { editorial: true })).body.code, 'TOPIC_WRITE_FAILED');
+      } finally {
+        fs.chmodSync(app.context, 0o700);
+      }
+      // Before anything reads the file: a read would record its text again.
+      assert.deepEqual(app.stored('D-001'), before);
+      const now = (await app.api('GET', '/D-001')).body;
+      assert.deepEqual([now.content, now.version, now.revision], ['as it was\n', version, revision]);
+    });
     await check('a refused text that cannot be taken back does not hide the one in the file', async () => {
       if (process.getuid?.() === 0) return;
       const { revision } = await openEdit('in the file\n');
@@ -656,6 +671,7 @@ async function projects({ api, base, projectsDir, dbPath }) {
   });
 }
 
+process.exitCode = 1; // until the end is reached: a promise that never settles ends the process
 (async () => {
   await withIsolatedDashboard(dashboard, { prefix: 'flowboard-design-write-' });
   await unusual();

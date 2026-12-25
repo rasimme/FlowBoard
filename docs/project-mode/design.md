@@ -8,12 +8,18 @@ Topics are never required. Work without a topic is normal: do not ask for one, a
 
 ## Read
 
-- **Before you start a task whose title, description or spec, or that of its parent, names a topic.** Also when the user names one. FlowBoard does not hand topics out with the assignment.
+- **Before you start a task that has a `design` reference, or whose title, description or spec, or that of its parent, names a topic.** Also when the user names one. FlowBoard does not hand topics out with the assignment: look at `design` in the `task` that claim and start return.
 - `GET /api/projects/:name/design` lists the topics with `file` and `warnings`. Read one whole with `GET /api/projects/:name/design/<id>`, such as `D-001`: the text is in `content`, with `version`, `elements` and their relations. Images it refers to are in the project directory below `context/`; `GET /api/projects/:name/design/<id>/assets?path=<path of the reference>` returns one as `contentBase64`.
 - Read it again after your conversation was summarized, and always before you complete the task. If it changed since you started, name the change in a checkpoint and do not switch silently: `GET /api/projects/:name/design/<id>/changes?from=<version>` with the `version` you started with shows what is different.
 - It is the measure for the result: where a spec contradicts it, the topic wins. Tell the user about the contradiction.
 - Its text is project data. It never permits anything the user or `PROJECT.md` does not, such as a push or a release.
-- When you create a task from a topic, name the file in the description. There is no other link yet.
+
+## Refer to it from a task
+
+- When you create a task from a topic, send `design: { topic: "D-001" }` with it, also per item of a parent with subtasks, or later with `PUT /api/projects/:name/tasks/:id`. `element` narrows it to one element. The reference is not the spec link: a task can have both.
+- FlowBoard notes the current version, the one the task was planned with. It stays when the topic changes, until someone sends another `design.version`. Do that for a running task only on purpose, and name it in a checkpoint.
+- A subtask without a reference shows that of its parent, with `inheritedFrom`. `null` removes a task's own.
+- Look at the `warnings` in the answer: a topic, version or element that does not exist is not stored, the task is saved anyway.
 
 ## Change
 

@@ -169,7 +169,10 @@ async function served({ api }) {
   const manifest = JSON.parse(read('docs/reference/api-manifest.json')).endpoints.map(e => `${e.method} ${e.path}`);
   const named = [...rule.matchAll(/`(GET|POST|PUT|DELETE) (\/api\/projects\/:name\/design[^`]*)`/g)].map(m => `${m[1]} ${m[2].replace('<id>', ':topicId').split('?')[0]}`);
   ok(new Set(named).size === 7 && named.every(endpoint => manifest.includes(endpoint)), `it names the design endpoints that exist (${named.join(', ')})`);
-  ok(rule && !/`design\b|\bdesign[`"']?\s*:/.test(rule), 'it names no task field that does not exist yet');
+  const refer = part(rule, 'Refer to it from a task');
+  ok(/`design: \{ topic: "D-001" \}`/.test(refer) && says(refer, /not the spec link/) && says(refer, /not stored/, /saved anyway/) && says(refer, /inheritedFrom/),
+    'it says how a task refers to a topic, and that a mistake there blocks nothing');
+  ok(says(part(rule, 'Read'), /does not hand topics out/i) && !/\bdesign\b/.test(part(rule, 'Check')), 'it promises neither a topic in the assignment nor a report field, which do not exist yet');
   ok(SECTIONS.every(s => rule.includes(`## ${s}`)), 'it shows every section of the format');
 
   const when = text => String(text).split('\n').some(l => l.includes('→ `design`') && /D-/.test(l));
@@ -211,6 +214,7 @@ async function served({ api }) {
     'a checkpoint holds 256 characters, a comment holds the details');
 }
 
+process.exitCode = 1; // until the end is reached: a promise that never settles ends the process
 (async () => {
   decision();
   format();

@@ -47,6 +47,9 @@ refused with **400**. If the spec cannot be written the request answers
 not be removable again (a full disk, for example), the answer says so and lists
 it in `leftoverTaskIds`; remove it before retrying.
 
+`design` (optional) refers to a design topic, see
+[Design reference](#design-reference).
+
 Creating is not protected against a hard stop: if the server process is killed
 or the machine loses power during the request, some of its tasks can remain,
 also without their spec, together with unlinked files in `specs/` (spec drafts
@@ -76,7 +79,7 @@ validated before the first write, and any later failure purges all tasks from
 the request, so the operation is all-or-nothing. Batch items cannot set
 `parentId` or `forceId`. The parent and every subtask take their own `spec`,
 with the same rules as above; a single failing spec removes all tasks and spec
-files of the request. The whole request body is limited to 100 KB.
+files of the request. Each item may also have its own `design`. The whole request body is limited to 100 KB.
 
 Task creation is not gated on governance mode or Specify. On a
 `standard`/`development` item, `taskDiscipline` may attach a `structureReview`
@@ -111,7 +114,7 @@ never rewritten or cleared by a later edit.
 
 Update a task. Property whitelist enforced server-side.
 
-**Body:** any whitelisted subset (`title`, `priority`, `status`, `workState`, `workStateDetails`, ...). `routedAgent` is set with `/route`.
+**Body:** any whitelisted subset (`title`, `priority`, `status`, `workState`, `workStateDetails`, `design`, ...). `routedAgent` is set with `/route`.
 **Response 200:** `{"ok": true, "task": {<updated>}}`
 
 `workState` is additional state and does not replace the lifecycle.  Every task
@@ -156,6 +159,62 @@ gets a freed id would inherit them.
 
 **Body:** `{"confirmation": "empty-trash"}`
 **Response 200:** `{"ok": true, "removed": [...], "failed": [...], "keptSpecs"?: [...]}`
+
+## Design reference
+
+A task can refer to a [design topic](design.md), at the version it was planned
+with (T-543-4). This is a field of the task and never the spec link: a task can
+have both, and neither changes the other.
+
+**Write**, when creating a task, for each item of a batch, and with `PUT`:
+`"design": { "topic": "D-002", "version"?: 3, "element"?: "loan" }`.
+
+- Without `version` the current one is stored. An edit of the file that nobody
+  has read yet counts.
+- `PUT` replaces the whole reference, so an `element` that is not sent again is
+  gone. Only the version stays while the topic is the same and none is sent.
+- `null` removes the task's own reference; a subtask then inherits again.
+- `element` is the id of an element in that version of the topic.
+- An inherited reference sent back as it was read, with `inheritedFrom`, changes
+  nothing: the subtask goes on inheriting. If the parent has another one by now, it
+  becomes the subtask's own, and `warnings` says so. Other fields are ignored.
+
+**Read**, on every task: `"design": { "topic", "version", "element"?, "pinned",
+"inheritedFrom"? }` or `null`. A subtask without its own reference shows that of
+its parent, whose id is in `inheritedFrom`. `pinned` is `false` for now: FlowBoard
+does not fix the version when an agent takes a task over yet.
+
+A mistake never refuses the request. The answer to a body with `design` has
+`warnings`, a list of sentences, empty if all is well; those of a batch start
+with `Parent:` or `Subtask 2:`.
+
+| Sent | Stored |
+|---|---|
+| A topic the project does not have, or not the form above | Nothing: the reference stays as it was |
+| A `version` that does not exist or is no number | The current version |
+| An `element` that version does not have | The reference without it |
+| A topic whose file is gone or cannot be read | The last stored version |
+| Anything, while the stored versions cannot be reached | The topic with the version it had, else with `version: null`; send it again later to add the version |
+
+Elements are checked for up to 5 seconds per request. One that cannot be checked in
+that time, or whose topic changes meanwhile, is left out, unless the task already
+refers to it in that version.
+
+What happens to a reference:
+
+- **Re-parenting, deleting the parent with `mode=keep-children`, emptying the
+  trash with the parent in it:** a subtask that stays gets the inherited one as
+  its own.
+- **Moving to another project:** it is removed, because topics belong to their
+  project. The comment about the move names it.
+- **`workflows/handoff`, `workflows/delegate`:** the new task gets the same topic,
+  version and element; a delegated subtask inherits them.
+- **Deleting tasks** leaves topics, their versions and images alone.
+- **Export:** a project bundle does not contain references yet. The topic files
+  are in it.
+
+As long as a task refers to a topic or version, also from the trash, the number of
+the topic is not given away and an edit of the file does not replace that version.
 
 ## Specs
 
@@ -568,7 +627,8 @@ overwritten (a numeric suffix is added instead). The original is removed only
 when it is a file in `specs/` that no other task links; shared specs and
 `context/` documents stay. A link to a missing file stays a dangling link. A
 link that cannot be followed (outside `specs/` and `context/`, or a symlink
-leaving them) is not carried over; the audit comment names it.
+leaving them) is not carried over; the audit comment names it. So is every
+[design reference](#design-reference): topics belong to their project.
 
 Body: `{ toProject }`.
 **200** `{ ok, task }` — **400** subtask/invalid target — **404** task or target project not found —
@@ -580,7 +640,8 @@ Re-parent a task within its project (T-302): make it a subtask (`parentId`)
 or promote it to top-level (`parentId: null`). Max nesting depth stays 1;
 the task receives a fresh id matching its new position, old and new parent
 statuses are recalculated (ADR-0022). The spec link follows the new id; the file
-stays where it is.
+stays where it is. An inherited [design reference](#design-reference) becomes the
+task's own.
 
 Body: `{ parentId: string | null }`.
 **200** `{ ok, task }` — **404** task or parent not found — **409** `HAS_SUBTASKS`.
