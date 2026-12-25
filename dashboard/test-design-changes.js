@@ -66,8 +66,8 @@ const edit = (...pairs) => pairs.reduce((text, [from, to]) => {
 async function parts() {
   console.log('# 1. sections and elements');
   await check('nothing changed, or only white space', () => {
-    assert.deepEqual(diff(BASE, BASE), { changes: [], reordered: false });
-    assert.deepEqual(diff(BASE, BASE.replace(/\n/g, '\r\n').replace('One.', ' One. ')), { changes: [], reordered: false });
+    assert.deepEqual(diff(BASE, BASE), { changes: [], notices: [] });
+    assert.deepEqual(diff(BASE, BASE.replace(/\n/g, '\r\n').replace('One.', ' One. ')), { changes: [], notices: [] });
   });
   await check('every change with its old and new text, in the order of the file', () => {
     const after = edit(['# Loans', '# Tool loans'], ['Know what', 'See what'], ['- Two.', '- Two, or three.'], ['with a number', 'with a label'],
@@ -124,15 +124,20 @@ async function names() {
   await check('a new order alone shows the whole topic and is named', () => {
     const [tool] = /### Tool\n\n.*\n\n/.exec(BASE);
     const after = edit([tool, '']).replace('### Loan\n', `${tool}### Loan\n`);
-    const { changes, reordered } = diff(BASE, after);
-    assert.deepEqual([brief({ changes }), reordered, changes[0].before, changes[0].after], [['changed topic'], true, BASE, after]);
+    const { changes, notices } = diff(BASE, after);
+    assert.deepEqual([brief({ changes }), changes[0].before, changes[0].after], [['changed topic'], BASE, after]);
+    assert.match(notices.join(), /^Only the order/);
     const more = diff(BASE, after.replace('- One.', '- Four.'));
-    assert.deepEqual([brief(more), more.reordered], [['changed section Behavior'], true]);
+    assert.deepEqual(brief(more), ['changed section Behavior']);
+    assert.match(more.notices.join(), /^The order .* too\.$/);
   });
   await check('nothing is missed: header, link definitions, text before the title', () => {
     assert.deepEqual(brief(diff(`---\na: 1\n---\n${BASE}`, `---\na: 2\n---\n${BASE}`)), ['changed outside']);
     assert.deepEqual(brief(diff(BASE, edit(['Know what is out.', 'Know what is out.\n\n[x]: https://example.org']))), ['added outside']);
     assert.deepEqual(brief(diff(BASE, `First.\n\n${BASE}`)), ['changed goal']);
+    const marked = diff(BASE, edit(['### Tool\n', '### **Tool**\n']));
+    assert.deepEqual(brief(marked), ['changed topic']);
+    assert.match(marked.notices.join(), /how a heading is written/);
     // Definitions a text uses belong to it, wherever they are written.
     const linked = url => edit(['- Two.', '- Two [x].']) + `\n[x]: ${url}\n`;
     assert.ok(brief(diff(linked('a'), linked('b'))).includes('changed section Behavior'));
@@ -213,7 +218,9 @@ async function speed() {
     topic(200, i => `A ${i}`, i => `${i}${'\t '.repeat(1000)}y`), r => r.changes.length === 200);
   await check('elements beyond the limit of the format are not missed', () => {
     const many = topic(5003, i => `Part ${i}`, i => `${i}`);
-    assert.deepEqual(brief(diff(many, many.replace('\n5002\n', '\nother\n'))), ['changed topic']);
+    const result = diff(many, many.replace('\n5002\n', '\nother\n'));
+    assert.deepEqual(brief(result), ['changed topic']);
+    assert.match(result.notices.join(), /more elements than are interpreted/);
   });
 }
 

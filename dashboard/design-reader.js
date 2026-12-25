@@ -351,11 +351,10 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, limits 
       for (const { row, name } of sides) {
         texts.push(await interpret(row, { notices: noticeList(), name }));
       }
-      const { changes, reordered } = diffTopics(texts[0], texts[1]);
+      const { changes, notices } = diffTopics(texts[0], texts[1]);
       const warnings = sides.filter((_, i) => !texts[i].parsed && changes.length)
         .map(({ row }) => `Version ${row.version} could not be interpreted, so the change is shown for the whole topic.`);
-      if (reordered) warnings.push('The order of sections or elements has changed too.');
-      return { topic: id, from: sides[0].row.version, to: sides[1].row.version, currentVersion: last, changes, warnings: [...new Set(warnings)] };
+      return { topic: id, from: sides[0].row.version, to: sides[1].row.version, currentVersion: last, changes, warnings: [...warnings, ...notices] };
     },
 
     /** A text that was just written, described like any other. */

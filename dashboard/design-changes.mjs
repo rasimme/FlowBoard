@@ -141,14 +141,17 @@ const whole = (before, after) => [{
  * @param {{ content: string, parsed: object|null }} before
  * @param {{ content: string, parsed: object|null }} after parsed: the result of
  *   parseTopic, null if the text could not be interpreted
- * @returns {{ changes: object[], reordered: boolean }} in the order of the new
+ * @returns {{ changes: object[], notices: string[] }} in the order of the new
  *   text; what was removed stands where it was
  */
 export function diffTopics(before, after) {
-  if (same(before.content, after.content)) return { changes: [], reordered: false }
+  if (same(before.content, after.content)) return { changes: [], notices: [] }
   // Elements beyond the limit of the format are not listed, so they would be missed.
-  const complete = side => side.parsed && side.parsed.elements.length < FORMAT_LIMITS.elements
-  if (!complete(before) || !complete(after)) return { changes: whole(before, after), reordered: false }
+  const tooMany = side => side.parsed?.elements.length >= FORMAT_LIMITS.elements
+  if (tooMany(before) || tooMany(after)) {
+    return { changes: whole(before, after), notices: ['A version has more elements than are interpreted, so the change is shown for the whole topic.'] }
+  }
+  if (!before.parsed || !after.parsed) return { changes: whole(before, after), notices: [] }
 
   const [old, now] = [partsOf(before.parsed), partsOf(after.parsed)]
   const place = pair(old, now)
@@ -179,6 +182,16 @@ export function diffTopics(before, after) {
     else add(at + 0.5, 'removed', part, { before: part.text, after: null })
   }
   const reordered = isReordered(now)
-  if (!found.length) return { changes: whole(before, after), reordered }
-  return { changes: found.sort((x, y) => x.at - y.at).map(({ entry }) => entry), reordered }
+  if (!found.length) {
+    return {
+      changes: whole(before, after),
+      notices: [reordered
+        ? 'Only the order of sections or elements has changed, so the whole topic is shown.'
+        : 'The difference is not in the text of a section or element, for example in how a heading is written, so the whole topic is shown.'],
+    }
+  }
+  return {
+    changes: found.sort((x, y) => x.at - y.at).map(({ entry }) => entry),
+    notices: reordered ? ['The order of sections or elements has changed too.'] : [],
+  }
 }

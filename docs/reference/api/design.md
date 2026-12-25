@@ -85,7 +85,7 @@ What changed from version `from` to version `to`. `to` may be left out and is th
 - `before` and `after` are the texts without their heading, as in `sections` and `elements`; `null` where there is none. White space alone is no change.
 - A renamed heading is one change with `renamedFrom`, if the text or most of the words are the same. An element that is now in another section has `movedFrom`, the title of the old one (`null` if it was in none).
 - Changes are in the order of the new text; what was removed stands where it was.
-- One change of kind `topic` with both whole texts is given if a version cannot be interpreted, has more elements than the [limit](../design-topics.md#limits), or if only the order is different. `warnings` says why.
+- One change of kind `topic` with both whole texts is given if a version cannot be interpreted or reaches the [limit](../design-topics.md#limits) of elements, or if only the order or the writing of a heading is different. `warnings` says why.
 
 ## POST /api/projects/:name/design
 
