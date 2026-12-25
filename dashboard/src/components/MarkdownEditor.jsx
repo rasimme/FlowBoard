@@ -7,7 +7,7 @@ import { EditorView, keymap } from '@codemirror/view';
 
 function insertText(text) {
   return (view) => {
-    view.dispatch(view.state.replaceSelection(text));
+    if (!view.state.readOnly) view.dispatch(view.state.replaceSelection(text));
     return true;
   };
 }
@@ -104,6 +104,7 @@ function insertTable(view) {
  *   - `hideToolbar` (default false): do not render the built-in
  *     `.markdown-editor-toolbar`. Existing callers (NoteSidebar) keep the bar.
  *   - `compact` (default false): smaller font/padding for a card-sized editor.
+ *   - `readOnly` (default false): the text can be read and copied, not changed.
  *   - `onReady(api)`: called once the CodeMirror view exists, with the same
  *     command API exposed via ref (see below).
  *
@@ -163,6 +164,7 @@ const MarkdownEditor = forwardRef(function MarkdownEditor({
   hideToolbar = false,
   compact = false,
   autoFocus = true,
+  readOnly = false,
   onReady,
   initialLocation = null,
 }, ref) {
@@ -243,7 +245,7 @@ const MarkdownEditor = forwardRef(function MarkdownEditor({
 
   const runCommand = (command) => {
     const view = viewRef.current;
-    if (!view) return;
+    if (!view || view.state.readOnly) return;
     command(view);
   };
 
@@ -321,6 +323,7 @@ const MarkdownEditor = forwardRef(function MarkdownEditor({
               className="markdown-editor-tool"
               title={label}
               aria-label={label}
+              disabled={readOnly}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => runCommand(command)}
             >
@@ -333,6 +336,7 @@ const MarkdownEditor = forwardRef(function MarkdownEditor({
         {styleRoot && <CodeMirror
           root={styleRoot}
           value={value}
+          readOnly={readOnly}
           height={compact ? undefined : '100%'}
           minHeight={compact ? '40px' : undefined}
           theme="dark"

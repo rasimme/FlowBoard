@@ -5,7 +5,7 @@ import ScrollArea from '../ScrollArea.jsx';
 import { useDesignData } from '../../hooks/useDesignData.js';
 import { useScrollMemory } from '../../hooks/useScrollMemory.js';
 import { copyText } from '../../utils/clipboard.js';
-import { copyablePath, dateOf, fileAction, isPending, pageSections, readNotice, stateSentence } from '../../utils/designTopics.mjs';
+import { copyablePath, dateOf, fileAction, isPending, pageSections, projectPath, readNotice, slug, stateSentence } from '../../utils/designTopics.mjs';
 import { showToast } from '../../utils/toast.js';
 import StateMark from './StateMark.jsx';
 import { ImageDialog } from './TopicImage.jsx';
@@ -68,22 +68,25 @@ export default function TopicPage({ project, topicId, element: wantedElement, on
 
   const sections = useMemo(() => (topic ? pageSections(topic) : []), [topic]);
 
+  const sectionWith = useCallback(id => sections.find(section => section.id === id || section.elements.some(element => element.id === id)), [sections]);
   const goTo = useCallback((id) => {
-    const section = sections.find(({ elements }) => elements.some(element => element.id === id));
-    if (!section) {
-      showToast('That place is not in this topic, or not any more.', 'warn');
-      return;
-    }
-    setExpanded(before => (before.has(section.id) ? before : new Set(before).add(section.id)));
+    const section = sectionWith(id);
+    if (section) setExpanded(before => (before.has(section.id) ? before : new Set(before).add(section.id)));
     setJump({ id });
-  }, [sections]);
+  }, [sectionWith]);
 
   // After the render that made sure the element is there.
   useEffect(() => {
     if (!jump) return undefined;
     // By comparison, not by selector or DOM id: the id comes from the file.
-    const node = [...scrollRef.current.querySelectorAll('[data-design-element]')].find(({ dataset }) => dataset.designElement === jump.id);
-    if (!node) return undefined;
+    // Headings inside a text have no id in the data, only their words.
+    const node = [...scrollRef.current.querySelectorAll('[data-design-element], [data-design-section], h1, .md-content :is(h4, h5, h6)')]
+      .find(({ dataset, textContent }) => (dataset.designElement ?? dataset.designSection ?? slug(textContent)) === jump.id);
+    if (!node) {
+      showToast('This page has no such place.', 'warn');
+      return undefined;
+    }
+    node.tabIndex = -1;
     const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     node.focus({ preventScroll: true });
     node.scrollIntoView({ block: 'start', behavior: still ? 'auto' : 'smooth' });
@@ -100,10 +103,10 @@ export default function TopicPage({ project, topicId, element: wantedElement, on
   // one that is on its way.
   useEffect(() => {
     if (!ready || !wantedElement) return;
-    if (loading && !topic.elements.some(({ id }) => id === wantedElement)) return;
+    if (loading && !sectionWith(wantedElement)) return;
     goTo(wantedElement);
     onElementShown();
-  }, [ready, loading, topic, wantedElement, goTo, onElementShown]);
+  }, [ready, loading, sectionWith, wantedElement, goTo, onElementShown]);
 
   // The card that was clicked is gone: the keyboard goes on at the title.
   useEffect(() => {
@@ -130,9 +133,11 @@ export default function TopicPage({ project, topicId, element: wantedElement, on
       if (action === 'open') onOpenFile(`context/${link.path}`);
       else if (action === 'show') setImage({ path: link.path, name: link.path.split('/').pop() });
       else {
-        const path = copyablePath(link.path.startsWith('..') || link.path.startsWith('/') ? link.path : `context/${link.path}`);
-        if (await copyText(path)) showToast(`Path copied: ${path}`, 'success');
-        else showToast(`Not copied. The path is ${path}`, 'warn');
+        const { path: found, outside } = projectPath(link.path);
+        const path = copyablePath(found);
+        const where = outside ? ', outside the project' : '';
+        if (await copyText(path)) showToast(`Path copied: ${path}${where}`, 'success');
+        else showToast(`Not copied. The path is ${path}${where}`, 'warn');
       }
     },
   }), [project, topic, topicId, goTo, onOpenFile, onOpenTopic]);

@@ -1,7 +1,7 @@
 import { memo, useContext, createContext } from 'react';
 import Button from '../Button.jsx';
 import MarkdownPreview from '../MarkdownPreview.jsx';
-import { countOf, fileAction, MAX_RENDERED, readLink, readTarget, withoutListed } from '../../utils/designTopics.mjs';
+import { countOf, fileAction, MAX_RENDERED, projectPath, readLink, readTarget, withoutListed } from '../../utils/designTopics.mjs';
 import CopyPath from './CopyPath.jsx';
 import { TopicImage } from './TopicImage.jsx';
 
@@ -27,6 +27,7 @@ export const TopicText = memo(function TopicText({ text }) {
     <MarkdownPreview
       content={text}
       loadImages={false}
+      showHtml
       resolveLink={(href) => {
         const link = readLink(href, topic.id);
         return link.type === 'web' ? null : () => follow(link);
@@ -69,7 +70,7 @@ function References({ references }) {
           {kind === 'code' && <CopyPath path={path} />}
           {kind !== 'code' && (fileAction(path) === 'open'
             ? <button type="button" className="design-link" onClick={() => openFile(`context/${path}`)}>{name || path}</button>
-            : <CopyPath path={`context/${path}`} />)}
+            : <CopyPath {...projectPath(path)} />)}
         </li>
       ))}
     </ul>
@@ -102,7 +103,7 @@ export default function TopicSection({ section, all, onShowAll }) {
   const shown = list => (all ? list : list.slice(0, SHOWN_AT_FIRST));
   const more = Math.max(elements.length, assumptions.length) - SHOWN_AT_FIRST;
   return (
-    <section className="design-section" data-section={title}>
+    <section className="design-section" data-section={title} data-design-section={section.id} tabIndex={-1}>
       <h2>{title}</h2>
       <div className="design-section-body">
         {title === 'Assumptions' && <p className="design-hint">Agents assumed this to keep going. Nobody has decided it yet.</p>}

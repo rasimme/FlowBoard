@@ -30,7 +30,7 @@ Agents and other programs write the same files. **Save** only replaces the versi
 - **Discard my text, load the file** shows what is in the file now.
 - **Overwrite with my text** replaces the other change. If the file changes once more before that, you are asked again.
 
-If the file was deleted, **Save as a new file** writes your text again.
+If the file was deleted, **Save as a new file** writes your text again. Cancelling (`Esc`) drops your text and shows the file as it is now.
 
 ## Add files
 

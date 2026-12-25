@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs'
 import visibility from './file-visibility.js'
 import { parseTopic, resolveTopic } from './design-format.mjs'
 import {
-  copyablePath, countOf, dateOf, fileAction, isPending, pageSections, readLink, readNotice, readTarget, SECTION_ORDER,
+  copyablePath, countOf, dateOf, fileAction, isPending, pageSections, projectPath, readLink, readNotice, readTarget, SECTION_ORDER,
   sortTopics, stateLabel, stateSentence, withoutListed,
 } from './src/utils/designTopics.mjs'
 
@@ -57,7 +57,7 @@ check('links are read as the server reads them', () => {
   assert.deepEqual(lead('D-1#Member'), { type: 'element', topic: 'D-001', element: 'member' })
   assert.deepEqual(lead('D-001'), { type: 'element', topic: 'D-001', element: null })
   for (const href of ['https://example.org', 'HTTP://example.org', 'mailto:a@example.org', '//example.org']) assert.equal(lead(href).type, 'web', href)
-  for (const href of ['', undefined, 'javascript:alert(1)', 'data:text/html,x', 'file:///etc/hosts', '/etc/hosts', '.']) assert.equal(lead(href).type, 'none', String(href))
+  for (const href of ['', undefined, 'javascript:alert(1)', 'data:text/html,x', 'file:///etc/hosts', '.']) assert.equal(lead(href).type, 'none', String(href))
   assert.deepEqual(lead('./a/../no%20such.md#part'), { type: 'file', path: 'no such.md' })
   assert.deepEqual(lead('../specs/x.md'), { type: 'file', path: '../specs/x.md' })
   assert.deepEqual(readTarget('#loan', 'D-002'), { type: 'element', topic: 'D-002', element: 'loan' })
@@ -71,7 +71,23 @@ check('only Markdown directly in context/ opens in Files, as the file API allows
   assert.equal(fileAction('a/list.png', [{ path: 'a/list.png' }]), 'show')
   assert.equal(fileAction('a/list.png', []), 'copy')
 })
-check('a copied path cannot press Enter in a terminal', () => assert.equal(copyablePath('a\nrm\u001b x'), 'arm x'))
+check('a copied path cannot press Enter in a terminal or read as another one', () => {
+  assert.equal(copyablePath('a\nrm\u001b x'), 'arm x')
+  assert.equal(copyablePath('src/\u202Egnp.\u2066exe\u2069\u200F'), 'src/gnp.exe')
+  assert.equal(copyablePath('Räume/עברית \u{1F468}\u200D\u{1F33E}.md'), 'Räume/עברית \u{1F468}\u200D\u{1F33E}.md', 'ordinary names stay')
+})
+check('a reference is a path in the project, or said to be outside of it', () => {
+  for (const [reference, path, outside] of [
+    ['a/b.html', 'context/a/b.html', false], ['./a/../b.html', 'context/b.html', false], ['../specs/x.md', 'specs/x.md', false],
+    ['/etc/hosts', '/etc/hosts', true], ['../../other/x.md', '../../other/x.md', true], ['..', '..', true],
+  ]) assert.deepEqual(projectPath(reference), { path, outside }, reference)
+})
+check('HTML in a heading is part of the title, not of the id, and hides no section', () => {
+  const topic = read('# A <Box>\n\n## Limits <!-- x -->\n\n### List<String>\n\n- to: [Map<K>](#list)\n')
+  assert.deepEqual([topic.title, topic.sections[0].title], ['A <Box>', 'Limits'])
+  const [{ id, title, relations }] = topic.elements
+  assert.deepEqual([id, title, relations[0].name, relations[0].target], ['list', 'List<String>', 'Map<K>', '#list'])
+})
 
 check('states, versions and dates in words', () => {
   assert.equal(stateLabel('changed'), 'Changed since last check')

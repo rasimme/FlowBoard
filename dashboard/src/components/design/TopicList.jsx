@@ -22,7 +22,7 @@ function TopicCard({ topic, onOpen }) {
       </div>
       {goal && (
         <div className="design-card-goal">
-          <MarkdownPreview content={goal.slice(0, GOAL_ON_CARD)} links={false} />
+          <MarkdownPreview content={goal.slice(0, GOAL_ON_CARD)} links={false} showHtml />
         </div>
       )}
       <div className="design-card-foot">

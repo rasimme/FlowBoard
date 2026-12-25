@@ -1,6 +1,15 @@
 /* The design area (T-543-10): list of topics and page of a topic. Sizes follow
    the width of the area, not of the window: inside a host page they differ. */
 
+/* Text beside other text is read here, not only glanced at: the shared --muted is
+   too faint for that. Not for the canvas, which looks as before. */
+.design-bar, .design-status, .design-crumbs, .design-scroll, .design-image-large, .design-image-hint {
+  --muted: color-mix(in srgb, var(--text) 78%, var(--bg));
+}
+
+.design-view [role="alert"] > div { color: var(--text); }
+.design-view [role="alert"] > div > div { opacity: 1; }
+
 .design-view { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .design-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .design-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; flex-shrink: 0; margin-bottom: 12px; }
@@ -17,7 +26,7 @@
 }
 .design-switch-option:hover { color: var(--text); }
 .design-switch-option.is-active { background: var(--bg-hover); color: var(--text-strong); }
-.design-switch-count { font-variant-numeric: tabular-nums; opacity: .8; }
+.design-switch-count { font-variant-numeric: tabular-nums; }
 
 /* A button beside text needs its outline on a light background. */
 .design-outline.design-outline { border-color: var(--border-strong); }
@@ -104,8 +113,8 @@
 
 .design-elements { display: grid; gap: 18px; width: 100%; }
 .design-element { display: flex; flex-direction: column; gap: 5px; min-width: 0; border-radius: var(--radius-sm); scroll-margin-top: 12px; }
-.design-element:focus { outline: none; }
-.design-element.is-target { box-shadow: 0 0 0 6px var(--accent-subtle); background: var(--accent-subtle); }
+.design-element:focus, .design-section:focus, .design-topic :is(h4, h5, h6):focus { outline: none; }
+.design-topic .is-target { box-shadow: 0 0 0 6px var(--accent-subtle); background: var(--accent-subtle); }
 .design-element > h3 { font-size: 14px; font-weight: 600; color: var(--text-strong); overflow-wrap: anywhere; }
 .design-relations, .design-references { display: flex; flex-wrap: wrap; gap: 3px 16px; list-style: none; font-size: 13px; }
 .design-references { flex-direction: column; }

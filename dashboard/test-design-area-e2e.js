@@ -57,9 +57,13 @@ Shown last. <b id="content">raw</b> [bad](javascript:window.hacked=1) ![far](${e
 
 - No payments.
 
+#### Steps
+
+One after the other.
+
 ## Why
 
-Cards get lost, see [the tool](#Tool) and [members](D-001#member).
+Cards get lost, see [the tool](#Tool), [members](D-001#member), [the limits](#limits) and [the steps](#steps).
 
 ## Assumptions
 
@@ -88,6 +92,8 @@ One tool, one member.
 - leads to: [Nothing](#nothing)
 - file: [opening hours](opening-hours.md)
 - file: [drawing](design-assets/D-002/drawing.pen)
+- file: [spec](../specs/x.md)
+- file: [hosts](/etc/hosts)
 - code: \`src/loans/\`, \`POST /loans\`
 
 ### Tool
@@ -124,7 +130,7 @@ async function seed(api, projects, external) {
     fs.mkdirSync(path.dirname(path.join(context, file)), { recursive: true });
     fs.writeFileSync(path.join(context, file), content);
   };
-  write('D-001-members.md', '# Members\n\nEverybody is known.\n\n## Parts\n\n### Before\n\n' + 'Text.\n\n'.repeat(80) + '### Member\n\nA person.\n\n### After\n\n' + 'Text.\n\n'.repeat(80));
+  write('D-001-members.md', '# Members\n\nEverybody is in a List<String>.\n\n## Parts\n\n### Before\n\n' + 'Text.\n\n'.repeat(80) + '### Member\n\nA person.\n\n### After\n\n' + 'Text.\n\n'.repeat(80));
   write('D-002-loans.md', loans(external));
   write('opening-hours.md', '# Opening hours\n\nSaturday.\n');
   write('design-assets/D-002/list.png', png({ width: 640, height: 400 }));
@@ -202,21 +208,44 @@ function driver(page) {
   };
 }
 
-/** WCAG contrast of the text of `selector` against what is painted behind it. */
-const contrast = (page, selector) => page.$eval(selector, node => {
+/**
+ * The WCAG contrast of every text below `selector` against what is painted
+ * behind it, the faintest first: `[[ratio, class, text]]`.
+ */
+const contrasts = (page, selector = '.design-view') => page.$eval(selector, root => {
   const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
   const paint = colors => {
     canvas.clearRect(0, 0, 1, 1);
     for (const color of colors) { canvas.fillStyle = color; canvas.fillRect(0, 0, 1, 1); }
     return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3);
   };
-  const behind = [];
-  for (let at = node; at; at = at.parentElement) behind.unshift(getComputedStyle(at).backgroundColor);
   const light = rgb => rgb.map(v => v / 255).map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
     .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
-  const [a, b] = [paint([...behind, getComputedStyle(node).color]), paint(behind)].map(light);
-  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  const found = [];
+  for (const node of root.querySelectorAll('*')) {
+    const text = [...node.childNodes].filter(child => child.nodeType === 3).map(child => child.data).join('').trim();
+    if (!text || !node.getClientRects().length || node.closest('.sr-only, :disabled, svg')) continue;
+    const behind = [];
+    let opacity = 1;
+    for (let at = node; at; at = at.parentElement) {
+      behind.unshift(getComputedStyle(at).backgroundColor);
+      opacity *= Number(getComputedStyle(at).opacity);
+    }
+    const back = paint(behind);
+    const front = paint([...behind, getComputedStyle(node).color]).map((value, i) => value * opacity + back[i] * (1 - opacity));
+    const [a, b] = [front, back].map(light);
+    found.push([Math.round((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) * 100) / 100, node.className || node.tagName, text.slice(0, 30)]);
+  }
+  return found.sort((x, y) => x[0] - y[0]);
 });
+
+/** Nothing below `selector` may be fainter than 4.5; says what was measured. */
+async function readable(page, view, place, selector) {
+  const all = await contrasts(page, selector);
+  assert.ok(all.length > 0, `${place}: no text`);
+  console.log(`    ${view}, ${place}: ${all.length} texts, contrast at least ${all[0][0]}`);
+  assert.deepEqual(all.filter(([ratio]) => ratio < 4.5), [], place);
+}
 
 /** List and page, wherever they are mounted. */
 async function walk(page, view, outside) {
@@ -233,7 +262,7 @@ async function walk(page, view, outside) {
   await step(`${view}: the list says goal, state and number of open questions, what needs a look first`, async () => {
     assert.deepEqual(await page.$$eval('.design-card', cards => cards.map(card => card.dataset.topic)), ['D-002', 'D-004', 'D-003', 'D-001']);
     assert.deepEqual(await d.texts('[data-topic="D-002"] > *'), ['Loans Changed since last check'.replace(' C', 'C'), 'Volunteers see at any time which tool is out.', '2 open questions']);
-    assert.match((await d.texts('[data-topic="D-001"]'))[0], /Checked.*No open questions/);
+    assert.match((await d.texts('[data-topic="D-001"]'))[0], /Checked.*Everybody is in a List<String>\..*No open questions/);
     assert.match((await d.texts('[data-topic="D-004"]'))[0], /^Bare titleBuilding/);
     assert.match((await d.texts('[data-topic="D-003"]'))[0], /Draft.*Not interpreted/);
   });
@@ -267,7 +296,7 @@ async function walk(page, view, outside) {
     assert.match((await d.texts('.is-notices li')).join('|'), /Line \d+ Unknown section/);
   });
   await step(`${view}: text of a topic runs nothing and loads nothing`, async () => {
-    await d.has('[data-section="Wishes"]', 'Shown last. raw bad far (external image, not loaded) near (image, not loaded)');
+    await d.has('[data-section="Wishes"]', 'Shown last. <b id="content">raw</b> bad far (external image, not loaded) near (image, not loaded)');
     assert.equal(await page.$('[data-section="Wishes"] b, [data-section="Wishes"] img'), null);
     assert.deepEqual(await page.$$eval('.design-topic a', links => links.map(link => link.getAttribute('href')).filter(href => /^javascript/i.test(href))), []);
     await d.click('[data-section="Wishes"] span', 'bad');
@@ -281,6 +310,11 @@ async function walk(page, view, outside) {
     await d.at('loan');
     await d.click('[data-section="Why"] a', 'the tool');
     await d.at('tool');
+    await d.click('[data-section="Why"] a', 'the limits');
+    await page.waitForFunction(() => document.activeElement?.dataset.section === 'Limits', WAIT);
+    await d.click('[data-section="Why"] a', 'the steps');
+    await page.waitForFunction(() => document.activeElement?.textContent === 'Steps', WAIT);
+    assert.equal(await page.$('.toast.warn'), null);
     await d.click('[data-section="Why"] a', 'members');
     await d.has('.design-topic h1', 'Members');
     await d.at('member');
@@ -311,6 +345,12 @@ async function walk(page, view, outside) {
     await copy('loan', 'src/loans/');
     await page.waitForFunction(() => window.copied.length === 3, WAIT);
     assert.deepEqual(await page.evaluate(() => window.copied), ['context/design-assets/D-002/dialog.html', 'context/design-assets/D-002/drawing.pen', 'src/loans/']);
+    await copy('loan', 'specs/x.md');
+    await copy('loan', '/etc/hosts');
+    await page.waitForFunction(() => window.copied.length === 5, WAIT);
+    assert.deepEqual(await page.evaluate(() => window.copied.slice(3)), ['specs/x.md', '/etc/hosts']);
+    assert.match((await d.texts('[data-design-element="loan"] .design-references'))[0], /\/etc\/hosts ?\(outside the project\)/);
+    assert.doesNotMatch((await d.texts('[data-design-element="loan"] .design-references'))[0], /x\.md ?\(outside/);
     await page.evaluate(() => { window.refuseCopy = true; });
     await copy('loan', 'POST /loans');
     await d.has('[data-design-element="loan"] .design-path-failed', 'Not copied');
@@ -364,11 +404,22 @@ async function walk(page, view, outside) {
     await page.keyboard.press('Tab');
     assert.ok(await page.evaluate(() => Boolean(document.activeElement.closest('.design-topic'))), 'the next stop is in the page');
   });
-  await step(`${view}: text stands out from its background`, async () => {
-    for (const selector of ['.design-goal .md-content', '.design-meta', '.design-section h2', '.design-section .md-content p', '.is-notices li']) {
-      const ratio = await contrast(page, selector);
-      assert.ok(ratio >= (selector === '.design-meta' ? 3.5 : 4.5), `${selector}: ${ratio.toFixed(2)}`);
-    }
+  await step(`${view}: every text stands out from its background`, async () => {
+    await d.has('[data-design-element="label"] [role="status"]', 'not there');
+    await readable(page, view, 'page');
+    await d.click('.design-image-open');
+    await page.waitForSelector('[role="dialog"] img', WAIT);
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('[role="dialog"]')).opacity === '1', WAIT);
+    await readable(page, view, 'image', '[role="dialog"]');
+    await page.keyboard.press('Escape');
+    await d.gone('[role="dialog"]');
+    await d.list();
+    await readable(page, view, 'list');
+    await d.topic('D-003');
+    await d.has('.design-plain', 'A long line');
+    await readable(page, view, 'plain text');
+    await d.list();
+    await d.topic('D-002');
   });
   await step(`${view}: at 375 pixels list and page fit`, async () => {
     await page.setViewport(PHONE);
@@ -388,6 +439,7 @@ async function walk(page, view, outside) {
     assert.equal(await page.$eval('.design-switch [aria-pressed="true"]', node => node.textContent), 'Ideas');
     await d.click('.design-switch button', 'Topics');
     await d.has('.design-empty', 'D-001-name.md');
+    await readable(page, view, 'no topics');
     await d.click('.design-empty button', 'Open Files');
     await d.has('.file-upload-btn', 'Upload .md to context/');
     await d.tab('ideas');
@@ -427,6 +479,17 @@ async function troubles(page, context) {
   let answer = null; // (request) => handled
   await page.setRequestInterception(true);
   page.on('request', request => { if (!answer?.(request, new URL(request.url()).pathname)) request.continue().catch(() => {}); });
+  // Holds the next request that ends like this, and waits until it is there.
+  const hold = suffix => {
+    let arrived;
+    const request = new Promise((resolve, reject) => {
+      const timer = setTimeout(reject, WAIT.timeout, new Error(`no request for …${suffix}`));
+      arrived = candidate => { clearTimeout(timer); resolve(candidate); };
+    });
+    request.catch(() => {}); // the step that waits for it says so
+    answer = (candidate, url) => url.endsWith(suffix) && (answer = null, arrived(candidate), true);
+    return request;
+  };
   const json = (request, status, body) => request.respond({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => {});
 
   await page.reload({ waitUntil: 'domcontentloaded' });
@@ -437,21 +500,18 @@ async function troubles(page, context) {
     await page.waitForSelector('[data-react-canvas] .note', WAIT);
     await d.click('.design-switch button', 'Topics');
     await d.has('[role="alert"]', 'Something broke');
-    let held = null;
-    answer = (request, url) => url.endsWith('/library/design') && (held = request, true);
+    await readable(page, 'dashboard', 'failed list');
+    const held = hold('/library/design');
     await d.click('[role="alert"] button', 'Try again');
     await page.waitForFunction(() => document.querySelector('[role="alert"] button').disabled, WAIT);
-    answer = null;
-    held.continue();
+    (await held).continue();
     await page.waitForSelector('.design-card', WAIT);
   });
   await step('a topic that is loading, fails and is there after another try', async () => {
-    let held = null;
-    answer = (request, url) => url.endsWith('/design/D-001') && (held = request, true);
+    const held = hold('/design/D-001');
     await page.evaluate(() => document.querySelector('[data-topic="D-001"] button').click());
     await d.has('.design-status', 'Loading D-001');
-    answer = null;
-    json(held, 500, { error: 'Not today' });
+    json(await held, 500, { error: 'Not today' });
     await d.has('[role="alert"]', 'Not today');
     await d.click('[role="alert"] button', 'Try again');
     await d.has('.design-topic h1', 'Members');
@@ -496,6 +556,68 @@ async function troubles(page, context) {
     await d.topic('D-002');
     await d.click('.design-topic a', 'the new part');
     await d.at('added-later');
+  });
+  await step('HTML in a text is shown as the text it is, a footnote leads to its place', async () => {
+    fs.writeFileSync(path.join(context, 'D-005-odd.md'), ['# Odd <Box>', '', 'Goal with `code`, <Button> and Map<K>.', '', '## Behavior', '',
+      '- Returns List<String> to **<b>callers</b>**[^1].', '', '<details>', '<summary>More</summary>', 'Hidden before.', '</details>', '',
+      '<script>window.hacked = 1</script>', '', '[^1]: The note.', '', '## Parts', '', '### Set<T>', '', '<!-- a remark -->', ''].join('\n'));
+    await d.list();
+    await d.has('[data-topic="D-005"]', 'Goal with code, <Button> and Map<K>.');
+    await d.topic('D-005');
+    await d.has('.design-goal', 'Goal with code, <Button> and Map<K>.');
+    const text = (await d.texts('.design-sheet'))[0];
+    for (const part of ['Returns List<String> to <b>callers</b>', '<details> <summary>More</summary> Hidden before. </details>', '<script>window.hacked = 1</script>', 'Set<T>', '<!-- a remark -->']) assert.ok(text.includes(part), part);
+    assert.equal(await page.$('.design-topic :is(details, script, b)'), null);
+    assert.equal(await page.evaluate(() => window.hacked), undefined);
+    await page.evaluate(() => { window.opened = 0; window.open = () => { window.opened += 1; }; document.querySelectorAll('.toast').forEach(node => node.remove()); });
+    const pages = (await page.browser().pages()).length;
+    await d.click('[data-section="Behavior"] sup a', '1');
+    await d.click('[data-section="Behavior"] a[data-footnote-backref]');
+    assert.equal(await page.$('.toast'), null);
+    assert.equal((await page.browser().pages()).length, pages, 'no new tab');
+  });
+  await step('a text nested too deeply is shown as it is written, and everything around it stays', async () => {
+    fs.writeFileSync(path.join(context, 'D-006-deep.md'), `# Deep\n\nA goal.\n\n## Why\n\n${'>'.repeat(3000)} at the bottom\n\n## Limits\n\n- Still here.\n`);
+    await d.list();
+    await d.topic('D-006');
+    await d.has('[data-section="Why"] .md-raw', 'at the bottom');
+    await d.has('[data-section="Limits"] li', 'Still here.');
+    await d.click('.design-crumbs button', 'Open file');
+    await d.has('.file-preview .md-raw', 'Still here.');
+    await d.click('.tree-item', 'D-001-members.md');
+    await d.has('.file-preview .md-content h1', 'Members');
+    await d.tab('ideas');
+    await page.waitForSelector('.design-topic', WAIT);
+    for (const name of ['D-005-odd.md', 'D-006-deep.md']) fs.rmSync(path.join(context, name));
+  });
+  await step('a note of another project is looked for only once that project is there', async () => {
+    await d.project('empty');
+    await d.tab('ideas');
+    await page.waitForSelector('.design-view', WAIT);
+    if (!await page.$('[data-react-canvas]')) await d.click('.design-switch button', 'Ideas');
+    await page.waitForSelector('[data-react-canvas] .note', WAIT);
+    await page.evaluate(() => {
+      window.lit = [];
+      new MutationObserver(changes => changes.forEach(({ target }) => {
+        if (target.classList?.contains('canvas-note-highlighted')) window.lit.push(target.textContent);
+      })).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'] });
+    });
+    await page.keyboard.down('Control');
+    await page.keyboard.press('k');
+    await page.keyboard.up('Control');
+    await page.waitForSelector('input[aria-label="Search query"]', WAIT);
+    await page.type('input[aria-label="Search query"]', 'loose idea');
+    await d.has('[role="option"] button', 'A loose idea');
+    const held = hold('/library/tasks');
+    await d.click('[role="option"] button', 'A loose idea');
+    const request = await held;
+    // Time enough for the canvas that is still there to act, if it was asked to.
+    await page.evaluate(async () => { for (let i = 0; i < 40; i++) await new Promise(requestAnimationFrame); });
+    assert.deepEqual(await page.evaluate(() => window.lit), []);
+    request.continue();
+    await d.has('.canvas-note-highlighted', 'A loose idea');
+    assert.ok((await page.evaluate(() => window.lit)).every(text => text.includes('A loose idea')));
+    await d.click('.design-switch button', 'Topics');
   });
   await step('a file that is gone is named when a link leads to it', async () => {
     await d.list();

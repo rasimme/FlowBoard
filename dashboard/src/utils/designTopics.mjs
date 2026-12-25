@@ -3,6 +3,8 @@
 // targets follow the functions the server reads topics with.
 import { decodePercent, normalizeTopicId, slug } from '../../design-format.mjs';
 
+export { slug };
+
 /** The order of the page. It is not the usual order in the file. */
 export const SECTION_ORDER = ['Why', 'Screens', 'Behavior', 'Parts', 'What goes away', 'Limits', 'Decisions', 'Assumptions', 'Open questions'];
 
@@ -90,14 +92,10 @@ export function readLink(href, topicId) {
   if (topic) return { type: 'element', topic: normalizeTopicId(topic[1]), element: topic[2] ? slug(decodePercent(topic[2])) : null };
   if (/^[a-z][a-z0-9+.-]+:/i.test(href)) return { type: 'none' };
   const written = decodePercent(href.split('#')[0]);
-  const parts = [];
-  for (const part of written.split('/')) {
-    if (part === '..') {
-      if (!parts.length) return { type: 'file', path: written };
-      parts.pop();
-    } else if (part && part !== '.') parts.push(part);
-  }
-  return parts.length && !written.startsWith('/') ? { type: 'file', path: parts.join('/') } : { type: 'none' };
+  const { path, outside } = projectPath(written);
+  if (outside) return written ? { type: 'file', path: written } : { type: 'none' };
+  if (path === 'context') return { type: 'none' };
+  return { type: 'file', path: path.startsWith('context/') ? path.slice('context/'.length) : written };
 }
 
 /** `D-001#member` or `#loan`, as the API gives the target of a relation. */
@@ -113,8 +111,26 @@ export function fileAction(path, images = []) {
   return /^[^/\\]+\.md$/i.test(path) ? 'open' : 'copy';
 }
 
-/** A path as it is copied: nothing in it can act as a key in a terminal. */
-export const copyablePath = path => path.replace(/\p{Cc}/gu, '');
+/**
+ * A reference path (relative to context/) as a path in the project. One that
+ * leads out of the project stays as it is written and is `outside`.
+ */
+export function projectPath(reference) {
+  const parts = ['context'];
+  for (const part of reference.split('/')) {
+    if (part === '..') {
+      if (!parts.length) return { path: reference, outside: true };
+      parts.pop();
+    } else if (part && part !== '.') parts.push(part);
+  }
+  return reference.startsWith('/') || !parts.length ? { path: reference, outside: true } : { path: parts.join('/'), outside: false };
+}
+
+/**
+ * A path as it is shown and copied: nothing in it can act as a key in a
+ * terminal or change the order in which it is read.
+ */
+export const copyablePath = path => path.replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu, '');
 
 /** Images the server has not finished looking at; a later answer knows more. */
 export const isPending = image => image.size === null && image.replaced === null;

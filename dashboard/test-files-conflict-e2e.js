@@ -18,6 +18,7 @@ process.exitCode = 1; // until the end is reached: a promise that never settles 
 
 const r = reporter('Saving over a changed file (T-543-10)');
 const WAIT = { timeout: 15000 };
+const POLL = { timeout: 45000 }; // the file view looks for changes every 15 seconds
 
 async function step(message, fn) {
   try {
@@ -72,6 +73,27 @@ async function main() {
       const save = () => click('.file-preview-actions button[title^="Save"]');
       const saved = () => page.waitForFunction(() => !document.querySelector('.cm-content'), WAIT);
       const banner = text => has('.file-conflict-banner[role="alert"]', text);
+
+      // Holds the next request like this until it is let go.
+      let wanted = null;
+      await page.setRequestInterception(true);
+      page.on('request', request => {
+        const { pathname } = new URL(request.url());
+        if (wanted?.method === request.method() && pathname.endsWith(wanted.suffix)) {
+          const { resolve } = wanted;
+          wanted = null;
+          resolve(request);
+        } else request.continue().catch(() => {});
+      });
+      const hold = (method, suffix) => {
+        const held = new Promise((resolve, reject) => {
+          const timer = setTimeout(reject, POLL.timeout, new Error(`no ${method} …${suffix}`));
+          wanted = { method, suffix, resolve: request => { clearTimeout(timer); resolve(request); } };
+        });
+        held.catch(() => {}); // the step that waits for it says so
+        return held;
+      };
+      const settled = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
 
       await page.goto(`${base}/?agentId=e2e`, { waitUntil: 'networkidle2' });
       await page.waitForSelector('[data-project="p"]', WAIT);
@@ -148,6 +170,119 @@ async function main() {
         await click('.file-conflict-banner button', 'Save as a new file');
         await saved();
         assert.match(onDisk(), /rescued/);
+      });
+      for (const [way, leave] of [
+        ['Cancel', () => document.querySelector('.file-preview-actions button[title^="Cancel"]').click()],
+        ['Escape', () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))],
+      ]) {
+        // The buttons are clicked in the same moment, before the page can take them away.
+        const leaveAndClick = async () => {
+          const before = [bodies.length, await page.evaluate(() => window.copied.length)];
+          await page.evaluate(`(() => {
+            const buttons = [...document.querySelectorAll('.file-conflict-banner button')].filter(node => !/Discard/.test(node.textContent));
+            (${leave})();
+            buttons.forEach(node => node.click());
+          })()`);
+          await page.waitForFunction(() => !document.querySelector('.cm-content, .file-conflict-banner'), WAIT);
+          await page.keyboard.down('Control');
+          await page.keyboard.press('s');
+          await page.keyboard.up('Control');
+          await settled();
+          assert.deepEqual([bodies.length, await page.evaluate(() => window.copied.length)], before, 'nothing is sent or copied');
+        };
+        await step(`after ${way} there is no conflict, no "Overwrite" and no "Copy my text", and the file is shown as it is`, async () => {
+          await edit('dropped');
+          fs.writeFileSync(file, `# Loans\n\nAgent before ${way}.\n`);
+          await save();
+          await banner('Not saved.');
+          await has('.file-conflict-banner button', 'Overwrite with my text');
+          await leaveAndClick();
+          await has('.md-content', `Agent before ${way}.`);
+          assert.equal(onDisk(), `# Loans\n\nAgent before ${way}.\n`);
+        });
+        await step(`after ${way} a deleted file is not written again by "Save as a new file"`, async () => {
+          await edit('dropped');
+          fs.rmSync(file);
+          await save();
+          await has('.file-conflict-banner button', 'Save as a new file');
+          await leaveAndClick();
+          assert.equal(fs.existsSync(file), false);
+          fs.writeFileSync(file, '# Loans\n\nBack.\n');
+          await page.reload({ waitUntil: 'networkidle2' });
+          await click('#tabBar .tab[data-tab="files"]');
+          await click('.tree-item', 'D-001-loans.md');
+          await has('.md-content', 'Back.');
+        });
+      }
+      await step('what is typed while a newer file is on its way is not saved over that file', async () => {
+        await click('.file-preview-actions button[title="Edit"]');
+        await page.waitForSelector('.cm-content', WAIT);
+        const reading = hold('GET', '/D-001-loans.md');
+        fs.writeFileSync(file, '# Loans\n\nWritten by an agent.\n');
+        const request = await reading;
+        await type('early');
+        const answered = page.waitForResponse(response => response.request() === request, WAIT);
+        request.continue();
+        await answered;
+        await settled();
+        await has('.cm-content', 'early');
+        await save();
+        await banner('Not saved.');
+        assert.equal(onDisk(), '# Loans\n\nWritten by an agent.\n');
+        await has('.cm-content', 'Back.');
+        await has('.cm-content', 'early');
+      });
+      await step('looking for changes does not turn a refused save into a mere hint', async () => {
+        await page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/p/files'), POLL);
+        await settled();
+        await banner('Not saved.');
+        await has('.file-conflict-banner button', 'Overwrite with my text');
+        await click('.file-conflict-banner button', 'load the file');
+        await has('.md-content', 'Written by an agent.');
+      });
+      await step('an untouched editor shows the newer file, and saves over that one', async () => {
+        await click('.file-preview-actions button[title="Edit"]');
+        await page.waitForSelector('.cm-content', WAIT);
+        fs.writeFileSync(file, '# Loans\n\nNewer.\n');
+        await page.waitForFunction(() => document.querySelector('.cm-content')?.textContent.includes('Newer.'), POLL);
+        await type('mine');
+        await save();
+        await saved();
+        assert.match(onDisk(), /Newer\.[\s\S]*mine/);
+      });
+      await step('a file deleted while it is read again does not take the typed text with it', async () => {
+        await click('.file-preview-actions button[title="Edit"]');
+        await page.waitForSelector('.cm-content', WAIT);
+        const reading = hold('GET', '/D-001-loans.md');
+        fs.writeFileSync(file, '# Loans\n\nShort-lived.\n');
+        const request = await reading;
+        await type('survives');
+        fs.rmSync(file);
+        request.continue();
+        await banner('This file was deleted');
+        await has('.cm-content', 'survives');
+        await click('.file-conflict-banner button', 'Keep editing');
+        await save();
+        await click('.file-conflict-banner button', 'Save as a new file');
+        await saved();
+        assert.match(onDisk(), /survives/);
+      });
+      await step('while a text is being saved it cannot be changed or thrown away', async () => {
+        const writing = hold('PUT', '/D-001-loans.md');
+        await edit('sent');
+        const shown = await page.$eval('.cm-content', node => node.textContent);
+        await save();
+        const request = await writing;
+        await page.click('.cm-content');
+        await page.keyboard.type('lost?');
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Escape');
+        await settled();
+        assert.equal(await page.$eval('.cm-content', node => node.textContent), shown);
+        assert.ok(await page.$$eval('.markdown-editor-tool', tools => tools.length > 0 && tools.every(tool => tool.disabled)));
+        request.continue();
+        await saved();
+        assert.match(onDisk(), /sent\s*$/);
       });
       await step('a refusal for another reason is said, and the text stays', async () => {
         await edit('long');

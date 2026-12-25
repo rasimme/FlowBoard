@@ -102,7 +102,7 @@ An element is a third-level heading with everything below it up to the next head
 
 The id of an element is made from its heading:
 
-1. Take the visible text: formatting is dropped, a link or code counts with its text, images and HTML tags count as nothing.
+1. Take the visible text: formatting is dropped, a link or code counts with its text, images and HTML tags count as nothing. The title given for the heading keeps its HTML, as text.
 2. Change it to lower case, independent of the language.
 3. Keep letters, combining marks and digits of every language (Unicode categories L, M and N), `-` and `_`. Every white-space character becomes one `-`. Everything else is dropped, invisible variation selectors too.
 4. Bring the result into Unicode form NFC.

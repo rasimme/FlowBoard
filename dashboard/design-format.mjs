@@ -135,18 +135,20 @@ export function noticeList() {
 // Tree helpers
 // ---------------------------------------------------------------------------
 
-/** Visible text: formatting is dropped, images and HTML count as nothing. */
-function visibleText(node) {
+/** Visible text: formatting is dropped, images count as nothing, HTML too unless asked for. */
+function visibleText(node, withHtml = false) {
   let out = ''
   const stack = [node]
   while (stack.length) {
     const current = stack.pop()
-    if (current.type === 'text' || current.type === 'inlineCode') out += current.value
+    if (current.type === 'text' || current.type === 'inlineCode' || (withHtml && current.type === 'html')) out += current.value
     else if (current.type === 'break') out += ' '
     else if (current.children) for (let i = current.children.length - 1; i >= 0; i--) stack.push(current.children[i])
   }
   return out.replace(/\r\n?/g, '\n')
 }
+
+const oneLine = text => text.replace(/\s+/g, ' ').trim()
 
 /** Every node below `root` (included), parents before children, in file order. */
 function flatten(root) {
@@ -266,7 +268,7 @@ export function parseTopic(text) {
       next.set(base, n + 1)
     }
     taken.add(id)
-    const heading = { level: node.depth, id, base, name: visible.replace(/\s+/g, ' ').trim(), usable: slug(visible) !== '' }
+    const heading = { level: node.depth, id, base, name: oneLine(visibleText(node, true)), plain: oneLine(visible), usable: slug(visible) !== '' }
     headings.push({ level: heading.level, id })
     headingOf.set(node, heading)
   }
@@ -297,7 +299,7 @@ export function parseTopic(text) {
   }
 
   const openSection = (node, heading) => {
-    const known = SECTION_BY_NAME.get(heading.name.toLowerCase())
+    const known = SECTION_BY_NAME.get(heading.plain.toLowerCase())
     const key = (known || heading.name).toLowerCase()
     let found = sections.get(key)
     if (found) note(node, `The section ${quote(found.title)} occurs twice; both parts count as one section.`)
@@ -458,7 +460,7 @@ export function parseTopic(text) {
     const match = /^([^:]*):\s*$/.exec(label.value)
     if (!match || !match[1].trim()) return null
     if (flatten(link).some(({ node }) => LINKS.has(node.type) && node !== link)) return null
-    return { label: match[1].replace(/\s+/g, ' ').trim(), name: visibleText(link).replace(/\s+/g, ' ').trim(), url: link.url }
+    return { label: match[1].replace(/\s+/g, ' ').trim(), name: oneLine(visibleText(link, true)), url: link.url }
   }
   const exactCode = item => {
     if (item.children.length !== 1 || item.children[0].type !== 'paragraph') return null
