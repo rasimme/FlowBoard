@@ -123,7 +123,8 @@ await check('registration follows config and host support', () => {
   const { withIsolatedDashboard } = require('./test-support/server-harness.js');
   const { createFlowBoardAdapter } = await import('../openclaw/adapter.js');
   await withIsolatedDashboard(async ({ base, api }) => {
-    const adapter = createFlowBoardAdapter({ dashboardBaseUrl: base });
+    const { onlyFetch } = require('./test-support/only-fetch.js');
+    const adapter = createFlowBoardAdapter({ dashboardBaseUrl: base }, { fetch: onlyFetch(base) });
     const AGENT = 'dev-worker'; const SESSION = 'agent:dev-worker:main';
     await api('POST', '/projects', { name: 'disc-fixture', displayName: 'Discipline', description: 'T-521 fixture.' });
     const held = (await api('POST', '/projects/disc-fixture/tasks', { title: 'Held by the agent', status: 'open', description: 'x' })).body?.task?.id;

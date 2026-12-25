@@ -202,6 +202,7 @@ The target decides, as it is written, before anything is decoded. It makes a rel
 
 - The path is relative to the topic, so it starts in `context/`, and must stay there, also after symbolic links are followed. `%` sequences are decoded once; write spaces as `%20`. Everything from the first `#` on is not part of the path.
 - Files ending in `.png`, `.jpg`, `.jpeg` or `.webp`, in upper or lower case, are of kind `image`. All others are of kind `file`: an HTML draft, for example, can be referred to but is not displayed.
+- What is displayed is a PNG, JPEG or WebP image of up to 5 MB, by its content. SVG and HTML are not. See [images](api/design.md#images) for uploading them, and for the checksums versions keep.
 - **An image written as `![…](…)` is no reference, anywhere in a topic.** It stays in the text and gets a notice. Use `- file: […](…)`.
 - Keep the images of a topic in `context/design-assets/D-<number>/`. Never replace an image: a new state gets a new file name, so that older versions of the topic keep theirs.
 
@@ -222,6 +223,7 @@ Nothing in this format is enforced. A mistake leads to a notice next to the topi
 - every case in the table under *Structure*, and an unknown section,
 - a title, section or element whose id was taken, and an element without a usable id,
 - a relation without an element as its target, and a reference to a file that does not exist or lies outside `context/`,
+- an image that is none of the three types or over 5 MB, and one that was replaced or removed since FlowBoard first saw it,
 - a link to the file of a topic, and an image written as `![…](…)`,
 - a list item that comes close to a relation, a reference or a code entry,
 - a topic file that cannot be read, a version that is not known at the moment, and a text beyond the limits below.

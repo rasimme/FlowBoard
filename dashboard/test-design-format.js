@@ -168,7 +168,7 @@ async function served({ api }) {
   ok(says(rule, /never|not/i, /required|prerequisite/i) && says(rule, /without a topic/i), 'it says that work without a topic is normal');
   const manifest = JSON.parse(read('docs/reference/api-manifest.json')).endpoints.map(e => `${e.method} ${e.path}`);
   const named = [...rule.matchAll(/`(GET|POST|PUT|DELETE) (\/api\/projects\/:name\/design[^`]*)`/g)].map(m => `${m[1]} ${m[2].replace('<id>', ':topicId').split('?')[0]}`);
-  ok(new Set(named).size === 5 && named.every(endpoint => manifest.includes(endpoint)), `it names the design endpoints that exist (${named.join(', ')})`);
+  ok(new Set(named).size === 7 && named.every(endpoint => manifest.includes(endpoint)), `it names the design endpoints that exist (${named.join(', ')})`);
   const refer = part(rule, 'Refer to it from a task');
   ok(/`design: \{ topic: "D-001" \}`/.test(refer) && says(refer, /not the spec link/) && says(refer, /not stored/, /saved anyway/) && says(refer, /inheritedFrom/),
     'it says how a task refers to a topic, and that a mistake there blocks nothing');

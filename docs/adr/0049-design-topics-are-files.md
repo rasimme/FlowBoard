@@ -32,6 +32,11 @@ fill the gap: it belongs to one task and is finished with it.
 5. **A topic says what should be, not how far it is.** Progress comes from tasks
    and checks and is never written into the file.
 
+Images of a topic are files too, beside it in `context/` (T-543-6). They are
+never replaced; a new state gets a new name. The database keeps only a checksum
+per version and image, to notice a replaced or removed one. The images themselves
+are not copied there.
+
 This record sets the direction. Reading, versions and the task reference are
 built in separate steps; the `design` rule section describes only what works.
 

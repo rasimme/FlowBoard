@@ -33,6 +33,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 const { withIsolatedDashboard } = require('./test-support/server-harness.js');
+const { onlyFetch } = require('./test-support/only-fetch.js');
 
 const ADAPTER_URL = pathToFileURL(path.resolve(__dirname, '..', 'openclaw', 'adapter.js')).href;
 const POLL_URL = pathToFileURL(path.resolve(__dirname, '..', 'openclaw', 'change-poll.js')).href;
@@ -991,7 +992,7 @@ async function httpTests() {
   const { createFlowBoardAdapter } = await import(ADAPTER_URL);
 
   await withIsolatedDashboard(async ({ base, api }) => {
-    const adapter = createFlowBoardAdapter({ dashboardBaseUrl: base, serviceToken: SERVICE_TOKEN });
+    const adapter = createFlowBoardAdapter({ dashboardBaseUrl: base, serviceToken: SERVICE_TOKEN }, { fetch: onlyFetch(base) });
 
     await api('POST', '/projects', { name: PROJECT, displayName: 'Rail fixture', description: 'T-487-8 fixture.' });
     await api('POST', '/projects', { name: OTHER_PROJECT, displayName: 'Quiet', description: 'No attention needed.' });
@@ -1112,7 +1113,7 @@ async function httpTests() {
         {
           fetch: (url, init) => {
             requests.push(new URL(url).pathname);
-            return fetch(url, init);
+            return onlyFetch(base)(url, init);
           },
         },
       );

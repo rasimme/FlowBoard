@@ -1,32 +1,41 @@
 'use strict';
 
 /**
- * T-543-2, T-543-3: the design topic endpoints. Registered on the app itself,
- * so the project name validation (`app.param('name')`) applies as for every
- * other project route; a project the file API hides is hidden here too.
+ * T-543-2, T-543-3, T-543-6: the design topic endpoints. Registered on the app
+ * itself, so the project name validation (`app.param('name')`) applies as for
+ * every other project route; a project the file API hides is hidden here too.
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
 const express = require('express');
 const { refusal } = require('./design-files.js');
+const { IMAGE_MAX_BYTES, createDesignImages } = require('./design-images.js');
 const { createDesignReader } = require('./design-reader.js');
 const { createDesignVersions } = require('./design-versions.js');
 const { TOO_LARGE, createDesignWriter } = require('./design-writer.js');
 
 const COLLECTION = /^\/api\/projects\/[^/]+\/design\/?$/i;
 const TOPIC = /^\/api\/projects\/[^/]+\/design\/[^/]+\/?$/i;
+const ASSETS = /^\/api\/projects\/[^/]+\/design\/[^/]+\/assets\/?$/i;
 
 /** Requests whose body is parsed here and not by the parser of the server. */
-const hasOwnParser = req => (req.method === 'POST' && COLLECTION.test(req.path)) || (req.method === 'PUT' && TOPIC.test(req.path));
+const hasOwnParser = req => (req.method === 'POST' && (COLLECTION.test(req.path) || ASSETS.test(req.path)))
+  || (req.method === 'PUT' && TOPIC.test(req.path));
 
-// Room for a topic of 100 KB in which every byte is escaped as \u00XX.
-const topicParser = express.json({ limit: '1mb' });
-function parseTopicBody(req, res, next) {
-  topicParser(req, res, error => (error?.type === 'entity.too.large'
-    ? res.status(413).json({ error: TOO_LARGE.message, code: TOO_LARGE.code })
+// A JSON parser of its own, whose limit answers in the words of the endpoint.
+function bodyParser(limit, tooLarge) {
+  const parse = express.json({ limit });
+  return (req, res, next) => parse(req, res, error => (error?.type === 'entity.too.large'
+    ? res.status(413).json(tooLarge)
     : next(error)));
 }
+// Room for a topic of 100 KB in which every byte is escaped as \u00XX.
+const parseTopicBody = bodyParser('1mb', { error: TOO_LARGE.message, code: TOO_LARGE.code });
+// Room for an image of 5 MB as base64.
+const parseImageBody = bodyParser('8mb', {
+  error: `The image is too large: images up to ${IMAGE_MAX_BYTES / 1024 / 1024} MB are accepted`, code: 'ASSET_TOO_LARGE',
+});
 
 function versionNumber(value, name) {
   if (typeof value === 'string' && /^[1-9][0-9]{0,14}$/.test(value)) return Number(value);
@@ -38,10 +47,13 @@ function versionNumber(value, name) {
  * @param {() => object} deps.getDb connection to flowboard.db
  * @param {object} [deps.taskReferences] what tasks know about versions, see
  *   NO_TASK_REFERENCES in design-versions.js
+ * @param {object} [deps.limits] overrides for tests, see design-reader.js and
+ *   `settleMs` of design-images.js
  */
-function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile, getDb, taskReferences }) {
+function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile, getDb, taskReferences, limits }) {
   const versions = createDesignVersions({ getDb, taskReferences });
-  const reader = createDesignReader({ projectsDir, resolveFile, versions });
+  const images = createDesignImages({ resolveFile, versions, settleMs: limits?.settleMs });
+  const reader = createDesignReader({ projectsDir, resolveFile, versions, images, limits });
   const writer = createDesignWriter({ projectsDir, resolveFile, reader, versions });
 
   // The name exactly as the directory is written: versions are kept by name,
@@ -91,7 +103,22 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
       versionNumber(from, 'from'), to === undefined ? undefined : versionNumber(to, 'to')));
   }));
 
-  return { reader, writer, versions, projectFound };
+  app.get('/api/projects/:name/design/:topicId/assets', handle(async (req, res) => {
+    const { name, topicId } = req.params;
+    const wanted = req.query.path;
+    if (typeof wanted !== 'string' || !wanted) throw refusal(400, 'ASSET_PATH_REQUIRED', 'path is required: the path of a reference of the topic');
+    const referring = await reader.referring(name, topicId, wanted);
+    if (!referring) throw refusal(404, 'ASSET_NOT_FOUND', 'This topic has no image at that path');
+    res.json(await images.read(name, referring.id, referring.projectDir, referring.path));
+  }));
+
+  app.post('/api/projects/:name/design/:topicId/assets', parseImageBody, handle(async (req, res) => {
+    const { name, topicId } = req.params;
+    const { projectDir, topic } = await reader.locate(name, topicId);
+    res.status(201).json(images.write(name, projectDir, topic.id, req.body));
+  }));
+
+  return { reader, writer, versions, images, projectFound };
 }
 
 module.exports = { hasOwnParser, registerDesignRoutes };

@@ -16,20 +16,44 @@ const SOURCE_COMPONENTS = Object.fromEntries(SOURCE_TAGS.map(t => [t, withSource
 
 // `breaks` renders single newlines as line breaks (scratchpad semantics,
 // used by the overview notes widget) — file previews keep strict markdown.
+// T-543-6: an image from anywhere else is named, never fetched: opening a text
+// must not tell a server about the reader. The Gateway page's policy would allow it.
+function isElsewhere(src) {
+  try {
+    return new URL(src, window.location.href).origin !== window.location.origin;
+  } catch {
+    return true;
+  }
+}
+
 // `trackSource` adds data-sourceline attributes (opt-in; off by default).
-export default function MarkdownPreview({ content, breaks = false, trackSource = false }) {
+// `resolveLink(href)` may return what a click on that link does instead.
+export default function MarkdownPreview({ content, breaks = false, trackSource = false, resolveLink }) {
   return (
     <div className="md-content">
       <ReactMarkdown
         remarkPlugins={breaks ? [remarkGfm, remarkBreaks] : [remarkGfm]}
         rehypePlugins={[rehypeSanitize]}
         components={{
-          a({ href, children, ...props }) {
+          a({ href, children, node, ...props }) {
+            const follow = resolveLink?.(href);
             return (
-              <a href={href} target="_blank" rel="noopener noreferrer" {...props}>
+              <a
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                {...props}
+                onClick={follow ? (event) => { event.preventDefault(); follow(); } : undefined}
+              >
                 {children}
               </a>
             );
+          },
+          img({ src, alt, node, ...props }) {
+            if (!src || isElsewhere(src)) {
+              return <span className="md-image-skipped" title={src}>{alt || 'Image'} (external image, not loaded)</span>;
+            }
+            return <img src={src} alt={alt} {...props} />;
           },
           ...(trackSource ? SOURCE_COMPONENTS : {}),
         }}

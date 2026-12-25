@@ -239,7 +239,7 @@ async function httpTests() {
     // 9. Commit-checkpoint hook (openclaw/task-discipline.js) still records on a live claim and skips otherwise.
     const { createTaskDiscipline } = await import('../openclaw/task-discipline.js');
     const { createFlowBoardAdapter } = await import('../openclaw/adapter.js');
-    const hooks = createTaskDiscipline({ adapter: createFlowBoardAdapter({ dashboardBaseUrl: base }) });
+    const hooks = createTaskDiscipline({ adapter: createFlowBoardAdapter({ dashboardBaseUrl: base }, { fetch: require('./test-support/only-fetch.js').onlyFetch(base) }) });
     const held = await newTask('commit held');
     const notHeld = await newTask('commit not held');
     await api(base, 'POST', `${P}/tasks/${held.id}/claim`, { agent: 'worker-one' });

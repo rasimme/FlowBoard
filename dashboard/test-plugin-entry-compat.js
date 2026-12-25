@@ -34,6 +34,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { onlyFetch } = require('./test-support/only-fetch.js');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const ENTRY_PATH = path.join(REPO_ROOT, 'openclaw', 'flowboard-plugin.js');
@@ -439,6 +440,7 @@ async function behaviourTests() {
     });
 
     await refusalCodes(composed, ['2026.9', '2026.12'], 'installed feature SDK');
+    await misspelledAddress(composed);
   }
 
   await sdk12Run();
@@ -450,6 +452,9 @@ async function refusalCodes(composed, shapes, label) {
   for (const shape of shapes) {
     for (const code of ['NOT_OWNER', 'SPECIFY_REQUIRED']) {
       const dashboard = await refusingDashboard(code);
+      // T-543-6: the adapter takes fetch when the plugin registers.
+      const realFetch = globalThis.fetch;
+      globalThis.fetch = onlyFetch(dashboard.url);
       try {
         const { api, actions } = hostApi(shape, { dashboardBaseUrl: dashboard.url });
         try {
@@ -470,10 +475,35 @@ async function refusalCodes(composed, shapes, label) {
           assert.deepEqual(result, { ok: false, error: `refused ${code}`, code });
         });
       } finally {
+        globalThis.fetch = realFetch;
         await dashboard.close();
       }
     }
   }
+}
+
+/** A misspelled address setting means the default one; no test request goes there. */
+async function misspelledAddress(composed) {
+  await asyncCheck('a misspelled address setting cannot reach another dashboard (T-543-6)', async () => {
+    const own = 'http://127.0.0.1:1';
+    const realFetch = globalThis.fetch;
+    const sent = [], asked = [];
+    // Stands in for the network, so that nothing is ever opened.
+    globalThis.fetch = async (url) => { sent.push(String(url)); throw new Error('not connected'); };
+    const guard = onlyFetch(own);
+    globalThis.fetch = (url, options) => { asked.push(String(url)); return guard(url, options); };
+    try {
+      const { api, actions } = hostApi('2026.9', { dashboardUrl: own });
+      composed.register(api);
+      const action = actions.find((entry) => entry.id === 'tasks.needing-me');
+      const result = await action.handler({ id: 'tasks.needing-me', payload: {}, client: { connId: 'c1', scopes: ['operator.read'] } });
+      assert.equal(result.ok, false);
+      assert.ok(asked.length > 0 && !asked[0].startsWith(own), 'the adapter used the default address');
+      assert.deepEqual(sent, []);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
 }
 
 /**
