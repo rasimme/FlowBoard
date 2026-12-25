@@ -74,7 +74,7 @@ async function seed(api, projects, name) {
   fs.rmSync(path.join(context, 'D-003-gone.md'));
   const { task } = (await api('POST', `/projects/${name}/tasks`, { title: `Repair the shed of ${name}` })).body;
   assert.equal(task.id, 'T-001', 'the same number in every project');
-  return { name, context, write, task: task.id };
+  return { name, context, write, task: task.id, api };
 }
 
 /** Timers of the page, and the visibility it believes in. */
@@ -111,6 +111,7 @@ function driver(page, { base, prefix, asked }) {
     },
     text: selector => page.$eval(selector, node => node.textContent),
     open: async (params) => {
+      d.answer = null; // left over if the step before failed
       const search = new URLSearchParams({ agentId: 'e2e', ...Object.fromEntries(Object.entries(params).map(([name, value]) => [prefix + name, value])) });
       await page.goto('about:blank');
       await page.goto(`${base}/?${search}`, { waitUntil: 'domcontentloaded' });
@@ -597,7 +598,7 @@ async function hosted(d, { name }) {
   });
 }
 
-async function changes(d, view, { name, context, write }) {
+async function changes(d, view, { name, context, write, api }) {
   const { page, asked } = d;
   const requests = part => asked.filter(url => url.includes(part)).length;
 
@@ -717,6 +718,12 @@ async function changes(d, view, { name, context, write }) {
     fs.writeFileSync(file, `${text}\nBack again.\n`);
     await d.look();
     await d.has('.design-topic', 'Back again.');
+    // The next version shows up too: the page has left the stored one.
+    const { content, revision } = (await api('GET', `/projects/${name}/design/D-002`)).body;
+    const saved = await api('PUT', `/projects/${name}/design/D-002`, { content: `${content}\nNewer version.\n`, expectedRevision: revision });
+    assert.equal(saved.status, 200);
+    await d.look();
+    await d.has('.design-topic', 'Newer version.');
     await page.waitForFunction(() => document.querySelector('.design-topic') && !document.querySelector('.is-notices')?.textContent.includes('stored version'), WAIT);
     await d.has('.design-crumbs button', 'Open file');
   });
