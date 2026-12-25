@@ -60,8 +60,11 @@ function redactBundle(value, seen = new WeakMap()) {
   return copy;
 }
 function refreshRedactedChecksums(bundle) {
-  for (const file of bundle.files || []) {
-    if (bundle.manifest?.checksums?.files) bundle.manifest.checksums.files[file.path] = sha256(String(file.content), { canonical: false });
+  for (const file of Array.isArray(bundle.files) ? bundle.files : []) {
+    if (typeof file?.content !== 'string') continue;
+    file.sizeBytes = Buffer.byteLength(file.content, 'utf8');
+    file.sha256 = sha256(file.content, { canonical: false });
+    if (bundle.manifest?.checksums?.files) bundle.manifest.checksums.files[file.path] = file.sha256;
   }
   if (bundle.manifest?.checksums) bundle.manifest.checksums.payload = sha256Canonical(payloadForChecksum(bundle));
   return bundle;
@@ -927,7 +930,16 @@ class ProjectBundleImporter {
     if (sensitiveMode === 'allow' && findings.length > 0 && confirmation !== UNCHANGED_CONFIRMATION) {
       throw errorWithCode('Unchanged import requires the exact confirmation phrase', 'SENSITIVE_CONFIRMATION_REQUIRED', 422);
     }
-    const importBundle = sensitiveMode === 'redact' ? refreshRedactedChecksums(redactBundle(bundle)) : bundle;
+    let importBundle = bundle;
+    if (sensitiveMode === 'redact' && findings.length > 0) {
+      // New checksums are made for what is redacted, so the old ones have to be
+      // right first: a damaged bundle must not become a valid one here.
+      const validation = validateBundle(bundle);
+      if (!validation.ok) {
+        throw new ProjectBundleImportError('Project bundle failed schema validation', 'BUNDLE_PREVIEW_INVALID', 422, { validation });
+      }
+      importBundle = refreshRedactedChecksums(redactBundle(bundle));
+    }
     const admission = this._canonicalAdmission(importBundle, targetName, { importProjectMd: importProjectMd === true, design });
     admission.images = design.imagesFor(sensitiveMode);
     const provenance = safeImportProvenance(admission.bundle);

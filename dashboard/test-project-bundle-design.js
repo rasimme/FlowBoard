@@ -1,0 +1,551 @@
+'use strict';
+
+/**
+ * T-543-8: design topics in project bundles. Versions, images and the references
+ * of tasks travel; whatever does not is named; a bundle from outside is not
+ * trusted; the previous release still accepts it.
+ *
+ * Run: node test-project-bundle-design.js
+ */
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const zlib = require('node:zlib');
+const Database = require('libsql');
+const { MAX_ADOPTED_VERSION } = require('./design-versions.js');
+const { stateOf } = require('./design-files.js');
+const { createBundleDesign } = require('./project-bundle-design.js');
+const { canonicalJson, canonicalPieces, createBundle, sha256, sha256Canonical, toPortableTask } = require('./project-bundle-schema.js');
+const { scanSensitiveContent } = require('./project-bundle-secrets.js');
+const { validateBundle } = require('./project-bundle-validator.js');
+const { createCredentialFixtures } = require('./test-support/credential-fixtures.js');
+const { withDesignApp } = require('./test-support/design-app.js');
+const { jpeg, png, webp } = require('./test-support/images.js');
+const { withIsolatedDashboard } = require('./test-support/server-harness.js');
+const previous = {
+  ...require('./test-fixtures/bundle-5.4.3/project-bundle-schema.js'),
+  ...require('./test-fixtures/bundle-5.4.3/project-bundle-import-preview.js'),
+};
+
+process.exitCode = 1; // until the end is reached
+
+const MB = 1024 * 1024;
+const TOKEN = createCredentialFixtures('project-bundle-design').githubToken;
+
+let passed = 0, failed = 0;
+async function check(name, fn) {
+  try { await fn(); passed += 1; console.log(`  ok - ${name}`); }
+  catch (error) { failed += 1; console.error(`  not ok - ${name}\n     ${error.stack}`); }
+}
+
+const topicText = (title, files, extra = '') => `# ${title}\n\nThe goal.\n\n## Screens\n\n### Counter list\n\nThe look.\n\n${files.map(file => `- file: [x](${file})`).join('\n')}\n${extra}`;
+/** A PNG with a text in it, as programs write their comments. */
+function pngSaying(text) {
+  const image = png();
+  const body = Buffer.concat([Buffer.from('tEXtComment\0', 'latin1'), Buffer.from(text, 'latin1')]);
+  const chunk = Buffer.alloc(body.length + 8);
+  chunk.writeUInt32BE(body.length - 4, 0);
+  body.copy(chunk, 4);
+  chunk.writeUInt32BE(zlib.crc32(body) >>> 0, body.length + 4);
+  return Buffer.concat([image.subarray(0, 33), chunk, image.subarray(33)]);
+}
+
+async function ok(answer, status = 200) {
+  const { status: got, body } = await answer;
+  assert.equal(got, status, JSON.stringify(body).slice(0, 600));
+  return body;
+}
+async function send(ctx, url, bundle, headers = {}) {
+  const response = await fetch(`${ctx.base}/api/projects/import${url}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/vnd.flowboard.project+json', ...headers },
+    body: typeof bundle === 'string' ? bundle : JSON.stringify(bundle),
+  });
+  return { status: response.status, body: await response.json() };
+}
+const preview = (ctx, bundle, target = 'copy') => send(ctx, `/preview?targetName=${target}`, bundle);
+const importAs = (ctx, bundle, target, query = '', headers) => send(ctx, `?targetName=${target}${query}`, bundle, headers);
+const putFile = (ctx, project, file, content) => {
+  const target = path.join(ctx.projectsDir, project, file);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, content);
+};
+const taskOf = async (ctx, project, id) => (await ok(ctx.api('GET', `/projects/${project}/tasks/${id}`))).task;
+const topicOf = (ctx, project, id) => ok(ctx.api('GET', `/projects/${project}/design/${id}`));
+async function change(ctx, project, id, content) {
+  const { revision } = await topicOf(ctx, project, id);
+  return ok(ctx.api('PUT', `/projects/${project}/design/${id}`, { content, expectedRevision: revision }));
+}
+const rowsOf = (ctx, sql, ...values) => {
+  const db = new Database(ctx.dbPath);
+  try { return db.prepare(sql).all(...values); } finally { db.close(); }
+};
+
+/** A bundle made by hand. Its form is right unless `extra` says otherwise. */
+const craft = ({ design = { topic: 'D-001', version: 2, pinned: false }, text = topicText('Loans', ['design-assets/D-001/list.png']), files = [], images, omitted = [], designTopics = [{ id: 'D-001', version: 2 }], slug = 'crafted' } = {}) => createBundle({
+  project: { slug, displayName: 'Crafted', description: '', taskDiscipline: 'list' },
+  tasks: [{
+    id: 'T-001', title: 'A task', status: 'open', priority: 'medium', created: '2026-08-01', completed: null,
+    enteredStatusAt: '2026-08-01T10:00:00.000Z', order: null, workState: 'working', design,
+  }],
+  files: [...(text === null ? [] : [{ path: 'context/D-001-loans.md', content: text }]), ...files],
+  designTopics,
+  ...(images || omitted.length ? { designImages: { images: images || [], omitted } } : {}),
+}, { bundleId: 'crafted', createdAt: '2026-08-26T10:00:00.000Z' });
+const image = (name, bytes = png()) => ({ path: name, encoding: 'base64', content: Buffer.isBuffer(bytes) ? bytes.toString('base64') : bytes });
+// Changes what createBundle would not let through, and signs it again.
+function tamper(bundle, fn) {
+  const copy = JSON.parse(JSON.stringify(bundle));
+  fn(copy);
+  const { manifest, ...payload } = copy;
+  manifest.checksums.payload = sha256(canonicalJson(payload));
+  return copy;
+}
+
+async function units() {
+  console.log('# 1. versions that come from another installation');
+  await withDesignApp(async app => {
+    const topic = (topicId, version, text = `# ${topicId}\n`) => ({ topicId, version, state: stateOf(Buffer.from(text)) });
+    const all = () => app.sql('SELECT project, topic, version, source FROM design_versions ORDER BY project, topic, version').map(row => Object.values(row).join(' '));
+    await check('the number is recorded with the text, and the next change counts on', async () => {
+      app.versions.adopt('p', [topic('D-001', 7)]);
+      app.write('D-001-a.md', '# D-001\n');
+      assert.equal((await app.api('GET', '/D-001')).body.version, 7);
+      app.write('D-001-a.md', '# D-001\n\nMore.\n');
+      assert.equal((await app.api('GET', '/D-001')).body.version, 8, 'an edit right after the import is a version of its own');
+    });
+    await check('only a whole number from 1 to a million is accepted, and then nothing is written', async () => {
+      const before = all();
+      for (const version of [0, -1, 1.5, NaN, Infinity, '3', null, undefined, MAX_ADOPTED_VERSION + 1, Number.MAX_SAFE_INTEGER, 1e300]) {
+        assert.throws(() => app.versions.adopt('p', [topic('D-002', 1), topic('D-003', version)]), { code: 'VERSION_NOT_ADOPTED' }, String(version));
+      }
+      assert.throws(() => app.versions.adopt('p', [topic('D-002', 1), topic('D-002', 2)]), { code: 'VERSION_NOT_ADOPTED' });
+      assert.deepEqual(all(), before);
+    });
+    await check('versions that are there stay as they are: the same one is accepted again, another is not', async () => {
+      app.versions.adopt('q', [topic('D-001', 4)]);
+      const before = all();
+      app.versions.adopt('q', [topic('D-001', 4)]);
+      for (const other of [topic('D-001', 9), topic('D-001', 2), topic('D-001', 4, '# Another\n')]) {
+        assert.throws(() => app.versions.adopt('q', [topic('D-005', 1), other]), { code: 'VERSION_NOT_ADOPTED' });
+      }
+      assert.deepEqual(all(), before, 'also nothing of what came with it');
+    });
+    await check('if they cannot be stored, none is', async () => {
+      const before = all();
+      await app.withoutCommit(() => assert.throws(() => app.versions.adopt('p', [topic('D-006', 1), topic('D-007', 1)]), { code: 'VERSIONS_UNAVAILABLE' }));
+      assert.deepEqual(all(), before);
+    });
+  });
+
+  console.log('# 2. the form of a bundle');
+  await check('a reference travels field by field: results of checks and later fields stay behind', () => {
+    const task = design => toPortableTask({ id: 'T-001', title: 'T', design }).design;
+    assert.deepEqual(task({ topic: 'D-001', version: 3, element: 'a', pinned: true, result: 'deviates', lastCheck: { note: 'x' }, state: 'checked' }),
+      { topic: 'D-001', version: 3, element: 'a', pinned: true });
+    assert.equal(task({ topic: 'D-001', version: 3, pinned: true, inheritedFrom: 'T-000' }), undefined, 'an inherited one is inherited again');
+    assert.deepEqual(task({ topic: 'D-001', version: MAX_ADOPTED_VERSION + 1, pinned: true }), { topic: 'D-001', version: null, pinned: false });
+    assert.equal('design' in toPortableTask({ id: 'T-001', title: 'T', design: null }), false);
+  });
+  await check('checksums over images are those the previous release calculates', () => {
+    const bundle = craft({ images: [image('context/design-assets/D-001/list.png'), image('context/"q".png')] });
+    assert.equal(canonicalPieces(bundle).join(''), canonicalJson(bundle));
+    assert.equal(sha256Canonical(bundle), previous.sha256(previous.canonicalJson(bundle)));
+    assert.equal(bundle.manifest.checksums.payload, previous.sha256(previous.payloadForChecksum(bundle)));
+  });
+  await check('a bundle without topics is what it was before', () => {
+    const input = { project: { slug: 'plain', displayName: 'Plain', taskDiscipline: 'list' }, tasks: [{ id: 'T-001', title: 'T', design: null }], files: [{ path: 'context/A.md', content: 'x' }] };
+    const options = { bundleId: 'same', createdAt: '2026-08-26T10:00:00.000Z' };
+    assert.deepEqual(createBundle(input, options), previous.createBundle(input, options));
+  });
+  await check('the search for private keys takes no quadratic time, and still finds them', () => {
+    const begin = '-----BEGIN PRIVATE KEY-----';
+    const started = performance.now();
+    assert.deepEqual(scanSensitiveContent(begin.repeat(40000)), []);
+    assert.ok(performance.now() - started < 1000);
+    const key = `${begin}\n${'A'.repeat(64)}\n-----END PRIVATE KEY-----`;
+    assert.deepEqual(scanSensitiveContent(`${begin}\n\n${key}`).map(({ code }) => code), ['PEM_PRIVATE_KEY']);
+    assert.deepEqual(scanSensitiveContent('-----END PRIVATE KEY----- -----BEGIN PRIVATE KEY----- short'), []);
+  });
+
+  console.log('# 3. a prepared bundle is refused as a whole');
+  const refused = (name, bundle, code) => check(name, () => {
+    const { ok: accepted, errors } = validateBundle(bundle);
+    assert.equal(accepted, false);
+    assert.ok(errors.some(error => error.code === code), JSON.stringify(errors));
+  });
+  for (const name of ['../out.png', '/etc/a.png', 'context/../../a.png', 'context\\a.png', 'C:/a.png', 'context/./a.png', 'context//a.png',
+    'specs/a.png', 'a.png', 'Context/a.png', 'context/a.svg', 'context/a.png/', 'context/.hidden.png', 'context/.x/a.png', 'context/a\u0000.png',
+    'context/a\n.png', 'context/credentials/a.png', 'context/D-009-x.md', `context/${'n'.repeat(600)}.png`, '', 7, null]) {
+    await check(`an image cannot be called ${JSON.stringify(String(name).slice(0, 40))}`, () => {
+      const { ok: accepted } = validateBundle(tamper(craft({ images: [image('context/a.png')] }), copy => { copy.designImages.images[0].path = name; }));
+      assert.equal(accepted, false);
+    });
+  }
+  await refused('two images with one name', craft({ images: [image('context/a.png'), image('context/a.png')] }), 'DUPLICATE_CONTENT_PATH');
+  await refused('names that are one file on some volumes', craft({ images: [image('context/\u00dc.png'), image('context/u\u0308.PNG')] }), 'DUPLICATE_CONTENT_PATH');
+  await refused('a topic that is named twice', craft({ designTopics: [{ id: 'D-001', version: 2 }, { id: 'D-001', version: 5 }] }), 'DUPLICATE_ID');
+  for (const version of [0, -3, 2.5, '2', null, MAX_ADOPTED_VERSION + 1, Number.MAX_SAFE_INTEGER]) {
+    await check(`version ${JSON.stringify(version)} of a topic`, () => assert.equal(validateBundle(craft({ designTopics: [{ id: 'D-001', version }] })).ok, false));
+    if (version === null) continue; // a reference may have none
+    await check(`version ${JSON.stringify(version)} in a reference`, () => assert.equal(
+      validateBundle(tamper(craft(), copy => { copy.tasks[0].design.version = version; })).ok, false));
+  }
+  for (const id of ['D-1', 'D-0001', 'd-001', '../D-001', 'D-001/x', `D-1${'0'.repeat(300)}`, '', 4]) {
+    await check(`a topic called ${JSON.stringify(String(id).slice(0, 20))}`, () => assert.equal(validateBundle(craft({ designTopics: [{ id, version: 1 }] })).ok, false));
+  }
+  await refused('an image over 5 MB', craft({ images: [image('context/a.png', 'A'.repeat(Math.ceil(5 * MB / 3) * 4 + 4))] }), 'LIMIT_EXCEEDED');
+  await refused('more images than allowed', craft({ images: Array.from({ length: 10001 }, (_, i) => image(`context/${i}.png`, 'AAAA')) }), 'LIMIT_EXCEEDED');
+  await refused('sections of another form', tamper(craft(), copy => { copy.designImages = []; copy.designTopics = {}; }), 'TYPE_INVALID');
+}
+
+async function sourceProject(ctx) {
+  await ok(ctx.api('POST', '/projects', { name: 'source', displayName: 'Source' }), 201);
+  const text = extra => topicText('Loans', ['design-assets/D-001/list.png', 'screens/%C3%9Cber%20uns.jpg'], extra);
+  await ok(ctx.api('POST', '/projects/source/design', { title: 'Loans', content: text('') }), 201);
+  await ok(ctx.api('POST', '/projects/source/design', { title: 'Members', content: '# Members\n\n## Parts\n\n### Member\n' }), 201);
+  await ok(ctx.api('POST', '/projects/source/design/D-001/assets', { filename: 'list.png', contentBase64: png().toString('base64') }), 201);
+  await ok(ctx.api('POST', '/projects/source/design/D-001/assets', { filename: 'not-linked-yet.webp', contentBase64: webp().toString('base64') }), 201);
+  putFile(ctx, 'source', 'context/screens/Über uns.jpg', jpeg());
+
+  const task = async body => (await ok(ctx.api('POST', '/projects/source/tasks', body))).task.id;
+  await task({ title: 'Pinned at version 1', design: { topic: 'D-001' } });
+  await task({ title: 'Its subtask', parentId: 'T-001' });
+  await ok(ctx.api('POST', '/projects/source/tasks/T-001-1/claim', { agent: 'maker' }));
+  await change(ctx, 'source', 'D-001', text('\n## Limits\n\nNo loans over 14 days.\n'));
+  await task({ title: 'Planned at version 2', design: { topic: 'D-001', element: 'counter-list' } });
+  await change(ctx, 'source', 'D-001', text('\n## Limits\n\nNo loans over 30 days.\n'));
+  await task({ title: 'Current', design: { topic: 'D-001', element: 'counter-list' } });
+  await task({ title: 'The other topic', design: { topic: 'D-002' } });
+  await task({ title: 'No topic' });
+}
+
+async function travelling() {
+  let bundle;
+  const before = {};
+  await withIsolatedDashboard(async ctx => {
+    await sourceProject(ctx);
+    const answer = await ok(ctx.api('GET', '/projects/source/export?includeHistory=true'));
+    bundle = answer;
+    for (const { id, design } of (await ok(ctx.api('GET', '/projects/source/tasks'))).tasks) before[id] = design;
+    before.versions = (await ok(ctx.api('GET', '/projects/source/design'))).topics.map(({ id, version }) => [id, version]);
+  });
+
+  console.log('# 4. versions, references and images travel');
+  await check('the bundle has the version of every topic and its images in a section of their own', () => {
+    assert.deepEqual(bundle.designTopics, [{ id: 'D-001', version: 3 }, { id: 'D-002', version: 1 }]);
+    assert.deepEqual(bundle.designImages.images.map(({ path: name }) => name),
+      ['context/design-assets/D-001/list.png', 'context/design-assets/D-001/not-linked-yet.webp', 'context/screens/Über uns.jpg']);
+    assert.deepEqual(bundle.designImages.omitted, []);
+    assert.equal(validateBundle(bundle).ok, true);
+    assert.deepEqual([bundle.manifest.counts.designTopics, bundle.manifest.counts.designImages], [2, 3]);
+  });
+  await withIsolatedDashboard(async ctx => {
+    // Versions of an earlier directory with the name of the new project, and of another project.
+    await ok(ctx.api('POST', '/projects', { name: 'other', displayName: 'Other' }), 201);
+    await ok(ctx.api('POST', '/projects/other/design', { title: 'Loans', content: '# Other loans\n' }), 201);
+    const db = new Database(ctx.dbPath);
+    db.prepare("INSERT INTO design_versions SELECT 'copy', topic, 40, content, revision, source, created_at FROM design_versions WHERE project = 'other'").run();
+    db.close();
+
+    await check('the preview names the topics and says what stays behind', async () => {
+      const { design, counts, manifestWarnings } = await ok(preview(ctx, bundle));
+      assert.deepEqual(design.topics, [{ id: 'D-001', file: 'context/D-001-loans.md', version: 3 }, { id: 'D-002', file: 'context/D-002-members.md', version: 1 }]);
+      assert.deepEqual([design.images, design.omitted, counts.designImages], [3, [], 3]);
+      assert.deepEqual(design.notIncluded, ['earlier-versions', 'check-results']);
+      assert.deepEqual(design.warnings.map(({ code }) => code), ['DESIGN_EARLIER_VERSION']);
+      assert.match(design.warnings[0].message, /D-001 \(1, 2\)/);
+      assert.deepEqual(manifestWarnings, [], 'the note for previous releases is not shown by this one');
+    });
+    await check('the import takes everything over', async () => {
+      const { counts, design } = await ok(importAs(ctx, bundle, 'copy'), 201);
+      assert.deepEqual([counts.designTopics, counts.designImages, design.omitted], [2, 3, []]);
+      for (const { path: name, content } of bundle.designImages.images) {
+        assert.equal(fs.readFileSync(path.join(ctx.projectsDir, 'copy', name)).toString('base64'), content, name);
+      }
+    });
+    await check('reading a topic afterwards does not count on: its version is that of the source', async () => {
+      const { topics } = await ok(ctx.api('GET', '/projects/copy/design'));
+      assert.deepEqual(topics.map(({ id, version }) => [id, version]), before.versions);
+      assert.deepEqual(topics.flatMap(({ warnings }) => warnings), [], 'both referred images are there');
+    });
+    await check('every task has the reference it had, pinned or not, own or inherited', async () => {
+      const { tasks } = await ok(ctx.api('GET', '/projects/copy/tasks'));
+      assert.equal(tasks.length, 6);
+      for (const { id, design } of tasks) assert.deepEqual(design, before[id], id);
+      assert.equal(before['T-001-1'].pinned, true);
+      assert.deepEqual(before['T-002'], { topic: 'D-001', version: 2, element: 'counter-list', pinned: false });
+    });
+    await check('a pinned version without its text: the current text and a notice (T-543-5)', async () => {
+      await ok(ctx.api('PUT', '/projects/copy/tasks/T-001-1', { status: 'open' }));
+      const { assignment: { design } } = await ok(ctx.api('POST', '/projects/copy/tasks/T-001-1/claim', { agent: 'next' }));
+      assert.deepEqual([design.version, design.currentVersion, design.pinned], [1, 3, true]);
+      assert.match(design.content, /30 days/);
+      assert.ok(design.warnings.some(text => /version 1 of D-001.*not there any more/.test(text)), JSON.stringify(design.warnings));
+    });
+    await check('the current one is delivered without any notice of a change', async () => {
+      const { assignment: { design } } = await ok(ctx.api('POST', '/projects/copy/tasks/T-003/claim', { agent: 'next' }));
+      assert.deepEqual([design.version, design.currentVersion, design.changes, design.warnings], [3, 3, null, []]);
+      assert.equal(design.screens.length, 2);
+    });
+    await check('the next change makes the next version', async () => {
+      assert.equal((await change(ctx, 'copy', 'D-002', '# Members\n\nChanged.\n')).version, 2);
+    });
+    await check('nothing of an earlier project with that name, or of another one, is touched or shown', async () => {
+      assert.deepEqual(rowsOf(ctx, "SELECT version FROM design_versions WHERE project = 'other'").map(row => row.version), [1]);
+      assert.equal((await ctx.api('GET', '/projects/copy/design/D-001?version=40')).status, 404);
+      assert.equal(rowsOf(ctx, "SELECT 1 FROM design_versions WHERE project LIKE 'copy#%' AND version = 40").length, 1);
+    });
+    await check('exported again it is the same', async () => {
+      await ok(importAs(ctx, bundle, 'second'), 201);
+      const again = await ok(ctx.api('GET', '/projects/second/export?includeHistory=true'));
+      for (const key of ['designTopics', 'designImages', 'tasks']) assert.deepEqual(again[key], bundle[key], key);
+    });
+  });
+
+  console.log('# 5. the previous release');
+  await check('it accepts the bundle, with its own code', () => {
+    const { ok: accepted, preview: shown, errors } = previous.previewBundle(bundle, { targetName: 'copy' });
+    assert.equal(accepted, true, JSON.stringify(errors));
+    assert.deepEqual([shown.canImport, shown.format.status, shown.counts.tasks], [true, 'compatible', 6]);
+    assert.ok(shown.manifestWarnings.some(({ code }) => code === 'DESIGN_NEEDS_TOPIC_SUPPORT'), 'it says that something needs a newer version');
+  });
+  await check('its own bundle can be imported, and the images it lacks are named', async () => {
+    const { designTopics, designImages, ...rest } = craft();
+    const old = previous.createBundle(rest, { bundleId: 'old', createdAt: '2026-08-26T10:00:00.000Z' });
+    assert.ok(!('design' in old.tasks[0]) && !old.designTopics);
+    await withIsolatedDashboard(async ctx => {
+      const { design, canImport } = await ok(preview(ctx, old));
+      assert.equal(canImport, true);
+      assert.deepEqual(design.omitted, [{ path: 'context/design-assets/D-001/list.png', topic: 'D-001', reason: 'NOT_IN_BUNDLE' }]);
+      await ok(importAs(ctx, old, 'copy'), 201);
+      assert.equal((await topicOf(ctx, 'copy', 'D-001')).version, 1);
+    });
+  });
+}
+
+async function missing() {
+  console.log('# 6. whatever is left out is named');
+  await withIsolatedDashboard(async ctx => {
+    await ok(ctx.api('POST', '/projects', { name: 'gaps', displayName: 'Gaps' }), 201);
+    const secret = pngSaying(`token=${TOKEN}`);
+    putFile(ctx, 'gaps', 'outside.png', png());
+    putFile(ctx, 'gaps', 'context/D-001-loans.md', topicText('Loans', [
+      'gone.png', '../outside.png', 'link.png', 'text.png', 'huge.png', 'credentials/form.png', 'secret-text.png', 'draft.html', 'manual.pdf', 'D-003-x.md', 'good.png',
+    ]));
+    putFile(ctx, 'gaps', 'context/D-002-keys.md', `# Keys\n\ntoken: ${TOKEN}\n\n- file: [x](design-assets/D-002/key.png)\n`);
+    putFile(ctx, 'gaps', 'context/D-003-x.md', '# X\n');
+    putFile(ctx, 'gaps', 'context/D-004-long.md', `# Long\n\n${'word '.repeat(110 * 1024)}\n`);
+    fs.symlinkSync(path.join(ctx.projectsDir, 'gaps', 'outside.png'), path.join(ctx.projectsDir, 'gaps', 'context', 'link.png'));
+    for (const [name, content] of [['text.png', 'no image'], ['huge.png', png({ size: 5 * MB + 1 })], ['credentials/form.png', png()], ['secret-text.png', secret],
+      ['draft.html', '<p>'], ['good.png', png()], ['design-assets/D-002/key.png', png()], ['design-assets/D-001/notes.txt', 'x'],
+      ['design-assets/D-001/.draft.png', png()], [`design-assets/D-001/${TOKEN}.png`, png()]]) putFile(ctx, 'gaps', `context/${name}`, content);
+    await ok(ctx.api('POST', '/projects/gaps/tasks', { title: 'Keys', design: { topic: 'D-002' } }));
+
+    const response = await fetch(`${ctx.base}/api/projects/gaps/export`);
+    const text = await response.text();
+    const bundle = JSON.parse(text);
+    const expected = [
+      ['../outside.png', 'D-001', 'OUTSIDE'],
+      ['[redacted]', 'D-001', 'SENSITIVE'],
+      ['context/D-004-long.md', 'D-004', 'NOT_INTERPRETED'],
+      ['context/credentials/form.png', 'D-001', 'NAME'],
+      ['context/design-assets/D-001/notes.txt', 'D-001', 'FILE_TYPE'],
+      ['context/design-assets/D-002/key.png', 'D-002', 'NO_TOPIC'],
+      ['context/draft.html', 'D-001', 'FILE_TYPE'],
+      ['context/gone.png', 'D-001', 'MISSING'],
+      ['context/huge.png', 'D-001', 'TOO_LARGE'],
+      ['context/link.png', 'D-001', 'MISSING'],
+      ['context/manual.pdf', 'D-001', 'FILE_TYPE'],
+      ['context/secret-text.png', 'D-001', 'SENSITIVE'],
+      ['context/text.png', 'D-001', 'NOT_AN_IMAGE'],
+    ];
+    const plain = list => list.map(({ path: name, topic, reason }) => [name, topic, reason]);
+    await check('the export names every image and file with the reason', () => {
+      assert.equal(response.status, 200, text.slice(0, 300));
+      assert.deepEqual(plain(bundle.designImages.omitted), expected);
+      assert.deepEqual(bundle.designImages.images.map(({ path: name }) => name), ['context/good.png']);
+    });
+    await check('a topic with a credential is left out like any other file, and the credential appears nowhere', () => {
+      assert.ok(bundle.manifest.warnings.some(({ code, path: name }) => code === 'SENSITIVE_CONTENT_EXCLUDED' && name === 'context/D-002-keys.md'));
+      assert.ok(!text.includes(TOKEN) && !text.includes(secret.toString('base64')));
+      assert.ok(!ctx.readLogs().includes(TOKEN));
+    });
+    await check('the preview names the same, and the task whose topic is missing', async () => {
+      const { design, canImport } = await ok(preview(ctx, bundle));
+      assert.equal(canImport, true);
+      assert.deepEqual(plain(design.omitted), expected);
+      assert.ok(design.warnings.some(({ code, message }) => code === 'DESIGN_TOPIC_MISSING' && /T-001.*D-002/.test(message)));
+    });
+    await check('it can be imported: a broken reference never blocks', async () => {
+      const { design } = await ok(importAs(ctx, bundle, 'gaps-copy'), 201);
+      assert.deepEqual(plain(design.omitted), expected);
+      assert.equal((await taskOf(ctx, 'gaps-copy', 'T-001')).design.topic, 'D-002');
+    });
+    await check('an image that is only linked to from outside context/ was not read', () => assert.ok(!bundle.designImages.images.some(({ path: name }) => name.includes('link'))));
+  });
+
+  await withDesignApp(async app => {
+    app.write('D-001-a.md', topicText('A', ['1.png', '2.png', '3.png']));
+    for (const name of ['1.png', '2.png', '3.png']) fs.writeFileSync(path.join(app.context, name), png({ size: 30000 }));
+    const bundles = createBundleDesign({ projectsDir: app.projectsDir, reader: app.reader, images: app.images, limits: { bundleBytes: 100000 } });
+    await check('images that would make the bundle too large to import are named, the others travel', async () => {
+      await bundles.ready();
+      const bundle = createBundle({ project: { slug: 'p', displayName: 'P', taskDiscipline: 'list' }, files: [{ path: 'context/D-001-a.md', content: fs.readFileSync(path.join(app.context, 'D-001-a.md'), 'utf8') }] });
+      await bundles.addImages('p', bundle);
+      assert.deepEqual(bundle.designImages.images.map(({ path: name }) => name), ['context/1.png', 'context/2.png']);
+      assert.deepEqual(bundle.designImages.omitted, [{ path: 'context/3.png', topic: 'D-001', reason: 'NO_ROOM' }]);
+      assert.ok(Buffer.byteLength(JSON.stringify(bundle)) < 100000);
+    });
+    await check('a topic that changes while it is read stops the export, not the server', () => {
+      assert.throws(() => bundles.topicVersions('p', [{ path: 'context/D-001-a.md', content: '# Older\n' }]), { code: 'PROJECT_CHANGED' });
+    });
+  });
+}
+
+async function hostile() {
+  console.log('# 7. a bundle from outside is not trusted');
+  await withIsolatedDashboard(async ctx => {
+    const list = 'context/design-assets/D-001/list.png';
+    const gone = name => assert.ok(!fs.existsSync(path.join(ctx.projectsDir, name)), `${name} must not be there`);
+
+    for (const [what, content, code] of [
+      ['HTML', Buffer.from('<html><script>1</script>'), 'ASSET_NOT_IMAGE'],
+      ['SVG', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), 'ASSET_NOT_IMAGE'],
+      ['nothing', '', 'ASSET_CONTENT_INVALID'],
+      ['no base64', '../../x', 'ASSET_CONTENT_INVALID'],
+    ]) {
+      await check(`${what} in the place of an image: preview and import refuse, nothing is created`, async () => {
+        const bad = craft({ images: [image(list, content)] });
+        const shown = await ok(preview(ctx, bad, 'bad'), 422);
+        assert.ok(shown.errors.some(error => error.code === code && error.path === 'designImages.images[0].content'), JSON.stringify(shown.errors));
+        assert.equal((await importAs(ctx, bad, 'bad')).status, 422);
+        gone('bad');
+      });
+    }
+    await check('a changed image does not match the checksum', async () => {
+      const bad = craft({ images: [image(list)] });
+      bad.designImages.images[0].content = jpeg().toString('base64');
+      assert.equal((await preview(ctx, bad)).status, 422);
+      assert.equal((await importAs(ctx, bad, 'bad')).status, 422);
+      // Also not if something in it is redacted, which makes new checksums.
+      bad.tasks[0].description = `token: ${TOKEN}`;
+      assert.equal((await importAs(ctx, bad, 'bad')).status, 422);
+      gone('bad');
+    });
+    await check('an image no topic refers to is not written, and is named', async () => {
+      const bundle = craft({ images: [image(list), image('context/elsewhere.png'), image('context/design-assets/D-009/x.png')] });
+      const { design } = await ok(importAs(ctx, bundle, 'places'), 201);
+      assert.deepEqual(design.omitted.map(({ path: name, reason }) => [name, reason]),
+        [['context/design-assets/D-009/x.png', 'NO_TOPIC'], ['context/elsewhere.png', 'NO_TOPIC']]);
+      gone('places/context/elsewhere.png');
+      gone('places/context/design-assets/D-009');
+      assert.ok(fs.existsSync(path.join(ctx.projectsDir, 'places', list)));
+    });
+    await check('references that lead nowhere are named, and a version the topic does not have raises nothing', async () => {
+      const base = craft({ design: { topic: 'D-001', version: 900000, element: 'nowhere', pinned: true } });
+      const bundle = tamper(base, copy => {
+        const [task] = copy.tasks;
+        copy.tasks.push({ ...task, id: 'T-002', design: { topic: 'D-077', version: 4, pinned: true } }, { ...task, id: 'T-003', design: { topic: 'D-001', version: 2, element: 'nowhere', pinned: false } });
+        copy.manifest.counts.tasks = 3;
+      });
+      const { design } = await ok(preview(ctx, bundle, 'refs'));
+      assert.deepEqual(design.warnings.map(({ code }) => code), ['DESIGN_VERSION_UNKNOWN', 'DESIGN_TOPIC_MISSING', 'DESIGN_ELEMENT_MISSING']);
+      await ok(importAs(ctx, bundle, 'refs'), 201);
+      assert.deepEqual((await taskOf(ctx, 'refs', 'T-001')).design, { topic: 'D-001', version: null, element: 'nowhere', pinned: false });
+      assert.equal((await topicOf(ctx, 'refs', 'D-001')).version, 2);
+      assert.equal((await change(ctx, 'refs', 'D-001', '# Next\n')).version, 3);
+    });
+    await check('two files with the number of a topic: the first counts, and it is said', async () => {
+      const bundle = craft({ files: [{ path: 'context/D-001-zebra.md', content: '# Zebra\n' }] });
+      const { design } = await ok(importAs(ctx, bundle, 'twice'), 201);
+      assert.ok(design.warnings.some(({ code, message }) => code === 'DESIGN_TOPIC_NUMBER_TWICE' && message.includes('context/D-001-loans.md')));
+      const topic = await topicOf(ctx, 'twice', 'D-001');
+      assert.deepEqual([topic.title, topic.version], ['Loans', 2]);
+    });
+    await check('a version without its text is not entered', async () => {
+      await ok(importAs(ctx, craft({ text: null, designTopics: [{ id: 'D-001', version: 2 }] }), 'no-text'), 201);
+      assert.deepEqual(rowsOf(ctx, "SELECT 1 FROM design_versions WHERE project = 'no-text'"), []);
+    });
+    await check('the highest number that is accepted leaves room for changes and for the next export', async () => {
+      await ok(importAs(ctx, craft({ designTopics: [{ id: 'D-001', version: MAX_ADOPTED_VERSION }] }), 'high'), 201);
+      assert.equal((await change(ctx, 'high', 'D-001', '# Next\n')).version, MAX_ADOPTED_VERSION + 1);
+      const again = await ok(ctx.api('GET', '/projects/high/export'));
+      assert.equal(again.designTopics, undefined);
+      assert.ok(again.manifest.warnings.some(({ code }) => code === 'DESIGN_VERSION_UNKNOWN'));
+    });
+
+    console.log('# 8. credentials in a bundle');
+    const secret = pngSaying(`token=${TOKEN}`);
+    const leaking = craft({
+      text: topicText('Loans', ['design-assets/D-001/list.png', 'design-assets/D-001/ok.png'], `\napi_key: ${TOKEN}\n`),
+      design: { topic: 'D-001', version: 2, element: TOKEN, pinned: false },
+      images: [image(list, secret), image('context/design-assets/D-001/ok.png'), image(`context/design-assets/D-001/${TOKEN}.png`)],
+      omitted: [{ path: `context/${TOKEN}.png`, topic: 'D-001', reason: 'MISSING' }],
+    });
+    await check('the preview says where, never what', async () => {
+      const answer = await ok(preview(ctx, leaking, 'leak'));
+      const places = answer.securityWarnings.map(({ path: place }) => place);
+      for (const place of ['files[0].content', 'tasks[0].design.element', 'designImages.images[0]', 'designImages.images[2].path', 'designImages.omitted[0].path']) {
+        assert.ok(places.includes(place), `${place}: ${places}`);
+      }
+      assert.ok(!JSON.stringify(answer).includes(TOKEN));
+      assert.ok(answer.design.omitted.some(({ path: name, reason }) => name === list && reason === 'SENSITIVE'));
+    });
+    await check('imported as recommended: the text is redacted, such images are left out and named', async () => {
+      const answer = await ok(importAs(ctx, leaking, 'leak'), 201);
+      assert.ok(!JSON.stringify(answer).includes(TOKEN));
+      gone(`leak/${list}`);
+      assert.ok(fs.existsSync(path.join(ctx.projectsDir, 'leak', 'context/design-assets/D-001/ok.png')));
+      const { content, version } = await topicOf(ctx, 'leak', 'D-001');
+      assert.ok(!content.includes(TOKEN) && /REDACTED/.test(content));
+      assert.equal(version, 2);
+      assert.deepEqual(fs.readdirSync(path.join(ctx.projectsDir, 'leak/context/design-assets/D-001')), ['ok.png']);
+    });
+    await check('unchanged only with the confirmation', async () => {
+      const only = craft({ images: [image(list, secret)] });
+      const refused = await importAs(ctx, only, 'allowed', '&sensitiveMode=allow');
+      assert.deepEqual([refused.status, refused.body.code], [422, 'SENSITIVE_CONFIRMATION_REQUIRED']);
+      await ok(importAs(ctx, only, 'allowed', '&sensitiveMode=allow', { 'X-FlowBoard-Sensitive-Confirmation': 'I UNDERSTAND AND WANT TO IMPORT UNCHANGED' }), 201);
+      assert.ok(fs.readFileSync(path.join(ctx.projectsDir, 'allowed', list)).equals(secret));
+    });
+    await check('nothing of it is in the log', () => assert.ok(!ctx.readLogs().includes(TOKEN)));
+
+    console.log('# 9. an import that fails leaves no half project');
+    for (const phase of ['staging', 'project', 'task', 'file', 'images', 'canvas', 'finalize']) {
+      await check(`stopped at ${phase}: not visible, and repeating it completes it`, async () => {
+        const target = `stop-${phase}`;
+        const bundle = craft({ images: [image(list)] });
+        const stopped = await importAs(ctx, bundle, target, '', { 'X-FlowBoard-Test-Import-Failure': phase });
+        assert.deepEqual([stopped.status, stopped.body.state], [500, 'failed']);
+        assert.ok(!(await ok(ctx.api('GET', '/projects'))).projects.some(({ name }) => name === target));
+        assert.equal((await ctx.api('GET', `/projects/${target}/design`)).status, 404);
+        assert.deepEqual(fs.readdirSync(path.join(ctx.projectsDir, '.flowboard-import-staging')), []);
+        await ok(importAs(ctx, bundle, target), 201);
+        assert.equal((await topicOf(ctx, target, 'D-001')).version, 2);
+        assert.equal((await taskOf(ctx, target, 'T-001')).design.version, 2);
+        assert.deepEqual(fs.readdirSync(path.join(ctx.projectsDir, target, 'context/design-assets/D-001')), ['list.png']);
+      });
+    }
+    await check('a link put in the way meanwhile is not followed', async () => {
+      const bundle = craft({ images: [image(list)] });
+      await importAs(ctx, bundle, 'linked', '', { 'X-FlowBoard-Test-Import-Failure': 'file' });
+      const away = path.join(ctx.tempRoot, 'away');
+      fs.mkdirSync(away);
+      fs.symlinkSync(away, path.join(ctx.projectsDir, 'linked/context/design-assets'));
+      const answer = await importAs(ctx, bundle, 'linked');
+      assert.deepEqual([answer.status, answer.body.code], [422, 'PATH_SYMLINK']);
+      assert.deepEqual(fs.readdirSync(away), []);
+    });
+  }, { env: { NODE_ENV: 'test' } });
+}
+
+(async () => {
+  await units();
+  await travelling();
+  await missing();
+  await hostile();
+  console.log(`\nT-543-8 design topics in bundles: ${passed} passed, ${failed} failed`);
+  if (!failed) process.exitCode = 0;
+})().catch(error => { console.error(error); process.exitCode = 1; });

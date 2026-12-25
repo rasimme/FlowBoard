@@ -42,7 +42,30 @@ const COUNT_LABELS = {
   files: 'Markdown files',
   historyComments: 'Comments',
   historyCheckpoints: 'Checkpoints',
+  designTopics: 'Design topics',
+  designImages: 'Topic images',
 };
+const HISTORY_COUNTS = ['historyComments', 'historyCheckpoints'];
+// Only in bundles of projects with design topics.
+const DESIGN_COUNTS = ['designTopics', 'designImages'];
+
+// REASONS in project-bundle-design.js: why something a topic needs is missing.
+const OMISSION_REASONS = Object.freeze({
+  MISSING: 'the file is not there or cannot be read',
+  OUTSIDE: 'the topic refers to a place outside context/',
+  NOT_AN_IMAGE: 'its content is not a PNG, JPEG or WebP image',
+  TOO_LARGE: 'larger than 5 MB',
+  NAME: 'its name or folder cannot be part of a bundle, or another file has the same name',
+  SENSITIVE: 'it contains credential-like text',
+  NO_ROOM: 'the bundle would become too large to import (72 MB)',
+  FILE_TYPE: 'only images and Markdown files are included',
+  NO_TOPIC: 'it belongs to no topic in this bundle',
+  NOT_INTERPRETED: 'the text of this topic could not be interpreted, so images it refers to may be missing',
+  NOT_IN_BUNDLE: 'the topic refers to it, but it is not in the bundle',
+});
+
+// The most OpenClaw passes on in one piece, see openclaw/api-passthrough.js.
+const GATEWAY_LIMIT_CODES = ['GATEWAY_RESPONSE_TOO_LARGE', 'GATEWAY_BODY_TOO_LARGE'];
 
 const SPEC_DIAGNOSTIC_REASON_LABELS = Object.freeze({
   SPEC_READ_FAILED: 'The linked spec is missing or unreadable.',
@@ -65,6 +88,7 @@ function exportErrorMessage(data, status) {
   if (SPEC_DIAGNOSTIC_REASON_LABELS[code]) return SPEC_DIAGNOSTIC_REASON_LABELS[code];
   if (code === 'BUNDLE_INVALID') return 'The project contains inconsistent task or spec references.';
   if (code === 'SENSITIVE_CONTENT_DETECTED') return 'The project contains credential-like canonical data.';
+  if (code === 'PROJECT_CHANGED') return 'A design topic was changed while the project was read. Try the export again.';
   if (code === 'LOOPBACK_REQUIRED') return 'Sensitive export recovery is available only from a direct local connection.';
   return `Export failed (HTTP ${status}).`;
 }
@@ -141,9 +165,11 @@ function WarningList({ title, items = [], variant = 'warn', safeSpecDiagnostics 
 }
 
 function CountGrid({ counts, includeHistory = false }) {
-  const keys = includeHistory
-    ? ['tasks', 'specs', 'canvasNotes', 'canvasConnections', 'overviewWidgets', 'files', 'historyComments', 'historyCheckpoints']
-    : ['tasks', 'specs', 'canvasNotes', 'canvasConnections', 'overviewWidgets', 'files'];
+  const keys = [
+    'tasks', 'specs', 'canvasNotes', 'canvasConnections', 'overviewWidgets', 'files',
+    ...(includeHistory ? HISTORY_COUNTS : []),
+    ...DESIGN_COUNTS.filter((key) => counts?.[key] !== undefined),
+  ];
   return (
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4" data-testid="bundle-counts">
       {keys.map((key) => (
@@ -156,17 +182,70 @@ function CountGrid({ counts, includeHistory = false }) {
   );
 }
 
-function ScopeLists({ includeHistory }) {
+// What the topics of a project need and what is not in the bundle: every item by
+// its name. `notes` are about references of tasks.
+function DesignNotes({ omitted = [], notes = [] }) {
+  if (!omitted.length && !notes.length) return null;
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border border-solid border-border bg-bg-elevated p-3 text-xs" data-testid="bundle-design-notes">
+      {omitted.length > 0 && (
+        <div>
+          <div className="mb-1 flex items-center gap-1.5 font-semibold text-text-strong"><AlertTriangle size={13} className="shrink-0 text-warn" /> Missing from the design topics ({omitted.length})</div>
+          <ul className="m-0 max-h-40 list-none overflow-auto p-0 text-[11px] text-muted" data-testid="bundle-design-omitted">
+            {omitted.map((entry, index) => (
+              <li key={`${entry.topic}:${entry.path}:${index}`} className="break-words py-0.5">
+                <span className="font-mono text-text">{entry.path}</span>{entry.topic ? ` (${entry.topic})` : ''}: {OMISSION_REASONS[entry.reason] || OMISSION_REASONS.NOT_IN_BUNDLE}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {notes.length > 0 && (
+        <div>
+          <div className="mb-1 font-semibold text-text-strong">References of tasks ({notes.length})</div>
+          <ul className="m-0 max-h-40 list-none overflow-auto p-0 text-[11px] text-muted" data-testid="bundle-design-references">
+            {notes.map((note, index) => <li key={`${note.code}:${index}`} className="break-words py-0.5">{note.message}</li>)}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Inside OpenClaw every answer passes the Gateway, which has a limit. The
+// dashboard itself has none of that size.
+function GatewayLimitHint({ action }) {
+  const [address, setAddress] = useState(null);
+  useEffect(() => {
+    let current = true;
+    apiFetch('/api/info').then((response) => response.json())
+      .then((info) => { if (current && /^https?:\/\//.test(info?.api_base || '')) setAddress(info.api_base); })
+      .catch(() => { /* the sentence is right without it */ });
+    return () => { current = false; };
+  }, []);
+  return (
+    <span data-testid="gateway-limit-hint">
+      OpenClaw passes on at most 16 MB at a time, and this project bundle is larger, so {action === 'import' ? 'the import' : 'the export'} does not work here.
+      {' '}Use FlowBoard's own dashboard instead: in a browser on the computer FlowBoard runs on, open{' '}
+      {address ? <a href={address} target="_blank" rel="noreferrer" className="font-mono underline" data-testid="gateway-limit-address">{address}</a> : 'its address'}
+      {action === 'import' ? ' and choose New → Import project.' : ' and choose Export project in the actions menu of the project.'}
+    </span>
+  );
+}
+
+function ScopeLists({ includeHistory, hasDesign = false }) {
   const included = [
     'Tasks and their current state',
     'Linked specs and safe Markdown content',
     'Canvas notes, connections and overview layout',
+    ...(hasDesign ? ['Design topics with their version numbers and images, and which task refers to which topic'] : []),
     ...(includeHistory ? ['Task comments and checkpoints'] : []),
   ];
   const excluded = [
     'Agents, claims, leases, routing and notifications',
     'Sessions, audit logs and credentials',
     'Executable, hidden and backup files',
+    ...(hasDesign ? ['Results of design checks', 'Texts of earlier versions of design topics'] : []),
   ];
   return (
     <div className="grid gap-4 border-t border-solid border-border pt-3 sm:grid-cols-2" data-testid="bundle-scope">
@@ -319,6 +398,8 @@ function ExportProjectModal({ open, onClose, project }) {
 
   const counts = bundle?.manifest?.counts || {};
   const manifestWarnings = bundle?.manifest?.warnings || [];
+  const hasDesign = !!(bundle?.designTopics || bundle?.designImages || bundle?.tasks?.some((task) => task.design));
+  const tooLargeHere = GATEWAY_LIMIT_CODES.includes(error?.code);
   const dismissible = state !== 'downloading';
 
   return (
@@ -333,7 +414,7 @@ function ExportProjectModal({ open, onClose, project }) {
         <>
           <Button variant="ghost" size="sm" onClick={onClose}>Close</Button>
           {includeHistory && <Button variant="secondary" size="sm" onClick={continueWithoutHistory}>Continue without history</Button>}
-          <Button size="sm" onClick={() => loadBundle(includeHistory)}><RefreshCw size={13} /> Try again</Button>
+          {!tooLargeHere && <Button size="sm" onClick={() => loadBundle(includeHistory)}><RefreshCw size={13} /> Try again</Button>}
         </>
       ) : (
         <>
@@ -353,7 +434,9 @@ function ExportProjectModal({ open, onClose, project }) {
         )}
         {state === 'blocked' && (
           <div className="flex flex-col gap-3">
-            <Alert variant="error" title={error?.code === 'BUNDLE_INVALID' ? 'Export blocked — repair required' : 'Export blocked'}><span data-testid="export-error">{error?.message || 'The project could not be exported.'}</span></Alert>
+            {tooLargeHere
+              ? <Alert variant="warn" title="Too large to export inside OpenClaw"><GatewayLimitHint action="export" /></Alert>
+              : <Alert variant="error" title={error?.code === 'BUNDLE_INVALID' ? 'Export blocked — repair required' : 'Export blocked'}><span data-testid="export-error">{error?.message || 'The project could not be exported.'}</span></Alert>}
             {error?.code === 'BUNDLE_INVALID' && (
               <Alert variant="info" title="How to recover">
                 <span data-testid="export-recovery-guidance">Repair or clear the listed task references in FlowBoard, then try the export again.</span>
@@ -405,7 +488,8 @@ function ExportProjectModal({ open, onClose, project }) {
               </label>
             </div>
             {includeHistory && <Alert variant="warn" title="History may contain sensitive context">Review comments and checkpoints before sharing this project bundle.</Alert>}
-            <ScopeLists includeHistory={includeHistory} />
+            <ScopeLists includeHistory={includeHistory} hasDesign={hasDesign} />
+            <DesignNotes omitted={bundle.designImages?.omitted} />
             <WarningList title="Manifest warnings" items={manifestWarnings} />
           </>
         )}
@@ -517,7 +601,8 @@ function ImportPreviewSummary({ preview, targetName, onTargetChange, onTargetBlu
         </div>
       </div>
       <CountGrid counts={counts} includeHistory={preview?.options?.includeHistory === true} />
-      <ScopeLists includeHistory={preview?.options?.includeHistory === true} />
+      <ScopeLists includeHistory={preview?.options?.includeHistory === true} hasDesign={!!preview?.design} />
+      <DesignNotes omitted={preview?.design?.omitted} notes={preview?.design?.warnings} />
       <ImportFileList preview={preview} importProjectMd={importProjectMd} setImportProjectMd={setImportProjectMd} />
       <FormGroup label="New project name" htmlFor="import-target" error={!targetValid ? 'Use a lowercase project slug (letters, numbers and hyphens).' : null} hint="Import always creates a new project.">
         <Input ref={targetInputRef} id="import-target" value={targetName} onChange={(event) => onTargetChange(event.target.value)} onBlur={onTargetBlur} aria-invalid={!targetValid} />
@@ -862,8 +947,8 @@ export function ImportProjectModal({ open, onClose, onImported, onOpenProject })
             {fileError && <Alert
               variant="error"
               title="Bundle cannot be imported"
-              action={rawBody ? <Button variant="secondary" size="xs" onClick={() => requestPreview(rawBody, targetName)}><RefreshCw size={12} /> Try again</Button> : null}
-            ><span data-testid="import-preview-error">{fileError}</span></Alert>}
+              action={rawBody && !GATEWAY_LIMIT_CODES.includes(preview?.code) ? <Button variant="secondary" size="xs" onClick={() => requestPreview(rawBody, targetName)}><RefreshCw size={12} /> Try again</Button> : null}
+            ><span data-testid="import-preview-error">{GATEWAY_LIMIT_CODES.includes(preview?.code) ? <GatewayLimitHint action="import" /> : fileError}</span></Alert>}
             <ImportPreviewSummary preview={preview} targetName={targetName} onTargetChange={updateTarget} onTargetBlur={refreshTargetOnBlur} onUseSuggested={useSuggestedTarget} targetInputRef={targetInputRef} sensitiveMode={sensitiveMode} setSensitiveMode={setSensitiveMode} confirmation={confirmation} setConfirmation={setConfirmation} importProjectMd={importProjectMd} setImportProjectMd={setImportProjectMd} />
           </>
         )}

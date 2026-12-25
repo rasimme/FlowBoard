@@ -408,7 +408,7 @@ function validateWorkStateDetails(details, path, errors) {
 }
 
 const DESIGN_TOPIC_ID = /^D-(?:\d{3}|[1-9]\d{3,249})$/;
-const DESIGN_IMAGE_PATH = /^context\/.+\.(?:png|jpe?g|webp)$/i;
+const DESIGN_IMAGE_NAME = /[^/]\.(?:png|jpe?g|webp)$/i;
 const base64Length = bytes => Math.ceil(bytes / 3) * 4;
 
 // Whether the topic, the version and the element are there is not checked here:
@@ -452,7 +452,7 @@ function validateDesignImages(section, bundle, errors) {
       if (name) {
         let normalized = null;
         try { normalized = normalizeRelativePath(name); } catch (error) { addIssue(errors, error.code || 'PATH_UNSAFE', `${path}.path`, error.message); }
-        if (normalized !== null && (normalized !== name || !DESIGN_IMAGE_PATH.test(name) || /\p{Cc}|(?:^|\/)\./u.test(name))) {
+        if (normalized !== null && (normalized !== name || !name.startsWith('context/') || !DESIGN_IMAGE_NAME.test(name) || /\p{Cc}|(?:^|\/)\./u.test(name))) {
           addIssue(errors, 'PATH_INVALID', `${path}.path`, 'must be the plain path of a PNG, JPEG or WebP file below context/');
         }
         if (taken.has(sameFile(name))) addIssue(errors, 'DUPLICATE_CONTENT_PATH', `${path}.path`, 'is the same file as another entry');
