@@ -122,10 +122,10 @@ async function relationRows() {
       const plain = probe.relations.length === 0 && probe.references.length === 0;
       let match;
       if ((match = /^relation to (?:the whole topic )?`([^`]+)`$/.exec(readAs))) {
-        assert.deepEqual(probe.relations, [{ label, target: match[1] }]);
+        assert.deepEqual(probe.relations, [{ label, name: /\[([^\]]+)\]/.exec(item)[1], target: match[1] }]);
         assert.equal(probe.references.length, 0);
       } else if (readAs === 'relation without a target') {
-        assert.deepEqual(probe.relations, [{ label, target: null }]);
+        assert.deepEqual(probe.relations, [{ label, name: 'Gone', target: null }]);
       } else if (readAs === 'text') {
         assert.ok(plain, JSON.stringify(probe));
         assert.ok(probe.text.includes(item), 'the item stays in the text');
@@ -234,7 +234,7 @@ function outline(text) {
     let match;
     if ((match = /^## (.+)$/.exec(line))) { section = match[1]; current = null; continue; }
     if ((match = /^### (.+)$/.exec(line))) {
-      current = { id: slug(match[1]), kind: KINDS[section] || 'other', title: match[1], relations: [], references: [] };
+      current = { id: slug(match[1]), kind: KINDS[section] || 'other', section: slug(section), title: match[1], relations: [], references: [], items: [] };
       found.elements.push(current);
       continue;
     }
@@ -245,10 +245,12 @@ function outline(text) {
     }
     if (current && (match = /^- code: (.+)$/.exec(line))) {
       for (const entry of match[1].match(/`[^`]+`/g)) current.references.push({ label: 'code', path: entry.slice(1, -1), kind: 'code' });
-    } else if (current && (match = /^- ([^:]+): \[[^\]]+\]\(([^)]+)\)$/.exec(line))) {
-      const [, label, target] = match;
-      if (/^(D-\d{3})?#/.test(target)) current.relations.push({ label, target });
-      else current.references.push({ label, path: target, kind: /\.png$/.test(target) ? 'image' : 'file' });
+      current.items.push(line);
+    } else if (current && (match = /^- ([^:]+): \[([^\]]+)\]\(([^)]+)\)$/.exec(line))) {
+      const [, label, name, target] = match;
+      if (/^(D-\d{3})?#/.test(target)) current.relations.push({ label, name, target });
+      else current.references.push({ label, name, path: target, kind: /\.png$/.test(target) ? 'image' : 'file' });
+      current.items.push(line);
     }
   }
   return found;
@@ -259,11 +261,19 @@ async function sectionsAndTexts() {
   await check('sections come in file order with their own text, without elements; twice is one', async () => {
     const topic = await read('# T\n\n## Why\n\nBecause.\n\n#### Deeper\n\nStill why.\n\n## parts\n\n### A\n\nOf A.\n\n## Wishes\n\n## Parts\n\nMore on parts.\n\n### B\n\n# Behavior\n\n- One.\n\n```\n## not a section\n```\n');
     assert.deepEqual(topic.sections, [
-      { id: 'why', title: 'Why', text: 'Because.\n\n#### Deeper\n\nStill why.' },
-      { id: 'parts', title: 'Parts', text: 'More on parts.' },
-      { id: 'wishes', title: 'Wishes', text: '' },
-      { id: 'behavior', title: 'Behavior', text: '- One.\n\n```\n## not a section\n```' },
+      { id: 'why', title: 'Why', text: 'Because.\n\n#### Deeper\n\nStill why.', listed: [] },
+      { id: 'parts', title: 'Parts', text: 'More on parts.', listed: [] },
+      { id: 'wishes', title: 'Wishes', text: '', listed: [] },
+      { id: 'behavior', title: 'Behavior', text: '- One.\n\n```\n## not a section\n```', listed: [] },
     ]);
+  });
+  await check('`listed` names the items given as data, and only those (T-543-10)', async () => {
+    const cut = ({ text, listed }) => listed.map(([from, to]) => text.slice(from, to));
+    const topic = await read(['# T', '', '## Assumptions', '', '', '- One.', '', '## Parts', '', '### A', '', '', 'Ä 😀 text.', '', '1. to: [B](#b)', '2. see [B](#b)', '3. code: `x`, `y`', '',
+      '### B', '', '## Assumptions', '', 'A sentence.', '', '* Two,', '  going on.', '', '### Not one', '', '- no', ''].join('\r\n'));
+    assert.deepEqual(cut(topic.sections[0]), ['- One.', '* Two,\r\n  going on.'], 'also over two parts of a section');
+    assert.deepEqual(cut(element(topic, 'a')), ['1. to: [B](#b)', '3. code: `x`, `y`']);
+    assert.deepEqual([cut(element(topic, 'b')), cut(element(topic, 'not-one'))], [[], []]);
   });
   await check('assumptions and list items under Open questions are text of their section', async () => {
     const topic = await read('# T\n\n## Assumptions\n\n- One.\n\n## Open questions\n\n- really?\n\n### Why so?\n');
@@ -346,7 +356,7 @@ async function theExample() {
       assert.equal(topic.content, example(file));
     });
     await check(`${id}: exactly the elements, relations and references of the text (${expected.elements.length})`, () => {
-      const got = topic.elements.map(({ text, ...rest }) => rest);
+      const got = topic.elements.map(({ text, listed, ...rest }) => ({ ...rest, items: listed.map(([from, to]) => text.slice(from, to)) }));
       assert.deepEqual(got, expected.elements);
       for (const item of topic.elements) assert.ok(example(file).includes(`### ${item.title}\n\n${item.text}`), `text of ${item.id}`);
     });
@@ -355,6 +365,8 @@ async function theExample() {
     });
     await check(`${id}: open questions and assumptions`, () => {
       assert.deepEqual(topic.assumptions.map(a => a.text), expected.assumptions);
+      const { text, listed } = topic.sections.find(s => s.title === 'Assumptions') || { text: '', listed: [] };
+      assert.deepEqual(listed.map(([from, to]) => text.slice(from, to).replace(/^- /, '').replace(/\n {2}/g, '\n')), expected.assumptions, 'where they are in the text');
       assert.ok(topic.assumptions.every(a => /^assumption-[0-9a-f]{12}$/.test(a.id)));
       assert.deepEqual(topic.openQuestions, expected.elements.filter(e => e.kind === 'question').map(e => ({ id: e.id, text: e.title })));
     });

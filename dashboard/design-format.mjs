@@ -167,7 +167,8 @@ const startOf = node => node.position.start.offset
 const endOf = node => node.position.end.offset
 const lineOf = node => node.position.start.line
 
-const stripBlankLines = text => text.replace(/^(?:[ \t]*(?:\r\n|\n|\r))+/, '').replace(/\s+$/, '')
+const BLANK_LINES = /^(?:[ \t]*(?:\r\n|\n|\r))+/
+const stripBlankLines = text => text.replace(BLANK_LINES, '').replace(/\s+$/, '')
 
 /** A YAML header is skipped: `---`, lines that are neither blank nor `#…`, `---`. */
 function yamlHeader(text) {
@@ -328,7 +329,7 @@ export function parseTopic(text) {
       else if (section.title === 'Assumptions') note(node, `${quote(heading.name)} is a heading under Assumptions; it is read as an element of kind "other".`)
       noId(node, heading, 'element')
       idTaken(node, heading, 'element')
-      element = { id: heading.id, kind, section: section ? section.id : null, title: heading.name, text: '', relations: [], references: [], from: endOf(node), to: endOf(node), blocks: [] }
+      element = { id: heading.id, kind, section: section ? section.id : null, title: heading.name, text: '', relations: [], references: [], listed: [], from: endOf(node), to: endOf(node), blocks: [] }
       if (elements.length < LIMITS.elements) {
         elements.push(element)
         if (kind === 'question') openQuestions.push({ id: element.id, text: element.title })
@@ -343,19 +344,24 @@ export function parseTopic(text) {
     if (titleNode && startOf(node) < startOf(titleNode) && node.type !== 'definition') beforeTitle = true
     // The text of a section runs from its heading to its first element.
     if (section && node !== titleNode) {
-      if (heading && heading.level <= 2) section.parts.push({ from: endOf(node), to: endOf(node), blocks: [] })
+      if (heading && heading.level <= 2) section.parts.push({ from: endOf(node), to: endOf(node), blocks: [], listed: [] })
       else if (!element) {
         const part = section.parts[section.parts.length - 1]
         part.to = endOf(node)
         part.blocks.push(index)
       }
     }
-    places.push({ section, element })
+    places.push({ section, element, part: section ? section.parts[section.parts.length - 1] : null })
   }
   if (droppedElements) notices.add(1, `Only the first ${LIMITS.elements} elements are interpreted; ${droppedElements} more are in the text.`)
 
+  // Where the text cut out from `from` on starts, without its blank lines.
+  const textStart = ({ from, to }) => from + (BLANK_LINES.exec(body.slice(from, to))?.[0].length || 0)
+
+  const startOfText = new Map()
   for (const item of elements) {
     item.text = withDefinitions(stripBlankLines(body.slice(item.from, item.to)), item.blocks)
+    startOfText.set(item, textStart(item))
     delete item.from
     delete item.to
     delete item.blocks
@@ -421,10 +427,18 @@ export function parseTopic(text) {
     if (entries < LIMITS.entries) {
       entries += 1
       list.push(value)
-    } else droppedEntries += 1
+      return true
+    }
+    droppedEntries += 1
+    return false
+  }
+  // An item whose content is given as data: a view need not show it twice.
+  const listIn = (element, item) => {
+    const start = startOfText.get(element)
+    if (start !== undefined) element.listed.push([startOf(item) - start, endOf(item) - start])
   }
 
-  const addAssumption = item => {
+  const addAssumption = (item, part) => {
     if (!item.children.length) return
     const first = item.children[0]
     const indent = new RegExp(`(\\r\\n|\\n|\\r)[ \\t]{0,${first.position.start.column - 1}}`, 'g')
@@ -433,7 +447,7 @@ export function parseTopic(text) {
     const base = `assumption-${checksum(source.normalize('NFC').replace(/\s+/g, ' '))}`
     const count = assumptionIds.get(base) || 0
     assumptionIds.set(base, count + 1)
-    keep(assumptions, { id: count ? `${base}-${count}` : base, text: source })
+    if (keep(assumptions, { id: count ? `${base}-${count}` : base, text: source })) part.listed.push([startOf(item), endOf(item)])
   }
 
   // `label: [name](target)` or `code: `a`, `b``, as the only thing in the item.
@@ -444,7 +458,7 @@ export function parseTopic(text) {
     const match = /^([^:]*):\s*$/.exec(label.value)
     if (!match || !match[1].trim()) return null
     if (flatten(link).some(({ node }) => LINKS.has(node.type) && node !== link)) return null
-    return { label: match[1].replace(/\s+/g, ' ').trim(), url: link.url }
+    return { label: match[1].replace(/\s+/g, ' ').trim(), name: visibleText(link).replace(/\s+/g, ' ').trim(), url: link.url }
   }
   const exactCode = item => {
     if (item.children.length !== 1 || item.children[0].type !== 'paragraph') return null
@@ -458,22 +472,22 @@ export function parseTopic(text) {
     return paragraph?.type === 'paragraph' && paragraph.children[0]?.type === 'text' && /^code\s*:/i.test(paragraph.children[0].value)
   }
 
-  const addLinked = (target, node, { label, url }) => {
+  const addLinked = (target, node, { label, name, url }) => {
     const line = lineOf(node) + lineOffset
     const topic = TOPIC_TARGET.exec(url)
     if (url.startsWith('#') || topic) {
       const hash = url.startsWith('#') ? url.slice(1) : topic[2]
-      keep(target.relations, {
+      return keep(target.relations, {
         label,
+        name,
         topic: topic ? topicId(topic[1]) : null,
         anchor: hash === undefined ? null : slug(decodePercent(hash)),
         written: url,
         line,
       })
-      return
     }
     const path = decodePercent(url.split('#')[0])
-    keep(target.references, { label, path, kind: IMAGE_PATH.test(path) ? 'image' : 'file', line })
+    return keep(target.references, { label, name, path, kind: IMAGE_PATH.test(path) ? 'image' : 'file', line })
   }
 
   for (let i = 1; i < all.length; i++) {
@@ -495,7 +509,7 @@ export function parseTopic(text) {
     const inElement = !!place.element
     const sectionName = place.section?.known ? place.section.title : null
     const assumptionArea = !inElement && sectionName === 'Assumptions'
-    if (direct && assumptionArea) addAssumption(node)
+    if (direct && assumptionArea) addAssumption(node, place.part)
     else if (direct && !inElement && sectionName === 'Open questions') {
       note(node, 'A list item directly under Open questions is not a question; a question needs a "###" heading.')
     }
@@ -503,9 +517,12 @@ export function parseTopic(text) {
     const linked = exactLink(node)
     if (linked && WEB_ADDRESS.test(linked.url)) continue
     const code = linked ? null : exactCode(node)
-    if (linked && direct && inElement) addLinked(place.element, node, linked)
-    else if (code && direct && inElement) for (const path of code) keep(place.element.references, { label: 'code', path, kind: 'code' })
-    else if (code || (startsWithCode(node) && !facts[i].hasLink)) {
+    if (linked && direct && inElement) {
+      if (addLinked(place.element, node, linked)) listIn(place.element, node)
+    } else if (code && direct && inElement) {
+      const kept = code.filter(path => keep(place.element.references, { label: 'code', path, kind: 'code' }))
+      if (kept.length === code.length) listIn(place.element, node)
+    } else if (code || (startsWithCode(node) && !facts[i].hasLink)) {
       note(node, 'This "code:" item is kept as text; write "- code: `a`, `b`" as a top-level item inside an element.')
     } else if (linked && !inElement) {
       if (!assumptionArea) note(node, 'This looks like a relation or reference but is not inside an element; it is kept as text.')
@@ -515,18 +532,28 @@ export function parseTopic(text) {
   }
   if (droppedEntries) notices.add(1, `Only the first ${LIMITS.entries} relations, references and assumptions are interpreted; ${droppedEntries} more are in the text.`)
 
+  // The parts of a section as one text, and where its assumptions are in it.
+  const joined = parts => {
+    let text = ''
+    const listed = []
+    for (const part of parts) {
+      const piece = stripBlankLines(body.slice(part.from, part.to))
+      if (!piece) continue
+      if (text) text += '\n\n'
+      const shift = text.length - textStart(part)
+      for (const [from, to] of part.listed) listed.push([from + shift, to + shift])
+      text += piece
+    }
+    return { text, listed }
+  }
+
   return {
     title: title || null,
     goal: withDefinitions(goal.join('\n\n'), goalBlocks),
-    sections: [...sections.values()].map(({ id, title, known, parts }) => ({
-      id,
-      title,
-      known,
-      text: withDefinitions(
-        parts.map(part => stripBlankLines(body.slice(part.from, part.to))).filter(Boolean).join('\n\n'),
-        parts.flatMap(part => part.blocks),
-      ),
-    })),
+    sections: [...sections.values()].map(({ id, title, known, parts }) => {
+      const { text, listed } = joined(parts)
+      return { id, title, known, text: withDefinitions(text, parts.flatMap(part => part.blocks)), listed }
+    }),
     headings,
     elements,
     outside: outside.join('\n'),
@@ -579,17 +606,19 @@ export function resolveTopic(parsed, { id, elementIdsOf, file, topicAt }) {
   const elements = parsed.elements.map(element => ({
     id: element.id,
     kind: element.kind,
+    section: element.section,
     title: element.title,
     text: element.text,
-    relations: element.relations.map(relation => ({ label: relation.label, target: target(relation) })),
+    relations: element.relations.map(relation => ({ label: relation.label, name: relation.name, target: target(relation) })),
     references: element.references.map(reference => {
       if (reference.kind === 'code') return { label: reference.label, path: reference.path, kind: 'code' }
       const found = file(reference.path)
       // A topic file is named by the link notice below, not a second time here.
       if (found.state === 'missing') notices.add(reference.line, `The referenced file ${quote(reference.path)} does not exist.`)
       if (found.state === 'outside') notices.add(reference.line, `The reference ${quote(reference.path)} leads outside context/.`)
-      return { label: reference.label, path: found.path, kind: reference.kind }
+      return { label: reference.label, name: reference.name, path: found.path, kind: reference.kind }
     }),
+    listed: element.listed,
   }))
 
   for (const link of parsed.links) {
