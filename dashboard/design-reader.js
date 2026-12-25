@@ -469,14 +469,22 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
     },
 
     /**
-     * The images at `paths`, references of the text `row`, looked at for `waitMs`
-     * at most: `{ files, notices }` with one of `files` per path, see fileLookup.
+     * The images at `paths`, references of the text `row`, searched and looked at
+     * for `waitMs` at most: `{ files, notices }`. `files` has one entry per path,
+     * see fileLookup, up to the one the time was up at. A single search cannot be
+     * interrupted, but other requests are answered after each.
      */
     async imagesAt({ id, scanned }, row, paths, waitMs) {
+      const deadline = Date.now() + waitMs;
       const lookup = fileLookup(scanned.projectDir);
-      const files = paths.map(lookup);
+      const files = [];
+      for (const wanted of paths) {
+        if (Date.now() >= deadline) break;
+        files.push(lookup(wanted));
+        await breathe();
+      }
       const there = files.filter(file => file.state === 'ok').map(file => ({ ...file, kind: 'image' }));
-      const { notices } = images && there.length ? await lookAt(scanned, id, row, there, { left: waitMs }) : { notices: [] };
+      const { notices } = images && there.length ? await lookAt(scanned, id, row, there, { left: deadline - Date.now() }) : { notices: [] };
       return { files, notices };
     },
 

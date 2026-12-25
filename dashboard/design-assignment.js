@@ -186,9 +186,9 @@ function createDesignAssignment({ reader, versions, projectFound, tasks, apiBase
     const { files, notices } = await reader.imagesAt(looked, text, considered.map(image => image.written), waitMs);
     const screens = [];
     let chars = 0;
-    let more = all.length - considered.length;
-    considered.forEach(({ title, written }, i) => {
-      const { state, path: relative } = files[i];
+    let more = all.length - files.length; // too many, or no time was left for them
+    files.forEach(({ state, path: relative }, i) => {
+      const { title, written } = considered[i];
       if (state !== 'ok') {
         warnings.push(`The image ${quote(written)} of ${quote(title)} ${state === 'outside' ? 'lies outside context/ and is not given' : 'does not exist'}.`);
         return;
@@ -257,7 +257,12 @@ function createDesignAssignment({ reader, versions, projectFound, tasks, apiBase
     const url = textVersion ? `${base}?version=${textVersion}` : base;
     const screens = parsed ? await screensOf(project, taken, parsed, base, Math.min(limit.imageMs, Math.max(0, deadline - Date.now())), warnings) : [];
     if (!parsed) warnings.push('The images of this topic are not listed, because its text is not interpreted.');
-    if (warnings.length > limit.notices) warnings.push(`${warnings.splice(limit.notices).length} more notices are not listed.`);
+    // Mistakes in the format, such as an image that is no reference. They come
+    // last, so that the limit leaves out these first.
+    const { items, dropped } = parsed?.notices || { items: [], dropped: 0 };
+    warnings.push(...[...items].sort((a, b) => (a.line || 0) - (b.line || 0)).map(({ line, message }) => (line ? `Line ${line}: ${message}` : message)));
+    const unlisted = warnings.splice(limit.notices).length + dropped;
+    if (unlisted) warnings.push(`${unlisted} more notices are not listed.`);
     return {
       ...pointer,
       title: shortTitle(parsed?.title || looked.topic?.name || looked.id),

@@ -10,7 +10,7 @@ Topics are never required. Work without a topic is normal: do not ask for one, a
 
 - **Before you start a task that has a `design` reference, or whose title, description or spec, or that of its parent, names a topic.** Also when the user names one.
 - Claim, start and the handoff deliver the topic a task refers to in `assignment.design`, another one of the parent in `assignment.parent.design`: `content`, images in `screens`, problems in `warnings`. Where a note says that something is left out, read it at the address given. A topic that is only named you fetch yourself.
-- **Claim and start hold on to the version they deliver.** `changes` is first what changed since the task was planned, later what is newer. That is not yours until you move to it on purpose.
+- **Claim and start hold on to the version they deliver.** `changes` is first what changed since the task was planned, later what is newer. What is newer is not yours until you move to it on purpose.
 - `GET /api/projects/:name/design` lists the topics. `GET /api/projects/:name/design/<id>`, such as `D-001`, returns one whole, `GET /api/projects/:name/design/<id>/assets?path=<path of the reference>` an image.
 - Read it again after your conversation was summarized, and always before you complete the task (`agent-bridge` § The assignment). If it changed since you started, name the change in a checkpoint and do not switch silently. `GET /api/projects/:name/design/<id>/changes?from=<version>` shows what is different.
 - It is the measure for the result: where a spec contradicts it, the topic wins. Tell the user about the contradiction.
