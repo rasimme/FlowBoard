@@ -510,6 +510,16 @@ async function checking() {
       await reopen(id);
       assert.equal((await complete(id)).task.designCheck.result, 'unchecked');
       assert.notEqual((await topic()).lastCheck?.task, id);
+      // A parent nobody claimed can be completed anew from review, without being opened.
+      const { parent, subtasks: [sub] } = await app.ok('POST', app.tasks, { parent: { title: 'P', status: 'open', design: { topic: 'D-001' } }, subtasks: [{ title: 'S', status: 'open' }] });
+      await act(sub.id, 'claim');
+      await complete(sub.id);
+      await complete(parent.id, whole('matches')(1));
+      await act(parent.id, 'approve', { actor: 'user' });
+      await put(parent.id, { status: 'review', adminOverride: true, reason: 'x' });
+      assert.equal((await topic()).lastCheck.task, parent.id);
+      assert.equal((await complete(parent.id)).task.designCheck.result, 'unchecked');
+      assert.notEqual((await topic()).lastCheck?.task, parent.id);
     });
   });
 }

@@ -4,7 +4,7 @@
 
 A design topic says what should be true in the end, tasks say what to do next for it. Each topic is one Markdown file, `context/D-<number>-<name>.md`. Its id is `D-` and the number, such as `D-001`.
 
-Topics are never required. Work without a topic is normal: do not ask for one, and do not create one unless the user wants it. What belongs in a topic and what in a spec, `DECISIONS.md` or `PROJECT.md`: see `files` § Which file takes what.
+Topics are never required. Work without a topic is normal: do not ask for one, and do not create one unless the user wants it. Which file takes what: see `files`.
 
 ## Read
 
@@ -21,7 +21,7 @@ Topics are never required. Work without a topic is normal: do not ask for one, a
 - When you create a task from a topic, send `design: { topic: "D-001" }` with it, also per item of a parent with subtasks, or later with `PUT /api/projects/:name/tasks/:id`. `element` narrows it to one element. The reference is not the spec link: a task can have both.
 - FlowBoard notes the current version, the one the task was planned with. The first claim replaces it by the one it delivers. That one stays until someone sends another `design.version`. Do that for a running task only on purpose, and name it in a checkpoint.
 - A subtask without a reference shows that of its parent, with `inheritedFrom`. `null` removes a task's own.
-- Look at the `warnings` in the answer: a topic, version or element that does not exist is not stored, the task is saved anyway.
+- Look at the `warnings`: a topic, version or element that does not exist is not stored, the task is saved anyway.
 
 ## Change
 
@@ -29,22 +29,22 @@ Topics are never required. Work without a topic is normal: do not ask for one, a
 - A decision of the user goes under Decisions with date and who decided, and you adjust the rest of the text to it. Remove the question or assumption it settles.
 - What you had to assume goes under Assumptions with date and your `agentId`, never under Decisions. What only the user can answer goes under Open questions.
 - No status, progress or task lists. Keep headings as they are where you can: links point to them.
-- Write with `PUT /api/projects/:name/design/<id>` and `{ content, expectedRevision }`: the whole new text, and the `revision` of the one you read. On `409` read it again and redo your edit on the new text. Then look at the `warnings` in the answer: the text is saved, they name mistakes in the format.
+- Write with `PUT /api/projects/:name/design/<id>` and `{ content, expectedRevision }`: the whole new text, and the `revision` of the one you read. On `409` read it again and redo your edit on the new text. Then look at the `warnings`: the text is saved, they name mistakes in the format.
 - Every change makes a new version, also an edit of the file itself. Add `editorial: true` only for corrections of language that leave the meaning as it is: they make no version, so nobody is told.
 - New image: `POST /api/projects/:name/design/<id>/assets` with `{ filename, contentBase64 }` (PNG, JPEG or WebP, up to 5 MB), then refer to the `path` in the answer. It never replaces a file: on `409` take the `suggestion`.
 - New topic: `POST /api/projects/:name/design` with `{ title, goal }`, or `{ title, content }` for a whole text. FlowBoard picks number and file name and never replaces a file; the answer names both.
 
 ## Check
 
-Before you complete a task that has a topic, compare your result with every point the task touches. The outcome is one of:
+Before you complete a task with a topic, read it again and compare your result with every point the task touches. Send `design: { result, version, note }` with `complete`: the `version` you compared with, and as `result`
 
-- `matches`, with the evidence: a test, a screenshot, a file,
-- `deviates`, with the place in the topic and what is different,
+- `matches`, with the evidence in `note`: a test, a screenshot,
+- `deviates`, with the place in the topic and the difference,
 - `unchecked`, with the reason.
 
-Put the short version in your last checkpoint, whose `message` holds at most 256 characters. Put details and evidence in a comment: `POST /api/projects/:name/tasks/:id/comment` with `{ agent, message }`.
+`note` holds 4,000 characters, your last checkpoint 256 characters. More goes in a comment: `POST /api/projects/:name/tasks/:id/comment`. Look at the `warnings`.
 
-A deviation is a question to the user: post it as in `agent-bridge` § Asking the human. It does not stop you from completing the task. Finished tasks do not mean that the whole topic was checked.
+A deviation becomes a question to the user: do not post it again. It does not stop you from completing the task. No result replaces the user's approval. Finished tasks do not mean that the whole topic was checked: that is a task of its own, with `scope: "topic"`.
 
 ## Format
 
@@ -87,4 +87,4 @@ What the image decides.
 ### Who may extend a loan?
 ```
 
-Section names are fixed and English, all are optional, leave out empty ones. Every third-level heading is an element and occurs once. `- label: [Name](#element)` relates it to another element, `D-001#element` to one in another topic: one link per list item, nothing after it. Refer to images the same way, not with `![…](…)`. File paths are relative to `context/`. A new state of an image gets a new file name. The full description is `docs/reference/design-topics.md` in the FlowBoard installation.
+Section names are fixed and English, all are optional, leave out empty ones. Every third-level heading is an element and occurs once. `- label: [Name](#element)` relates it to another element, `D-001#element` to one in another topic: one link per list item, nothing after it. Refer to images the same way, not with `![…](…)`. File paths are relative to `context/`. A new state of an image gets a new file name. Full description: `docs/reference/design-topics.md` in the FlowBoard installation.
