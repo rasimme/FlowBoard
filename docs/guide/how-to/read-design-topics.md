@@ -13,6 +13,10 @@ A [design topic](../../concepts/design-topics.md) says what one part of a projec
 | Checked | The result was compared with the whole topic as it is now. |
 | Changed since last check | The topic was changed after that. |
 
+Marks beside it say how the work stands: one for each task that refers to the topic, done, in progress or open, and a bar with the numbers if there are many. Tasks in review count as in progress until they are approved.
+
+**Without a topic** is the number of open tasks that refer to none. That is fine for small fixes, and there is nothing to do about it. Select it to see these tasks on the board; **Back to Design** leads back.
+
 The state comes from tasks, never from the file. Finished tasks alone do not make a topic checked. Topics that changed since the last check come first.
 
 ## The page
@@ -25,12 +29,30 @@ The page has a fixed order, whatever the order in the file: Why, Screens, Behavi
 - Markdown files in `context/` open under Files, with a way back. FlowBoard cannot show HTML drafts, `.pen` files and places in the code: copy their path and open them in the program they belong to.
 - Below the goal are state, version and the date of the version. **Open file** shows the topic under Files, where you can [edit it](browse-and-edit-files.md#edit).
 
+## The tasks of a topic
+
+**Tasks** beside the text lists the tasks that refer to the topic, with their status. An unfinished one that was planned for, or taken with, an earlier version says which. Select a task to open it over the page; closing it leads back to the same place.
+
+## The topic of a task
+
+If a project has topics, the panel of a task has a section **Design**. It shows:
+
+- title and goal of the topic; select it to open the page, at the part the task is about if it names one. If the topic no longer has that part, the panel says so.
+- the version the task was **planned for**, or is **held at** since an agent took it, and the current one.
+- what the agent reported when it completed the task, and for which version. This does not replace your approval.
+
+A subtask without a topic of its own has the one of its parent, and says so. **Change topic** gives it its own, chooses another one or removes it. If FlowBoard did not do what you chose, or only with a restriction, it says why.
+
+## See what changed
+
+**Show changes** in a task leads from its version to the current one, **Compare with version …** on the page of a topic from the version that was checked last. Both show each part that changed: what was removed, what was added, with the words that differ, and of an image the old one beside the new one. If the file of the old image was replaced meanwhile, FlowBoard says so instead of showing the wrong one.
+
 ## Find it, link to it, go back
 
 - The [search](search-and-filter.md) finds topics by title, goal and the headings of their parts, in all projects.
 - While a topic is open, the address of the browser names it: `?project=my-app&topic=D-002`. Copy it to share the topic. After you followed a link to a part, it has `&element=<part>` as well and leads there. Inside OpenClaw the address of the page does the same, see [deep links](../openclaw-control-ui.md#deep-links).
 - A part is recognized by its heading. If the heading was changed, the link shows the whole topic and says so. If a topic or project is gone, FlowBoard says that too.
-- The back button of the browser leads to where you were: to the topic before, at the place where you were reading, or to the tab you came from.
+- The back button of the browser leads to where you were: to the topic before, at the place where you were reading, or to the tab you came from, with the task that was open there.
 
 ## Changes while you read
 
