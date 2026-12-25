@@ -254,6 +254,83 @@ function outline(text) {
   return found;
 }
 
+async function sectionsAndTexts() {
+  console.log('# 6. sections');
+  await check('sections come in file order with their own text, without elements; twice is one', async () => {
+    const topic = await read('# T\n\n## Why\n\nBecause.\n\n#### Deeper\n\nStill why.\n\n## parts\n\n### A\n\nOf A.\n\n## Wishes\n\n## Parts\n\nMore on parts.\n\n### B\n\n# Behavior\n\n- One.\n\n```\n## not a section\n```\n');
+    assert.deepEqual(topic.sections, [
+      { id: 'why', title: 'Why', text: 'Because.\n\n#### Deeper\n\nStill why.' },
+      { id: 'parts', title: 'Parts', text: 'More on parts.' },
+      { id: 'wishes', title: 'Wishes', text: '' },
+      { id: 'behavior', title: 'Behavior', text: '- One.\n\n```\n## not a section\n```' },
+    ]);
+  });
+  await check('assumptions and list items under Open questions are text of their section', async () => {
+    const topic = await read('# T\n\n## Assumptions\n\n- One.\n\n## Open questions\n\n- really?\n\n### Why so?\n');
+    assert.deepEqual(topic.sections.map(s => s.text), ['- One.', '- really?']);
+  });
+  await check('a title whose section was interrupted by it, and no section at all', async () => {
+    const topic = await read('## Why\n\nBefore.\n\n# T\n\nGoal.\n');
+    assert.deepEqual([topic.goal, topic.sections.map(s => [s.id, s.text])], ['Goal.', [['why', 'Before.']]]);
+    assert.deepEqual((await read('# T\n\nGoal.\n')).sections, []);
+  });
+
+  console.log('# 7. readings at the edges');
+  const content = '# T\n\nGoal.\n\n## Parts\n\n### A\n\nOf A.\n\n- to: [B](#b)\n\n### B\n';
+  const plain = await read(content);
+  await check('a second byte order mark, also after the YAML header, shifts nothing', async () => {
+    for (const marked of [`\uFEFF\uFEFF${content}`, `---\nk: v\n---\n\uFEFF${content}`, `\uFEFF\uFEFF---\nk: v\n---\n\uFEFF\uFEFF${content}`]) {
+      const topic = await read(marked);
+      assert.deepEqual([topic.title, topic.goal, topic.elements, topic.sections], [plain.title, plain.goal, plain.elements, plain.sections], JSON.stringify(marked.slice(0, 12)));
+    }
+  });
+  await check('notices after a YAML header name the line of the file', async () => {
+    const topic = await read('---\nk: v\nl: w\n---\n# T\n\n## Parts\n\n### A\n\n- x: [y](#no)\n\n![i](x.png)\n');
+    assert.deepEqual(topic.warnings.map(w => /^Line (\d+)/.exec(w)[1]), ['1', '11', '13']);
+  });
+  await check('a text cut out of the file takes its link definitions along', async () => {
+    const topic = await read(['# T', '', 'See [the plan][p].', '', '## Why', '', 'As [agreed][q].', '', '## Parts', '', '### A', '', 'Per [the plan][p].', '',
+      '### B', '', '[p]: https://example.org/plan', '[q]: https://example.org/q', ''].join('\n'));
+    assert.equal(topic.goal, 'See [the plan][p].\n\n[p]: https://example.org/plan');
+    assert.equal(topic.sections[0].text, 'As [agreed][q].\n\n[q]: https://example.org/q');
+    assert.equal(element(topic, 'a').text, 'Per [the plan][p].\n\n[p]: https://example.org/plan');
+    assert.equal(element(topic, 'b').text, '[p]: https://example.org/plan\n[q]: https://example.org/q', 'not repeated where it stands');
+  });
+  await check('repeated definitions cannot blow up the answer', async () => {
+    const uses = Array.from({ length: 2000 }, (_, i) => `### E${i}\n\n[x][p]`).join('\n\n');
+    const topic = await read(`# T\n\n## Parts\n\n${uses}\n\n## Why\n\n[p]: https://example.org/${'a'.repeat(2000)}\n`);
+    const size = topic.elements.reduce((sum, e) => sum + e.text.length, 0);
+    assert.ok(size < 2000 * 6 + 70 * 1024, `${size}`);
+  });
+  await check('a heading without a usable id gets a notice on every level that has one', async () => {
+    const topic = await read('# ???\n\n## !!!\n\n### &&&\n\n#### ;;;\n');
+    const about = what => topic.warnings.filter(w => w.includes(`The ${what} `) && /no usable id/.test(w)).length;
+    assert.deepEqual([about('title'), about('section'), about('element')], [1, 1, 1], topic.warnings.join(' | '));
+  });
+  await check('of two nested items that are both close to a relation, both are named', async () => {
+    const lines = async list => (await read(`# T\n\n## Parts\n\n### A\n\n${list}\n`)).warnings.map(w => Number(/^Line (\d+)/.exec(w)[1]));
+    assert.deepEqual(await lines('- on: [x](#a).\n  - in: [y](#a).'), [7, 8]);
+    assert.deepEqual(await lines('- on: [x](#a)\n  - in: [y](#a)'), [7, 8]);
+    assert.deepEqual(await lines('- parent: text\n  - in: [y](#a)'), [8], 'one link, one notice');
+    assert.deepEqual(await lines('- parent\n  - in: [y](#a)'), [8]);
+  });
+  await check('only the first 10000 relations, references and assumptions are interpreted', async () => {
+    const { parseTopic, resolveTopic } = await import('./design-format.mjs');
+    const parsed = parseTopic(`# T\n\n## Parts\n\n### A\n\n${'- on: [a](#a)\n'.repeat(10003)}`);
+    assert.equal(parsed.elements[0].relations.length, 10000);
+    const { notices } = resolveTopic(parsed, { id: 'D-001', elementIdsOf: () => undefined, file: () => ({ state: 'ok', path: '' }), topicAt: () => null });
+    assert.ok(notices.strings().some(w => /first 10000 .*3 more/.test(w)), notices.strings().join(' | '));
+  });
+}
+
+// The text of a section: from its heading to its first element or the next section.
+function sectionOutline(text) {
+  return text.split(/^## /m).slice(1).map(part => {
+    const [title, ...body] = part.split('\n');
+    return { title, text: body.join('\n').split(/^### /m)[0].trim() };
+  });
+}
+
 async function theExample() {
   console.log('# 4. the example');
   const files = {};
@@ -272,6 +349,9 @@ async function theExample() {
       const got = topic.elements.map(({ text, ...rest }) => rest);
       assert.deepEqual(got, expected.elements);
       for (const item of topic.elements) assert.ok(example(file).includes(`### ${item.title}\n\n${item.text}`), `text of ${item.id}`);
+    });
+    await check(`${id}: the sections of the text`, () => {
+      assert.deepEqual(topic.sections.map(({ title, text }) => ({ title, text })), sectionOutline(example(file)));
     });
     await check(`${id}: open questions and assumptions`, () => {
       assert.deepEqual(topic.assumptions.map(a => a.text), expected.assumptions);
@@ -308,6 +388,7 @@ async function assumptionIds() {
     await structureRows();
     await theExample();
     await assumptionIds();
+    await sectionsAndTexts();
   } finally {
     await reader.close();
     fs.rmSync(root, { recursive: true, force: true });

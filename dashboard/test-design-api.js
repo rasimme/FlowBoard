@@ -9,6 +9,7 @@
  */
 
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -94,6 +95,10 @@ async function run({ api, base, projectsDir, cacheDbPath }) {
     assert.deepEqual(Object.keys(topic).sort(), TOPIC_KEYS);
     assert.equal(topic.content, bytes.toString('utf8'));
     assert.equal(topic.revision, sha(bytes));
+    assert.deepEqual(topic.sections, [
+      { id: 'open-questions', title: 'Open questions', text: '' },
+      { id: 'assumptions', title: 'Assumptions', text: '- Assumed.' },
+    ]);
     assert.deepEqual(topic.elements, [{ id: 'why', kind: 'question', title: 'Why?', text: '', relations: [], references: [] }]);
     assert.equal((await get('files', 'D-2')).id, 'D-002');
     assert.equal((await get('files', 'D-0002')).id, 'D-002');
@@ -264,7 +269,47 @@ async function run({ api, base, projectsDir, cacheDbPath }) {
     assert.equal((await api('GET', '/projects/elsewhere/design/D-001')).status, 404);
   });
 
-  console.log('# 6. names and visibility, as for the file API');
+  console.log('# 6. what is at the end of a way out of context/ makes no difference');
+  const ways = await make('ways');
+  fs.symlinkSync(outsideDir, path.join(ways, 'context/away'));
+  fs.symlinkSync(path.join(outsideDir, 'secret.md'), path.join(ways, 'context/there.md'));
+  fs.symlinkSync(path.join(outsideDir, 'gone.md'), path.join(ways, 'context/gone.md'));
+  fs.symlinkSync('../../outside', path.join(ways, 'context/relative'));
+  fs.symlinkSync('away', path.join(ways, 'context/twice'));
+  fs.symlinkSync('loop', path.join(ways, 'context/loop'));
+  const pairs = [['away/secret.md', 'away/gone.md'], ['there.md', 'gone.md'], ['relative/secret.md', 'relative/no/gone.md'],
+    ['twice/secret.md', 'twice/gone.md'], ['loop', 'loop/gone.md'], ['../PROJECT.md', '../gone.md']];
+  write(ways, 'PROJECT.md', 'x\n');
+  write(ways, 'context/D-001-refs.md', `# Refs\n\n## Parts\n\n### A\n\n${pairs.flat().map(r => `- file: [x](${r})`).join('\n')}\n`);
+  fs.symlinkSync(path.join(outsideDir, 'secret.md'), path.join(ways, 'context/D-002-there.md'));
+  fs.symlinkSync(path.join(outsideDir, 'gone.md'), path.join(ways, 'context/D-003-gone.md'));
+  await check('references out of context/ get one notice, whether there is something or not', async () => {
+    const { warnings } = await get('ways', 'D-001');
+    assert.equal(warnings.length, pairs.length * 2, warnings.join(' | '));
+    for (const warning of warnings) assert.match(warning, /leads outside context\/\.$/);
+  });
+  await check('and so does a topic file', async () => {
+    const [there, gone] = [await get('ways', 'D-002'), await get('ways', 'D-003')];
+    assert.deepEqual(there.warnings.filter(w => /context/.test(w)), ['The file does not lie in context/ and is not read.']);
+    assert.deepEqual(gone.warnings, there.warnings);
+  });
+  await check('a link to a pipe is not opened', async () => {
+    if (process.platform === 'win32') return;
+    const pipes = await make('pipes');
+    const pipe = path.join(pipes, 'context/pipe');
+    execFileSync('mkfifo', [pipe]);
+    fs.symlinkSync('pipe', path.join(pipes, 'context/D-001-pipe.md'));
+    let answer;
+    try {
+      answer = await (await fetch(`${base}/api/projects/pipes/design/D-001`, { signal: AbortSignal.timeout(5000) })).json();
+    } finally {
+      // Releases a read that waits on the pipe, if the server did open it.
+      try { fs.closeSync(fs.openSync(pipe, fs.constants.O_WRONLY | fs.constants.O_NONBLOCK)); } catch { /* nobody reads */ }
+    }
+    assert.ok(has(answer.warnings, /not a regular file/), answer.warnings.join(' | '));
+  });
+
+  console.log('# 7. names and visibility, as for the file API');
   await check('unknown topic, unknown project and invalid project name', async () => {
     for (const id of ['D-999', 'd-002', 'D-002-two', 'x', '..%2f..%2fPROJECT.md', 'D-002%00']) {
       const answer = await api('GET', `/projects/files/design/${id}`);

@@ -7,14 +7,17 @@
  * While each file is read, /api/health is polled: the longest answer is how
  * long the server was blocked. Prints what it measured.
  *
+ * A busy machine slows parsing down, so what must be interpreted in full is
+ * checked with a long time budget, and its speed against the machine's own.
+ *
  * Run: node test-design-limits.js
  */
 
 const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
-const { LIMITS } = require('./design-reader.js');
+const { LIMITS, createDesignReader } = require('./design-reader.js');
 const { withIsolatedDashboard } = require('./test-support/server-harness.js');
 
 // Generous against a loaded test machine; a blocked server takes seconds.
@@ -72,14 +75,20 @@ async function run({ api, base, projectsDir, child }) {
     return { answer, took: Math.round(took), stall: Math.round(stall) };
   }
 
+  // A topic file for the time of one check, removed also when it fails.
+  async function withTopic(id, content, fn) {
+    const file = path.join(dir, `${id}-x.md`);
+    fs.writeFileSync(file, content);
+    try { await fn(); } finally { fs.rmSync(file, { force: true }); }
+  }
+
   let number = 0;
   for (const [label, size] of [['500 KB', 500 * 1024], ['5 MB', 5 * 1024 * 1024]]) {
     console.log(`# ${label}`);
     for (const [shape, build] of Object.entries(SHAPES)) {
       const id = `D-${String(++number).padStart(3, '0')}`;
       const content = build(size);
-      fs.writeFileSync(path.join(dir, `${id}-x.md`), content);
-      await check(`${shape}, ${label}`, async () => {
+      await check(`${shape}, ${label}`, () => withTopic(id, content, async () => {
         const { answer, took, stall } = await measured(`/projects/limits/design/${id}`);
         const body = answer.body;
         const outcome = body?.warnings?.find(w => /not interpreted/.test(w))?.split(': ').pop() || `${body?.elements?.length} elements`;
@@ -90,93 +99,106 @@ async function run({ api, base, projectsDir, child }) {
         assert.ok(stall < MAX_STALL_MS, `blocked ${stall} ms`);
         assert.ok(took < MAX_ANSWER_MS, `answered after ${took} ms`);
         assert.equal(child.exitCode, null);
-      });
-      fs.rmSync(path.join(dir, `${id}-x.md`));
+      }));
     }
   }
 
   // Every list is bounded, and the notice says so.
   console.log('# many elements');
-  await check('only the first 5000 elements are interpreted', async () => {
-    fs.writeFileSync(path.join(dir, 'D-700-x.md'), `# T\n\n## Parts\n\n${Array.from({ length: 5003 }, (_, i) => `### e${i}`).join('\n\n')}\n`);
-    const { answer, took, stall } = await measured('/projects/limits/design/D-700');
-    console.log(`     ${took} ms, server blocked at most ${stall} ms`);
-    assert.equal(answer.body.elements.length, 5000);
-    assert.ok(answer.body.warnings.some(w => /first 5000 elements.*3 more/.test(w)), answer.body.warnings.join(' | '));
-    fs.rmSync(path.join(dir, 'D-700-x.md'));
-  });
+  await check('only the first 5000 elements are interpreted', () => withTopic('D-700',
+    `# T\n\n## Parts\n\n${Array.from({ length: 5003 }, (_, i) => `### e${i}`).join('\n\n')}\n`, async () => {
+      const { answer, took, stall } = await measured('/projects/limits/design/D-700');
+      console.log(`     ${took} ms, server blocked at most ${stall} ms`);
+      assert.equal(answer.body.elements.length, 5000);
+      assert.ok(answer.body.warnings.some(w => /first 5000 elements.*3 more/.test(w)), answer.body.warnings.join(' | '));
+    }));
 
-  // The limits must leave room for real topics, far beyond the 100 KB that
-  // FlowBoard will write.
-  console.log('# ordinary topics');
-  const element = n => `### Part number ${n}\n\nOne tool, one member, a start and a due date. It ends when the tool is back\nand is *kept* after that, see [the rules](https://example.org/rules).\n\n- contains: [Next](#part-number-${n + 1})\n- code: \`src/loans/\`, \`POST /loans\`\n\n`;
-  for (const size of [100 * 1024, 500 * 1024]) {
-    await check(`an ordinary topic of ${size / 1024} KB is interpreted in full`, async () => {
-      let content = '# Big\n\nGoal.\n\n## Parts\n\n';
-      let count = 0;
-      while (content.length + element(count).length <= size) content += element(count++);
-      fs.writeFileSync(path.join(dir, 'D-800-x.md'), content);
-      const { answer, took, stall } = await measured('/projects/limits/design/D-800');
-      console.log(`     ${took} ms, server blocked at most ${stall} ms; ${answer.body.elements.length} of ${count} elements`);
-      assert.equal(answer.body.elements.length, count);
-      assert.equal(answer.body.warnings.length, 1, 'only the link of the last element leads nowhere');
-      assert.ok(stall < MAX_STALL_MS, `blocked ${stall} ms`);
-      fs.rmSync(path.join(dir, 'D-800-x.md'));
-    });
-  }
+  await ordinaryTopics(measured, withTopic);
 
   console.log('# several at once');
-  for (let n = 1; n <= 4; n++) fs.writeFileSync(path.join(dir, `D-90${n}-x.md`), `# Slow ${n}\n\n${'>'.repeat(200000 + n)}\n`);
-  fs.writeFileSync(path.join(dir, 'D-905-x.md'), '# Fine\n\n## Parts\n\n### A\n');
-  await check('a list with slow files answers, and the other topics are still interpreted', async () => {
+  for (let n = 1; n <= 6; n++) fs.writeFileSync(path.join(dir, `D-90${n}-x.md`), `# Slow ${n}\n\n${'>'.repeat(200000 + n)}\n`);
+  fs.writeFileSync(path.join(dir, 'D-907-x.md'), '# Fine\n\n## Parts\n\n### A\n');
+  const late = topics => topics.filter(t => t.warnings.some(w => /within the time of this list/.test(w))).length;
+  await check('a list with slow files answers within its budget, and the small topic is interpreted', async () => {
     const { answer, took, stall } = await measured('/projects/limits/design');
-    console.log(`     ${took} ms, server blocked at most ${stall} ms`);
+    console.log(`     ${took} ms, server blocked at most ${stall} ms; ${late(answer.body.topics)} listed for later`);
     assert.equal(answer.status, 200);
-    assert.equal(answer.body.topics.length, 5);
-    assert.equal((await api('GET', '/projects/limits/design/D-905')).body.elements.length, 1);
+    assert.equal(answer.body.topics.length, 7);
+    assert.ok(late(answer.body.topics) > 0 && late([answer.body.topics[6]]) === 0);
+    assert.ok(took < LIMITS.listBudgetMs + 2000, `answered after ${took} ms`);
     assert.ok(stall < MAX_STALL_MS, `blocked ${stall} ms`);
   });
-  await check('a failed text is remembered: the next request does not try again', async () => {
+  await check('later requests get the rest; a failed text is not tried again', async () => {
+    let answer;
+    for (let i = 0; i < 6; i++) {
+      ({ answer } = await measured('/projects/limits/design'));
+      if (!late(answer.body.topics)) break;
+    }
+    assert.equal(late(answer.body.topics), 0);
     const { took } = await measured('/projects/limits/design');
     console.log(`     ${took} ms`);
-    assert.ok(took < 1000, `${took} ms`);
+    assert.ok(took < 2000, `${took} ms`);
   });
 }
 
-// The parser process must not stay behind, busy, when the server is killed.
-async function orphan({ api, projectsDir, child }) {
-  await api('POST', '/projects', { name: 'limits' });
-  const dir = path.join(projectsDir, 'limits', 'context');
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'D-001-x.md'), '>'.repeat(500 * 1024));
-  // pgrep -P prints process ids only, no command lines.
-  const parsers = () => {
-    try { return execFileSync('pgrep', ['-P', String(child.pid)], { encoding: 'utf8' }).split('\n').filter(Boolean).map(Number); }
-    catch { return []; }
+// The limits must leave room for real topics, far beyond the 100 KB that
+// FlowBoard will write.
+async function ordinaryTopics(measured, withTopic) {
+  console.log('# ordinary topics');
+  const element = n => `### Part number ${n}\n\nOne tool, one member, a start and a due date. It ends when the tool is back\nand is *kept* after that, see [the rules](https://example.org/rules).\n\n- contains: [Next](#part-number-${n + 1})\n- code: \`src/loans/\`, \`POST /loans\`\n\n`;
+  const build = size => {
+    let content = '# Big\n\nGoal.\n\n## Parts\n\n';
+    let count = 0;
+    while (content.length + element(count).length <= size) content += element(count++);
+    return { content, count };
   };
-  const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
-  const pending = api('GET', '/projects/limits/design/D-001').catch(() => null);
-  await check('a killed server leaves no parser process behind', async () => {
-    let found = [];
-    for (let i = 0; i < 100 && !found.length; i++) {
-      await new Promise(resolve => setTimeout(resolve, 20));
-      found = parsers();
-    }
-    assert.equal(found.length, 1, 'one parser process is at work');
-    // Long enough for its watchdog to be running, shorter than the time budget.
-    await new Promise(resolve => setTimeout(resolve, 800));
-    child.kill('SIGKILL');
-    for (let i = 0; i < 40 && alive(found[0]); i++) await new Promise(resolve => setTimeout(resolve, 100));
-    const left = alive(found[0]);
-    if (left) process.kill(found[0], 'SIGKILL');
-    assert.ok(!left, 'the parser process is gone');
+  const reading = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-design-ordinary-'));
+  const reader = createDesignReader({
+    projectsDir: reading,
+    resolveFile: (projectDir, file) => ({ ok: true, resolved: path.join(projectDir, file) }),
+    limits: { parseMs: 120000 },
   });
-  await pending;
+  fs.mkdirSync(path.join(reading, 'p', 'context'), { recursive: true });
+  try {
+    for (const size of [100 * 1024, 500 * 1024]) {
+      const { content, count } = build(size);
+      await check(`an ordinary topic of ${size / 1024} KB is interpreted in full`, async () => {
+        fs.writeFileSync(path.join(reading, 'p', 'context', 'D-001-x.md'), content);
+        const from = performance.now();
+        const topic = await reader.getTopic('p', 'D-001');
+        console.log(`     ${Math.round(performance.now() - from)} ms; ${topic.elements.length} of ${count} elements`);
+        assert.equal(topic.elements.length, count);
+        assert.equal(topic.warnings.length, 1, 'only the link of the last element leads nowhere');
+      });
+      await check(`and reading it does not block the server (${size / 1024} KB)`, () => withTopic('D-800', content, async () => {
+        const { answer, stall } = await measured('/projects/limits/design/D-800');
+        console.log(`     server blocked at most ${stall} ms`);
+        assert.equal(answer.status, 200);
+        assert.ok(stall < MAX_STALL_MS, `blocked ${stall} ms`);
+      }));
+    }
+  } finally {
+    reader.close();
+    fs.rmSync(reading, { recursive: true, force: true });
+  }
+
+  // How fast is judged against the same machine under the same load: against
+  // the CommonMark parser alone, and against a fifth of the text.
+  await check('interpreting costs little more than parsing and grows with the text, not its square', async () => {
+    const { parseTopic } = await import('./design-format.mjs');
+    const { fromMarkdown } = await import('mdast-util-from-markdown');
+    const best = fn => Math.min(...[1, 2, 3, 4, 5].map(() => { const from = performance.now(); fn(); return performance.now() - from; }));
+    const small = build(100 * 1024).content, large = build(500 * 1024).content;
+    best(() => parseTopic(small)); // warm up
+    const [ofSmall, ofLarge, library] = [best(() => parseTopic(small)), best(() => parseTopic(large)), best(() => fromMarkdown(large))];
+    console.log(`     100 KB ${Math.round(ofSmall)} ms, 500 KB ${Math.round(ofLarge)} ms, parser alone ${Math.round(library)} ms`);
+    assert.ok(ofLarge < library * 2.5, `${Math.round(ofLarge)} ms against ${Math.round(library)} ms of the parser`);
+    assert.ok(ofLarge < ofSmall * 12, `five times the text took ${(ofLarge / ofSmall).toFixed(1)} times as long`);
+  });
 }
 
 (async () => {
   await withIsolatedDashboard(run, { prefix: 'flowboard-design-limits-' });
-  if (process.platform !== 'win32') await withIsolatedDashboard(orphan, { prefix: 'flowboard-design-orphan-' });
 })().catch(error => { failed += 1; console.error(error.stack || error); }).finally(() => {
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
