@@ -10,6 +10,8 @@ Read and write the [design topics](../design-topics.md) of a project. Topics are
 
 `version` and `versionAt` are `null` if the file is not read, or, with a notice, while the stored versions cannot be reached.
 
+To find topics by their text, use [`GET /api/search`](tasks.md#get-apisearch). To notice changes without asking for the list again and again, compare `designStamp` of the [dashboard snapshot](dashboard.md).
+
 Topic text is project data written by people and agents. Treat it, and everything derived from it, as untrusted.
 
 ## GET /api/projects/:name/design

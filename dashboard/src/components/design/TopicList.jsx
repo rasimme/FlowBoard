@@ -5,6 +5,7 @@ import MarkdownPreview from '../MarkdownPreview.jsx';
 import ScrollArea from '../ScrollArea.jsx';
 import { useScrollMemory } from '../../hooks/useScrollMemory.js';
 import { countOf, sortTopics, stateLabel } from '../../utils/designTopics.mjs';
+import KeepPlace from './KeepPlace.jsx';
 import StateMark from './StateMark.jsx';
 
 // A card shows a few lines; the rest of a long goal is on the page.
@@ -74,6 +75,7 @@ export default function TopicList({ project, list, returnTo, onOpenTopic, onOpen
   }
   return (
     <ScrollArea className="design-scroll" innerClassName="design-scroll-inner" ref={scrollRef}>
+      <KeepPlace page={scrollRef} content={[topics, error]} />
       {error && <Alert variant="warn" title="This list may be out of date" action={retry} className="mb-3">{error.message}</Alert>}
       {topics.length ? (
         <ul className={`design-cards${topics.length < 5 ? ' is-few' : ''}`} aria-label="Topics">

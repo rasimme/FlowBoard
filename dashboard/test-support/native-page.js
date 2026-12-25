@@ -6,6 +6,12 @@
  * `npm run build:plugin` in the repository root; `bundleDir()` is null without.
  *
  * `?theme=light` or `?theme=dark` gives the page the colors of a host (T-543-10).
+ *
+ * Its navigation does what the Control UI's does (T-543-11): `openPage` puts the
+ * parameters as `p.<name>` in the address, as a new step or in place of the
+ * current one, and every change of the address, also by the back button, updates
+ * the page with the parameters as `props`. In the page, `hostPage` can send an
+ * update without a change, and take the page off the screen and mount it again.
  */
 
 const assert = require('node:assert/strict');
@@ -65,10 +71,29 @@ const host = {
   ui: { registerNavigation: none, registerPage: page => { pages[page.id] = page; return () => {}; }, registerWidget: none, registerPanel: none },
   connection: { connected: true },
   subscribe: none,
-  navigation: {},
+  navigation: {
+    openPage({ id, params = {} }, { replace = false, preserveSearch = false } = {}) {
+      const search = new URLSearchParams(preserveSearch ? location.search : [...new URLSearchParams(location.search)].filter(([name]) => !name.startsWith('p.')));
+      search.set('plugin', 'flowboard');
+      search.set('id', id);
+      for (const [name, value] of Object.entries(params)) search.set('p.' + name, value);
+      history[replace ? 'replaceState' : 'pushState']({}, '', '?' + search);
+      queueMicrotask(update);
+    },
+  },
+};
+const context = () => ({ host, presented: true, props: Object.fromEntries([...new URLSearchParams(location.search)].filter(([name]) => name.startsWith('p.')).map(([name, value]) => [name.slice(2), value])) });
+let view = null;
+const update = () => view?.update(context());
+addEventListener('popstate', update);
+window.hostPage = {
+  update,
+  open: params => host.navigation.openPage({ id: 'flowboard', params }),
+  leave() { view.dispose(); view = null; },
+  mount() { view = pages.flowboard.mount(document.getElementById('page'), context()); },
 };
 plugin.activate(host);
-pages.flowboard.mount(document.getElementById('page'), { props: {}, host });`;
+window.hostPage.mount();`;
   return listen((req, res) => {
     const send = (type, body) => {
       // Like the Control UI, the page may load images from any https address,

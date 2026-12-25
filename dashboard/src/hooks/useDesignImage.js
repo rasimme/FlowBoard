@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../utils/apiFetch.js';
 
 export const DAMAGED = 'This image cannot be displayed: the file may be damaged.';
@@ -11,11 +11,15 @@ export const DAMAGED = 'This image cannot be displayed: the file may be damaged.
  */
 export function useDesignImage(projectName, { topic, path, size, replaced }, wanted = true) {
   const [shown, setShown] = useState({});
+  const showing = useRef(null);
 
   useEffect(() => {
     if (!wanted) return undefined;
     const controller = new AbortController();
-    setShown({});
+    // The same path again: what is shown stays until the new image is there.
+    const key = `${projectName}/${topic}/${path}`;
+    if (showing.current !== key) setShown({});
+    showing.current = key;
     (async () => {
       try {
         const res = await apiFetch(`/api/projects/${projectName}/design/${topic}/assets?path=${encodeURIComponent(path)}`, { signal: controller.signal });

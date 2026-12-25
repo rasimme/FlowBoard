@@ -13,6 +13,8 @@ const { addStandings } = require('./design-feedback.js');
 const { refusal } = require('./design-files.js');
 const { IMAGE_MAX_BYTES, createDesignImages } = require('./design-images.js');
 const { createDesignReader } = require('./design-reader.js');
+const { createDesignSearch } = require('./design-search.js');
+const { designStamp } = require('./design-stamp.js');
 const { createDesignVersions } = require('./design-versions.js');
 const { TOO_LARGE, createDesignWriter } = require('./design-writer.js');
 
@@ -138,7 +140,10 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
     res.status(201).json(images.write(name, projectDir, topic.id, req.body));
   }));
 
-  return { reader, writer, versions, images, projectFound };
+  const { search } = createDesignSearch({ reader, limits: limits?.search });
+  // What a view compares to notice a change, see design-stamp.js.
+  const stamp = project => (projectFound(project) ? designStamp(path.join(projectsDir, project), taskStandings(project)) : null);
+  return { reader, writer, versions, images, projectFound, search, stamp };
 }
 
 module.exports = { hasOwnParser, registerDesignRoutes };

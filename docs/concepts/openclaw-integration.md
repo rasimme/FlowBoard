@@ -203,6 +203,12 @@ on screen through `ui.focus`. Its own poll stays only as a safety net at the 30 
 changes the digest above deliberately ignores. The standalone dashboard has no push source and keeps
 its adaptive 5–30 s poll.
 
+Changes of [design topics](design-topics.md) do not come from the change poll. While the list of
+topics or one of them is on screen, the page asks for its snapshot at least every 10 s, inside OpenClaw as well as standalone,
+and `designStamp` in it says whether to read them again (T-543-11). So it works the same for an
+operator without `operator.write`, whose page cannot report what is on screen, and a tab in the
+background asks for nothing.
+
 ## What the operator is trusting
 
 A native plugin bundle runs unsandboxed in the Control UI origin with the signed-in operator's
@@ -248,9 +254,7 @@ The contract, decided in [ADR-0038](../adr/0038-workboard-coexistence-flowboard-
   note, never evidence about the task, and FlowBoard never reads it back.
 - **Link shape** (T-487-8): the Control UI deep link
   `/plugin?plugin=flowboard&id=flowboard&p.project=<name>&p.task=<id>`, or the standalone dashboard
-  URL where the native page is unavailable. The page reads `p.project` and `p.task` and opens that
-  task. The standalone SPA has no URL routing for a task, so the standalone dashboard URL opens
-  FlowBoard without preselecting it.
+  URL with `?project=<name>&task=<id>` where the native page is unavailable. Both open that task.
 
 ## Compatibility
 

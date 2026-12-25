@@ -22,6 +22,7 @@ project. Each entry in `projects` carries the same `activity` object as
   "activeProject": null,
   "viewedProject": null,
   "tasks": [],
+  "designStamp": null,
   "sections": {
     "projects": { "ok": true, "data": [] },
     "agents": { "ok": true, "data": [] },
@@ -38,6 +39,13 @@ Successful sections always include typed `data`: arrays for `projects`,
 are the compatibility read model; there is no second nested `snapshot` envelope.
 The existing project, agent, status, and task endpoints remain the canonical
 compatibility surface for agents and other clients.
+
+`designStamp` is a short text that changes when the [design topics](design.md)
+of `viewedProject` look different (T-543-11): a topic file, an image below
+`context/` or the names there changed, on whatever way, or what tasks say about
+a topic. It is made without reading a file, and reading topics never changes
+it. `null` means there are no topics, or that it could not be made. Compare it,
+nothing else can be told from it.
 
 The response includes a quoted SHA-256 digest in the `ETag` header. The digest
 covers the snapshot read model and remains stable when only `generatedAt`

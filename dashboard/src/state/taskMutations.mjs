@@ -53,6 +53,11 @@ async function apiRequest(url, method, body) {
 async function mutate(project, taskId, optimisticPatch, mutationFn, { requireCanonicalTask = false } = {}) {
   if (!project) return { ok: false, error: 'No active project' }
 
+  // T-543-11: the board can show another project when the answer comes. It has
+  // tasks with the same numbers, so nothing of this one may reach it.
+  const board = bridge.getCurrentProject()
+  const onBoard = () => bridge.getCurrentProject() === board
+
   // Snapshot for rollback
   const tasks = bridge.getTasks()
   const snap = state.snapshotTask(tasks, taskId)
@@ -74,6 +79,8 @@ async function mutate(project, taskId, optimisticPatch, mutationFn, { requireCan
       validateTaskPayload(result.task, `/projects/${project}/tasks/${taskId}`)
     }
 
+    if (!onBoard()) return { ok: true, task: result.task }
+
     // Merge server response
     const currentTasks = bridge.getTasks()
     const next = state.applyTaskResponse(currentTasks, result)
@@ -86,6 +93,8 @@ async function mutate(project, taskId, optimisticPatch, mutationFn, { requireCan
 
     return { ok: true, task: result.task }
   } catch (err) {
+    if (!onBoard()) return { ok: false, error: err.message }
+
     // Field-aware rollback: a poll or another agent may have published a
     // newer value while this request was in flight.  Restoring the complete
     // snapshot would erase that external state.

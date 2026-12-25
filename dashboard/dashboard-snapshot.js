@@ -52,6 +52,7 @@ function buildDashboardSnapshot({
   listAgents,
   getStatus,
   listTasks,
+  designStamp = () => null,
 }) {
   if (typeof listProjects !== 'function' || typeof listAgents !== 'function'
     || typeof getStatus !== 'function' || typeof listTasks !== 'function') {
@@ -96,7 +97,10 @@ function buildDashboardSnapshot({
   // empty success: callers inspect `sections` before committing these values.
   const tasks = sections.tasks.ok ? sections.tasks.data : [];
   const snapshotStatus = sections.status.ok ? sections.status.data : null;
-  const data = { projects, agents, status: snapshotStatus, activeProject, viewedProject, tasks };
+  // T-543-11: changes when the design topics of the viewed project do. A view of
+  // them is all that needs it, so a failure is no failed section.
+  const design = readSection(() => (viewedProject ? designStamp(viewedProject) : null));
+  const data = { projects, agents, status: snapshotStatus, activeProject, viewedProject, tasks, designStamp: design.ok ? design.data : null };
 
   return {
     ok: true,

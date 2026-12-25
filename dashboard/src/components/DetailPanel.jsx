@@ -21,6 +21,7 @@ import useTaskActions from '../hooks/useTaskActions.jsx';
 import { isActivelyClaimed, ownerLabel } from '../utils/formatting.js';
 import { buildRoutableAgentRows } from '../utils/activeAgents.js';
 import { getTasks, replaceTasks } from '../state/appStateBridge.mjs';
+import { getState } from '../state/appStore.mjs';
 import { applyTaskResponse, patchTask } from '../state/taskState.mjs';
 import { apiJson as apiFetch } from '../utils/apiFetch.js';
 import { fetchTasksForProject } from '../utils/dashboardApi.js';
@@ -230,6 +231,12 @@ export default function DetailPanel() {
   // sidebar width (which is responsive — `w-full max-w-[480px]` — not a
   // fixed value we could hard-code).
   const panelRef = useRef(null);
+  // T-543-11: one object each time the panel is opened, with the project the task
+  // belongs to. An answer that comes late belongs to the opening it was asked in:
+  // every project has a T-001, and the next task can be open by then.
+  const [opened, setOpened] = useState(null);
+  const openedRef = useRef(null);
+  openedRef.current = taskId === null ? null : opened;
   // T-161-4 Activity Feed: sticky-to-bottom flag. Starts true so the
   // feed anchors to the latest entry on first open, but flips to false
   // as soon as the user scrolls up, which stops the 12 s poll from
@@ -251,6 +258,7 @@ export default function DetailPanel() {
     setIsEditingTitle(false);
     setIsEditingDescription(false);
     setArchiveConfirmOpen(false);
+    setMoveModalOpen(false);
     setHeaderPopover({ type: null, rect: null, panelWidth: null });
     setRoutePopover({ open: false, rect: null });
     setEditTitle('');
@@ -265,6 +273,7 @@ export default function DetailPanel() {
   // used by sibling React surfaces (task cards, ActiveAgentsBar, Files back-to-task).
   useEffect(() => {
     const handler = (id) => {
+      setOpened({ project: getState().viewedProject, id });
       setTaskId(id);
       setTask(null);
       setFeed([]);
@@ -280,6 +289,12 @@ export default function DetailPanel() {
   // --- Fetch task when taskId changes ---
   useEffect(() => {
     if (!taskId || !project) return;
+    // T-543-11: the back button or a link can change the project below the open
+    // panel. The same number is another task there.
+    if (opened?.project !== project) {
+      close();
+      return;
+    }
     let cancelled = false;
     const controller = new AbortController();
 
@@ -302,7 +317,7 @@ export default function DetailPanel() {
       cancelled = true;
       controller.abort(new DOMException('Detail task changed', 'AbortError'));
     };
-  }, [taskId, project]);
+  }, [taskId, project, opened]);
 
   // T-295: keep the open panel in sync with live task state. The panel held
   // task as a one-shot snapshot, so an external/poll update (e.g. another
@@ -343,6 +358,7 @@ export default function DetailPanel() {
         apiFetch(`/projects/${project}/tasks/${taskId}/events`),
       ]);
       if (isAuthHalted()) return;
+      if (openedRef.current !== opened) return;
 
       if (
         commentsResult.status === 'rejected' ||
@@ -378,7 +394,7 @@ export default function DetailPanel() {
     } catch {
       // silently ignore poll errors
     }
-  }, [authHalted, taskId, project]);
+  }, [authHalted, taskId, project, opened]);
 
   // Load activity once task is loaded, then poll every 12s
   useEffect(() => {
@@ -439,7 +455,16 @@ export default function DetailPanel() {
     resetPanelOverlays();
   }
 
+  // For what runs after an answer: `opened` and `project` are those of the click.
+  const isStillOpen = () => openedRef.current === opened;
+  const showsSameTask = () => openedRef.current?.project === project && openedRef.current.id === taskId;
+  const isOnBoard = () => getState().viewedProject === project;
+  function closeAfterAnswer() {
+    if (isStillOpen()) close();
+  }
+
   function addSyntheticItem(type, message) {
+    if (!isStillOpen()) return;
     setSyntheticItems((prev) => [
       ...prev,
       { type, message, author: currentHumanAuthor(), timestamp: new Date().toISOString() },
@@ -448,23 +473,28 @@ export default function DetailPanel() {
 
   function syncPanelTask(nextTask) {
     if (!nextTask) return null;
-    setTask(nextTask);
-    taskRef.current = nextTask;
-    replaceTasks(patchTask(getTasks(), nextTask.id, nextTask));
+    if (showsSameTask()) {
+      setTask(nextTask);
+      taskRef.current = nextTask;
+    }
+    if (isOnBoard()) replaceTasks(patchTask(getTasks(), nextTask.id, nextTask));
     return nextTask;
   }
 
   function mergeTaskResponse(res, baseTask = taskRef.current) {
     if (!baseTask && !res?.task) return null;
     const merged = res?.task ? { ...(baseTask || {}), ...res.task } : baseTask;
-    setTask(merged);
-    taskRef.current = merged;
-    replaceTasks(applyTaskResponse(getTasks(), res));
+    if (showsSameTask()) {
+      setTask(merged);
+      taskRef.current = merged;
+    }
+    if (isOnBoard()) replaceTasks(applyTaskResponse(getTasks(), res));
     return merged;
   }
 
   async function refreshSharedTasks() {
     const tasks = await refreshTasks(project);
+    if (!showsSameTask()) return tasks;
     const current = taskRef.current;
     const fresh = current ? tasks?.find((x) => x.id === current.id) : null;
     if (fresh) {
@@ -718,9 +748,10 @@ export default function DetailPanel() {
       const res = await apiFetch(`/projects/${project}/specs/${t.id}`, { method: 'POST' });
       if (res?.ok && res.specFile) {
         syncPanelTask({ ...t, specFile: res.specFile });
+        showToast(`Spec created for ${t.id}`, 'success');
+        if (!isStillOpen()) return;
         dispatch({ pendingSpecFromPanel: true });
         openSpec(res.specFile, t.id);
-        showToast(`Spec created for ${t.id}`, 'success');
         close();
       }
     } catch (err) {
@@ -759,7 +790,7 @@ export default function DetailPanel() {
       if (res?.error) throw new Error(res.error);
       mergeTaskResponse(res, t);
       showToast(`${t.id} archived`, 'success');
-      close();
+      closeAfterAnswer();
     } catch (err) {
       showToast('Archive failed: ' + (err.message || 'Unknown'), 'error');
     }
@@ -779,7 +810,7 @@ export default function DetailPanel() {
       if (res?.error) throw new Error(res.error);
       mergeTaskResponse(res, t);
       showToast(`${t.id} restored`, 'success');
-      close();
+      closeAfterAnswer();
     } catch (err) {
       showToast('Restore failed: ' + (err.message || 'Unknown'), 'error');
     }
@@ -797,7 +828,7 @@ export default function DetailPanel() {
       if (res?.error) throw new Error(res.error);
       mergeTaskResponse(res, t);
       showToast(`${t.id} moved to Trash`, 'success');
-      close();
+      closeAfterAnswer();
     } catch (err) {
       showToast('Delete failed: ' + (err.message || 'Unknown'), 'error');
     }
@@ -875,7 +906,9 @@ export default function DetailPanel() {
         body: { message: text, author: currentHumanAuthor() },
       });
       if (!result?.error) {
-        setComment('');
+        // Also after closing: the text must not wait at the next task. What was typed
+        // since then stays.
+        setComment(before => (before.trim() === text ? '' : before));
         showToast('Comment sent', 'success');
         loadActivity();
       } else {
@@ -1372,6 +1405,10 @@ export default function DetailPanel() {
           project={project}
           projects={state?.projects || []}
           onDone={({ type, task: result, toProject }) => {
+            if (!isStillOpen()) {
+              refreshTasks(project); // nobody is taken anywhere, but the board is right
+              return;
+            }
             close();
             if (type === 'move' && toProject) {
               viewProject(toProject); // project switch reloads the board
