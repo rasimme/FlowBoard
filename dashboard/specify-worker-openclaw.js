@@ -128,7 +128,9 @@ function createToollessAdapter(opts = {}) {
       });
       if (result.state === STATES.OK) return result.reply;
       const hint = {
-        [STATES.NOT_CONFIGURED]: ' — set SPECIFY_OPENCLAW_CLI to the binary path',
+        [STATES.NOT_CONFIGURED]: result.missing === 'cli'
+          ? ' — set SPECIFY_OPENCLAW_CLI to the binary path'
+          : ' — sign in to it with `openclaw models auth`, or see SPECIFY_WORKER_ALLOW_TOOLS',
         [STATES.PROMPT_TOO_LARGE]: ' — reduce the number or size of the selected notes',
         [STATES.TOOLS_NOT_DISABLEABLE]: ' — update OpenClaw, or see SPECIFY_WORKER_ALLOW_TOOLS',
       }[result.state] || '';

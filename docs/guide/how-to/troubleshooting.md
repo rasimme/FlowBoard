@@ -161,6 +161,22 @@ If the dashboard had already loaded, FlowBoard keeps the last valid board visibl
 
 `No projects` means something different: `/api/projects` completed successfully with HTTP 2xx and returned a schema-valid empty project list.
 
+## Specify says that a step cannot run without tools
+
+Specify asks a model of your OpenClaw without giving it tools, because it reads
+notes anyone may have written. The message names what is missing:
+
+- **OpenClaw has no credentials of its own for this model.** The only login
+  belongs to another program, for example Claude CLI, which can only run full
+  agent turns. Sign in to the provider with `openclaw models auth`, or set
+  `SPECIFY_WORKER_AGENT` to an agent whose model has credentials in OpenClaw.
+- **This OpenClaw version can run only its default agent without tools.** Update
+  OpenClaw to 2026.8.1 or newer, or remove `SPECIFY_WORKER_AGENT`.
+
+If neither is possible, `SPECIFY_WORKER_ALLOW_TOOLS=true` brings back full agent
+turns. The agent then reads the notes with all its tools, so use it only with
+notes you trust.
+
 ## See also
 
 - [Getting started](../getting-started.md)

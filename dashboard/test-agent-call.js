@@ -161,12 +161,18 @@ async function answers() {
     assert.equal((await ask(install({ flood: true }))).state, 'unreadable-reply');
   });
   await check('an error of the host is passed on in one line, without the prompt', async () => {
-    const current = await ask(install({ exitCode: 1, stdout: '{"ok":false,"error":{"type":"cli_error","message":"No credentials for the model"}}' }));
-    assert.deepEqual([current.state, /No credentials for the model/.test(current.message)], ['failed', true]);
+    const current = await ask(install({ exitCode: 1, stdout: '{"ok":false,"error":{"type":"cli_error","message":"The model is overloaded"}}' }));
+    assert.deepEqual([current.state, /The model is overloaded/.test(current.message)], ['failed', true]);
     const older = await ask(install({ host: 'oldest', exitCode: 1, stderr: 'Error: Gateway is not running\n    at main\n' }));
     assert.equal(older.state, 'failed');
     assert.match(older.message, /Gateway is not running$/);
     assert.doesNotMatch(older.message, /Say whether/);
+  });
+  await check('a model without credentials of its own is not configured', async () => {
+    const message = 'No API key found for provider \\"anthropic\\". Auth store: /somewhere';
+    const result = await ask(install({ exitCode: 1, stdout: `{"ok":false,"error":{"message":"${message}"}}` }));
+    assert.deepEqual([result.state, result.missing], ['not-configured', 'credentials']);
+    assert.match(result.message, /provider "anthropic"$/);
   });
   await check('a host that stops waiting for the model counts as timed out', async () => {
     assert.equal((await ask(install({ exitCode: 1, stderr: 'Error: gateway request timed out after 120000ms' }))).state, 'timed-out');

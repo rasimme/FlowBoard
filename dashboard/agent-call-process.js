@@ -58,6 +58,7 @@ function stop(reason) {
 }
 
 function run({ cli, args, input, timeoutMs, maxOutputBytes }) {
+  if (reported) return; // told to end before there was anything to run
   try {
     child = spawn(cli, args, { detached: !WINDOWS, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
   } catch (error) {

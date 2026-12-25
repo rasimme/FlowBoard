@@ -42,8 +42,9 @@ All environment variables read by the FlowBoard server (`dashboard/server.js`), 
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `SPECIFY_WORKER_AGENT` | `main` | OpenClaw agent id the CLI worker adapter runs Specify steps on. The default targets the `main` agent (exists on every install — zero setup). Point it at a dedicated lean agent if desired. |
-| `SPECIFY_WORKER_TIMEOUT` | `90` | Per-step worker timeout in seconds, passed to `openclaw agent --timeout`. The adapter kills the process 15s after that. |
+| `SPECIFY_WORKER_AGENT` | `main` | OpenClaw agent whose model and credentials answer Specify steps. The default exists on every install (zero setup). The agent's tools, workspace files and conversations are not used (ADR-0050). Another agent than `main` needs OpenClaw 2026.8.1 or newer. |
+| `SPECIFY_WORKER_TIMEOUT` | `90` | Per-step worker timeout in seconds. The OpenClaw CLI and everything it started are ended 15s after that. OpenClaw itself gives up on a model after about two minutes (newer versions: without new output), whatever is set here. |
+| `SPECIFY_WORKER_ALLOW_TOOLS` | unset (off) | Set to `true` to run Specify steps as full `openclaw agent` turns, as before ADR-0050. The agent then reads untrusted notes with **all its tools**; only the prompt tells it not to act. For hosts where a run without tools is not possible, for example when the only login belongs to Claude CLI. Logged at startup. |
 | `SPECIFY_MAX_QUESTIONS` | `4` | Clarification question budget per Specify session (hard cap, server-enforced). Raise cautiously — beyond ~5 questions answer quality drops; prefer the proposal revise loop for complex topics. |
 | `SPECIFY_OPENCLAW_CLI` | `openclaw` | Path to the OpenClaw CLI binary used by the worker adapter. |
 | `SPECIFY_WORKER_DISABLED` | unset (off) | Set to `true` to skip registering the OpenClaw CLI worker adapter at startup. Without an adapter, Specify sessions return a recoverable error (or the fallback proposal where allowed). |

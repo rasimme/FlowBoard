@@ -76,7 +76,10 @@ const PACKED_SUSPICIOUS_PATTERNS = [
       'scripts/setup.mjs',
       'dashboard/server.js',
       'dashboard/snippets-doctor.js',
-      'dashboard/specify-worker-openclaw.js',
+      // T-543-12: the OpenClaw CLI, without a shell. The first file starts only
+      // the second one, which ends the CLI and all it started.
+      'dashboard/agent-call.js',
+      'dashboard/agent-call-process.js',
       // T-543-2: starts only our own parser script, no shell, no arguments from
       // outside. A hostile topic file can exhaust memory, and only a process of
       // its own contains that.

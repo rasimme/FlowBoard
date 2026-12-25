@@ -164,7 +164,7 @@ function stoppedEarly(result, cli, timeoutMs) {
     case 'aborted': return outcome(STATES.ABORTED, 'aborted');
     case 'output-limit': return outcome(STATES.UNREADABLE_REPLY, `the answer is larger than ${kilobytes(OUTPUT_MAX_BYTES)}`);
     case 'not-started': return result.error === 'ENOENT' || result.error === 'EACCES'
-      ? outcome(STATES.NOT_CONFIGURED, `openclaw CLI not found or not executable at "${cli}"`)
+      ? outcome(STATES.NOT_CONFIGURED, `openclaw CLI not found or not executable at "${cli}"`, { missing: 'cli' })
       : outcome(STATES.FAILED, `the openclaw CLI could not be started: ${result.error}`);
     default: return null;
   }
@@ -232,8 +232,8 @@ function runArguments(host, agent, prompt) {
  * @param {string} [request.agent]        whose model and credentials are used
  * @param {string} [request.cli]
  * @param {AbortSignal} [request.signal]
- * @returns {Promise<{state: string, reply?: object, message?: string}>} never rejects
- *   for anything the host or the model does
+ * @returns {Promise<{state: string, reply?: object, message?: string, missing?: 'cli'|'credentials'}>}
+ *   never rejects for anything the host or the model does
  */
 async function callAgent(request) {
   const { cli = 'openclaw', agent = HOST_DEFAULT_AGENT, check, timeoutMs, signal } = request;
@@ -268,6 +268,11 @@ function readResult(result, { cli, timeoutMs, check }) {
   const envelope = extractJsonObject(result.stdout);
   if (result.code !== 0 || !envelope || envelope.ok !== true) {
     const detail = firstLine(envelope?.error?.message || envelope?.error || result.stderr) || `exit code ${result.code}`;
+    // A login that belongs to another CLI (Claude CLI, for example) works only
+    // for turns that CLI runs, and those have tools.
+    if (/^No (?:API key|credentials) found\b/i.test(detail)) {
+      return outcome(STATES.NOT_CONFIGURED, `OpenClaw has no credentials of its own for this model: ${detail.split(/\.\s/)[0]}`, { missing: 'credentials' });
+    }
     return /\btimed? ?out\b/i.test(detail)
       ? outcome(STATES.TIMED_OUT, `OpenClaw stopped waiting: ${detail}`)
       : outcome(STATES.FAILED, `OpenClaw reported an error: ${detail}`);
