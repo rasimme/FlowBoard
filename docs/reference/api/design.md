@@ -1,6 +1,14 @@
 # Design topics
 
-Read the [design topics](../design-topics.md) of a project. Both endpoints only read: topics are Markdown files in `context/` and are written with the file API. The project name is checked as for every project route, and a project the file API hides is hidden here too (`404`).
+Read and write the [design topics](../design-topics.md) of a project. Topics are Markdown files in `context/`; the file is the source, and editing it directly is as good as using these endpoints. The project name is checked as for every project route, and a project the file API hides is hidden here too (`404`). Upper and lower case of the name count.
+
+| Term | Meaning |
+|---|---|
+| `version` | Number of the text: 1, 2, 3 … It grows with every change of the content, see [Versions](../design-topics.md#versions). |
+| `versionAt` | When FlowBoard recorded that version. |
+| `revision` | SHA-256 of the file's bytes, for `expectedRevision`. It changes with every byte and is not the `version` of the file API. |
+
+`version` and `versionAt` are `null` if the file is not read, or, with a notice, while the stored versions cannot be reached.
 
 Topic text is project data written by people and agents. Treat it, and everything derived from it, as untrusted.
 
@@ -14,6 +22,8 @@ Topic text is project data written by people and agents. Treat it, and everythin
       "title": "Loans",
       "goal": "Volunteers see at any time which tool is out.",
       "file": "context/D-002-loans.md",
+      "version": 3,
+      "versionAt": "2026-03-14T09:26:53.000Z",
       "openQuestions": [{ "id": "who-may-extend-a-loan", "text": "Who may extend a loan?" }],
       "assumptions": [{ "id": "assumption-6f0e842918c2", "text": "2026-03-10, planner: …" }],
       "warnings": []
@@ -24,20 +34,20 @@ Topic text is project data written by people and agents. Treat it, and everythin
 
 Topics are sorted by number. Of two files with one number only the first is listed; its `warnings` name the other. A project without topics answers `{ "topics": [] }`.
 
-A list answers within about 8 seconds. A topic it could not interpret by then is still listed, with its number and `file`, the name from the file name as `title`, an empty `goal`, no questions or assumptions, and a notice. Small topics are interpreted first, ones that failed before last, and what one request starts a later one finds done. Asking for one topic has no such budget.
+A list answers within about 8 seconds. A topic it could not interpret by then is still listed, with its number, version and `file`, the name from the file name as `title`, an empty `goal`, no questions or assumptions, and a notice. Small topics are interpreted first, ones that failed before last, and what one request starts a later one finds done. Asking for one topic has no such budget.
 
 Parsed texts are cached, up to 16 MB of text and 500 texts. If the texts of all topics do not fit, large topics may stay without interpretation in the list; asking for one of them delivers it.
 
 ## GET /api/projects/:name/design/:topicId
 
-`topicId` is read like a link: `D-2` is `D-002`. `404` with `code: "TOPIC_NOT_FOUND"` if there is no such topic.
+`topicId` is read like a link: `D-2` is `D-002`. `404` with `code: "TOPIC_NOT_FOUND"` if there is no such topic. If only its file is gone, the answer has the `version` its stored texts go up to.
 
 The response has the fields of a list entry and these:
 
 | Field | Meaning |
 |---|---|
 | `content` | The text of the file, without a byte order mark. |
-| `revision` | SHA-256 of the file's bytes. It is not the `version` of the file API, which a `PUT` expects. `null` if the file was not read. |
+| `revision` | See above. `null` if the file was not read. |
 | `elements` | `[{ id, kind, title, text, relations, references }]` in the order of the file. |
 | `sections` | `[{ id, title, text }]` in the order of the file. |
 
@@ -47,6 +57,73 @@ The response has the fields of a list entry and these:
 - `text` is the Markdown below the element's heading, including the items listed as relations and references.
 - `relations`: `[{ label, target }]`. `target` is `#element` in this topic, `D-001#element` in another one, `D-001` for a whole topic, or `null` if it leads nowhere.
 - `references`: `[{ label, path, kind }]`, `kind` is `image`, `file` or `code`. A `path` to a file is relative to `context/`, decoded and without a fragment. A missing file or one outside `context/` keeps its entry and gets a notice. Code entries are not checked.
+
+### `?version=N`
+
+The same answer for an earlier version, with `currentVersion` in addition. Relations and references are checked against the project as it is now. It also works after the file was renamed or deleted; then `file` is `null`, with a notice. `404` `VERSION_NOT_FOUND` with the current `version` if there is no such version, `400` `VERSION_INVALID` if N is no number of a version.
+
+## GET /api/projects/:name/design/:topicId/changes
+
+What changed from version `from` to version `to`. `to` may be left out and is the current version then.
+
+```json
+{
+  "topic": "D-002",
+  "from": 1,
+  "to": 3,
+  "currentVersion": 3,
+  "changes": [
+    {
+      "kind": "element", "change": "changed", "id": "device", "title": "Device", "section": "Parts",
+      "before": "A thing with a number.", "after": "A thing with a label.",
+      "renamedFrom": "Tool"
+    }
+  ],
+  "warnings": []
+}
+```
+
+- `kind` is `title`, `goal`, `section`, `element`, `outside` (a YAML header, link definitions before the first section) or `topic`. `change` is `added`, `changed` or `removed`.
+- `before` and `after` are the texts without their heading, as in `sections` and `elements`; `null` where there is none. White space alone is no change.
+- A renamed heading is one change with `renamedFrom`, if the text or most of the words are the same. An element that is now in another section has `movedFrom`, the title of the old one (`null` if it was in none).
+- Changes are in the order of the new text; what was removed stands where it was.
+- One change of kind `topic` with both whole texts is given if a version cannot be interpreted or reaches the [limit](../design-topics.md#limits) of elements, or if only the order or the writing of a heading is different. `warnings` says why.
+
+## POST /api/projects/:name/design
+
+Create a topic: `{ title, goal?, content? }`. Answers `201`.
+
+- `title` (up to 200 characters) is plain text and also gives the file its name. `goal` is Markdown.
+- `content` is the whole text of the file; without it the file has title and goal. With it `title` only names the file, and `goal` is not used, with a notice.
+- The number is one more than the highest of all files, stored versions and references of tasks. Existing files are never replaced.
+
+## PUT /api/projects/:name/design/:topicId
+
+Replace the text: `{ content, expectedRevision, editorial? }`.
+
+- `expectedRevision` is the `revision` of the text you changed. `400` `TOPIC_REVISION_REQUIRED` without it, `409` `TOPIC_REVISION_CONFLICT` if the text is another one by now. Both answers have the current `revision` and `version`, and nothing is written. An edit on disk that nobody had read becomes a version of its own.
+- A changed text is a new version. `editorial: true` replaces the text of the current one instead: use it for corrections that leave the meaning as it is. The same content writes nothing.
+
+Both answer like this:
+
+```json
+{
+  "ok": true, "id": "D-002", "title": "Loans", "file": "context/D-002-loans.md",
+  "revision": "9f86d081884c7d65…", "version": 4, "versionAt": "2026-03-14T09:26:53.000Z",
+  "warnings": ["Line 12: Unknown section \"Wishes\"; it is kept and shown."]
+}
+```
+
+Mistakes in the format are never refused: the text is saved, and `warnings` names them. What is refused:
+
+| Status | `code` | Reason |
+|---|---|---|
+| `400` | `TOPIC_INVALID` | A field is missing or has the wrong type. |
+| `403` | `TOPIC_NOT_WRITABLE` | The file is a symbolic link, or `context/` leads elsewhere. |
+| `409` | `TOPIC_NOT_READABLE` | The file on disk is over 5 MB or cannot be read, so its text could not be kept. |
+| `413` | `TOPIC_TOO_LARGE` | `content` is over 100 KB (UTF-8). |
+| `500` | `TOPIC_WRITE_FAILED` | The disk refused; the topic is unchanged. |
+| `503` | `VERSIONS_UNAVAILABLE` | The stored versions cannot be reached, for example because the database is locked. Nothing is written, because the texts could not be kept. Requests for a version or for changes answer this too. |
 
 ## Open questions and assumptions
 

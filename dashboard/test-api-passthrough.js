@@ -122,16 +122,19 @@ async function allowListTests() {
       assert.equal(verdict({ path: candidate }, false).code, 'GATEWAY_PATH_INVALID', JSON.stringify(candidate));
     }
   });
-  await check('design topics can be read, never written (T-543-2)', () => {
-    for (const request of ['/api/projects/demo/design', '/api/projects/demo/design/D-002', '/api/projects/demo/design/D-002?x=1']) {
+  await check('design topics can be read, created and changed, nothing else (T-543-2, T-543-3)', () => {
+    const [all, one] = ['/api/projects/demo/design', '/api/projects/demo/design/D-002'];
+    for (const request of [all, one, `${one}?version=1`, `${one}/changes?from=1&to=2`]) {
       assert.equal(verdict({ path: request }, false).ok, true, request);
     }
-    assert.equal(verdict({ path: '/api/projects/demo/design/D-002/anything' }, false).code, 'GATEWAY_PATH_NOT_ALLOWED');
-    for (const method of ['POST', 'PUT', 'DELETE']) {
-      for (const request of ['/api/projects/demo/design', '/api/projects/demo/design/D-002']) {
-        assert.equal(verdict({ method, path: request }, true).code, 'GATEWAY_PATH_NOT_ALLOWED', `${method} ${request}`);
-      }
+    for (const request of [`${one}/anything`, `${one}/changes/1`, `${all}/`]) {
+      assert.equal(verdict({ path: request }, false).code, 'GATEWAY_PATH_NOT_ALLOWED', request);
     }
+    const written = [];
+    for (const method of ['POST', 'PUT', 'DELETE']) {
+      for (const request of [all, one, `${one}/changes`]) if (verdict({ method, path: request }, true).ok) written.push(`${method} ${request}`);
+    }
+    assert.deepEqual(written, [`POST ${all}`, `PUT ${one}`]);
   });
   await check('excluded routes stay excluded in any letter case (T-540)', () => {
     // Express 5 routes case-insensitively; the allow-list must not be easier to pass.

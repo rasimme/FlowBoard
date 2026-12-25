@@ -1,0 +1,275 @@
+'use strict';
+
+/**
+ * T-543-3: the versions of design topics. The file stays the source (ADR-0049);
+ * this table only keeps what a topic said earlier. It lies in flowboard.db
+ * beside the canvas tables and for the same reason (ADR-0025): it cannot be
+ * rebuilt from the task events, and it is not one of them.
+ *
+ * Everything here is synchronous, on the one connection the server writes
+ * with. A caller that reads the file and calls observe() without yielding in
+ * between therefore never records a text that is already outdated.
+ *
+ * The table is created when it is first needed, not by a migration: a table
+ * that is missing or locked must never keep the server from starting.
+ */
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS design_versions (
+  project    TEXT NOT NULL,
+  topic      TEXT NOT NULL,
+  version    INTEGER NOT NULL,
+  content    BLOB NOT NULL,
+  revision   TEXT NOT NULL,
+  source     TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (project, topic, version)
+)`;
+// content:  the bytes of the file. As TEXT the driver would cut them at a NUL.
+// revision: SHA-256 of content.
+// source:   'first' the text FlowBoard found, 'file' an edit of the file,
+//           'api' written through the API.
+
+const LIMITS = Object.freeze({
+  mergeMs: 2 * 60 * 1000,  // direct edits within this time are one version
+  readWaitMs: 100,         // how long reading waits for a locked database
+  writeWaitMs: 1000,       // the same for a request that needs the versions
+  restMs: 2000,            // reading does not ask again so soon after a failure
+});
+
+/**
+ * What tasks and checks know about versions. Nothing refers to a topic yet:
+ * the task reference (T-543-4) passes its own implementation to
+ * registerDesignRoutes, checks (T-543-7) extend it. All three are synchronous,
+ * and tasks in the trash count too.
+ */
+const NO_TASK_REFERENCES = Object.freeze({
+  /** Ids (`D-002`) of all topics a task of the project refers to. */
+  topicIds: _project => [],
+  /** The highest version of the topic a task refers to, 0 if there is none. */
+  highestVersion: (_project, _topicId) => 0,
+  /** Does a task or a check hold on to exactly this version? */
+  holdsVersion: (_project, _topicId, _version) => false,
+});
+
+const unavailable = () => Object.assign(
+  new Error('The versions of design topics cannot be reached at the moment; try again'),
+  { code: 'VERSIONS_UNAVAILABLE' },
+);
+
+/** Equal except for white space? Bytes that are no text are compared exactly. */
+function sameText(a, b) {
+  if (a.equals(b)) return true;
+  const flat = bytes => bytes.toString('utf8').replace(/\s+/g, ' ').trim();
+  const [x, y] = [flat(a), flat(b)];
+  return x === y && !x.includes('\uFFFD');
+}
+
+/**
+ * @param {object} options
+ * @param {() => object} options.getDb the server's connection to flowboard.db
+ * @param {typeof NO_TASK_REFERENCES} [options.taskReferences]
+ * @param {() => number} [options.now] for tests
+ * @param {object} [options.limits] overrides for tests
+ */
+function createDesignVersions({ getDb, taskReferences = NO_TASK_REFERENCES, now = Date.now, limits = {} }) {
+  const limit = { ...LIMITS, ...limits };
+  let restUntil = 0;
+
+  /**
+   * Run `work` on the database, waiting only briefly for a lock: the whole
+   * server waits with it. Every failure becomes VERSIONS_UNAVAILABLE.
+   */
+  function withDb(patient, work) {
+    if (!patient && performance.now() < restUntil) throw unavailable();
+    let db = null;
+    let usual;
+    try {
+      db = getDb();
+      usual = db.prepare('PRAGMA busy_timeout').all()[0].timeout;
+      db.exec(`PRAGMA busy_timeout=${patient ? limit.writeWaitMs : limit.readWaitMs}`);
+      const result = work(db);
+      restUntil = 0;
+      return result;
+    } catch (error) {
+      console.warn('[design] versions not available:', error.code ? error.message : error);
+      restUntil = performance.now() + limit.restMs;
+      throw unavailable();
+    } finally {
+      if (usual !== undefined) db.exec(`PRAGMA busy_timeout=${usual}`);
+    }
+  }
+
+  // BEGIN IMMEDIATE: what is read inside is still true when it is written,
+  // also if another process uses the database.
+  function inTransaction(db, work) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.exec(SCHEMA);
+      const result = work();
+      db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      try { db.exec('ROLLBACK'); } catch { /* SQLite has already done it */ }
+      throw error;
+    }
+  }
+
+  // The driver gives a BLOB as an ArrayBuffer here.
+  function rows(db, sql, ...values) {
+    try {
+      return db.prepare(sql).all(...values);
+    } catch (error) {
+      if (/no such table/.test(error.message)) return [];
+      throw error;
+    }
+  }
+
+  const COLUMNS = 'version, revision, source, created_at';
+  const lastRow = (db, project, topicId) => rows(db,
+    `SELECT ${COLUMNS} FROM design_versions WHERE project = ? AND topic = ? ORDER BY version DESC LIMIT 1`, project, topicId)[0] || null;
+  const contentOf = (db, project, topicId, version) => Buffer.from(rows(db,
+    'SELECT content FROM design_versions WHERE project = ? AND topic = ? AND version = ?', project, topicId, version)[0].content);
+  const answer = row => ({ version: row.version, versionAt: row.created_at });
+
+  function add(db, project, topicId, state, source, last) {
+    const row = {
+      version: Math.max(last?.version || 0, taskReferences.highestVersion(project, topicId) || 0) + 1,
+      source,
+      created_at: new Date(now()).toISOString(),
+    };
+    db.prepare('INSERT INTO design_versions (project, topic, version, content, revision, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(project, topicId, row.version, state.bytes, state.revision, source, row.created_at);
+    return row;
+  }
+
+  // The number and its date stay, only the text is a new one.
+  function replace(db, project, topicId, state, last, source = last.source) {
+    db.prepare('UPDATE design_versions SET content = ?, revision = ?, source = ? WHERE project = ? AND topic = ? AND version = ?')
+      .run(state.bytes, state.revision, source, project, topicId, last.version);
+    return last;
+  }
+
+  const remove = (db, project, topicId, version) => db.prepare('DELETE FROM design_versions WHERE project = ? AND topic = ? AND version = ?')
+    .run(project, topicId, version);
+
+  // Only a version that itself came from an edit of the file takes in another
+  // one: a text written through the API, or found when FlowBoard first looked,
+  // may have been valid for long.
+  function takesInEdit(project, topicId, last) {
+    const age = now() - Date.parse(last.created_at);
+    return last.source === 'file' && age >= 0 && age < limit.mergeMs && !taskReferences.holdsVersion(project, topicId, last.version);
+  }
+
+  /** Make `state`, the text of the file, the latest version. In a transaction. */
+  function recordFile(db, project, topicId, state) {
+    const last = lastRow(db, project, topicId);
+    if (!last) return add(db, project, topicId, state, 'first', null);
+    if (last.revision === state.revision) return last;
+    if (sameText(contentOf(db, project, topicId, last.version), state.bytes) || takesInEdit(project, topicId, last)) {
+      return replace(db, project, topicId, state, last);
+    }
+    return add(db, project, topicId, state, 'file', last);
+  }
+
+  /**
+   * Commit the new text as a version first, then let `write` put it in the
+   * file. If the version cannot be kept, the file is not touched; if the process
+   * dies in between, the next read finds a file that differs from the latest
+   * version and records it. So no text that was saved is ever missing, whatever
+   * fails. `undo` takes the version back if the file cannot be written.
+   */
+  function keepThenWrite(record, write) {
+    const { topicId, row, undo } = withDb(true, db => inTransaction(db, () => record(db)));
+    try {
+      write(topicId);
+    } catch (error) {
+      // Should this fail too, the refused text stays as one version too many.
+      try { withDb(true, db => inTransaction(db, () => undo(db))); } catch { /* logged */ }
+      throw error;
+    }
+    return { topicId, ...answer(row) };
+  }
+
+  return {
+    /**
+     * The version of the text a topic file has right now, recorded if it is new.
+     * @param {{ bytes: Buffer, revision: string }} state
+     * @param {{ patient?: boolean }} [options] for requests that need the answer
+     * @returns {{ version: number, versionAt: string }}
+     * @throws VERSIONS_UNAVAILABLE
+     */
+    observe(project, topicId, state, { patient = false } = {}) {
+      return withDb(patient, db => {
+        const last = lastRow(db, project, topicId);
+        if (last?.revision === state.revision) return answer(last);
+        return answer(inTransaction(db, () => recordFile(db, project, topicId, state)));
+      });
+    },
+
+    /** Replace `before`, the text of the file, by `after`; `write` does it on disk. */
+    save(project, topicId, { before, after, editorial, write }) {
+      return keepThenWrite(db => {
+        const last = recordFile(db, project, topicId, before);
+        if (editorial || sameText(before.bytes, after.bytes)) {
+          return { topicId, row: replace(db, project, topicId, after, last, 'api'), undo: again => replace(again, project, topicId, before, last) };
+        }
+        const row = add(db, project, topicId, after, 'api', last);
+        return { topicId, row, undo: again => remove(again, project, topicId, row.version) };
+      }, write);
+    },
+
+    /**
+     * The first version of a new topic, under a number nothing has used: not a
+     * file (`highestInFiles`), not a version, not a task.
+     * @param {bigint} highestInFiles
+     * @param {(number: bigint) => string} idOf
+     */
+    create(project, { highestInFiles, idOf, after, write }) {
+      return keepThenWrite(db => {
+        const used = [
+          ...rows(db, 'SELECT DISTINCT topic FROM design_versions WHERE project = ?', project).map(row => row.topic),
+          ...taskReferences.topicIds(project),
+        ].filter(id => /^D-\d+$/.test(id));
+        const highest = used.reduce((max, id) => {
+          const number = BigInt(id.slice('D-'.length));
+          return number > max ? number : max;
+        }, highestInFiles);
+        const topicId = idOf(highest + 1n);
+        const row = add(db, project, topicId, after, 'api', null);
+        return { topicId, row, undo: again => remove(again, project, topicId, row.version) };
+      }, write);
+    },
+
+    /** One stored version with its text, or null. */
+    get(project, topicId, version) {
+      return withDb(true, db => {
+        const row = rows(db, `SELECT ${COLUMNS}, content FROM design_versions WHERE project = ? AND topic = ? AND version = ?`, project, topicId, version)[0];
+        return row ? { ...answer(row), revision: row.revision, bytes: Buffer.from(row.content) } : null;
+      });
+    },
+
+    /** Number and date of the latest stored version, or null. */
+    latest(project, topicId) {
+      return withDb(true, db => {
+        const row = lastRow(db, project, topicId);
+        return row ? answer(row) : null;
+      });
+    },
+  };
+}
+
+/**
+ * A project that is being created inherits nothing: versions already kept under
+ * its name belong to a directory that was never a project, or to one FlowBoard
+ * no longer knows. They stay in the table, under a name no project can have.
+ */
+function setAsideVersions(db, project) {
+  try {
+    db.prepare('UPDATE design_versions SET project = ? WHERE project = ?').run(`${project}#${new Date().toISOString()}`, project);
+  } catch (error) {
+    if (!/no such table/.test(error.message)) throw error;
+  }
+}
+
+module.exports = { LIMITS, NO_TASK_REFERENCES, createDesignVersions, setAsideVersions };

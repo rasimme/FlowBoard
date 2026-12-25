@@ -157,18 +157,18 @@ async function served({ api }) {
   const rule = answer.status === 200 ? String(answer.body) : '';
   ok(rule.length > 0 && rule.length < 6000, `GET /rules/design answers with a short text (${rule.length} characters)`);
   ok(says(part(rule, 'Read'), /before/i, /task/i) && says(part(rule, 'Read'), /summari[sz]ed/i, /complet/i), 'it says when to read a topic, and to read it again');
-  ok(says(part(rule, 'Change'), /never/i, /fit|match/i, /result|built/i) && says(part(rule, 'Change'), /expectedVersion/), 'it says when and how to change one');
+  ok(says(part(rule, 'Change'), /never/i, /fit|match/i, /result|built/i) && says(part(rule, 'Change'), /expectedRevision/, /409/, /again/), 'it says when and how to change one');
   ok(['matches', 'deviates', 'unchecked'].every(r => part(rule, 'Check').includes(`\`${r}\``)) && says(part(rule, 'Check'), /deviat/i, /question/i, /user/i), 'it says how to check against one');
   ok(says(part(rule, 'Read'), /project data/i, /never permits/i), 'a topic is data and permits nothing');
   ok(says(part(rule, 'Change'), /assume/i, /under Assumptions/, /never under Decisions/), 'own assumptions are never entered as decisions');
   ok(says(part(rule, 'Change'), /exception/i, /own assumptions and questions/i), 'own assumptions and questions may be added without being asked');
-  ok(says(part(rule, 'Change'), /alphabetically first/i, /DELETE/), 'of two files with one number only the later one gives way');
+  ok(says(part(rule, 'Change'), /editorial/, /only/i, /meaning/i) && !/files\/context/.test(rule), 'it says what editorial is for, and sends nobody to the file API');
   ok(says(part(rule, 'Check'), /does not stop you/i, /complet/i), 'a deviation does not block the task');
   ok(says(part(rule, 'Check'), /checkpoint/, /256 characters/, /comment/), 'the short result goes in the checkpoint, the details in a comment');
   ok(says(rule, /never|not/i, /required|prerequisite/i) && says(rule, /without a topic/i), 'it says that work without a topic is normal');
   const manifest = JSON.parse(read('docs/reference/api-manifest.json')).endpoints.map(e => `${e.method} ${e.path}`);
-  const named = [...rule.matchAll(/`(GET|POST|PUT|DELETE) (\/api\/projects\/:name\/design[^`]*)`/g)].map(m => `${m[1]} ${m[2].replace('<id>', ':topicId')}`);
-  ok(named.length === 2 && named.every(endpoint => manifest.includes(endpoint)), `it names the design endpoints that exist (${named.join(', ')})`);
+  const named = [...rule.matchAll(/`(GET|POST|PUT|DELETE) (\/api\/projects\/:name\/design[^`]*)`/g)].map(m => `${m[1]} ${m[2].replace('<id>', ':topicId').split('?')[0]}`);
+  ok(new Set(named).size === 5 && named.every(endpoint => manifest.includes(endpoint)), `it names the design endpoints that exist (${named.join(', ')})`);
   ok(rule && !/`design\b|\bdesign[`"']?\s*:/.test(rule), 'it names no task field that does not exist yet');
   ok(SECTIONS.every(s => rule.includes(`## ${s}`)), 'it shows every section of the format');
 
@@ -184,20 +184,24 @@ async function served({ api }) {
   console.log('# 5. the promises of the rule hold');
   // The addresses are taken from the rule, so that a wrong one there fails here.
   const address = (method, end) => (new RegExp(`${method} /api(/projects/:name/[^\`]*${end})\``).exec(rule)?.[1] || '/missing').replace(':name', project);
-  const create = () => api('POST', address('POST', 'context'), { filename: FULL, content: read(`${EXAMPLE}/${FULL}`) || '# Empty\n' });
-  const first = await create();
-  ok(first.status === 200 && (await create()).status === 409, 'a new topic never replaces an existing file');
-  const url = address('GET', '<file>').replace('<file>', FULL), putUrl = address('PUT', '<file>').replace('<file>', FULL);
-  const before = (await api('GET', url)).body;
+  const full = read(`${EXAMPLE}/${FULL}`);
+  const created = await api('POST', address('POST', 'design'), { title: 'Members', goal: 'Who may borrow.' });
+  const second = await api('POST', address('POST', 'design'), { title: 'Loans', content: full });
+  ok(created.status === 201 && created.body.warnings.length === 0 && second.body.id === 'D-002' && second.body.file === `context/${FULL}`,
+    'FlowBoard picks the number and the file name of a new topic, and names both');
+  const topicUrl = address('GET', '<id>').replace('<id>', second.body.id), putUrl = address('PUT', '<id>').replace('<id>', second.body.id);
+  const before = (await api('GET', topicUrl)).body;
   const listed = (await api('GET', address('GET', 'design'))).body.topics || [];
-  const served = (await api('GET', address('GET', '<id>').replace('<id>', 'D-002'))).body;
-  ok(before.content === read(`${EXAMPLE}/${FULL}`) && served.content === before.content && listed.some(t => t.file === `context/${FULL}`),
-    'a topic is listed and read as it was written');
-  const content = `${before.content}\n`;
-  const saved = await api('PUT', putUrl, { content, expectedVersion: before.version });
-  const stale = await api('PUT', putUrl, { content: '# Lost\n', expectedVersion: before.version });
-  ok(saved.status === 200 && stale.status === 409 && (await api('GET', url)).body.content === content, 'a change on an old version is refused and changes nothing');
-  ok((await api('DELETE', address('DELETE', '<file>').replace('<file>', FULL))).status === 200 && (await api('GET', url)).status === 404, 'the old file of a duplicate number can be removed');
+  ok(before.content === full && listed.some(t => t.file === `context/${FULL}` && t.version === before.version), 'a topic is listed and read as it was written');
+  const content = full.replace('## Why', '## Why\n\nOne more reason.');
+  const saved = await api('PUT', putUrl, { content, expectedRevision: before.revision });
+  const stale = await api('PUT', putUrl, { content: '# Lost\n', expectedRevision: before.revision });
+  ok(saved.status === 200 && Array.isArray(saved.body.warnings) && saved.body.version === before.version + 1
+    && stale.status === 409 && (await api('GET', topicUrl)).body.content === content, 'a change is a new version, one on an old text is refused and changes nothing');
+  const difference = (await api('GET', address('GET', 'changes\\?from=<version>').replace('<id>', second.body.id).replace('<version>', before.version))).body;
+  ok(difference.changes?.length === 1 && difference.changes[0].title === 'Why', 'the difference to the version an agent started with is shown');
+  const language = await api('PUT', putUrl, { content: content.replace('One more', 'Another'), expectedRevision: saved.body.revision, editorial: true });
+  ok(language.status === 200 && language.body.version === saved.body.version, 'an editorial change makes no version');
 
   const task = (await api('POST', `${base}/tasks`, { title: 'With a topic', status: 'open' })).body.task;
   await api('POST', `${base}/tasks/${task.id}/claim`, { agent: 'design-reader' });

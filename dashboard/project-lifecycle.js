@@ -6,6 +6,7 @@
 const path = require('path');
 const fs = require('fs');
 const taskDiscipline = require('./task-discipline.js');
+const { setAsideVersions } = require('./design-versions.js');
 
 // Slug validation: lowercase letters, digits, hyphens; must start with a letter or digit
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -137,7 +138,7 @@ function _scaffoldFilesystem(projectsDir, name, displayName, description) {
  *
  * @returns {{ project: object, warnings: string[] }}
  * @throws Error with .code in:
- *   'VALIDATION_ERROR' | 'DUPLICATE' | 'HZL_ERROR' | 'METADATA_ERROR' | 'SCAFFOLD_ERROR'
+ *   'VALIDATION_ERROR' | 'DUPLICATE' | 'VERSIONS_UNAVAILABLE' | 'HZL_ERROR' | 'METADATA_ERROR' | 'SCAFFOLD_ERROR'
  */
 function createProject(input, { hzlService, fbMeta, projectsDir }) {
   // 1. Validate
@@ -172,6 +173,18 @@ function createProject(input, { hzlService, fbMeta, projectsDir }) {
     throw Object.assign(
       new Error(`Project directory already exists: ${projectDir}`),
       { code: 'DUPLICATE' }
+    );
+  }
+
+  // Topic versions left under this name are not this project's (T-543-3). Before
+  // anything is created, so that a failure leaves nothing that would show them.
+  try {
+    const db = hzlService.getEventsDb?.();
+    if (db) setAsideVersions(db, name);
+  } catch (e) {
+    throw Object.assign(
+      new Error(`Project "${name}" was not created: stored design topic versions of that name could not be set aside (${e.code || 'unknown error'}). Try again`),
+      { code: 'VERSIONS_UNAVAILABLE', status: 503 }
     );
   }
 

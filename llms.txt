@@ -97,7 +97,7 @@
 - [API endpoint docs (Agents)](docs/reference/api/agents.md) — `/api/agents`, `/api/status`
 - [API endpoint docs (Projects)](docs/reference/api/projects.md) — projects CRUD, bootstrap, rules
 - [API endpoint docs (Tasks)](docs/reference/api/tasks.md) — task CRUD + lifecycle, including workflow and stuck-task endpoints
-- [API endpoint docs (Design topics)](docs/reference/api/design.md) — design topics as text, elements and relations
+- [API endpoint docs (Design topics)](docs/reference/api/design.md) — read, create and change design topics, earlier versions and what changed between them
 - [API endpoint docs (Migrations)](docs/reference/api/migrations.md) — gated canvas `canvas.json` → DB migration (`/api/migrations/canvas/status|run`)
 
 ## How to

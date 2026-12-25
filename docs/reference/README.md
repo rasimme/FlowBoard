@@ -15,7 +15,7 @@ Factual lookups: what every endpoint takes and returns, what every config knob d
   - [Projects](api/projects.md) — projects CRUD, `/bootstrap`, `/rules`
   - [Tasks](api/tasks.md) — task CRUD + lifecycle, canonical work state, and transient stuck-indicator actions
   - [Dashboard](api/dashboard.md) — versioned dashboard snapshot and rate-limit lane behavior
-  - [Design topics](api/design.md) — `GET /design` and `/design/:topicId`: topics as text, elements and relations
+  - [Design topics](api/design.md) — `/design`, `/design/:topicId` and its `/changes`: read, create and change topics, earlier versions and what changed
   - [Migrations](api/migrations.md) — gated canvas `canvas.json` → DB migration (`/api/migrations/canvas/status|run`)
   - [Governance mode](api/governance.md) — legacy compatibility/configuration endpoint; not the task-creation policy
 
