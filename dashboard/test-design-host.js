@@ -66,19 +66,25 @@ async function usedProcess() {
   console.log('# 1. what the process read before never makes a text fail');
   // The real parser with less memory than the default, so that what an earlier
   // text left behind is enough to break the next one. Where that happens depends
-  // on the Node version, so several sizes are tried.
-  await check('an ordinary text after a heavy one is interpreted', async () => {
-    let heavyRead = 0;
-    for (const [relations, parseRssMb] of [[2000, 250], [3000, 200], [6000, 300]]) {
-      for (const [first, then] of [[null, ordinary], [`${head}${'- a: [b](#a)\n'.repeat(relations)}`, ordinary]]) {
-        const host = createParserHost({ ...LIMITS, parseRssMb });
-        try {
-          if (first) heavyRead += (await outcome(host.parse(first))) === 'ok';
-          assert.equal(await outcome(host.parse(then)), 'ok', `${first ? 'after' : 'without'} ${relations} relations at ${parseRssMb} MB`);
-        } finally { host.close(); }
-      }
+  // on the Node version, so several sizes are tried, each with a row of texts.
+  await check('a text that fits a fresh process is interpreted, whatever was read before it', async () => {
+    const heavy = (relations, tag) => `${head}${tag}\n\n${'- a: [b](#a)\n'.repeat(relations)}`;
+    let rows = 0;
+    // Sizes well inside what a fresh process reads; newer Node needs less memory.
+    const sizes = Number(process.versions.node.split('.')[0]) >= 26 ? [[4000, 300], [3000, 250]] : [[4000, 350], [3000, 300]];
+    for (const [relations, parseRssMb] of sizes) {
+      const host = createParserHost({ ...LIMITS, parseRssMb });
+      try {
+        // A size that a fresh process cannot read says nothing here.
+        if (await outcome(host.parse(heavy(relations, 't0'))) !== 'ok') continue;
+        rows += 1;
+        const texts = [heavy(relations, 't1'), heavy(relations, 't2'), heavy(relations, 't3'), ordinary];
+        const results = [];
+        for (const text of texts) results.push(await outcome(host.parse(text)));
+        assert.deepEqual(results, Array(texts.length).fill('ok'), `${relations} relations at ${parseRssMb} MB`);
+      } finally { host.close(); }
     }
-    assert.ok(heavyRead > 0, 'at least one heavy text was read before the ordinary one');
+    assert.ok(rows > 0, 'at least one size fits a fresh process');
   });
   await check('a process that died while idle is replaced without the next text noticing', async () => {
     if (!posix) return;
