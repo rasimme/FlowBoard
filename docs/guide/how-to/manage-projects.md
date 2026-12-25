@@ -25,6 +25,17 @@ the explicit recovery action. It works only from a direct loopback connection
 and is audited separately; stale linked specs show the affected task and path
 with instructions to restore the file or clear the link.
 
+If the project has [design topics](../../concepts/design-topics.md), their version
+numbers, their images and the references of tasks to them are included. The dialog
+lists every image and file of a topic that is missing, with the reason. Results of
+design checks and the texts of earlier versions are not included. FlowBoard 5.4.3
+imports such a bundle too, but without versions, images and references.
+
+Images make a bundle large. Up to 72 MB can be imported again; images beyond that
+are left out and named. Inside OpenClaw the limit is 16 MB in both directions:
+above it, the dialog names the address of FlowBoard's own dashboard. Open it in a
+browser on the computer FlowBoard runs on and export or import there.
+
 On the destination FlowBoard instance, use **New → Import project**. Choose the
 JSON file, review the source, counts, compatibility, warnings and destination
 slug, then explicitly choose **Import as new project**. This is a cross-instance

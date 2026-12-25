@@ -221,8 +221,11 @@ What happens to a reference:
   version and element; a delegated subtask inherits them. Nobody holds on to the
   version for the new task yet.
 - **Deleting tasks** leaves topics, their versions and images alone.
-- **Export:** a project bundle does not contain references yet. The topic files
-  are in it.
+- **Export and import:** a project bundle contains a task's own reference with
+  version, element and `pinned`, and the version number of each topic, so the
+  tasks of the imported project refer to the same versions. The texts of earlier
+  versions are not in it: a task that holds on to one gets the current text and a
+  notice. See [export](projects.md#design-topics-in-a-bundle).
 
 As long as a task refers to a topic or version, also from the trash, the number of
 the topic is not given away and an edit of the file does not replace that version.

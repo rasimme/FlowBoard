@@ -44,6 +44,7 @@ const WARNING_CODES = Object.freeze({
   EXCLUDED_FILE: 'EXCLUDED_FILE',
   OPTIONAL_FILE_TOO_LARGE: 'OPTIONAL_FILE_TOO_LARGE',
   SENSITIVE_CONTENT_EXCLUDED: 'SENSITIVE_CONTENT_EXCLUDED',
+  DESIGN_VERSION_UNKNOWN: 'DESIGN_VERSION_UNKNOWN',
 });
 
 // This token is intentionally a stable, human-readable phrase rather than a
@@ -430,9 +431,22 @@ function historyIdentity(event, sequence) {
   })).slice(0, 48)}`;
 }
 
+/**
+ * The history without the results of design checks (T-543-7): comments and
+ * questions with `design`, and the answers FlowBoard gives to such a question
+ * itself. What a person answered stays, as a comment, because its question is
+ * not there any more.
+ */
+function withoutCheckResults(events) {
+  const results = new Set(events.filter(event => event?.design).map(event => event._eventRowId));
+  return events
+    .filter(event => !event?.design && !(results.has(event?.questionEventRowId) && event.authorLabel === 'system'))
+    .map(event => (results.has(event?.questionEventRowId) ? { ...event, kind: 'comment', questionEventRowId: null } : event));
+}
+
 /** Convert the HZL service's event-shaped read into the portable history DTO. */
 function toPortableHistoryFromEvents(events = []) {
-  const ordered = [...events].sort((left, right) => {
+  const ordered = withoutCheckResults(events).sort((left, right) => {
     const task = String(left?.taskId || '').localeCompare(String(right?.taskId || ''));
     return task || Number(left?._eventRowId || 0) - Number(right?._eventRowId || 0);
   });
@@ -487,6 +501,7 @@ function exportProjectReviewBundle({
   overview,
   history,
   projectDir,
+  topicVersions = () => ({ topics: [], unknown: [] }),
   fsModule = fs,
   options = {},
 }) {
@@ -515,6 +530,12 @@ function exportProjectReviewBundle({
     warnings,
     excludedPaths: new Set(specs.filter((spec) => spec.path.startsWith('context/')).map((spec) => spec.path)),
   });
+  // Right after the texts were read, see project-bundle-design.js.
+  const design = topicVersions(projectName, [...files, ...specs]);
+  for (const filePath of design.unknown) {
+    warnings.push(warning(WARNING_CODES.DESIGN_VERSION_UNKNOWN,
+      'The version of this design topic is not known at the moment. After an import its tasks show it as changed.', filePath));
+  }
   const bundle = createBundle({
     project: publicProject,
     tasks: publicTasks,
@@ -522,6 +543,7 @@ function exportProjectReviewBundle({
     canvas,
     overview,
     files,
+    designTopics: design.topics,
     ...(portableHistory ? { history: portableHistory } : {}),
   }, {
     producerName: options.producerName || 'FlowBoard',

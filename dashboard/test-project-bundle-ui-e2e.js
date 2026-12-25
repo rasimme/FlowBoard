@@ -194,9 +194,10 @@ async function dragBundle(page, body, filename) {
     r.ok((await page.$('[data-testid="bundle-scope"]')) !== null, 'import review renders included and excluded scope');
     r.ok(await page.evaluate(() => document.activeElement?.id === 'import-target'), 'conflict review focuses the destination input');
     await page.evaluate(() => [...document.querySelectorAll('button')].find((button) => button.textContent.includes('Use ui-source-copy'))?.click());
+    // Enabled as soon as the name is another one, while it is still checked.
     await page.waitForFunction(() => {
       const button = document.querySelector('[data-testid="import-submit"]');
-      return button && !button.disabled;
+      return button && !button.disabled && !button.textContent.includes('Checking');
     });
     r.ok((await page.$eval('[data-testid="import-submit"]', (button) => button.textContent)).includes('Import as new project'), 'primary import CTA uses the explicit create-only wording');
     // T-497 regression: the destination input still has focus here, so the

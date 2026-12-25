@@ -38,6 +38,31 @@ keeps source-visible timestamps, message text, kind, progress and a safe
 author label, but not sessions, raw events, event row IDs or agent claims.
 Question/answer links use portable IDs and are remapped on import.
 
+## Design topics
+
+[Design topics](design-topics.md) travel as the Markdown files they are. What a
+file cannot say is added in two optional sections: the version number of each
+topic, and the images. Tasks bring their references. Together they keep a task
+and the version it was built from in agreement after the import. Without the
+number the first read would count from the versions the tasks name, and every
+reference would look outdated.
+
+Nothing goes missing silently. The bundle lists every image and file a topic needs
+that is not in it, with the reason, and the import preview works the same list out
+for bundles that have none. Earlier texts of a topic and the results of checks stay
+with the installation they were made in, and both dialogs say so.
+
+The sections are optional on purpose: the format version stays `1`, a FlowBoard
+version without design topics imports the bundle and ignores them, and a bundle of
+a project without topics is the same as before.
+
+Images are the largest part of a bundle. They are read, checked and written one
+after the other, and the checksum is made in pieces, so that other requests are
+answered meanwhile. An export stops adding images where the import could not
+accept the bundle any more, and names the others. Inside OpenClaw one answer is
+limited to 16 MB; the export dialog there names the standalone dashboard, which
+has no such limit.
+
 ## Preview and import
 
 An external agent can submit the JSON document to the read-only preview route
@@ -113,10 +138,11 @@ bundles and do not expect a review import to restore runtime coordination.
 - `dashboard/project-bundle-export.js` — deterministic export and redaction boundary.
 - `dashboard/project-bundle-import-preview.js` — read-only validation and preview.
 - `dashboard/project-bundle-import.js` — journaled, create-only import.
+- `dashboard/project-bundle-design.js` — versions and images of design topics, and what is missing.
 - `dashboard/project-bundle-safety.js` — lock, journal and recovery invariants.
 - `dashboard/project-bundle-secrets.js` — value-blind sensitive-content scan.
 - `dashboard/server.js` — HTTP routes and media/error contract.
-- `dashboard/test-project-bundle-*.js` — schema, safety, HTTP round-trip, history and browser coverage.
+- `dashboard/test-project-bundle-*.js` — schema, safety, HTTP round-trip, history, design topics and browser coverage; `dashboard/test-fixtures/bundle-5.4.3/` is the unchanged code of that release, to prove that it accepts new bundles.
 
 See [ADR-0036](../adr/0036-portable-project-review-bundles.md) for the
 architectural decision and [Manage projects](../guide/how-to/manage-projects.md)
