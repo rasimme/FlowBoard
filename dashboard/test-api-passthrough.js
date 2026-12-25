@@ -136,6 +136,16 @@ async function allowListTests() {
     }
     assert.deepEqual(written, [`POST ${all}`, `PUT ${one}`]);
   });
+  await check('topic images can be read and uploaded, nothing else (T-543-6)', () => {
+    const assets = '/api/projects/demo/design/D-002/assets';
+    assert.equal(verdict({ path: `${assets}?path=design-assets%2FD-002%2Flist.png` }, false).ok, true);
+    assert.equal(verdict({ method: 'POST', path: assets, body: '{}' }, true).ok, true);
+    for (const method of ['PUT', 'DELETE']) assert.equal(verdict({ method, path: assets }, true).code, 'GATEWAY_PATH_NOT_ALLOWED', method);
+    assert.equal(verdict({ path: `${assets}/list.png` }, false).code, 'GATEWAY_PATH_NOT_ALLOWED');
+    // The largest image, as base64 in its JSON envelope, fits both ways.
+    const largest = Math.ceil(5 * 1024 * 1024 / 3) * 4 + 1024;
+    assert.ok(largest < p.MAX_REQUEST_BODY && largest < p.MAX_RESPONSE_BODY);
+  });
   await check('excluded routes stay excluded in any letter case (T-540)', () => {
     // Express 5 routes case-insensitively; the allow-list must not be easier to pass.
     for (const variant of ['batch', 'BATCH', 'Batch', 'bAtCh']) {
