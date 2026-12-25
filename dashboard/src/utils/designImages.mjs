@@ -57,6 +57,16 @@ export function withTopicImages(entries = [], images = null) {
   return tree;
 }
 
+/** The tree's footer counts, with the images added that it did not count. */
+export function withImageTotals(fileTree, tree) {
+  const known = new Set(flattenFiles(fileTree.tree || []).map(entry => entry.path));
+  const added = flattenFiles(tree).filter(entry => !known.has(entry.path));
+  return {
+    fileCount: fileTree.fileCount + added.length,
+    totalSize: added.reduce((sum, entry) => sum + (entry.size || 0), fileTree.totalSize),
+  };
+}
+
 /** The image a link written in the file `fromFile` leads to, or null. */
 export function linkedImage(fromFile, href, images) {
   if (!href || !images?.size || NOT_RELATIVE.test(href)) return null;

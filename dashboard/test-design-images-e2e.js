@@ -131,6 +131,8 @@ async function fileView(page, view, outsideRequests) {
     await clickTree(page, 'D-001');
     await waitForTree(page, 'list.png');
     assert.ok(!(await treeNames(page)).includes('unused.png'));
+    const files = await page.$$eval('.tree-item:not(.directory)', nodes => nodes.length);
+    await waitForText(page, '.file-tree-footer', `${files} files`);
   });
   await step(`${view}: an image is shown, without buttons that would change it`, async () => {
     assert.ok(await clickTree(page, 'list.png'), 'no tree entry');

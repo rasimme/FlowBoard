@@ -286,7 +286,7 @@ function createDesignImages({ resolveFile, versions }) {
       if (!stat.isFile()) throw missing();
       const mime = imageType(await headerOf(handle));
       if (!mime) throw refusal(415, 'ASSET_NOT_IMAGE', `The file is not a ${ALLOWED} image`);
-      if (stat.size > IMAGE_MAX_BYTES) throw tooLarge();
+      if (stat.size > IMAGE_MAX_BYTES) throw refusal(413, 'ASSET_TOO_LARGE', `The image is larger than ${SIZE_WORDS} and is not delivered`);
       // Never more than the limit, also if the file grows meanwhile.
       const buffer = Buffer.alloc(stat.size);
       let length = 0;

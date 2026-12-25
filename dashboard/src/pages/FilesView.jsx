@@ -15,7 +15,7 @@ import {
   getFileVersion,
 } from '../utils/fileRuntime.mjs';
 import { createFileTargetRuntime } from '../utils/fileTargetRuntime.mjs';
-import { hasTopics, imagesOfTopics, imageVersion, linkedImage, withTopicImages } from '../utils/designImages.mjs';
+import { hasTopics, imagesOfTopics, imageVersion, linkedImage, withImageTotals, withTopicImages } from '../utils/designImages.mjs';
 
 const MarkdownEditor = lazy(() => import('../components/MarkdownEditor.jsx'));
 const MarkdownPreview = lazy(() => import('../components/MarkdownPreview.jsx'));
@@ -1113,6 +1113,8 @@ export default function FilesView() {
     if (action.type === 'select' && !(isNarrow && !selectedFile)) selectFile(action.path);
   }, [fileConflict, fileTree, tree, selectedFile, selectFile, treeLoading, viewedProject, isNarrow]);
 
+  const totals = fileTree ? withImageTotals(fileTree, tree) : null;
+
   if (!viewedProject) {
     return (
       <div className="file-preview-empty" data-react-files>
@@ -1178,9 +1180,9 @@ export default function FilesView() {
           )}
         </div>
         <div className="file-tree-footer">
-          {fileTree && (
+          {totals && (
             <span>
-              {fileTree.fileCount} files · {formatSize(fileTree.totalSize)}
+              {totals.fileCount} files · {formatSize(totals.totalSize)}
               {' · '}
               <button
                 type="button"
