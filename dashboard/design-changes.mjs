@@ -26,8 +26,8 @@ const nameOf = title => title.toLowerCase()
 function partsOf(parsed) {
   const bySection = new Map([[null, []]])
   for (const section of parsed.sections) bySection.set(section.id, [])
-  for (const { id, title, text, section } of parsed.elements) {
-    bySection.get(section).push({ kind: 'element', id, title, text, sectionId: section, words: [title, text] })
+  for (const { id, title, text, section, references = [] } of parsed.elements) {
+    bySection.get(section).push({ kind: 'element', id, title, text, sectionId: section, words: [title, text], references })
   }
   const single = (kind, text) => (text ? [{ kind, id: null, title: null, text, sectionId: null }] : [])
   const parts = [
@@ -133,6 +133,16 @@ function isReordered(after) {
   return false
 }
 
+/** The images a part refers to, `[{ name, path }]`. */
+const imagesOf = part => (part?.references || []).filter(({ kind }) => kind === 'image').map(({ name, path }) => ({ name, path }))
+
+/** `{ images: { before, after } }` if a part refers to other images than before, else nothing. */
+function otherImages(was, now) {
+  const [before, after] = [imagesOf(was), imagesOf(now)]
+  const paths = images => JSON.stringify(images.map(({ path }) => path))
+  return paths(before) === paths(after) ? {} : { images: { before, after } }
+}
+
 /** The change of two texts of which one could not be interpreted. */
 export const whole = (before, after) => [{
   kind: 'topic', change: 'changed', id: null, title: null, section: null, before: before.content, after: after.content,
@@ -142,10 +152,12 @@ export const whole = (before, after) => [{
  * @param {{ content: string, parsed: object|null }} before
  * @param {{ content: string, parsed: object|null }} after parsed: the result of
  *   parseTopic, null if the text could not be interpreted
+ * @param {{ images?: boolean }} [options] images: name the images of an element
+ *   whose references to images are other ones, for a view that shows them
  * @returns {{ changes: object[], notices: string[] }} in the order of the new
  *   text; what was removed stands where it was
  */
-export function diffTopics(before, after) {
+export function diffTopics(before, after, { images = false } = {}) {
   if (same(before.content, after.content)) return { changes: [], notices: [] }
   // Elements beyond the limit of the format are not listed, so they would be missed.
   const tooMany = side => side.parsed?.elements.length >= FORMAT_LIMITS.elements
@@ -164,7 +176,7 @@ export function diffTopics(before, after) {
   for (const part of now) {
     const was = part.partner
     if (!was) {
-      add(part.index, 'added', part, { before: null, after: part.text })
+      add(part.index, 'added', part, { before: null, after: part.text, ...(images && otherImages(null, part)) })
       continue
     }
     part.moved = part.kind === 'element' && place(was) !== part.sectionId
@@ -175,12 +187,13 @@ export function diffTopics(before, after) {
       after: part.text,
       ...(renamed && { renamedFrom: was.title }),
       ...(part.moved && { movedFrom: was.section }),
+      ...(images && otherImages(was, part)),
     })
   }
   let at = -1
   for (const part of old) {
     if (part.partner) at = part.partner.index
-    else add(at + 0.5, 'removed', part, { before: part.text, after: null })
+    else add(at + 0.5, 'removed', part, { before: part.text, after: null, ...(images && otherImages(part, null)) })
   }
   const reordered = isReordered(now)
   if (!found.length) {
