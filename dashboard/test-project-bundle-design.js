@@ -16,7 +16,7 @@ const zlib = require('node:zlib');
 const Database = require('libsql');
 const { MAX_ADOPTED_VERSION } = require('./design-versions.js');
 const { stateOf } = require('./design-files.js');
-const { createBundleDesign } = require('./project-bundle-design.js');
+const { createBundleDesign, scanImage } = require('./project-bundle-design.js');
 const { canonicalJson, canonicalPieces, createBundle, sha256, sha256Canonical, toPortableTask } = require('./project-bundle-schema.js');
 const { toPortableHistoryFromEvents } = require('./project-bundle-export.js');
 const { sameTaskSemantics } = require('./project-bundle-import.js');
@@ -237,6 +237,53 @@ async function units() {
     assert.deepEqual(validateBundle(bundle).errors, []);
     const plain = events.filter(({ design: result, questionEventRowId }) => !result && questionEventRowId !== 3);
     assert.deepEqual(toPortableHistoryFromEvents(plain).comments, comments.slice(0, 3), 'without results nothing changes');
+  });
+  await check('a key at the very beginning or end of a text in an image is found, whatever stands beside it', () => {
+    const with0 = (...parts) => Buffer.concat(parts.map(part => (Buffer.isBuffer(part) ? part : Buffer.from(part, 'latin1'))));
+    const size16 = value => Buffer.from([value >> 8, value & 255]);
+    const jpegWith = (marker, content) => {
+      const bytes = usualJpeg();
+      return with0(bytes.subarray(0, 2), Buffer.from([0xff, marker]), size16(content.length + 2), content, bytes.subarray(2));
+    };
+    const pngWith = (type, content) => {
+      const head = Buffer.alloc(4);
+      head.writeUInt32BE(content.length);
+      const crc = Buffer.alloc(4);
+      crc.writeUInt32BE(zlib.crc32(with0(type, content)) >>> 0);
+      return with0(png().subarray(0, 33), head, type, content, crc, png().subarray(33));
+    };
+    const webpWith = (type, content) => {
+      const head = Buffer.alloc(4);
+      head.writeUInt32LE(content.length);
+      const padding = Buffer.alloc(content.length % 2);
+      const bytes = with0(webp(), type, head, content, padding, 'EXIF', Buffer.alloc(4));
+      bytes.writeUInt32LE(bytes.length - 8, 4);
+      return bytes;
+    };
+    // Made up, and long enough that every length and many checksums occur.
+    for (let extra = 0; extra < 60; extra += 1) {
+      for (const [code, key] of [['GITHUB_TOKEN', `ghp_${'a1B2'.repeat(6)}${'c'.repeat(extra)}`], ['OPENAI_STYLE_TOKEN', `sk-${'a1B2'.repeat(6)}${'c'.repeat(extra)}`],
+        ['COMMON_API_TOKEN', `${'x '.repeat(extra)}${['AK', 'IA'].join('')}${'Q7'.repeat(8)}`]]) {
+        for (const [place, bytes, mime] of [
+          ['JPEG comment', jpegWith(0xfe, Buffer.from(key)), 'image/jpeg'],
+          ['JPEG application data', jpegWith(0xec, Buffer.from(key)), 'image/jpeg'],
+          ['JPEG caption', jpegWith(0xed, with0('Photoshop 3.0\0', '8BIM\x04\x04\0\0', Buffer.alloc(2), size16(key.length + 5), '\x1c\x02x', size16(key.length), key, '\0')), 'image/jpeg'],
+          ['PNG tEXt', pngWith('tEXt', with0('Comment\0', key)), 'image/png'],
+          ['PNG iTXt', pngWith('iTXt', with0('Comment\0\0\0\0\0', key)), 'image/png'],
+          ['WebP EXIF', webpWith('EXIF', Buffer.from(key)), 'image/webp'],
+          ['WebP XMP', webpWith('XMP ', Buffer.from(key)), 'image/webp'],
+        ]) assert.ok(scanImage(bytes, mime).some(finding => finding.code === code), `${place}, ${code}, ${key.length} characters`);
+      }
+    }
+    // What only looks like the length of a segment can be the key itself.
+    assert.equal(scanImage(jpegWith(0xec, with0('x\0\xff\xfe', TOKEN)), 'image/jpeg').length, 1);
+    // A chunk that claims to be longer than the file hides nothing.
+    assert.equal(scanImage(with0(png().subarray(0, 8), '\xff\xff\xff\xfftEXtComment\0', TOKEN), 'image/png').length, 1);
+    for (const [bytes, mime] of [[usualJpeg(), 'image/jpeg'], [jpeg(), 'image/jpeg'], [png(), 'image/png'], [webp(), 'image/webp']]) assert.deepEqual(scanImage(bytes, mime), []);
+  });
+  await check('tags and links leave as FlowBoard stores them, also if another program wrote them', () => {
+    const { tags, links } = toPortableTask({ id: 'T-001', title: 'T', tags: [' a ', 'a', '', ' ', 'b c'], links: ['docs/x ', ''] });
+    assert.deepEqual([tags, links], [['a', 'b c'], ['docs/x']]);
   });
   await check('a task that is there already is not the same one with another reference', () => {
     const task = { id: 'T-001', title: 'T', design: { topic: 'D-001', version: 2, pinned: true } };
@@ -480,6 +527,17 @@ async function missing() {
       }
       assert.equal((await ok(preview(ctx, await make('nothing', { 'NOTES.md': 'x' })))).design, null);
     });
+    await check('an image that comes along with another topic is not called missing', async () => {
+      const bundle = await make('shared', {
+        'D-001-a.md': topicText('A', ['design-assets/D-001/linked.png']),
+        'D-002-b.md': topicText('B', ['design-assets/D-001/linked.png', 'design-assets/D-001/extra.png', 'design-assets/D-001/gone.png', 'b.png'], `\ntoken: ${TOKEN}\n`),
+        'design-assets/D-001/linked.png': png(), 'design-assets/D-001/extra.png': png(), 'b.png': png(),
+      });
+      assert.deepEqual(bundle.designImages.images.map(({ path: file }) => file), ['extra', 'linked'].map(file => `context/design-assets/D-001/${file}.png`));
+      const missing = ['context/b.png', 'context/design-assets/D-001/gone.png'].map(file => ({ path: file, topic: 'D-002', reason: 'NO_TOPIC' }));
+      assert.deepEqual(bundle.designImages.omitted, missing);
+      assert.deepEqual((await ok(preview(ctx, bundle))).design.omitted, missing);
+    });
     await check('two spellings of one name: one image travels, the other name is said', async () => {
       const bundle = await make('spelling', { 'D-001-a.md': topicText('A', ['a.png', 'A.PNG']), 'a.png': png() });
       assert.deepEqual(bundle.designImages.images.map(({ path: file }) => file), ['context/a.png']);
@@ -622,6 +680,16 @@ async function hostile() {
         assert.equal((await importAs(ctx, long(change(tooLong)), target)).status, 422, what);
         gone(target);
         await ok(importAs(ctx, long(change(fits)), target), 201);
+      }
+      for (const key of ['tags', 'links']) {
+        for (const [index, value] of ['', '  ', ' a', 'a ', 'a\n', `${' '.repeat(60)}abcdef`].entries()) {
+          const target = `space-${key}-${index}`;
+          const bad = long(task => { task[key] = [value]; });
+          assert.ok((await ok(preview(ctx, bad, target), 422)).errors.some(({ code }) => code === 'FORMAT_INVALID'), JSON.stringify(value));
+          assert.equal((await importAs(ctx, bad, target)).status, 422, JSON.stringify(value));
+          gone(target);
+          await ok(importAs(ctx, craft(), target), 201);
+        }
       }
     });
     await check('files in the place of a folder and names that are too long are refused by the preview', async () => {

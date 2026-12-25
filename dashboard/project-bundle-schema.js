@@ -445,6 +445,13 @@ function toPortableTask(task = {}) {
     'id', 'title', 'status', 'priority', 'description', 'tags', 'links', 'dependsOn',
     'parentId', 'specFile', 'workState', 'updatedAt', 'dueAt',
   ]);
+  // As FlowBoard stores them. Other programs can have written them differently,
+  // and an import refuses that.
+  for (const key of ['tags', 'links']) {
+    if (Array.isArray(output[key])) {
+      output[key] = [...new Set(output[key].map((value) => (typeof value === 'string' ? value.trim() : value)).filter((value) => value !== ''))];
+    }
+  }
   const created = task.createdAt !== undefined ? task.createdAt : task.created;
   if (created !== undefined) output.createdAt = cloneJson(created);
   const completed = task.completedAt !== undefined ? task.completedAt : task.completed;
