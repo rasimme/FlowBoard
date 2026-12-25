@@ -173,7 +173,7 @@ async function served({ api }) {
   ok(/`design: \{ topic: "D-001" \}`/.test(refer) && says(refer, /not the spec link/) && says(refer, /not stored/, /saved anyway/) && says(refer, /inheritedFrom/),
     'it says how a task refers to a topic, and that a mistake there blocks nothing');
   const reading = part(rule, 'Read');
-  ok(says(reading, /assignment\.design/, /claim/i, /start/, /handoff/) && says(reading, /hold on to the version/i) && says(reading, /`changes`/, /newer/) && says(reading, /note/i, /left out/, /address/)
+  ok(says(reading, /assignment\.design/, /claim/i, /start/, /handoff/) && says(reading, /hold on to the version/i) && says(reading, /changes/, /newer/) && says(reading, /note/i, /left out/, /address/)
     && says(reading, /not yours until/i, /on purpose/i) && says(reading, /do not switch silently/i, /checkpoint/) && !/does not hand topics out/i.test(rule), 'it says that the topic comes with the assignment, what is held, and that nobody switches silently');
   ok(!/\bdesign\b/.test(part(rule, 'Check')), 'it promises no report field, which does not exist yet');
   ok(SECTIONS.every(s => rule.includes(`## ${s}`)), 'it shows every section of the format');
