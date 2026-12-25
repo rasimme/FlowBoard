@@ -12,9 +12,9 @@
  * the whole file. A spec that may be another task's says that in place, too.
  */
 
+const { defuseMarker, delimitBlock } = require('./delimited-block.js');
 const { isEditorVisible } = require('./file-visibility.js');
 const { topicPointer } = require('./design-assignment.js');
-const { contentNonce, foldForMatch } = require('./project-knowledge.cjs');
 const { SPEC_FILE_MAX_BYTES } = require('./spec-links.js');
 
 const SPEC_MAX_CHARS = 10000;
@@ -65,24 +65,6 @@ function closeOpenFence(text) {
     open = { fence, column, indent: column ? ' '.repeat(column) : prefix };
   }
   return open ? `${text}\n${open.indent}${open.fence}` : text;
-}
-
-// Imitations of the block markers, also with look-alike or invisible characters.
-function defuseMarker(line) {
-  const folded = foldForMatch(line);
-  if (!/(?:parent[\s_-]*task|design[\s_-]*topic)/i.test(folded) || !/<<<|>>>/.test(folded)) return line;
-  return folded.replace(/<<</g, '< < <').replace(/>>>/g, '> > >');
-}
-
-/**
- * Delimit texts in a markdown package. Both markers carry a hash of the enclosed
- * text, which that text cannot contain, so it cannot close the block itself
- * (same scheme as project-knowledge.cjs).
- */
-function delimitBlock(name, id, lines) {
-  const body = lines.join('\n');
-  const marker = `${name} ${id} nonce=${contentNonce(body)}`;
-  return [`<<<${marker}>>>`, ...body.split('\n').map(defuseMarker), `<<<END_${marker}>>>`];
 }
 
 const delimitParentBlock = (parentId, lines) => delimitBlock('PARENT_TASK', parentId, lines);
