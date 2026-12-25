@@ -26,6 +26,8 @@ Topics are sorted by number. Of two files with one number only the first is list
 
 A list answers within about 8 seconds. A topic it could not interpret by then is still listed, with its number and `file`, the name from the file name as `title`, an empty `goal`, no questions or assumptions, and a notice. Small topics are interpreted first, ones that failed before last, and what one request starts a later one finds done. Asking for one topic has no such budget.
 
+Parsed texts are cached, up to 16 MB of text and 500 texts. If the texts of all topics do not fit, large topics may stay without interpretation in the list; asking for one of them delivers it.
+
 ## GET /api/projects/:name/design/:topicId
 
 `topicId` is read like a link: `D-2` is `D-002`. `404` with `code: "TOPIC_NOT_FOUND"` if there is no such topic.
@@ -40,7 +42,7 @@ The response has the fields of a list entry and these:
 | `sections` | `[{ id, title, text }]` in the order of the file. |
 
 - A section's `text` is its Markdown without its elements. A section that occurs twice is one entry, at its first place. `title` is the fixed name in its usual spelling (`Open questions`), or the heading as written for an unknown section; `id` is made from the heading like an element id.
-- `goal` and every `text` are Markdown cut out of the file. A link definition one of them uses but does not contain is added at its end (up to 64 KB per topic).
+- `goal` and the `text` of sections and elements are Markdown cut out of the file. A link definition one of them uses but does not contain is added at its end (up to 64 KB per topic). The `text` of an assumption stays as written, because its id is made from it: a reference link in it comes without its definition.
 - `kind` of an element is `screen`, `part`, `decision`, `question` or `other`.
 - `text` is the Markdown below the element's heading, including the items listed as relations and references.
 - `relations`: `[{ label, target }]`. `target` is `#element` in this topic, `D-001#element` in another one, `D-001` for a whole topic, or `null` if it leads nowhere.
