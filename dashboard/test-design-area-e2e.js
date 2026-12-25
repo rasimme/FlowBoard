@@ -524,7 +524,10 @@ async function troubles(page, context) {
 }
 
 async function main() {
-  const projects = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-design-area-'));
+  // The server puts a backup of the projects beside their directory.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-design-area-'));
+  const projects = path.join(root, 'projects');
+  fs.mkdirSync(projects);
   const outside = [];
   const elsewhere = await listen((req, res) => { outside.push(req.url); res.writeHead(404); res.end(); });
   try {
@@ -562,7 +565,7 @@ async function main() {
     if (result.skipped) r.skip(result.reason);
   } finally {
     await close(elsewhere);
-    fs.rmSync(projects, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
   }
 }
 

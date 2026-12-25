@@ -29,7 +29,10 @@ async function step(message, fn) {
 }
 
 async function main() {
-  const projects = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-files-conflict-'));
+  // The server puts a backup of the projects beside their directory.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-files-conflict-'));
+  const projects = path.join(root, 'projects');
+  fs.mkdirSync(projects);
   try {
     const result = await withDashboard(async ({ api, page, base }) => {
       await api('POST', '/projects', { name: 'p' });
@@ -160,7 +163,7 @@ async function main() {
     }, { env: { FLOWBOARD_PROJECTS_DIR: projects } });
     if (result.skipped) r.skip(result.reason);
   } finally {
-    fs.rmSync(projects, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
   }
 }
 
