@@ -436,6 +436,35 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
       return list.sort(byNumber);
     },
 
+    /** The topic files a project has now: `{ projectName, projectDir, topics }`. */
+    scan,
+
+    /** `D-2` → `D-002`; null for anything else. */
+    topicId: async value => (await format()).normalizeTopicId(value),
+
+    /**
+     * What a search looks at (T-543-11): title, goal and the headings of the
+     * elements of a topic that `scan` found. It records no version and leaves
+     * nothing in the cache, where it would take the place of texts that are read.
+     */
+    async outline(scanned, topic) {
+      const nameOnly = { title: topic.name, goal: '', elements: [], interpreted: false };
+      const state = readTopicFile(resolveFile, scanned.projectDir, topic);
+      if (state.why || state.bytes.length > limit.parseBytes) return nameOnly;
+      const known = cache.get(state.revision)?.value?.parsed;
+      try {
+        const parsed = known || await host.parse(new TextDecoder('utf-8').decode(state.bytes));
+        return {
+          title: parsed.title || topic.name,
+          goal: parsed.goal,
+          elements: parsed.elements.map(({ id, title }) => ({ id, title })),
+          interpreted: true,
+        };
+      } catch {
+        return nameOnly;
+      }
+    },
+
     /** The topic as its file says now. */
     async getTopic(projectName, topicIdAsWritten) {
       const { scanned, topic } = await locate(projectName, topicIdAsWritten);

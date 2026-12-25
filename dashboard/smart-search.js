@@ -89,10 +89,12 @@ function boundedLev(a, b, max) {
 const words = (s) => String(s || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
 /** Score one query token against one field string. 0 = no match. */
-function fieldScore(field, qt, weight) {
+const fieldScore = (field, qt, weight) => (field ? matchScore({ lower: field, words: words(field) }, qt, weight) : 0);
+
+/** The same for a field that was prepared once: `{ lower, words }` (T-543-11). */
+function matchScore({ lower: field, words: ws }, qt, weight) {
   if (!field) return 0;
   if (field === qt) return weight * 3;
-  const ws = words(field);
   if (ws.includes(qt)) return weight * 2.5;
   if (ws.some(w => w.startsWith(qt))) return weight * 2;
   if (field.includes(qt)) return weight * 1.2; // infix (mid-word)
@@ -191,4 +193,4 @@ function rankTasks(tasks, raw, opts = {}) {
   return out;
 }
 
-module.exports = { parseQuery, rankTasks };
+module.exports = { matchScore, parseQuery, rankTasks, words };

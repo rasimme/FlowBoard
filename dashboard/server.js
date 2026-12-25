@@ -2857,6 +2857,7 @@ app.get('/api/dashboard/snapshot/v1', (req, res) => {
         if (!projectExists(project)) throw new Error('Project not found');
         return enrichTasks(project, hzlService.listTasks(project, { includeArchived: true }));
       },
+      designStamp: project => designTopics.stamp(project),
     });
     // T-450-3: cache validation saves serialization and response bandwidth;
     // 304s still pass through the same lane limiter above. generatedAt is
@@ -5978,7 +5979,7 @@ app.get('/api/projects/:name/activity', (req, res) => {
 });
 
 // GET /api/search — cross-project full-text task search (T-301)
-app.get('/api/search', (req, res) => {
+app.get('/api/search', async (req, res) => {
   try {
     const q = String(req.query.q || '').trim();
     if (!q) return res.status(400).json({ error: 'q required' });
@@ -6002,7 +6003,15 @@ app.get('/api/search', (req, res) => {
         .map(p => ({ name: p.name, displayName: p.displayName || p.display_name || p.name }));
     } catch (e) { console.warn('[search] project match:', e.message); }
 
-    res.json({ ok: true, query: q, ...result, notes, projects });
+    // T-543-11: and design topics. They never keep the others from being found.
+    let design = { topics: [], pending: false };
+    try {
+      const names = fbMeta.listProjects(hzlService.listHzlProjects())
+        .filter(p => !p.archived && designTopics.projectFound(p.name)).map(p => p.name);
+      design = await designTopics.search(q, { projects: names, project });
+    } catch (e) { console.warn('[search] design topics:', e.message); }
+
+    res.json({ ok: true, query: q, ...result, notes, projects, topics: design.topics, ...(design.pending ? { topicsPending: true } : {}) });
   } catch (err) {
     console.error('[search]', err);
     res.status(500).json({ error: 'Search failed' });
