@@ -39,8 +39,15 @@ function png({ width = 40, height = 30, color = [200, 40, 40], size = 0 } = {}) 
   return Buffer.concat([...parts, end]);
 }
 
-// Only the first bytes count for the type; nothing decodes these.
-const jpeg = () => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('not a picture, only its start'), Buffer.from([0xff, 0xd9])]);
+// Built in their parts, so that type and end are found; nothing decodes these.
+const segment = (marker, data) => Buffer.concat([Buffer.from([0xff, marker, 0, data.length + 2]), Buffer.from(data)]);
+/** `fill` makes another image. */
+const jpeg = ({ fill = 0x11 } = {}) => Buffer.concat([
+  Buffer.from([0xff, 0xd8]),
+  segment(0xe1, [0x45, 0x78, 0xff, 0xd8, 1, 2, 0xff, 0xd9]),    // a preview, with an end of its own
+  segment(0xda, [1, 1, 0, 0, 63, 0]),
+  Buffer.from([fill, 0x22, 0xff, 0x00, 0x33, 0xff, 0xd0, fill, 0x44, 0xff, 0xd9]),
+]);
 const webp = () => Buffer.concat([Buffer.from('RIFF'), Buffer.from([20, 0, 0, 0]), Buffer.from('WEBPVP8 '), Buffer.alloc(12)]);
 
 module.exports = { jpeg, png, webp };

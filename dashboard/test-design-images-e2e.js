@@ -20,6 +20,8 @@ const { pathToFileURL } = require('node:url');
 const { withDashboard, reporter } = require('./test-support/browser-harness.js');
 const { png } = require('./test-support/images.js');
 
+process.exitCode = 1; // until the end is reached: a promise that never settles ends the process
+
 const ROOT = path.join(__dirname, '..');
 const r = reporter('Topic images in the file view (T-543-6)');
 const TOPIC = 'context/D-001-screens.md';
