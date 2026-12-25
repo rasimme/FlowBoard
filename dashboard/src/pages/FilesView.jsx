@@ -5,7 +5,7 @@ import { useNavigation } from '../context/NavigationContext.jsx';
 import { Button, Input, Modal } from '../components/index.js';
 import { useHaptic } from '../hooks/useHaptic.js';
 import { useCustomScroll } from '../hooks/useCustomScroll.js';
-import { FolderOpen, Folder, FileText, FileJson, FileCode, File, Pencil, Save, X, Trash2, Upload, Download, FilePlus } from 'lucide-react';
+import { FolderOpen, Folder, FileText, FileJson, FileCode, File, Image as ImageIcon, Pencil, Save, X, Trash2, Upload, Download, FilePlus } from 'lucide-react';
 import { apiFetch } from '../utils/apiFetch.js';
 import { isAuthHalted, subscribeAuthState } from '../state/authState.mjs';
 import {
@@ -15,9 +15,12 @@ import {
   getFileVersion,
 } from '../utils/fileRuntime.mjs';
 import { createFileTargetRuntime } from '../utils/fileTargetRuntime.mjs';
+import { hasTopics, imagesOfTopics, imageVersion, isImageName, linkedImage, withImageTotals, withTopicImages } from '../utils/designImages.mjs';
 
 const MarkdownEditor = lazy(() => import('../components/MarkdownEditor.jsx'));
 const MarkdownPreview = lazy(() => import('../components/MarkdownPreview.jsx'));
+const DesignImagePreview = lazy(() => import('../components/DesignImagePreview.jsx'));
+const NO_IMAGES = new Map();
 
 function isEditablePath(filePath) {
   if (!filePath) return false;
@@ -47,6 +50,7 @@ function formatSize(bytes) {
 
 function getFileIcon(name) {
   const ext = name.split('.').pop();
+  if (/^(png|jpe?g|webp)$/i.test(ext)) return <ImageIcon size={14} />;
   if (ext === 'json') return <FileJson size={14} />;
   if (ext === 'md') return <FileText size={14} />;
   if (['js', 'jsx', 'ts', 'tsx', 'css', 'html'].includes(ext)) return <FileCode size={14} />;
@@ -164,6 +168,8 @@ function FilePreview({
   onReloadFromDisk,
   onKeepLocalChanges,
   onDirtyChange,
+  images,
+  onOpenFile,
 }) {
   const haptic = useHaptic();
   const [editing, setEditing] = useState(false);
@@ -285,7 +291,9 @@ function FilePreview({
   }
 
   const ext = filePath.split('.').pop();
-  const editable = isEditablePath(filePath);
+  // An image of a topic is shown, not edited: a new state gets a new file name.
+  const { image } = fileData;
+  const editable = isEditablePath(filePath) && !image;
   const unsaved = dirty;
   const fileName = filePath.split('/').pop();
 
@@ -333,7 +341,7 @@ function FilePreview({
               </button>
             </>
           )}
-          {!editing && (
+          {!editing && !image && (
             <button className="btn btn-ghost btn-sm" onClick={() => {
               const blob = new Blob([fileData.content], { type: 'text/markdown' });
               const url = URL.createObjectURL(blob);
@@ -361,7 +369,11 @@ function FilePreview({
         </div>
       )}
       <div className={`file-preview-body${editing ? '' : ''}`} ref={editing ? undefined : previewScrollRef}>
-        {editing ? (
+        {image ? (
+          <Suspense fallback={<div className="file-preview-loading">Loading image...</div>}>
+            <DesignImagePreview projectName={projectName} image={image} name={fileName} />
+          </Suspense>
+        ) : editing ? (
           <Suspense fallback={<div className="file-preview-loading">Loading editor...</div>}>
             <MarkdownEditor
               value={editContent}
@@ -374,7 +386,13 @@ function FilePreview({
           <JsonPreview content={fileData.content} />
         ) : ext === 'md' ? (
           <Suspense fallback={<div className="file-preview-loading">Loading preview...</div>}>
-            <MarkdownPreview content={fileData.content} />
+            <MarkdownPreview
+              content={fileData.content}
+              resolveLink={(href) => {
+                const target = linkedImage(filePath, href, images);
+                return target ? () => onOpenFile(target) : null;
+              }}
+            />
           </Suspense>
         ) : (
           <pre className="mono" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: '12px', lineHeight: 1.5 }}>
@@ -508,6 +526,12 @@ export default function FilesView() {
   const dirtyRef = useRef(false);
   const ignoredConflictRef = useRef(null);
   const fileTreeRef = useRef(null);
+  // T-543-6: the images the topics of one project refer to.
+  const [topicImages, setTopicImages] = useState({ project: null, images: NO_IMAGES });
+  const topicImagesRef = useRef(topicImages);
+  const imagesOf = useCallback((project) => (
+    topicImagesRef.current.project === project ? topicImagesRef.current.images : NO_IMAGES
+  ), []);
   const fileTreeCacheRef = useRef(new Map());
   const treeRequestRef = useRef(null);
   const treeCooldownsRef = useRef(new Map());
@@ -586,6 +610,26 @@ export default function FilesView() {
     }
   }, [viewedProject]);
 
+  // Asked for beside the tree, which does not wait for it. A failed request
+  // keeps what is known.
+  const fetchTopicImages = useCallback(async (project, entries, isCurrent) => {
+    let images = NO_IMAGES;
+    try {
+      if (hasTopics(entries)) {
+        const res = await apiFetch(`/api/projects/${project}/design`);
+        if (!res.ok) throw new Error(`topics not listed (${res.status})`);
+        images = imagesOfTopics((await res.json()).topics);
+      }
+    } catch (err) {
+      console.warn('[file-images]', err);
+      // What is known stays; with nothing known there are no images for now.
+      if (topicImagesRef.current.project === project) return;
+    }
+    if (!isCurrent()) return;
+    topicImagesRef.current = { project, images };
+    setTopicImages(topicImagesRef.current);
+  }, []);
+
   // Load file tree
   const fetchTree = useCallback(async (opts = {}) => {
     if (!viewedProject) return null;
@@ -634,6 +678,7 @@ export default function FilesView() {
         fileTreeRef.current = data;
         setFileTree(data);
         setTreeError(null);
+        fetchTopicImages(viewedProject, data.tree || [], () => fileTargetRuntime.getTarget().key === targetKey);
         return data;
       } catch (err) {
         if (err.name !== 'AbortError' && isCurrent(active)) {
@@ -651,7 +696,7 @@ export default function FilesView() {
     });
     treeRequestRef.current = active;
     return active.promise;
-  }, [authHalted, captureTarget, fileTargetRuntime, showHidden, viewedProject]);
+  }, [authHalted, captureTarget, fetchTopicImages, fileTargetRuntime, showHidden, viewedProject]);
 
   useEffect(() => {
     if (!viewedProject) {
@@ -739,6 +784,15 @@ export default function FilesView() {
     setLastOpenedFile(filePath);
 
     try {
+      const image = imagesOf(viewedProject).get(filePath);
+      if (image) {
+        // The preview fetches it; the file routes are for text.
+        const data = { path: filePath, image, size: image.size, category: 'optional', version: imageVersion(image) };
+        setFileData(data);
+        setFileConflict(null);
+        ignoredConflictRef.current = null;
+        return data;
+      }
       // The read route now enforces the knowledge-layer allow-list (T-417-14);
       // hidden files are readable only with ?includeHidden=true, so mirror the
       // tree's showHidden toggle here or opening a hidden file would 403.
@@ -774,7 +828,7 @@ export default function FilesView() {
       if (abortRef.current === controller) abortRef.current = null;
       fileTargetRuntime.finish(active);
     }
-  }, [captureTarget, clearLastOpenedFile, fileTargetRuntime, setLastOpenedFile, viewedProject, showHidden]);
+  }, [captureTarget, clearLastOpenedFile, fileTargetRuntime, imagesOf, setLastOpenedFile, viewedProject, showHidden]);
 
   const runFileMutation = useCallback(async ({ operationTarget, method, content, parseJson = false }) => {
     if (!operationTarget?.project || !operationTarget.path
@@ -989,7 +1043,7 @@ export default function FilesView() {
   const reconcileSelectedFile = useCallback((nextTree) => {
     const currentPath = selectedFileRef.current;
     const action = getFileReconciliationAction({
-      entries: nextTree?.tree || [],
+      entries: withTopicImages(nextTree?.tree || [], imagesOf(viewedProject)),
       currentPath,
       loadedFile: fileDataRef.current,
       dirty: dirtyRef.current,
@@ -1012,7 +1066,7 @@ export default function FilesView() {
     if (action.type === 'reload') {
       loadFile(action.path, { background: true, keepPreview: true, keepFromTaskId: true });
     }
-  }, [clearLastOpenedFile, loadFile]);
+  }, [clearLastOpenedFile, imagesOf, loadFile, viewedProject]);
 
   useEffect(() => {
     if (!viewedProject || state?.currentTab !== 'files') return;
@@ -1041,12 +1095,18 @@ export default function FilesView() {
     return () => mql.removeEventListener?.('change', onChange);
   }, []);
 
+  const images = topicImages.project === viewedProject ? topicImages.images : NO_IMAGES;
+  const tree = useMemo(() => withTopicImages(fileTree?.tree || [], images), [fileTree, images]);
+
   useEffect(() => {
     if (!viewedProject || treeLoading || !fileTree?.tree?.length) return;
+    const preferredPath = lastOpenedRef.current[viewedProject];
+    // T-543-6: an image that was open is listed only once the topics are read.
+    if (!selectedFile && isImageName(preferredPath) && topicImages.project !== viewedProject) return;
     const action = getDefaultFileSelectionAction({
-      entries: fileTree.tree,
+      entries: tree,
       selectedPath: selectedFile,
-      preferredPath: lastOpenedRef.current[viewedProject],
+      preferredPath,
       dirty: dirtyRef.current,
       conflict: fileConflict,
       pendingSpecFile: window.appState?.pendingSpecFile,
@@ -1056,7 +1116,9 @@ export default function FilesView() {
     // open. Reconciliation selects (e.g. a renamed/deleted current file) still
     // run; only the "pick a default for an empty selection" case is suppressed.
     if (action.type === 'select' && !(isNarrow && !selectedFile)) selectFile(action.path);
-  }, [fileConflict, fileTree, selectedFile, selectFile, treeLoading, viewedProject, isNarrow]);
+  }, [fileConflict, fileTree, tree, topicImages, selectedFile, selectFile, treeLoading, viewedProject, isNarrow]);
+
+  const totals = fileTree ? withImageTotals(fileTree, tree) : null;
 
   if (!viewedProject) {
     return (
@@ -1065,8 +1127,6 @@ export default function FilesView() {
       </div>
     );
   }
-
-  const tree = fileTree?.tree || [];
 
   return (
     <div
@@ -1125,9 +1185,9 @@ export default function FilesView() {
           )}
         </div>
         <div className="file-tree-footer">
-          {fileTree && (
+          {totals && (
             <span>
-              {fileTree.fileCount} files · {formatSize(fileTree.totalSize)}
+              {totals.fileCount} files · {formatSize(totals.totalSize)}
               {' · '}
               <button
                 type="button"
@@ -1196,6 +1256,8 @@ export default function FilesView() {
               setFileConflict(null);
             }}
             onDirtyChange={handleDirtyChange}
+            images={images}
+            onOpenFile={selectFile}
             onBackToTask={() => {
               const taskId = fromTaskId;
               setFromTaskId(null);

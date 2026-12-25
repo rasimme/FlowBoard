@@ -172,7 +172,7 @@ async function dashboard({ api, base, projectsDir, dbPath, cacheDbPath }) {
     const load = (...parts) => import(pathToFileURL(path.join(__dirname, '..', 'openclaw', ...parts)).href);
     const { createFlowBoardAdapter } = await load('adapter.js');
     const { createGatewayTransport } = await load('native-ui', 'gateway-transport.js');
-    const adapter = createFlowBoardAdapter({ dashboardBaseUrl: base });
+    const adapter = createFlowBoardAdapter({ dashboardBaseUrl: base }, { fetch: require('./test-support/only-fetch.js').onlyFetch(base) });
     const transport = createGatewayTransport((method, params) => adapter.passthrough(null, params, { allowWrite: method === 'flowboard.api.write' }));
     const send = async (method, end, body) => {
       const response = await transport(`/api${url}${end}`, { method, body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });

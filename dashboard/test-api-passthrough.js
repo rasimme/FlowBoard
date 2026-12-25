@@ -26,6 +26,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 const { withIsolatedDashboard } = require('./test-support/server-harness.js');
+const { onlyFetch } = require('./test-support/only-fetch.js');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const url = (...parts) => pathToFileURL(path.join(REPO_ROOT, ...parts)).href;
@@ -135,6 +136,16 @@ async function allowListTests() {
       for (const request of [all, one, `${one}/changes`]) if (verdict({ method, path: request }, true).ok) written.push(`${method} ${request}`);
     }
     assert.deepEqual(written, [`POST ${all}`, `PUT ${one}`]);
+  });
+  await check('topic images can be read and uploaded, nothing else (T-543-6)', () => {
+    const assets = '/api/projects/demo/design/D-002/assets';
+    assert.equal(verdict({ path: `${assets}?path=design-assets%2FD-002%2Flist.png` }, false).ok, true);
+    assert.equal(verdict({ method: 'POST', path: assets, body: '{}' }, true).ok, true);
+    for (const method of ['PUT', 'DELETE']) assert.equal(verdict({ method, path: assets }, true).code, 'GATEWAY_PATH_NOT_ALLOWED', method);
+    assert.equal(verdict({ path: `${assets}/list.png` }, false).code, 'GATEWAY_PATH_NOT_ALLOWED');
+    // The largest image, as base64 in its JSON envelope, fits both ways.
+    const largest = Math.ceil(5 * 1024 * 1024 / 3) * 4 + 1024;
+    assert.ok(largest < p.MAX_REQUEST_BODY && largest < p.MAX_RESPONSE_BODY);
   });
   await check('excluded routes stay excluded in any letter case (T-540)', () => {
     // Express 5 routes case-insensitively; the allow-list must not be easier to pass.
@@ -278,11 +289,27 @@ async function transportTests() {
 
 async function httpTests() {
   const { createFlowBoardAdapter } = await import(url('openclaw', 'adapter.js'));
+
+  await check('a missing or misspelled address cannot send a test request elsewhere (T-543-6)', async () => {
+    const real = globalThis.fetch;
+    const sent = [];
+    globalThis.fetch = async target => { sent.push(String(target)); return new Response('{}'); };
+    try {
+      for (const config of [{}, { dashboardUrl: 'http://127.0.0.1:1' }]) {
+        const adapter = createFlowBoardAdapter(config, { fetch: onlyFetch('http://127.0.0.1:1') });
+        const answer = await adapter.passthrough(null, { method: 'POST', path: '/api/projects/demo/tasks', body: '{}' }, { allowWrite: true });
+        assert.equal(answer.status, 502);
+      }
+      assert.deepEqual(sent, []);
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
   const { createGatewayTransport } = await import(url('openclaw', 'native-ui', 'gateway-transport.js'));
 
   section('against a real dashboard');
   await withIsolatedDashboard(async ({ base, api }) => {
-    const adapter = createFlowBoardAdapter({ dashboardBaseUrl: base, serviceToken: SERVICE_TOKEN });
+    const adapter = createFlowBoardAdapter({ dashboardBaseUrl: base, serviceToken: SERVICE_TOKEN }, { fetch: onlyFetch(base) });
     const principal = { profileId: 'profile-42', displayName: 'Gateway Operator', scopes: ['operator.read', 'operator.write'], agentId: null, sessionKey: null };
     // What the plugin backend does with a Gateway call, minus the Gateway.
     const transport = createGatewayTransport((method, params) =>

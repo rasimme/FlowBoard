@@ -24,7 +24,8 @@ function resolveFile(projectDir, filePath, { forWrite }) {
   return real === area || real.startsWith(area + path.sep) ? { ok: true, resolved: target } : { ok: false, code: 403, error: 'outside' };
 }
 
-async function withDesignApp(fn, { taskReferences, onResolve } = {}) {
+// Image checksums are noted at once, unless a test asks for the waiting time.
+async function withDesignApp(fn, { taskReferences, onResolve, limits = { settleMs: 0 } } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-design-app-'));
   const projectsDir = path.join(root, 'projects');
   const context = path.join(projectsDir, 'p', 'context');
@@ -35,7 +36,7 @@ async function withDesignApp(fn, { taskReferences, onResolve } = {}) {
 
   const app = express();
   const { reader, versions, writer } = registerDesignRoutes(app, {
-    projectsDir, isProjectVisible: () => true, getDb: () => db, taskReferences,
+    projectsDir, isProjectVisible: () => true, getDb: () => db, taskReferences, limits,
     resolveFile: (projectDir, filePath, options) => {
       onResolve?.(filePath);
       return resolveFile(projectDir, filePath, options);

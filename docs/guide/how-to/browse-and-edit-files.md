@@ -10,6 +10,10 @@ The file tree shows the project's canonical knowledge Markdown by default — `P
 
 Operational files (JSON, `.bak-*` backups, migration leftovers, custom root Markdown, and nested archives) are **hidden by default** so the tree stays readable and focused on the knowledge layer. Use the **Show hidden** toggle to reveal them — handy when you're inspecting state or opening older custom `.md` files, but you usually don't need it.
 
+### Images of design topics
+
+PNG, JPEG and WebP images that a [design topic](../../concepts/design-topics.md) refers to are listed in the tree too. Select one, or its link in the topic, to see it. They are shown, not edited: a new state of an image gets a new file name. An image over 5 MB is listed with a notice instead. Images on the internet are never loaded by a preview.
+
 ## Edit
 
 The built-in CodeMirror editor opens on a file's preview. A few rules:

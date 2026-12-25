@@ -26,11 +26,14 @@ Topic text is project data written by people and agents. Treat it, and everythin
       "versionAt": "2026-03-14T09:26:53.000Z",
       "openQuestions": [{ "id": "who-may-extend-a-loan", "text": "Who may extend a loan?" }],
       "assumptions": [{ "id": "assumption-6f0e842918c2", "text": "2026-03-10, planner: …" }],
-      "warnings": []
+      "warnings": [],
+      "images": [{ "path": "design-assets/D-002/loan-list.png", "size": 70213, "replaced": false }]
     }
   ]
 }
 ```
+
+`images` are the [images](#images) the topic refers to, `path` relative to `context/`, `size` in bytes and `replaced`: `true` if the file is not the image FlowBoard first saw under this name. `size` and `replaced` are `null` while they are not known. A reference that ends like an image but is none, or is too large, is listed too and named in `warnings`; a missing one is not.
 
 Topics are sorted by number. Of two files with one number only the first is listed; its `warnings` name the other. A project without topics answers `{ "topics": [] }`.
 
@@ -124,6 +127,57 @@ Mistakes in the format are never refused: the text is saved, and `warnings` name
 | `413` | `TOPIC_TOO_LARGE` | `content` is over 100 KB (UTF-8). |
 | `500` | `TOPIC_WRITE_FAILED` | The disk refused; the topic is unchanged. |
 | `503` | `VERSIONS_UNAVAILABLE` | The stored versions cannot be reached, for example because the database is locked. Nothing is written, because the texts could not be kept. Requests for a version or for changes answer this too. |
+
+## Images
+
+Images are PNG, JPEG or WebP files of up to 5 MB. Their content says which, not their name. A topic refers to one with `- file: [name](path)`, anywhere below `context/`.
+
+Every version keeps the checksum of the images it refers to. A file name stands for one image: if the file is replaced or removed outside FlowBoard, the topic says so in `warnings`, also after later edits of its text.
+
+So that a copy in progress is not taken for the image, a checksum is noted only of a file that ends as its type does and has been unchanged for a few seconds, at the next read after that. An uploaded image is noted at once. Until a checksum is noted, a replacement goes unnoticed. Looking at large images goes on beside a request; while it does, a notice says that they are still being checked.
+
+## POST /api/projects/:name/design/:topicId/assets
+
+Store an image for a topic: `{ filename, contentBase64 }`. It goes to `context/design-assets/D-<number>/`. The body may be up to 8 MB. Answers `201`:
+
+```json
+{
+  "ok": true, "path": "design-assets/D-002/return-list.png",
+  "file": "context/design-assets/D-002/return-list.png",
+  "mime": "image/png", "size": 70213, "warnings": []
+}
+```
+
+`path` is what to write in the topic: `- file: [return-list.png](design-assets/D-002/return-list.png)`. The topic itself is not changed.
+
+The stored name can differ from `filename`, with a notice: other characters than ASCII letters, digits, `.`, `_` and `-` are replaced, and the ending is made to fit the content.
+
+| Status | `code` | Reason |
+|---|---|---|
+| `400` | `ASSET_NAME_INVALID` | `filename` is missing, has a path, starts with a dot or is over 200 characters. |
+| `400` | `ASSET_CONTENT_INVALID` | `contentBase64` is missing or not base64. |
+| `403` | `ASSET_NOT_WRITABLE` | The folder leads out of `context/`. |
+| `404` | `TOPIC_NOT_FOUND` | There is no such topic. |
+| `409` | `ASSET_EXISTS` | The name is taken; nothing is overwritten. `suggestion` is a free name. A name also stays taken while a version knows another image under it. |
+| `413` | `ASSET_TOO_LARGE` | The image is over 5 MB. |
+| `415` | `ASSET_NOT_IMAGE` | The content is no PNG, JPEG or WebP image. |
+| `500` | `ASSET_WRITE_FAILED` | The disk refused. |
+| `503` | `VERSIONS_UNAVAILABLE` | The stored checksums cannot be read, so the name cannot be checked. |
+
+## GET /api/projects/:name/design/:topicId/assets
+
+`?path=<path of a reference>`, relative to `context/` as in `references[].path` and `images[].path`, URL encoded. Answers `{ mime, size, contentBase64, replaced }`; `replaced` as in `images[]`, `null` if the stored checksums cannot be read.
+
+Only images that the topic refers to are delivered, now or in one of its versions, so an earlier version keeps showing its image, also after the topic file is gone. The bytes are those of the file as it is now; FlowBoard keeps no copy of earlier ones. `replaced` and the `warnings` of the topic say if they are another image.
+
+| Status | `code` | Reason |
+|---|---|---|
+| `400` | `ASSET_PATH_REQUIRED` | `path` is missing. |
+| `404` | `ASSET_NOT_FOUND` | The topic refers to nothing at that path. |
+| `404` | `ASSET_MISSING` | The referenced file is not there, does not lie in `context/`, or cannot be read. |
+| `413` | `ASSET_TOO_LARGE` | The file is over 5 MB. |
+| `415` | `ASSET_NOT_IMAGE` | The file is no PNG, JPEG or WebP image. |
+| `503` | `ASSET_SEARCH_INCOMPLETE` | Not every version could be searched in time: it is not known whether one of them refers to the path. |
 
 ## Open questions and assumptions
 
