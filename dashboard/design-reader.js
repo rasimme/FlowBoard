@@ -588,4 +588,4 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
   };
 }
 
-module.exports = { LIMITS, createDesignReader };
+module.exports = { LIMITS, contextPath, createDesignReader, filesOf };

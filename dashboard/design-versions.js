@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS design_versions (
 // content:  the bytes of the file. As TEXT the driver would cut them at a NUL.
 // revision: SHA-256 of content.
 // source:   'first' the text FlowBoard found, 'file' an edit of the file,
-//           'api' written through the API.
+//           'api' written through the API, 'import' brought by a project bundle.
 
 const LIMITS = Object.freeze({
   mergeMs: 2 * 60 * 1000,  // direct edits within this time are one version
@@ -36,6 +36,13 @@ const LIMITS = Object.freeze({
   writeWaitMs: 1000,       // the same for a request that needs the versions
   restMs: 2000,            // reading does not ask again so soon after a failure
 });
+
+/**
+ * The highest number a version can bring from another installation. Far above
+ * any real one, and far enough below what a number can hold that no edit after
+ * it ever runs out.
+ */
+const MAX_ADOPTED_VERSION = 1_000_000;
 
 /**
  * What tasks and checks know about versions; these answers are for a store
@@ -245,6 +252,34 @@ function createDesignVersions({ getDb, taskReferences = NO_TASK_REFERENCES, now 
       }, write);
     },
 
+    /**
+     * T-543-8: the texts of a project that is being imported, under the numbers
+     * they had where they come from; the next change of a topic counts on from
+     * there. All of them are recorded or none. A topic that has versions already
+     * keeps them: only the very same one is accepted, so that an import can be
+     * repeated.
+     * @param {{ topicId: string, version: number, state: { bytes: Buffer, revision: string } }[]} topics
+     * @throws VERSIONS_UNAVAILABLE, VERSION_NOT_ADOPTED
+     */
+    adopt(project, topics) {
+      const refuse = message => Object.assign(new Error(message), { code: 'VERSION_NOT_ADOPTED' });
+      if (new Set(topics.map(({ topicId }) => topicId)).size !== topics.length) throw refuse('A design topic is named twice');
+      if (topics.some(({ version }) => !Number.isSafeInteger(version) || version < 1 || version > MAX_ADOPTED_VERSION)) {
+        throw refuse(`The version of a design topic has to be a number from 1 to ${MAX_ADOPTED_VERSION}`);
+      }
+      if (!topics.length) return;
+      const free = withDb(true, db => inTransaction(db, () => {
+        const missing = topics.map(topic => ({ ...topic, last: lastRow(db, project, topic.topicId) }))
+          .filter(({ last, version, state }) => last?.version !== version || last.revision !== state.revision);
+        if (missing.some(({ last }) => last)) return false;
+        const insert = db.prepare('INSERT INTO design_versions (project, topic, version, content, revision, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
+        const at = new Date(now()).toISOString();
+        for (const { topicId, version, state } of missing) insert.run(project, topicId, version, state.bytes, state.revision, 'import', at);
+        return true;
+      }));
+      if (!free) throw refuse('A design topic has other versions already');
+    },
+
     /** One stored version with its text, or null. */
     get(project, topicId, version) {
       return withDb(true, db => {
@@ -280,4 +315,4 @@ function setAsideVersions(db, project) {
   }
 }
 
-module.exports = { LIMITS, NO_TASK_REFERENCES, createDesignVersions, setAsideVersions };
+module.exports = { LIMITS, MAX_ADOPTED_VERSION, NO_TASK_REFERENCES, createDesignVersions, setAsideVersions };

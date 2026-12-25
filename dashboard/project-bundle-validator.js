@@ -23,6 +23,7 @@ const {
   normalizeRelativePath,
   payloadForChecksum,
   sha256,
+  sha256Canonical,
 } = require('./project-bundle-schema.js');
 
 function isObject(value) {
@@ -342,6 +343,7 @@ function validateTasks(tasks, errors) {
     if (!Object.prototype.hasOwnProperty.call(task, 'order')) requiredField(task, 'order', path, errors);
     else if (task.order !== null) finiteNumberField(task, 'order', path, errors);
     validateWorkStateDetails(task.workStateDetails, `${path}.workStateDetails`, errors);
+    validateDesignReference(task.design, `${path}.design`, errors);
   });
 
   const parentOf = new Map();
@@ -402,6 +404,73 @@ function validateWorkStateDetails(details, path, errors) {
     if ((key === 'checkAgainAt' || key === 'setAt') && value !== null && !isoDateTime(value) && !(key === 'setAt' && isoDateOrDateTime(value))) {
       addIssue(errors, 'TIMESTAMP_INVALID', `${path}.${key}`, 'must be an ISO-8601 timestamp with timezone');
     }
+  }
+}
+
+const DESIGN_TOPIC_ID = /^D-(?:\d{3}|[1-9]\d{3,249})$/;
+const DESIGN_IMAGE_PATH = /^context\/.+\.(?:png|jpe?g|webp)$/i;
+const base64Length = bytes => Math.ceil(bytes / 3) * 4;
+
+// Whether the topic, the version and the element are there is not checked here:
+// a broken reference never keeps a project from being passed on.
+// project-bundle-design.js names it.
+function validateDesignReference(design, path, errors) {
+  if (design === undefined || design === null) return;
+  if (!requireObject(design, path, errors)) return;
+  stringField(design, 'topic', path, errors, { required: true, pattern: DESIGN_TOPIC_ID });
+  if (design.version !== null) finiteNumberField(design, 'version', path, errors, { required: true, min: 1, max: LIMITS.designVersion, integer: true });
+  stringField(design, 'element', path, errors, { max: LIMITS.designElement, min: 1 });
+  if (typeof design.pinned !== 'boolean') addIssue(errors, 'TYPE_INVALID', `${path}.pinned`, 'must be a boolean');
+}
+
+function validateDesignTopics(topics, errors) {
+  if (!requireArray(topics, 'designTopics', errors, LIMITS.designTopics)) return;
+  const ids = new Set();
+  topics.forEach((topic, index) => {
+    const path = `designTopics[${index}]`;
+    if (!requireObject(topic, path, errors)) return;
+    const id = stringField(topic, 'id', path, errors, { required: true, pattern: DESIGN_TOPIC_ID });
+    if (ids.has(id)) addIssue(errors, 'DUPLICATE_ID', `${path}.id`, 'design topic is named twice');
+    ids.add(id);
+    finiteNumberField(topic, 'version', path, errors, { required: true, min: 1, max: LIMITS.designVersion, integer: true });
+  });
+}
+
+// The form only. What is in the images is looked at one after the other in
+// project-bundle-design.js, so that other requests are answered in between.
+function validateDesignImages(section, bundle, errors) {
+  if (!requireObject(section, 'designImages', errors)) return;
+  // Names that are the same file on some volumes, across everything imported.
+  const sameFile = name => name.normalize('NFC').toLocaleLowerCase('en-US');
+  const taken = new Set([...(Array.isArray(bundle.files) ? bundle.files : []), ...(Array.isArray(bundle.specs) ? bundle.specs : [])]
+    .map(entry => entry?.path).filter(name => typeof name === 'string').map(sameFile));
+  if (requireArray(section.images, 'designImages.images', errors, LIMITS.designImages)) {
+    section.images.forEach((image, index) => {
+      const path = `designImages.images[${index}]`;
+      if (!requireObject(image, path, errors)) return;
+      const name = stringField(image, 'path', path, errors, { required: true, max: LIMITS.path, min: 1 });
+      if (name) {
+        let normalized = null;
+        try { normalized = normalizeRelativePath(name); } catch (error) { addIssue(errors, error.code || 'PATH_UNSAFE', `${path}.path`, error.message); }
+        if (normalized !== null && (normalized !== name || !DESIGN_IMAGE_PATH.test(name) || /\p{Cc}|(?:^|\/)\./u.test(name))) {
+          addIssue(errors, 'PATH_INVALID', `${path}.path`, 'must be the plain path of a PNG, JPEG or WebP file below context/');
+        }
+        if (taken.has(sameFile(name))) addIssue(errors, 'DUPLICATE_CONTENT_PATH', `${path}.path`, 'is the same file as another entry');
+        taken.add(sameFile(name));
+      }
+      if (image.encoding !== 'base64') addIssue(errors, 'ENUM_INVALID', `${path}.encoding`, 'must be base64');
+      if (typeof image.content !== 'string') addIssue(errors, 'TYPE_INVALID', `${path}.content`, 'must be a string');
+      else if (image.content.length > base64Length(LIMITS.designImageBytes)) addIssue(errors, 'LIMIT_EXCEEDED', `${path}.content`, `must not exceed ${LIMITS.designImageBytes} bytes`);
+    });
+  }
+  if (requireArray(section.omitted, 'designImages.omitted', errors, LIMITS.designOmitted)) {
+    section.omitted.forEach((entry, index) => {
+      const path = `designImages.omitted[${index}]`;
+      if (!requireObject(entry, path, errors)) return;
+      stringField(entry, 'path', path, errors, { required: true, max: LIMITS.link, min: 1 });
+      stringField(entry, 'topic', path, errors, { pattern: DESIGN_TOPIC_ID });
+      stringField(entry, 'reason', path, errors, { required: true, pattern: /^[A-Z_]{1,64}$/ });
+    });
   }
 }
 
@@ -626,6 +695,8 @@ function validateCounts(bundle, errors) {
     files: Array.isArray(bundle.files) ? bundle.files.length : 0,
     historyComments: Array.isArray(bundle.history?.comments) ? bundle.history.comments.length : 0,
     historyCheckpoints: Array.isArray(bundle.history?.checkpoints) ? bundle.history.checkpoints.length : 0,
+    ...(Array.isArray(bundle.designTopics) ? { designTopics: bundle.designTopics.length } : {}),
+    ...(Array.isArray(bundle.designImages?.images) ? { designImages: bundle.designImages.images.length } : {}),
   };
   for (const [key, value] of Object.entries(actual)) {
     if (counts[key] !== value) addIssue(errors, 'COUNT_MISMATCH', `manifest.counts.${key}`, `declares ${counts[key]}, actual content contains ${value}`);
@@ -671,6 +742,8 @@ function validateBundle(bundle, { verifyPayloadChecksum = true } = {}) {
   validateOverview(bundle.overview, errors);
   validateFiles(bundle.files, specs, errors);
   if (bundle.history !== undefined) validateHistory(bundle.history, tasks, errors);
+  if (bundle.designTopics !== undefined) validateDesignTopics(bundle.designTopics, errors);
+  if (bundle.designImages !== undefined) validateDesignImages(bundle.designImages, bundle, errors);
   if (bundle.history !== undefined && bundle.manifest?.options?.includeHistory === false) {
     addIssue(errors, 'OPTION_CONFLICT', 'manifest.options.includeHistory', 'history content requires explicit includeHistory=true');
   }
@@ -678,7 +751,7 @@ function validateBundle(bundle, { verifyPayloadChecksum = true } = {}) {
   validateCounts(bundle, errors);
   validateFileInventory(bundle, errors);
   if (verifyPayloadChecksum && typeof bundle.manifest?.checksums?.payload === 'string') {
-    const actual = sha256(payloadForChecksum(bundle));
+    const actual = sha256Canonical(payloadForChecksum(bundle));
     if (actual !== bundle.manifest.checksums.payload) addIssue(errors, 'CHECKSUM_MISMATCH', 'manifest.checksums.payload', 'does not match canonical bundle content');
   }
   if (errors.length > 0) return { ok: false, errors, warnings };

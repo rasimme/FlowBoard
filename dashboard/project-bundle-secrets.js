@@ -12,6 +12,16 @@ const RULES = Object.freeze([
   {
     code: 'PEM_PRIVATE_KEY',
     pattern: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]{20,}?-----END [A-Z0-9 ]*PRIVATE KEY-----/m,
+    // The same in two steps: with many beginnings and no end the pattern takes
+    // quadratic time, minutes for a prepared file. An end that follows any of
+    // the beginnings follows the first one too.
+    exec(text) {
+      const begin = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.exec(text);
+      if (!begin) return null;
+      const end = /-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
+      end.lastIndex = begin.index + begin[0].length + 20;
+      return end.test(text) ? begin : null;
+    },
   },
   {
     code: 'BEARER_TOKEN',
@@ -62,7 +72,7 @@ function scanSensitiveContent(value) {
   if (typeof text !== 'string' || text.length === 0) return [];
   const findings = [];
   for (const rule of RULES) {
-    const match = rule.pattern.exec(text);
+    const match = (rule.exec || (value => rule.pattern.exec(value)))(text);
     rule.pattern.lastIndex = 0;
     if (!match) continue;
     findings.push({ code: rule.code, line: lineNumber(text, match.index) });

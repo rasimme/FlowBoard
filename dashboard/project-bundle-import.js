@@ -18,11 +18,15 @@ const {
   canonicalJson,
   normalizeRelativePath,
   sha256,
+  sha256Canonical,
   toPortableCanvas,
   toPortableOverview,
+  toPortableReference,
   payloadForChecksum,
 } = require('./project-bundle-schema.js');
 const { validateBundle } = require('./project-bundle-validator.js');
+const { stateOf } = require('./design-files.js');
+const { settledTasks } = require('./project-bundle-design.js');
 const { previewBundle, TARGET_NAME_RE } = require('./project-bundle-import-preview.js');
 const {
   IMPORT_JOURNAL_STATES,
@@ -49,14 +53,17 @@ function redactBundle(value, seen = new WeakMap()) {
   if (seen.has(value)) return seen.get(value);
   const copy = Array.isArray(value) ? [] : {};
   seen.set(value, copy);
-  for (const [key, child] of Object.entries(value)) copy[key] = redactBundle(child, seen);
+  for (const [key, child] of Object.entries(value)) {
+    // An image cannot be redacted, it is left out whole (project-bundle-design.js).
+    copy[key] = key === 'designImages' && value.manifest ? child : redactBundle(child, seen);
+  }
   return copy;
 }
 function refreshRedactedChecksums(bundle) {
   for (const file of bundle.files || []) {
     if (bundle.manifest?.checksums?.files) bundle.manifest.checksums.files[file.path] = sha256(String(file.content), { canonical: false });
   }
-  if (bundle.manifest?.checksums) bundle.manifest.checksums.payload = sha256(payloadForChecksum(bundle));
+  if (bundle.manifest?.checksums) bundle.manifest.checksums.payload = sha256Canonical(payloadForChecksum(bundle));
   return bundle;
 }
 
@@ -130,6 +137,7 @@ function sourceTaskComparable(task) {
     enteredStatusAt: task?.enteredStatusAt ?? null,
     order: task?.order ?? null,
     dueAt: task?.dueAt ?? null,
+    design: toPortableReference(task?.design),
   };
 }
 
@@ -211,20 +219,23 @@ class ProjectBundleImporter {
     projectsDir,
     overview,
     lifecycle,
+    designTopics,
     fsModule = fs,
     cryptoModule = crypto,
     audit = null,
     now = () => new Date().toISOString(),
     hooks = {},
   } = {}) {
-    if (!hzlService || !fbMeta || !projectsDir || !overview || !lifecycle) {
-      throw new Error('hzlService, fbMeta, projectsDir, overview and lifecycle are required');
+    if (!hzlService || !fbMeta || !projectsDir || !overview || !lifecycle || !designTopics) {
+      throw new Error('hzlService, fbMeta, projectsDir, overview, lifecycle and designTopics are required');
     }
     this.hzlService = hzlService;
     this.fbMeta = fbMeta;
     this.projectsDir = path.resolve(projectsDir);
     this.overview = overview;
     this.lifecycle = lifecycle;
+    // () => { bundles, versions }: from createBundleDesign and createDesignVersions.
+    this.designTopics = designTopics;
     this.fs = fsModule;
     this.crypto = cryptoModule;
     this.audit = typeof audit === 'function' ? audit : null;
@@ -385,7 +396,7 @@ class ProjectBundleImporter {
     }
   }
 
-  _canonicalAdmission(bundle, requestedTarget, { importProjectMd = false } = {}) {
+  _canonicalAdmission(bundle, requestedTarget, { importProjectMd = false, design = null } = {}) {
     const validation = validateBundle(bundle);
     if (!validation.ok) {
       throw new ProjectBundleImportError('Project bundle failed schema validation', 'BUNDLE_PREVIEW_INVALID', 422, {
@@ -412,7 +423,7 @@ class ProjectBundleImporter {
     } catch (error) {
       throw errorWithCode('Canonical project state could not be read', 'CANONICAL_STATE_READ_FAILED', 500);
     }
-    const digest = sha256(canonicalJson(normalized));
+    const digest = sha256Canonical(normalized);
     const latest = this.fbMeta.getLatestProjectImport(target);
     const sameDigestFailed = latest
       && latest.bundleDigest === digest
@@ -441,6 +452,7 @@ class ProjectBundleImporter {
       existingProjects: resumable ? existingProjects.filter(project => project.name !== target) : existingProjects,
       deletedProjects: resumable ? deletedProjects.filter(project => (project.name || project) !== target) : deletedProjects,
       directoryExists: resumable ? false : directoryExists,
+      design,
     });
     if (!preview.ok || !preview.preview?.canImport) {
       const targetConflict = targetRegistered || targetDeleted || directoryExists || latest;
@@ -473,7 +485,8 @@ class ProjectBundleImporter {
       });
     }
     return {
-      bundle: normalized,
+      // After the digest, which stands for the bundle as it was sent.
+      bundle: { ...normalized, tasks: settledTasks(normalized) },
       target,
       digest,
       latest,
@@ -693,6 +706,7 @@ class ProjectBundleImporter {
         enteredStatusAt: source.enteredStatusAt,
         order: source.order,
         dueAt: source.dueAt,
+        design: source.design,
         dependsOnUlids: dependencies,
       });
       if (!created || created.id !== source.id) {
@@ -724,6 +738,14 @@ class ProjectBundleImporter {
       }
     }
     return { tasksImported: sourceById.size, taskMap };
+  }
+
+  /** The versions of the topics whose text is in the bundle, with that text. */
+  _topicVersions(bundle) {
+    const versions = new Map((bundle.designTopics || []).map(({ id, version }) => [id, version]));
+    return this.designTopics().bundles.topicTexts(bundle)
+      .filter(({ id }) => versions.has(id))
+      .map(({ id, content }) => ({ topicId: id, version: versions.get(id), state: stateOf(Buffer.from(content, 'utf8')) }));
   }
 
   _restoreSpecsIndex(target, bundle) {
@@ -847,6 +869,12 @@ class ProjectBundleImporter {
       throw errorWithCode('Imported overview verification failed', 'OVERVIEW_VERIFY_FAILED', 500);
     }
     const historyCounts = this._verifyHistory(target, bundle);
+    const topics = this._topicVersions(bundle);
+    for (const { topicId, version } of topics) {
+      if (this.designTopics().versions.latest(target, topicId)?.version !== version) {
+        throw errorWithCode(`Imported design topic verification failed: ${topicId}`, 'DESIGN_VERSION_VERIFY_FAILED', 500);
+      }
+    }
     return {
       tasks: tasks.length,
       specs: (bundle.specs || []).length,
@@ -855,6 +883,9 @@ class ProjectBundleImporter {
       canvasConnections: actualCanvas.connections.length,
       overviewWidgets: actualOverview.widgets.length,
       ...historyCounts,
+      ...(bundle.designTopics ? { designTopics: topics.length } : {}),
+      // Published and compared by project-bundle-design.js.
+      ...(bundle.designImages ? { designImages: admission.images.length } : {}),
     };
   }
 
@@ -889,12 +920,16 @@ class ProjectBundleImporter {
 
   async importBundle(bundle, { targetName, sensitiveMode = 'redact', confirmation, importProjectMd = false } = {}) {
     if (!['redact', 'allow'].includes(sensitiveMode)) throw errorWithCode('Invalid sensitive content mode', 'SENSITIVE_MODE_INVALID', 422);
-    const findings = collectSensitiveFindings(bundle);
+    // Before anything is reserved: it takes time, and nothing after it may wait
+    // until the journal keeps the name of the project.
+    const design = await this.designTopics().bundles.inspect(bundle);
+    const findings = [...collectSensitiveFindings(bundle), ...design.findings];
     if (sensitiveMode === 'allow' && findings.length > 0 && confirmation !== UNCHANGED_CONFIRMATION) {
       throw errorWithCode('Unchanged import requires the exact confirmation phrase', 'SENSITIVE_CONFIRMATION_REQUIRED', 422);
     }
     const importBundle = sensitiveMode === 'redact' ? refreshRedactedChecksums(redactBundle(bundle)) : bundle;
-    const admission = this._canonicalAdmission(importBundle, targetName, { importProjectMd: importProjectMd === true });
+    const admission = this._canonicalAdmission(importBundle, targetName, { importProjectMd: importProjectMd === true, design });
+    admission.images = design.imagesFor(sensitiveMode);
     const provenance = safeImportProvenance(admission.bundle);
     if (findings.length > 0) provenance.sensitive = { mode: sensitiveMode, findings: findings.length };
     const lock = importLockKey(admission.target);
@@ -934,6 +969,8 @@ class ProjectBundleImporter {
       this._maybeFail('staging');
       const staged = this._stageBundle(importId, admission.bundle, admission.placement);
       stagingDir = staged.stagingDir;
+      const { bundles, versions } = this.designTopics();
+      const stagedImages = await bundles.stage(admission.images, stagingDir);
       journal = this._transition(importId, IMPORT_JOURNAL_STATES.CREATING_PROJECT, {
         phase: 'creating-project', stagedFiles: staged.stagedFiles, stagedSpecs: staged.stagedSpecs,
         projectStarted: true,
@@ -951,7 +988,11 @@ class ProjectBundleImporter {
         phase: 'importing-files', tasksImported: taskResult.tasksImported,
       });
       this._maybeFail('file');
+      // Before the texts are there, so that nothing can count them from 1.
+      versions.adopt(admission.target, this._topicVersions(admission.bundle));
       const published = this._publishStagedFiles(stagingDir, admission.targetDir, admission.bundle, admission.placement);
+      await bundles.publish(stagedImages, stagingDir, admission.targetDir, file => this._assertNoSymlink(file));
+      this._maybeFail('images');
       this._restoreSpecsIndex(admission.target, admission.bundle);
       this.overview.writeOverview(this.projectsDir, admission.target, admission.overview);
       const history = this._restoreHistory(admission.target, admission.bundle);
@@ -985,6 +1026,7 @@ class ProjectBundleImporter {
           description: admission.bundle.project.description || '',
         },
         counts,
+        design: design.summaryFor(sensitiveMode),
       };
     } catch (error) {
       const failure = error instanceof ProjectBundleImportError

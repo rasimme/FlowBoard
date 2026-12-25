@@ -12,8 +12,9 @@ const {
   CONTENT_SECTIONS,
   IMPORTER_VERSION,
   LIMITS,
-  canonicalJson,
-  sha256,
+  NEEDS_TOPIC_SUPPORT,
+  OPTIONAL_CONTENT_SECTIONS,
+  sha256Canonical,
   normalizeRelativePath,
 } = require('./project-bundle-schema.js');
 const { validateBundle } = require('./project-bundle-validator.js');
@@ -178,12 +179,13 @@ const SAFE_REDACTION_MARKER = (code) => `[REDACTED: ${code}]`;
 // to the nearest known container so a bundle cannot smuggle data through a
 // warning path.
 const SAFE_CHILD_KEYS = Object.freeze({
-  root: new Set(['manifest', 'project', 'tasks', 'specs', 'canvas', 'overview', 'files', 'history']),
+  root: new Set(['manifest', 'project', 'tasks', 'specs', 'canvas', 'overview', 'files', 'history', 'designTopics', 'designImages']),
   manifest: new Set(['identity', 'formatVersion', 'producer', 'bundleId', 'createdAt', 'source', 'counts', 'checksums', 'options', 'redactions', 'compatibility', 'warnings']),
   'manifest.source': new Set(['slug', 'displayName', 'group', 'description', 'taskDiscipline', 'github']),
   'source.github': new Set(['repo', 'branch']),
   project: new Set(['slug', 'displayName', 'description', 'group', 'taskDiscipline', 'github', 'createdAt', 'updatedAt']),
-  task: new Set(['id', 'title', 'status', 'priority', 'description', 'tags', 'links', 'dependsOn', 'parentId', 'specFile', 'workState', 'updatedAt', 'dueAt', 'completedAt', 'createdAt', 'enteredStatusAt', 'order', 'workStateDetails']),
+  task: new Set(['id', 'title', 'status', 'priority', 'description', 'tags', 'links', 'dependsOn', 'parentId', 'specFile', 'workState', 'updatedAt', 'dueAt', 'completedAt', 'createdAt', 'enteredStatusAt', 'order', 'workStateDetails', 'design']),
+  'task.design': new Set(['topic', 'version', 'element', 'pinned']),
   'task.workStateDetails': new Set(['reason', 'waitingFor', 'responsible', 'checkAgainAt', 'setAt']),
   spec: new Set(['path', 'taskId', 'content']),
   file: new Set(['path', 'content', 'encoding', 'sizeBytes', 'sha256']),
@@ -193,20 +195,24 @@ const SAFE_CHILD_KEYS = Object.freeze({
   overview: new Set(['version', 'layout', 'preset', 'widgets']),
   overviewWidget: new Set(['id', 'type', 'title', 'props', 'grid']),
   overviewGrid: new Set(['x', 'y', 'w', 'h']),
+  designImages: new Set(['images', 'omitted']),
+  designImage: new Set(['path', 'encoding', 'content']),
+  designOmitted: new Set(['path', 'topic', 'reason']),
   history: new Set(['comments', 'checkpoints']),
   historyComment: new Set(['id', 'taskId', 'body', 'kind', 'createdAt', 'authorLabel', 'questionId', 'sequence']),
   historyCheckpoint: new Set(['id', 'taskId', 'message', 'progress', 'createdAt', 'authorLabel', 'sequence']),
 });
 
 const KEY_TRANSITIONS = Object.freeze({
-  root: { manifest: 'manifest', project: 'project', tasks: 'tasksArray', specs: 'specsArray', canvas: 'canvas', overview: 'overview', files: 'filesArray', history: 'history' },
+  root: { manifest: 'manifest', project: 'project', tasks: 'tasksArray', specs: 'specsArray', canvas: 'canvas', overview: 'overview', files: 'filesArray', history: 'history', designTopics: 'designTopicsArray', designImages: 'designImages' },
   manifest: { source: 'manifest.source' },
   'manifest.source': { github: 'source.github' },
   project: { github: 'source.github' },
-  task: { workStateDetails: 'task.workStateDetails', tags: 'scalarArray', links: 'scalarArray', dependsOn: 'scalarArray' },
+  task: { workStateDetails: 'task.workStateDetails', design: 'task.design', tags: 'scalarArray', links: 'scalarArray', dependsOn: 'scalarArray' },
   canvas: { notes: 'canvasNotesArray', connections: 'canvasConnectionsArray' },
   overview: { widgets: 'overviewWidgetsArray' },
   overviewWidget: { grid: 'overviewGrid' },
+  designImages: { images: 'designImagesArray', omitted: 'designOmittedArray' },
   history: { comments: 'historyCommentsArray', checkpoints: 'historyCheckpointsArray' },
 });
 
@@ -215,11 +221,14 @@ const ARRAY_TRANSITIONS = Object.freeze({
   canvasNotesArray: 'canvasNote', canvasConnectionsArray: 'canvasConnection',
   overviewWidgetsArray: 'overviewWidget', historyCommentsArray: 'historyComment',
   historyCheckpointsArray: 'historyCheckpoint', scalarArray: 'scalarArrayItem',
+  designTopicsArray: 'designTopic', designImagesArray: 'designImage', designOmittedArray: 'designOmitted',
 });
 const COUNT_FIELDS = Object.freeze([
   'tasks', 'specs', 'canvasNotes', 'canvasConnections',
   'overviewWidgets', 'files', 'historyComments', 'historyCheckpoints',
 ]);
+
+const OPTIONAL_COUNT_FIELDS = Object.freeze(['designTopics', 'designImages']);
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -364,7 +373,8 @@ function buildOptionsPreview(options) {
 }
 
 function buildCountsPreview(counts) {
-  return Object.fromEntries(COUNT_FIELDS.map((key) => [key, counts[key]]));
+  return Object.fromEntries([...COUNT_FIELDS, ...OPTIONAL_COUNT_FIELDS.filter((key) => counts[key] !== undefined)]
+    .map((key) => [key, counts[key]]));
 }
 
 function buildRedactionsPreview(redactions) {
@@ -489,6 +499,9 @@ function collectSensitiveFindings(value, location = '$', findings = [], seen = n
     value.forEach((child, index) => collectSensitiveFindings(child, `${location}[${index}]`, findings, seen));
   } else {
     Object.entries(value).forEach(([key, child]) => {
+      // As base64 an image shows nothing, and by chance looks like a key. What
+      // is in it is looked at by project-bundle-design.js.
+      if (key === 'content' && /^designImages\.images\[\d+\]$/.test(location)) return;
       // Unknown keys are content too: scan them, but report only their safe
       // parent container if the key is not part of the portable grammar.
       for (const finding of scanSensitiveContent(key)) {
@@ -522,7 +535,8 @@ function targetName(value, fallback) {
 }
 
 function contentSummary(bundle) {
-  const includedSections = CONTENT_SECTIONS.filter((section) => bundle?.[section] !== undefined);
+  const includedSections = [...CONTENT_SECTIONS, ...OPTIONAL_CONTENT_SECTIONS.filter((section) => section !== 'history')]
+    .filter((section) => bundle?.[section] !== undefined);
   const excludedSections = [];
   if (bundle?.history === undefined) excludedSections.push('history');
   if (bundle?.manifest?.options?.includeExecutable !== true) excludedSections.push('executable-files');
@@ -555,14 +569,15 @@ function buildTargetAvailability(name, { existingProjects = [], deletedProjects 
 }
 
 function makeDigest(bundle) {
-  try { return sha256(canonicalJson(bundle)); } catch { return null; }
+  try { return sha256Canonical(bundle); } catch { return null; }
 }
 
 /**
  * Build a no-write preview. `state` is deliberately supplied by the caller
  * as read-only data so this function cannot reach persistence accidentally.
+ * `design` is what project-bundle-design.js found out about its topics.
  */
-function previewBundle(bundle, { targetName: requestedTarget, existingProjects, deletedProjects, directoryExists = false, importProjectMd = false } = {}) {
+function previewBundle(bundle, { targetName: requestedTarget, existingProjects, deletedProjects, directoryExists = false, importProjectMd = false, design = null } = {}) {
   if (exceedsDepth(bundle)) {
     return {
       ok: false,
@@ -573,9 +588,8 @@ function previewBundle(bundle, { targetName: requestedTarget, existingProjects, 
       target: buildTargetAvailability(String(requestedTarget || ''), { existingProjects, deletedProjects, directoryExists }),
     };
   }
-  const bundleDigest = makeDigest(bundle);
   const validation = validateBundle(bundle);
-  const errors = [...validation.errors];
+  const errors = [...validation.errors, ...(design?.errors || [])];
   scanArchiveMetadata(bundle, errors);
   scanPathCollisions(bundle, errors);
   scanSuspiciousFilenames(bundle, errors);
@@ -584,7 +598,7 @@ function previewBundle(bundle, { targetName: requestedTarget, existingProjects, 
   const target = targetName(requestedTarget, bundle?.project?.slug);
   if (!target.valid) addIssue(errors, 'TARGET_INVALID', 'targetName', 'target name must be a lowercase project slug');
 
-  const securityWarnings = dedupeFindings(collectSensitiveFindings(bundle)).map(({ code, path }) => ({
+  const securityWarnings = dedupeFindings([...collectSensitiveFindings(bundle), ...(design?.findings || [])]).map(({ code, path }) => ({
     code,
     path,
     guidance: 'Remove or redact sensitive content before importing this bundle.',
@@ -597,7 +611,7 @@ function previewBundle(bundle, { targetName: requestedTarget, existingProjects, 
   if (errors.length > 0) {
     return {
       ok: false,
-      bundleDigest,
+      bundleDigest: makeDigest(bundle),
       errors: errors.map(safeIssue),
       warnings: (validation.warnings || []).map(safeIssue),
       securityWarnings,
@@ -630,10 +644,14 @@ function previewBundle(bundle, { targetName: requestedTarget, existingProjects, 
       options: buildOptionsPreview(manifest.options),
       redactions: buildRedactionsPreview(manifest.redactions),
       ...contentSummary(normalized),
-      manifestWarnings: (manifest.warnings || []).map(safeManifestWarning),
+      // This version has design topics, so nothing is left behind here.
+      manifestWarnings: (manifest.warnings || []).filter((warning) => warning.code !== NEEDS_TOPIC_SUPPORT).map(safeManifestWarning),
       securityWarnings,
       sensitiveContent: securityWarnings.length > 0 ? { count: securityWarnings.length, modes: ['redact', 'allow'] } : null,
       target: availability,
+      // Topics, images, everything that is missing by name, and references that
+      // lead nowhere. As imported with the recommended mode.
+      design: design ? design.summaryFor('redact') : null,
       // Every content path the importer would write, with agent-context
       // flags. PROJECT.md is injected into agent bootstraps, so it is only
       // published at the root with the explicit importProjectMd opt-in.

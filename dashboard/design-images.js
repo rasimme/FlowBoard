@@ -183,6 +183,18 @@ function decodeBase64(value) {
 const tooLarge = () => refusal(413, 'ASSET_TOO_LARGE', `The image is larger than ${SIZE_WORDS}; images up to ${SIZE_WORDS} are accepted`);
 
 /**
+ * What every image from outside has to pass, uploaded or in a project bundle:
+ * its bytes and its media type.
+ */
+function acceptImage(contentBase64) {
+  const bytes = decodeBase64(contentBase64);
+  if (bytes.length > IMAGE_MAX_BYTES) throw tooLarge();
+  const mime = imageType(bytes);
+  if (!mime) throw refusal(415, 'ASSET_NOT_IMAGE', `Only ${ALLOWED} images are accepted; the content is none of them`);
+  return { bytes, mime };
+}
+
+/**
  * @param {object} options
  * @param {Function} options.resolveFile the path guard of the file API
  * @param {object} options.versions from createDesignVersions
@@ -391,10 +403,7 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
    */
   function write(projectName, projectDir, topicId, body) {
     const { filename, contentBase64 } = body || {};
-    const bytes = decodeBase64(contentBase64);
-    if (bytes.length > IMAGE_MAX_BYTES) throw tooLarge();
-    const mime = imageType(bytes);
-    if (!mime) throw refusal(415, 'ASSET_NOT_IMAGE', `Only ${ALLOWED} images are accepted; the content is none of them`);
+    const { bytes, mime } = acceptImage(contentBase64);
     const { stem, extension } = storedName(filename, mime);
 
     const folder = `design-assets/${topicId}`;
@@ -451,4 +460,4 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
   return { check, read, recorded, storedTexts, write };
 }
 
-module.exports = { IMAGE_MAX_BYTES, createDesignImages, imageType };
+module.exports = { IMAGE_MAX_BYTES, acceptImage, createDesignImages, imageType };

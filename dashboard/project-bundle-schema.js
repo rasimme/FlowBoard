@@ -9,6 +9,8 @@
  */
 
 const crypto = require('node:crypto');
+const { ownReference } = require('./design-references.js');
+const { MAX_ADOPTED_VERSION } = require('./design-versions.js');
 
 const BUNDLE_IDENTITY = 'flowboard.project-bundle';
 const BUNDLE_FORMAT_VERSION = 1;
@@ -24,7 +26,12 @@ const CONTENT_SECTIONS = Object.freeze([
   'files',
 ]);
 
-const OPTIONAL_CONTENT_SECTIONS = Object.freeze(['history']);
+// designTopics: the version number of each design topic, whose text is in
+//   `files` or `specs`.
+// designImages: the images of topics, and what could not be taken along.
+// Both came later (T-543-8). An importer that does not know them ignores them,
+// so nothing that is required may move there.
+const OPTIONAL_CONTENT_SECTIONS = Object.freeze(['history', 'designTopics', 'designImages']);
 
 // These are policy labels, rather than implementation details. They make the
 // privacy boundary visible in a preview and allow a future importer to reject
@@ -41,6 +48,13 @@ const REQUIRED_REDACTIONS = Object.freeze([
   'settings',
   'credentials',
 ]);
+
+// Named only by bundles of projects with design topics: older ones cannot name
+// it, and are complete without it.
+const DESIGN_REDACTION = 'design-check-results';
+// A warning for people with a FlowBoard version that has no design topics: it
+// imports the bundle and ignores what it does not know.
+const NEEDS_TOPIC_SUPPORT = 'DESIGN_NEEDS_TOPIC_SUPPORT';
 
 const REVIEW_CONTENT_CONTRACT = Object.freeze({
   default: Object.freeze({
@@ -85,6 +99,12 @@ const LIMITS = Object.freeze({
   propsBytes: 64 * 1024,
   warnings: 1000,
   warningMessage: 1024,
+  designTopics: 10000,
+  designVersion: MAX_ADOPTED_VERSION,
+  designElement: 512 * 1024,       // no longer text is interpreted
+  designImages: 10000,
+  designImageBytes: 5 * 1024 * 1024,
+  designOmitted: 100000,
 });
 
 const TASK_STATUSES = Object.freeze(['backlog', 'open', 'in-progress', 'review', 'done', 'archived']);
@@ -210,6 +230,31 @@ function cloneJson(value) {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 }
 
+/**
+ * canonicalJson(value) in pieces. The images of a bundle are its largest part by
+ * far; joining, copying and sorting their text would take most of the time an
+ * export or import holds up the server.
+ */
+function canonicalPieces(value) {
+  const images = value?.designImages?.images;
+  const hasContent = image => typeof image?.content === 'string';
+  if (!Array.isArray(images) || !images.some(hasContent)) return [canonicalJson(value)];
+  const place = crypto.randomUUID();
+  const pieces = canonicalJson({
+    ...value,
+    designImages: { ...value.designImages, images: images.map(image => (hasContent(image) ? { ...image, content: place } : image)) },
+  }).split(`"${place}"`);
+  const contents = images.filter(hasContent).map(image => JSON.stringify(image.content));
+  return pieces.flatMap((piece, index) => (index < contents.length ? [piece, contents[index]] : [piece]));
+}
+
+/** sha256(canonicalJson(value)), without building that text. */
+function sha256Canonical(value) {
+  const hash = crypto.createHash('sha256');
+  for (const piece of canonicalPieces(value)) hash.update(piece, 'utf8');
+  return hash.digest('hex');
+}
+
 function compareBy(key) {
   return (a, b) => String(a?.[key] ?? '').localeCompare(String(b?.[key] ?? ''));
 }
@@ -227,7 +272,9 @@ function canvasConnectionKey(connection) {
  * state.
  */
 function canonicalizeBundle(bundle) {
-  const output = cloneJson(bundle) || {};
+  // Images are not copied, see canonicalPieces. Their order is the exporter's.
+  const { designImages, ...rest } = bundle || {};
+  const output = cloneJson(rest);
   for (const key of ['tasks', 'specs', 'files']) {
     if (Array.isArray(output[key])) {
       output[key].sort(compareBy(key === 'tasks' ? 'id' : 'path'));
@@ -281,7 +328,7 @@ function canonicalizeBundle(bundle) {
       Object.entries(checksums).sort(([a], [b]) => a.localeCompare(b)),
     );
   }
-  return canonicalizeJson(output);
+  return canonicalizeJson(designImages === undefined ? output : { ...output, designImages });
 }
 
 function payloadForChecksum(bundle) {
@@ -302,6 +349,9 @@ function countContent(bundle) {
     files: Array.isArray(bundle?.files) ? bundle.files.length : 0,
     historyComments: Array.isArray(bundle?.history?.comments) ? bundle.history.comments.length : 0,
     historyCheckpoints: Array.isArray(bundle?.history?.checkpoints) ? bundle.history.checkpoints.length : 0,
+    // Only where the section is, so that every other bundle stays as it was.
+    ...(Array.isArray(bundle?.designTopics) ? { designTopics: bundle.designTopics.length } : {}),
+    ...(Array.isArray(bundle?.designImages?.images) ? { designImages: bundle.designImages.images.length } : {}),
   };
 }
 
@@ -363,6 +413,23 @@ function normalizeWorkStateDetails(details) {
   }));
 }
 
+/**
+ * A task's own reference to a design topic, field by field: what a task is
+ * given later, such as the result of a check, does not travel by itself. One
+ * that is only inherited is inherited again after the import.
+ */
+function toPortableReference(design) {
+  const own = design?.inheritedFrom ? null : ownReference(design);
+  if (!own) return null;
+  const known = own.version !== null && own.version <= LIMITS.designVersion;
+  return {
+    topic: own.topic,
+    version: known ? own.version : null,
+    ...(own.element ? { element: own.element } : {}),
+    pinned: known && own.pinned,
+  };
+}
+
 function toPortableTask(task = {}) {
   // Source names are the public Tasks API names (`created`, `completed`),
   // while the bundle uses explicit timestamp names (`createdAt`,
@@ -379,6 +446,8 @@ function toPortableTask(task = {}) {
   if (task.enteredStatusAt !== undefined) output.enteredStatusAt = cloneJson(task.enteredStatusAt);
   output.order = task.order === undefined ? null : cloneJson(task.order);
   output.workStateDetails = normalizeWorkStateDetails(task.workStateDetails);
+  const design = toPortableReference(task.design);
+  if (design) output.design = design;
   // `responsible` is portable semantic context (for example a role or
   // decision owner), not the live HZL claim owner.  Runtime ownership lives in
   // agent/claim fields, which are never part of this DTO.
@@ -440,6 +509,15 @@ function createBundle(input = {}, options = {}) {
     overview: toPortableOverview(input.overview || { version: 1, layout: 'grid', widgets: [] }),
     files: Array.isArray(input.files) ? input.files.map(toPortableFile) : [],
   };
+  if (Array.isArray(input.designTopics) && input.designTopics.length > 0) {
+    payload.designTopics = input.designTopics.map(topic => pickDefined(topic, ['id', 'version']));
+  }
+  if (input.designImages) {
+    payload.designImages = {
+      images: (input.designImages.images || []).map(image => pickDefined(image, ['path', 'encoding', 'content'])),
+      omitted: (input.designImages.omitted || []).map(entry => pickDefined(entry, ['path', 'topic', 'reason'])),
+    };
+  }
   if (includeHistory && input.history !== undefined) payload.history = toPortableHistory(input.history);
 
   for (const file of payload.files) {
@@ -469,14 +547,14 @@ function createBundle(input = {}, options = {}) {
     counts: countContent(payload),
     checksums: {
       algorithm: CHECKSUM_ALGORITHM,
-      payload: sha256(canonicalPayload),
+      payload: sha256Canonical(canonicalPayload),
       files: fileChecksums(payload.files),
     },
     options: {
       includeHistory,
       includeExecutable: false,
     },
-    redactions: [...REQUIRED_REDACTIONS],
+    redactions: [...REQUIRED_REDACTIONS, ...(payload.designTopics || payload.tasks.some(task => task.design) ? [DESIGN_REDACTION] : [])],
     compatibility: {
       minImporterVersion: IMPORTER_VERSION,
     },
@@ -500,10 +578,12 @@ module.exports = {
   CANVAS_SIZES,
   CHECKSUM_ALGORITHM,
   CONTENT_SECTIONS,
+  DESIGN_REDACTION,
   FORBIDDEN_FIELD_NAMES,
   HISTORY_COMMENT_KINDS,
   IMPORTER_VERSION,
   LIMITS,
+  NEEDS_TOPIC_SUPPORT,
   OPTIONAL_CONTENT_SECTIONS,
   REQUIRED_REDACTIONS,
   REVIEW_CONTENT_CONTRACT,
@@ -514,6 +594,7 @@ module.exports = {
   WORK_STATE_DETAIL_KEYS,
   BundlePathError,
   canonicalJson,
+  canonicalPieces,
   canonicalizeBundle,
   canonicalizeJson,
   cloneJson,
@@ -524,12 +605,14 @@ module.exports = {
   normalizeWorkStateDetails,
   payloadForChecksum,
   sha256,
+  sha256Canonical,
   toPortableCanvas,
   toPortableFile,
   toPortableGithub,
   toPortableHistory,
   toPortableOverview,
   toPortableProject,
+  toPortableReference,
   toPortableSpec,
   toPortableTask,
 };
