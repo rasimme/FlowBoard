@@ -74,10 +74,11 @@ const specifyPolicy = require('./specify-policy');
 const governance = require('./governance');
 const servicePrincipal = require('./service-principal.js');
 
-// Production Specify worker: OpenClaw CLI one-shot adapter (T-262-11).
+// Production Specify worker: OpenClaw CLI one-shots (T-262-11), without tools
+// unless the operator chose otherwise (T-543-12).
 // Tests configure their own (fake) adapter; SPECIFY_WORKER_DISABLED opts out.
 if (process.env.NODE_ENV !== 'test' && process.env.SPECIFY_WORKER_DISABLED !== 'true') {
-  specifyWorkerBridge.setWorkerAdapter(specifyWorkerOpenclaw.createOpenClawCliAdapter());
+  specifyWorkerBridge.setWorkerAdapter(specifyWorkerOpenclaw.createWorkerAdapter());
 } else if (process.env.NODE_ENV === 'test' && process.env.SPECIFY_WORKER_MOCK) {
   // Regression tests (T-262-13) inject a scripted worker into the spawned
   // server. Only honored under NODE_ENV=test.

@@ -85,6 +85,7 @@
 - [ADR-0047](docs/adr/0047-spec-changes-through-the-spec-route.md) — Specs are changed through the spec route with a mandatory file version; only the task's own spec, under the path rules of the file API
 - [ADR-0048](docs/adr/0048-bootstrap-names-rules-instead-of-embedding-them.md) — The bootstrap names the rules instead of embedding them: task state, `PROJECT.md`, rules list and when to load which; `?rules=full` returns the former full document
 - [ADR-0049](docs/adr/0049-design-topics-are-files.md) — Design topics are Markdown files in the project; the database only keeps their versions, a task has its own reference to a topic, and a topic is never required
+- [ADR-0050](docs/adr/0050-agent-calls-without-tools.md) — Agents are asked for structured answers through `openclaw infer model run`, without tools; hosts that cannot do it are reported, never run with tools instead
 
 ## Reference
 

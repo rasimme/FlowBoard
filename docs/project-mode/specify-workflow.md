@@ -41,7 +41,7 @@ Sessions live in memory: they are lost on a server restart and aborted after 2 h
 
 Specify intelligence runs on OpenClaw — FlowBoard owns no model credentials or provider config.
 
-- **Dashboard transport**: the server calls the OpenClaw CLI worker adapter once per step (`SPECIFY_WORKER_AGENT`, default `main`) in an isolated session key. The worker is stateless and returns one JSON object: `question` (`text`, `options`, `recommended`, `affectedFields`), `proposal` (`summary`, `taskStructure`, `specContent`, `taskBreakdown`, `sourceCleanupPlan`), `done` or `error`.
+- **Dashboard transport**: the server calls the OpenClaw CLI worker adapter once per step (model of `SPECIFY_WORKER_AGENT`, default `main`), without tools and apart from every conversation. The worker is stateless and returns one JSON object: `question` (`text`, `options`, `recommended`, `affectedFields`), `proposal` (`summary`, `taskStructure`, `specContent`, `taskBreakdown`, `sourceCleanupPlan`), `done` or `error`.
 - Invalid responses, or an unreachable worker, leave a retryable `error` session. The static fallback proposal is dev/test only (`SPECIFY_ALLOW_FALLBACK`).
 
 Env vars: `docs/reference/env-vars.md` § Specify worker.

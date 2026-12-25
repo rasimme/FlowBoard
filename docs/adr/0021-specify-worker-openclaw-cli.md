@@ -1,5 +1,7 @@
 # ADR-0021: Specify worker runs as OpenClaw CLI one-shot — no dedicated agent, no FlowBoard LLM layer
 
+> Amended by [ADR-0050](0050-agent-calls-without-tools.md): the call is `openclaw infer model run`, without tools, instead of a full `openclaw agent` turn. The rest of the decision stands.
+
 ## Status
 Accepted
 
