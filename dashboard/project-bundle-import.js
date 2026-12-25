@@ -34,21 +34,12 @@ const {
   importLockKey,
 } = require('./project-bundle-safety.js');
 const { toPortableHistoryFromEvents } = require('./project-bundle-export.js');
-const { RULES, scanSensitiveContent } = require('./project-bundle-secrets.js');
+const { redactSensitiveContent } = require('./project-bundle-secrets.js');
 const { SAFE_REDACTION_MARKER, collectSensitiveFindings } = require('./project-bundle-import-preview.js');
 
 const UNCHANGED_CONFIRMATION = 'I UNDERSTAND AND WANT TO IMPORT UNCHANGED';
-function redactSensitive(value) {
-  if (typeof value !== 'string') return value;
-  let output = value;
-  for (const rule of RULES) {
-    const pattern = new RegExp(rule.pattern.source, `${rule.pattern.flags.replace('g', '')}g`);
-    output = output.replace(pattern, SAFE_REDACTION_MARKER(rule.code));
-  }
-  return output;
-}
 function redactBundle(value, seen = new WeakMap()) {
-  if (typeof value === 'string') return redactSensitive(value);
+  if (typeof value === 'string') return redactSensitiveContent(value, SAFE_REDACTION_MARKER);
   if (!value || typeof value !== 'object') return value;
   if (seen.has(value)) return seen.get(value);
   const copy = Array.isArray(value) ? [] : {};
@@ -592,7 +583,8 @@ class ProjectBundleImporter {
         }
       }
       this.fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
-      const temporary = `${target}.flowboard-import-${path.basename(stagingDir)}.tmp`;
+      // Not longer than the name itself may be.
+      const temporary = path.join(path.dirname(target), `.flowboard-import-${path.basename(stagingDir)}.tmp`);
       this._assertNoSymlink(path.dirname(target));
       this.fs.writeFileSync(temporary, staged, { encoding: 'utf8', mode: 0o600 });
       try { this.fs.chmodSync(temporary, 0o600); } catch {}

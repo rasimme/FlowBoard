@@ -251,7 +251,8 @@ one is inherited again after the import. Two optional sections hold the rest:
 | `NOT_IN_BUNDLE` | Only in a preview: a topic refers to it, and the bundle does not say why it is missing. |
 
 A `path` that looks like a credential is given as `[redacted]`. The texts of
-earlier versions and the results of design checks are never in a bundle. If the
+earlier versions and the results of design checks are never in a bundle, not in its
+history either; what a person answered to such a result stays as a comment. If the
 version of a topic is not known at the moment, `manifest.warnings` names the topic
 with `DESIGN_VERSION_UNKNOWN`. Reading the topics for an export records a new text
 as a version, like every other read. A topic that is changed on disk at that very
@@ -304,7 +305,7 @@ availability. `fileList` names every content path the import would write
 optional `importProjectMd=true` query parameter previews the opted-in
 placement.
 
-`design` is `null` for a bundle without design topics, otherwise
+`design` is `null` for a bundle that has nothing to do with design topics, otherwise
 `{ topics, images, imageBytes, omitted, warnings, notIncluded }`: the topics with
 their versions, how many images are imported, everything that is missing by name
 (see [above](#design-topics-in-a-bundle)), references of tasks to a topic, version
@@ -317,7 +318,10 @@ Content outside the import boundary is a **422** preview error
 (`PROJECT.md`, `DECISIONS.md`) or below `context/` / `specs/`, and the spec
 index (`_index.json`, any case, any section) is server-managed runtime state.
 History in which an answer has no question, or precedes its question in replay
-order, is reported as `REFERENCE_MISSING` / `REFERENCE_ORDER_INVALID`. A body
+order, is reported as `REFERENCE_MISSING` / `REFERENCE_ORDER_INVALID`. So is what
+could not be stored: a file in the place of a folder (`PATH_CONFLICT`), a name the
+file system does not allow (`PATH_TOO_LONG`), and a title, tag, link, checkpoint or
+design reference that is too long for a task (`LIMIT_EXCEEDED`). A body
 nested deeper than 64 levels is a **400** `BUNDLE_TOO_DEEP`. Preview is read-only: it does not append HZL events/audits,
 write metadata or files, or activate a project.
 

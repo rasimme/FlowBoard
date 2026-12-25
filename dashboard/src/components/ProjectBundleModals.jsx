@@ -233,12 +233,12 @@ function GatewayLimitHint({ action }) {
   );
 }
 
-function ScopeLists({ includeHistory, hasDesign = false }) {
+function ScopeLists({ includeHistory, hasDesign = false, hasTopics = hasDesign }) {
   const included = [
     'Tasks and their current state',
     'Linked specs and safe Markdown content',
     'Canvas notes, connections and overview layout',
-    ...(hasDesign ? ['Design topics with their version numbers and images, and which task refers to which topic'] : []),
+    ...(hasTopics ? ['Design topics with their version numbers and images, and which task refers to which topic'] : []),
     ...(includeHistory ? ['Task comments and checkpoints'] : []),
   ];
   const excluded = [
@@ -399,6 +399,7 @@ function ExportProjectModal({ open, onClose, project }) {
   const counts = bundle?.manifest?.counts || {};
   const manifestWarnings = bundle?.manifest?.warnings || [];
   const hasDesign = !!(bundle?.designTopics || bundle?.designImages || bundle?.tasks?.some((task) => task.design));
+  const hasTopics = !!(bundle?.designTopics || bundle?.tasks?.some((task) => task.design));
   const tooLargeHere = GATEWAY_LIMIT_CODES.includes(error?.code);
   const dismissible = state !== 'downloading';
 
@@ -488,7 +489,7 @@ function ExportProjectModal({ open, onClose, project }) {
               </label>
             </div>
             {includeHistory && <Alert variant="warn" title="History may contain sensitive context">Review comments and checkpoints before sharing this project bundle.</Alert>}
-            <ScopeLists includeHistory={includeHistory} hasDesign={hasDesign} />
+            <ScopeLists includeHistory={includeHistory} hasDesign={hasDesign} hasTopics={hasTopics} />
             <DesignNotes omitted={bundle.designImages?.omitted} />
             <WarningList title="Manifest warnings" items={manifestWarnings} />
           </>
@@ -601,7 +602,7 @@ function ImportPreviewSummary({ preview, targetName, onTargetChange, onTargetBlu
         </div>
       </div>
       <CountGrid counts={counts} includeHistory={preview?.options?.includeHistory === true} />
-      <ScopeLists includeHistory={preview?.options?.includeHistory === true} hasDesign={!!preview?.design} />
+      <ScopeLists includeHistory={preview?.options?.includeHistory === true} hasDesign={!!preview?.design} hasTopics={preview?.design?.topics?.length > 0} />
       <DesignNotes omitted={preview?.design?.omitted} notes={preview?.design?.warnings} />
       <ImportFileList preview={preview} importProjectMd={importProjectMd} setImportProjectMd={setImportProjectMd} />
       <FormGroup label="New project name" htmlFor="import-target" error={!targetValid ? 'Use a lowercase project slug (letters, numbers and hyphens).' : null} hint="Import always creates a new project.">

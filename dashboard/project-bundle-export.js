@@ -431,9 +431,22 @@ function historyIdentity(event, sequence) {
   })).slice(0, 48)}`;
 }
 
+/**
+ * The history without the results of design checks (T-543-7): comments and
+ * questions with `design`, and the answers FlowBoard gives to such a question
+ * itself. What a person answered stays, as a comment, because its question is
+ * not there any more.
+ */
+function withoutCheckResults(events) {
+  const results = new Set(events.filter(event => event?.design).map(event => event._eventRowId));
+  return events
+    .filter(event => !event?.design && !(results.has(event?.questionEventRowId) && event.authorLabel === 'system'))
+    .map(event => (results.has(event?.questionEventRowId) ? { ...event, kind: 'comment', questionEventRowId: null } : event));
+}
+
 /** Convert the HZL service's event-shaped read into the portable history DTO. */
 function toPortableHistoryFromEvents(events = []) {
-  const ordered = [...events].sort((left, right) => {
+  const ordered = withoutCheckResults(events).sort((left, right) => {
     const task = String(left?.taskId || '').localeCompare(String(right?.taskId || ''));
     return task || Number(left?._eventRowId || 0) - Number(right?._eventRowId || 0);
   });

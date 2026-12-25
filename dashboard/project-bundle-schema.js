@@ -101,10 +101,16 @@ const LIMITS = Object.freeze({
   warningMessage: 1024,
   designTopics: 10000,
   designVersion: MAX_ADOPTED_VERSION,
-  designElement: 512 * 1024,       // no longer text is interpreted
+  designElement: 64 * 1024,        // what a task can hold altogether
   designImages: 10000,
   designImageBytes: 5 * 1024 * 1024,
   designOmitted: 100000,
+  // Of the store behind an import, in characters. An export may exceed them.
+  storedTitle: 128,
+  storedTag: 64,
+  storedLink: 2048,
+  storedCheckpoint: 256,
+  storedMetadata: 60 * 1024,       // of 64 KB; FlowBoard adds some of its own
 });
 
 const TASK_STATUSES = Object.freeze(['backlog', 'open', 'in-progress', 'review', 'done', 'archived']);

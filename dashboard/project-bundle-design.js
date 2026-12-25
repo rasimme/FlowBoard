@@ -18,7 +18,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { byCodePoint, leavesContext, stateOf } = require('./design-files.js');
+const { byCodePoint, leavesContext, scanTopics, stateOf } = require('./design-files.js');
 const { acceptImage } = require('./design-images.js');
 const { contextPath, filesOf } = require('./design-reader.js');
 const { RAW_BODY_LIMIT } = require('./project-bundle-import-preview.js');
@@ -56,6 +56,16 @@ const breathe = () => new Promise(resolve => setImmediate(resolve));
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const listOf = value => (Array.isArray(value) ? value.filter(isObject) : []);
 const sensitive = text => scanSensitiveContent(text).length > 0;
+// The end of the two code tables most JPEGs have in common (ITU T.81, K.3.3.2),
+// which reads like a number, a colon and a token. Only between the bytes that
+// stand around it there, and replaced by a space, so that what is beside it is
+// still found and never grows together.
+const JPEG_TABLE = /(?<=&'\(\)\*)4?56789:CDEFGHIJSTUVWXYZcdefghijstuvwxyz(?=[\x82\x83])/g;
+/** What looks like a credential in an image, such as in a comment. */
+function scanImage(bytes, mime) {
+  const text = bytes.toString('latin1');
+  return scanSensitiveContent(mime === 'image/jpeg' ? text.replace(JPEG_TABLE, ' ') : text);
+}
 /** Something from a project or bundle, as it may be shown: never a credential. */
 function shown(text) {
   if (sensitive(text)) return '[redacted]';
@@ -211,10 +221,20 @@ function createBundleDesign({ projectsDir, reader, images, limits = {} }) {
       await ready();
       const projectDir = path.join(projectsDir, projectName);
       const topics = topicsOf(bundle);
+      // A topic that is left out, for a credential for example, takes its images
+      // along. They are named like those in the folder of a topic.
+      const without = new Map();
+      for (const { id, file } of scanTopics(rules.readTopicFileName, projectsDir, projectName).topics.values()) {
+        const { state } = topics.has(id) ? {} : reader.lookNow(projectName, id, { patient: false });
+        if (state?.bytes) without.set(id, { id, file, content: state.bytes.toString('utf8') });
+      }
       const omitted = omissions();
-      await interpret(topics);
+      await interpret(new Map([...topics, ...without]));
       const carried = new Set([...bundle.files, ...bundle.specs].map(entry => entry.path));
       const wanted = referredImages(topics, carried, omitted);
+      for (const [name, topic] of referredImages(without, carried, omitted)) {
+        if (!wanted.has(name)) omitted.add(name, topic, REASONS.NO_TOPIC);
+      }
       const names = new Map([...wanted.keys()].map(name => [sameFile(name), name]));
 
       const candidates = [...wanted];
@@ -248,7 +268,7 @@ function createBundleDesign({ projectsDir, reader, images, limits = {} }) {
           leave(READ_FAILURES[error.code] || REASONS.MISSING);
           continue;
         }
-        if (sensitive(name) || sensitive(Buffer.from(image.contentBase64, 'base64').toString('latin1'))) { leave(REASONS.SENSITIVE); continue; }
+        if (sensitive(name) || scanImage(Buffer.from(image.contentBase64, 'base64'), image.mime).length) { leave(REASONS.SENSITIVE); continue; }
         if (image.contentBase64.length > room) { leave(REASONS.NO_ROOM); continue; }
         room -= image.contentBase64.length;
         used.add(sameFile(name));
@@ -309,7 +329,7 @@ function createBundleDesign({ projectsDir, reader, images, limits = {} }) {
         const at = `designImages.images[${index}]`;
         let content;
         try {
-          content = acceptImage(image.content).bytes;
+          content = acceptImage(image.content);
         } catch (error) {
           errors.push({ code: error.code, path: `${at}.content`, message: error.message });
           continue;
@@ -319,9 +339,9 @@ function createBundleDesign({ projectsDir, reader, images, limits = {} }) {
           omitted.add(image.path, null, REASONS.NO_TOPIC);
           continue;
         }
-        const found = scanSensitiveContent(content.toString('latin1'));
+        const found = scanImage(content.bytes, content.mime);
         findings.push(...found.map(({ code }) => ({ code, path: at })));
-        accepted.push({ image, sensitive: found.length > 0 || sensitive(image.path), size: content.length });
+        accepted.push({ image, sensitive: found.length > 0 || sensitive(image.path), size: content.bytes.length });
       }
       for (const { path: name, topic, reason } of listOf(section.omitted).slice(0, LIMITS.designOmitted)) {
         if (typeof name !== 'string' || typeof reason !== 'string' || known.has(name)) continue;
@@ -337,9 +357,10 @@ function createBundleDesign({ projectsDir, reader, images, limits = {} }) {
         findings,
         imagesFor,
         summaryFor(mode) {
-          if (!topics.size && !tasks.length && !given.length) return null;
+          const missing = omitted.list();
+          if (!topics.size && !tasks.length && !given.length && !missing.length) return null;
           const all = omissions();
-          for (const entry of omitted.list()) all.add(entry.path, entry.topic, entry.reason);
+          for (const entry of missing) all.add(entry.path, entry.topic, entry.reason);
           const coming = new Set(imagesFor(mode));
           for (const { image: { path: name } } of accepted.filter(({ image }) => !coming.has(image))) {
             all.add(name, wanted.get(name) || folderTopic(name), REASONS.SENSITIVE);

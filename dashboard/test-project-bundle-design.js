@@ -11,21 +11,25 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const zlib = require('node:zlib');
 const Database = require('libsql');
 const { MAX_ADOPTED_VERSION } = require('./design-versions.js');
 const { stateOf } = require('./design-files.js');
 const { createBundleDesign } = require('./project-bundle-design.js');
 const { canonicalJson, canonicalPieces, createBundle, sha256, sha256Canonical, toPortableTask } = require('./project-bundle-schema.js');
-const { scanSensitiveContent } = require('./project-bundle-secrets.js');
+const { toPortableHistoryFromEvents } = require('./project-bundle-export.js');
+const { sameTaskSemantics } = require('./project-bundle-import.js');
+const { redactSensitiveContent, scanSensitiveContent } = require('./project-bundle-secrets.js');
 const { validateBundle } = require('./project-bundle-validator.js');
 const { createCredentialFixtures } = require('./test-support/credential-fixtures.js');
 const { withDesignApp } = require('./test-support/design-app.js');
-const { jpeg, png, webp } = require('./test-support/images.js');
+const { jpeg, png, usualJpeg, webp } = require('./test-support/images.js');
 const { withIsolatedDashboard } = require('./test-support/server-harness.js');
 const previous = {
   ...require('./test-fixtures/bundle-5.4.3/project-bundle-schema.js'),
   ...require('./test-fixtures/bundle-5.4.3/project-bundle-import-preview.js'),
+  ...require('./test-fixtures/bundle-5.4.3/project-bundle-secrets.js'),
 };
 
 process.exitCode = 1; // until the end is reached
@@ -49,6 +53,19 @@ function pngSaying(text) {
   body.copy(chunk, 4);
   chunk.writeUInt32BE(zlib.crc32(body) >>> 0, body.length + 4);
   return Buffer.concat([image.subarray(0, 33), chunk, image.subarray(33)]);
+}
+
+/** The usual JPEG with a text, in a comment or right beside its code tables. */
+function jpegSaying(text, place) {
+  const bytes = usualJpeg();
+  const said = Buffer.from(text, 'latin1');
+  if (place === 'comment') {
+    const head = Buffer.from([0xff, 0xfe, 0, said.length + 2]);
+    return Buffer.concat([bytes.subarray(0, 2), head, said, bytes.subarray(2)]);
+  }
+  const table = bytes.indexOf('456789:CDEFGHIJ', 0, 'latin1');
+  const at = place === 'before' ? table : bytes.indexOf('stuvwxyz', table, 'latin1') + 'stuvwxyz'.length;
+  return Buffer.concat([bytes.subarray(0, at), said, bytes.subarray(at)]);
 }
 
 async function ok(answer, status = 200) {
@@ -159,14 +176,74 @@ async function units() {
     const options = { bundleId: 'same', createdAt: '2026-08-26T10:00:00.000Z' };
     assert.deepEqual(createBundle(input, options), previous.createBundle(input, options));
   });
-  await check('the search for private keys takes no quadratic time, and still finds them', () => {
-    const begin = '-----BEGIN PRIVATE KEY-----';
-    const started = performance.now();
-    assert.deepEqual(scanSensitiveContent(begin.repeat(40000)), []);
-    assert.ok(performance.now() - started < 1000);
-    const key = `${begin}\n${'A'.repeat(64)}\n-----END PRIVATE KEY-----`;
-    assert.deepEqual(scanSensitiveContent(`${begin}\n\n${key}`).map(({ code }) => code), ['PEM_PRIVATE_KEY']);
-    assert.deepEqual(scanSensitiveContent('-----END PRIVATE KEY----- -----BEGIN PRIVATE KEY----- short'), []);
+  await check('credentials are found and redacted exactly as before', () => {
+    // Pieces of what the rules look for, put together at random but always alike.
+    const pieces = ['eyJ', 'eyJabcdefghij', '.', '-', '_', 'a', 'A1b2C3d4E5', '-eyJ', ' ', '\n', 'é', '-----BEGIN ', 'RSA ', 'PRIVATE KEY-----', '-----END ',
+      '-----BEGIN PRIVATE KEY-----', '-----END PRIVATE KEY-----', 'x'.repeat(19), 'x'.repeat(20), '==', 'Bearer ', 'sk-proj-', 'ghp_', '123456:', 'AIza', 'xoxb-', 'https://u:', '@', 'password', '= '];
+    let seed = 543;
+    const random = below => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % below; };
+    const marker = code => `[REDACTED: ${code}]`;
+    const before = text => previous.RULES.reduce((current, { code, pattern }) => current
+      .replace(new RegExp(pattern.source, `${pattern.flags.replace('g', '')}g`), marker(code)), text);
+    let found = 0;
+    for (let i = 0; i < 20000; i += 1) {
+      const from = [pieces.slice(0, 11), pieces.slice(5, 19), pieces][i % 3];
+      const text = Array.from({ length: 3 + random(22) }, () => from[random(from.length)]).join('');
+      const findings = scanSensitiveContent(text);
+      assert.deepEqual(findings, previous.scanSensitiveContent(text), JSON.stringify(text));
+      assert.equal(redactSensitiveContent(text, marker), before(text), JSON.stringify(text));
+      found += findings.length;
+    }
+    assert.ok(found > 1000, `the texts have to contain some: ${found}`);
+  });
+  await check('no prepared text makes the search or the redaction take more than linear time', () => {
+    // Milliseconds each if linear, hours if not. So the limit says nothing about
+    // how busy this computer is, and a process of its own can be stopped.
+    const work = `const { redactSensitiveContent: redact, scanSensitiveContent: scan } = require('./project-bundle-secrets.js');
+      const key = '-----BEGIN PRIVATE KEY-----' + 'A'.repeat(30) + '-----END PRIVATE KEY-----';
+      for (const start of ['', key, 'eyJabcdefghij.abcdefghij.abcdefghij ']) {
+        for (const piece of ['-eyJ', '-eyJabcdefghij', 'eyJabcdefghij.', '-eyJabcdefghij.abcdefghij', '-----BEGIN PRIVATE KEY-----', '-----BEGIN ', '-----END ', 'PRIVATE KEY',
+          'Bearer ', 'Bearer', '=', ' ', '-', '-sk-ant-a', '-sk-', 'ghp_', '123456:', '-AIza', '-xoxb-', 'npm_', '-pypi-', 'http://', 'http://a:', 'token', 'token ', 'token:', 'secret= ']) {
+          const text = start + piece.repeat(4e6 / piece.length);
+          scan(text);
+          redact(text, () => '');
+        }
+      }`;
+    const { status, signal, stderr } = spawnSync(process.execPath, ['-e', work], { cwd: __dirname, timeout: 180000, killSignal: 'SIGKILL', encoding: 'utf8' });
+    assert.deepEqual([status, signal], [0, null], stderr);
+  });
+  await check('results of design checks do not travel in the history, everything else does', () => {
+    const design = { topic: 'D-001', version: 2, result: 'deviates' };
+    const event = (_eventRowId, taskId, body, more = {}) => ({ _eventRowId, taskId, type: 'comment', kind: 'comment', body, createdAt: '2026-08-01T10:00:00.000Z', authorLabel: 'maker', ...more });
+    const events = [
+      event(1, 'T-001', 'An ordinary comment'),
+      event(2, 'T-001', 'An ordinary question', { kind: 'question' }),
+      event(3, 'T-001', 'CHECK deviates', { kind: 'question', design }),
+      event(4, 'T-001', 'An ordinary answer', { kind: 'answer', questionEventRowId: 2, authorLabel: 'system' }),
+      event(5, 'T-001', 'CHECK outdated', { kind: 'answer', questionEventRowId: 3, authorLabel: 'system' }),
+      event(6, 'T-002', 'Change the design', { kind: 'answer', questionEventRowId: 3, authorLabel: 'person' }),
+      event(7, 'T-001', 'CHECK matches', { design: { ...design, result: 'matches' } }),
+      { ...event(8, 'T-001'), type: 'checkpoint', message: 'A checkpoint' },
+    ];
+    const { comments, checkpoints } = toPortableHistoryFromEvents(events);
+    assert.deepEqual(comments.map(({ taskId, body, kind, authorLabel }) => [taskId, body, kind, authorLabel]), [
+      ['T-001', 'An ordinary comment', 'comment', 'maker'], ['T-001', 'An ordinary question', 'question', 'maker'],
+      ['T-001', 'An ordinary answer', 'answer', 'system'], ['T-002', 'Change the design', 'comment', 'person'],
+    ]);
+    assert.equal(comments[2].questionId, comments[1].id);
+    assert.equal('questionId' in comments[3], false);
+    assert.deepEqual(checkpoints.map(({ message }) => message), ['A checkpoint']);
+    const bundle = createBundle({ ...craft(), tasks: ['T-001', 'T-002'].map(id => ({ ...craft().tasks[0], id })), history: { comments, checkpoints } }, { includeHistory: true });
+    assert.deepEqual(validateBundle(bundle).errors, []);
+    const plain = events.filter(({ design: result, questionEventRowId }) => !result && questionEventRowId !== 3);
+    assert.deepEqual(toPortableHistoryFromEvents(plain).comments, comments.slice(0, 3), 'without results nothing changes');
+  });
+  await check('a task that is there already is not the same one with another reference', () => {
+    const task = { id: 'T-001', title: 'T', design: { topic: 'D-001', version: 2, pinned: true } };
+    assert.equal(sameTaskSemantics(task, structuredClone(task)), true);
+    for (const design of [null, { ...task.design, version: 1 }, { ...task.design, pinned: false }, { ...task.design, element: 'a' }]) {
+      assert.equal(sameTaskSemantics(task, { ...task, design }), false, JSON.stringify(design));
+    }
   });
 
   console.log('# 3. a prepared bundle is refused as a whole');
@@ -334,12 +411,12 @@ async function missing() {
     putFile(ctx, 'gaps', 'context/D-001-loans.md', topicText('Loans', [
       'gone.png', '../outside.png', 'link.png', 'text.png', 'huge.png', 'credentials/form.png', 'secret-text.png', 'draft.html', 'manual.pdf', 'D-003-x.md', 'good.png',
     ]));
-    putFile(ctx, 'gaps', 'context/D-002-keys.md', `# Keys\n\ntoken: ${TOKEN}\n\n- file: [x](design-assets/D-002/key.png)\n`);
+    putFile(ctx, 'gaps', 'context/D-002-keys.md', `# Keys\n\ntoken: ${TOKEN}\n\n## Screens\n\n### One\n\n- file: [x](design-assets/D-002/key.png)\n- file: [y](only-in-keys.png)\n- file: [z](good.png)\n`);
     putFile(ctx, 'gaps', 'context/D-003-x.md', '# X\n');
     putFile(ctx, 'gaps', 'context/D-004-long.md', `# Long\n\n${'word '.repeat(110 * 1024)}\n`);
     fs.symlinkSync(path.join(ctx.projectsDir, 'gaps', 'outside.png'), path.join(ctx.projectsDir, 'gaps', 'context', 'link.png'));
     for (const [name, content] of [['text.png', 'no image'], ['huge.png', png({ size: 5 * MB + 1 })], ['credentials/form.png', png()], ['secret-text.png', secret],
-      ['draft.html', '<p>'], ['good.png', png()], ['design-assets/D-002/key.png', png()], ['design-assets/D-001/notes.txt', 'x'],
+      ['draft.html', '<p>'], ['good.png', png()], ['only-in-keys.png', png()], ['design-assets/D-002/key.png', png()], ['design-assets/D-001/notes.txt', 'x'],
       ['design-assets/D-001/.draft.png', png()], [`design-assets/D-001/${TOKEN}.png`, png()]]) putFile(ctx, 'gaps', `context/${name}`, content);
     await ok(ctx.api('POST', '/projects/gaps/tasks', { title: 'Keys', design: { topic: 'D-002' } }));
 
@@ -358,6 +435,7 @@ async function missing() {
       ['context/huge.png', 'D-001', 'TOO_LARGE'],
       ['context/link.png', 'D-001', 'MISSING'],
       ['context/manual.pdf', 'D-001', 'FILE_TYPE'],
+      ['context/only-in-keys.png', 'D-002', 'NO_TOPIC'],
       ['context/secret-text.png', 'D-001', 'SENSITIVE'],
       ['context/text.png', 'D-001', 'NOT_AN_IMAGE'],
     ];
@@ -384,6 +462,53 @@ async function missing() {
       assert.equal((await taskOf(ctx, 'gaps-copy', 'T-001')).design.topic, 'D-002');
     });
     await check('an image that is only linked to from outside context/ was not read', () => assert.ok(!bundle.designImages.images.some(({ path: name }) => name.includes('link'))));
+  });
+
+  await withIsolatedDashboard(async ctx => {
+    const make = async (name, files) => {
+      await ok(ctx.api('POST', '/projects', { name, displayName: name }), 201);
+      for (const [file, content] of Object.entries(files)) putFile(ctx, name, `context/${file}`, content);
+      return ok(ctx.api('GET', `/projects/${name}/export`));
+    };
+    await check('without any topic in the bundle the preview still names the images', async () => {
+      for (const [name, topicFile] of [['no-file', {}], ['left-out', { 'D-001-a.md': topicText('A', ['design-assets/D-001/a.png', 'b.png'], `\ntoken: ${TOKEN}\n`) }]]) {
+        const bundle = await make(name, { ...topicFile, 'design-assets/D-001/a.png': png(), 'b.png': png() });
+        assert.ok(!bundle.designTopics && !bundle.tasks.length);
+        const { design } = await ok(preview(ctx, bundle));
+        const names = [...(name === 'left-out' ? ['context/b.png'] : []), 'context/design-assets/D-001/a.png'];
+        assert.deepEqual(design?.omitted, names.map(file => ({ path: file, topic: 'D-001', reason: 'NO_TOPIC' })), name);
+      }
+      assert.equal((await ok(preview(ctx, await make('nothing', { 'NOTES.md': 'x' })))).design, null);
+    });
+    await check('two spellings of one name: one image travels, the other name is said', async () => {
+      const bundle = await make('spelling', { 'D-001-a.md': topicText('A', ['a.png', 'A.PNG']), 'a.png': png() });
+      assert.deepEqual(bundle.designImages.images.map(({ path: file }) => file), ['context/a.png']);
+      assert.deepEqual(bundle.designImages.omitted, [{ path: 'context/A.PNG', topic: 'D-001', reason: 'NAME' }]);
+      assert.equal((await ok(preview(ctx, bundle))).canImport, true);
+    });
+
+    const files = { 'usual.jpg': usualJpeg(), 'comment.jpg': jpegSaying(`made with ${TOKEN}`, 'comment'), 'before.jpg': jpegSaying(TOKEN, 'before'), 'after.jpg': jpegSaying(TOKEN, 'after') };
+    await check('a JPEG with the usual code tables travels; a token in it is found, also right beside a table', async () => {
+      assert.ok(scanSensitiveContent(usualJpeg().toString('latin1')).length, 'the image has to have what looks like a token');
+      const bundle = await make('jpegs', { ...files, 'D-001-a.md': topicText('A', Object.keys(files)) });
+      assert.deepEqual(bundle.designImages.images.map(({ path: file }) => file), ['context/usual.jpg']);
+      assert.deepEqual(bundle.designImages.omitted.map(({ path: file, reason }) => [file, reason]),
+        ['after', 'before', 'comment'].map(file => [`context/${file}.jpg`, 'SENSITIVE']));
+    });
+    await check('the same for the recommended import', async () => {
+      const bundle = craft({ text: topicText('A', Object.keys(files)), images: Object.entries(files).map(([file, bytes]) => image(`context/${file}`, bytes)) });
+      const { securityWarnings } = await ok(preview(ctx, bundle, 'jpegs-in'));
+      assert.deepEqual([...new Set(securityWarnings.map(({ path: place }) => place))], [1, 2, 3].map(index => `designImages.images[${index}]`));
+      const { design } = await ok(importAs(ctx, bundle, 'jpegs-in'), 201);
+      assert.deepEqual([design.images, design.omitted.length], [1, 3]);
+      assert.ok(fs.readFileSync(path.join(ctx.projectsDir, 'jpegs-in/context/usual.jpg')).equals(usualJpeg()));
+    });
+    await check('in a text, or in another kind of image, the same characters count', async () => {
+      const table = `&'()*456789:CDEFGHIJSTUVWXYZcdefghijstuvwxyz\x83`;
+      const bundle = craft({ text: topicText('A', ['a.png'], `\n${table}\n`), images: [image('context/a.png', pngSaying(table))] });
+      const { securityWarnings } = await ok(preview(ctx, bundle, 'table'));
+      assert.deepEqual(securityWarnings.map(({ path: place }) => place), ['designImages.images[0]', 'files[0].content']);
+    });
   });
 
   await withDesignApp(async app => {
@@ -476,6 +601,48 @@ async function hostile() {
       assert.ok(again.manifest.warnings.some(({ code }) => code === 'DESIGN_VERSION_UNKNOWN'));
     });
 
+    await check('what the store cannot hold is refused before anything is created, and the name stays free', async () => {
+      const long = fn => tamper(craft({ slug: 'sizes' }), copy => fn(copy.tasks[0], copy));
+      const history = item => (task, copy) => {
+        copy.history = { comments: [], checkpoints: [{ id: 'c', taskId: 'T-001', createdAt: '2026-08-01T10:00:00.000Z', sequence: 0, ...item }] };
+        copy.manifest.options.includeHistory = true;
+        copy.manifest.counts.historyCheckpoints = 1;
+      };
+      const cases = {
+        element: [size => task => { task.design.element = 'e'.repeat(size); }, 60 * 1024 - 400, 60 * 1024],
+        title: [size => task => { task.title = 't'.repeat(size); }, 128, 129],
+        links: [size => task => { task.links = ['l'.repeat(size)]; }, 2048, 2049],
+        tags: [size => task => { task.tags = ['t'.repeat(size)]; }, 64, 65],
+        checkpoint: [size => history({ message: 'c'.repeat(size) }), 256, 257],
+      };
+      for (const [what, [change, fits, tooLong]] of Object.entries(cases)) {
+        const target = `sizes-${what}`;
+        const shown = await ok(preview(ctx, long(change(tooLong)), target), 422);
+        assert.ok(shown.errors.some(({ code }) => code === 'LIMIT_EXCEEDED'), what);
+        assert.equal((await importAs(ctx, long(change(tooLong)), target)).status, 422, what);
+        gone(target);
+        await ok(importAs(ctx, long(change(fits)), target), 201);
+      }
+    });
+    await check('files in the place of a folder and names that are too long are refused by the preview', async () => {
+      const name = size => `context/design-assets/D-001/${'n'.repeat(size - 4)}.png`;
+      for (const [what, bundle, code] of [
+        ['images', craft({ images: [image('context/a.png'), image('context/a.png/b.png')] }), 'PATH_CONFLICT'],
+        ['a text and an image', craft({ files: [{ path: 'context/A.md', content: 'x' }], images: [image('context/a.md/b.png')] }), 'PATH_CONFLICT'],
+        ['texts', craft({ files: [{ path: 'context/a.md', content: 'x' }, { path: 'context/a.md/b.md', content: 'x' }] }), 'PATH_CONFLICT'],
+        ['a file of the server', craft({ files: [{ path: 'specs/_index.json/b.md', content: 'x' }] }), 'PATH_CONFLICT'],
+        ['an image', craft({ images: [image(name(256))] }), 'PATH_TOO_LONG'],
+        ['a text', craft({ files: [{ path: `context/${'n'.repeat(253)}.md`, content: 'x' }] }), 'PATH_TOO_LONG'],
+        ['a folder', craft({ files: [{ path: `context/${'n'.repeat(256)}/a.md`, content: 'x' }] }), 'PATH_TOO_LONG'],
+      ]) {
+        const { errors } = await ok(preview(ctx, bundle, 'places-no'), 422);
+        assert.ok(errors.some(error => error.code === code), `${what}: ${JSON.stringify(errors)}`);
+      }
+      const longest = `context/${'n'.repeat(252)}.md`;
+      await ok(importAs(ctx, craft({ files: [{ path: longest, content: 'x' }], images: [image(name(255))] }), 'places-yes'), 201);
+      for (const file of [longest, name(255)]) assert.ok(fs.existsSync(path.join(ctx.projectsDir, 'places-yes', file)), file.slice(0, 40));
+    });
+
     console.log('# 8. credentials in a bundle');
     const secret = pngSaying(`token=${TOKEN}`);
     const leaking = craft({
@@ -528,6 +695,26 @@ async function hostile() {
         assert.deepEqual(fs.readdirSync(path.join(ctx.projectsDir, target, 'context/design-assets/D-001')), ['list.png']);
       });
     }
+    await check('another image that took the place meanwhile is not accepted as the one of the bundle', async () => {
+      const bundle = craft({ images: [image(list)] });
+      await importAs(ctx, bundle, 'taken', '', { 'X-FlowBoard-Test-Import-Failure': 'images' });
+      fs.writeFileSync(path.join(ctx.projectsDir, 'taken', list), jpeg());
+      const answer = await importAs(ctx, bundle, 'taken');
+      assert.deepEqual([answer.status, answer.body.code], [409, 'IMPORT_FILE_CONFLICT']);
+      assert.ok(fs.readFileSync(path.join(ctx.projectsDir, 'taken', list)).equals(jpeg()), 'and it is not replaced');
+    });
+    await check('an import whose topic ends up with another version is not finished', async () => {
+      const db = new Database(ctx.dbPath);
+      try {
+        db.exec("CREATE TRIGGER shift AFTER INSERT ON design_versions WHEN NEW.project = 'shifted' BEGIN UPDATE design_versions SET version = 9 WHERE rowid = NEW.rowid; END");
+        const answer = await importAs(ctx, craft({ images: [image(list)] }), 'shifted');
+        assert.deepEqual([answer.status, answer.body.code, answer.body.state], [500, 'DESIGN_VERSION_VERIFY_FAILED', 'failed']);
+        assert.equal((await ctx.api('GET', '/projects/shifted/design')).status, 404);
+      } finally {
+        db.exec('DROP TRIGGER IF EXISTS shift');
+        db.close();
+      }
+    });
     await check('a link put in the way meanwhile is not followed', async () => {
       const bundle = craft({ images: [image(list)] });
       await importAs(ctx, bundle, 'linked', '', { 'X-FlowBoard-Test-Import-Failure': 'file' });

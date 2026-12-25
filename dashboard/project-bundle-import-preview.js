@@ -432,6 +432,59 @@ function scanArchiveMetadata(bundle, errors) {
   }
 }
 
+// What a file system allows for one name: macOS and Windows count characters,
+// others bytes.
+const nameLength = ['darwin', 'win32'].includes(process.platform) ? (name) => name.length : (name) => Buffer.byteLength(name);
+const NAME_MAX = 255;
+
+/** Names no file can have here, and files in the place of a folder. */
+function scanPlaces(bundle, errors) {
+  const list = (value) => (Array.isArray(value) ? value : []);
+  const fold = (name) => name.normalize('NFC').toLocaleLowerCase('en-US');
+  const entries = [['files', bundle?.files], ['specs', bundle?.specs], ['designImages.images', bundle?.designImages?.images]]
+    .flatMap(([section, values]) => list(values).map((entry, index) => ({ at: `${section}[${index}].path`, name: entry?.path })))
+    .filter(({ name }) => typeof name === 'string');
+  // These two are written by the import itself.
+  const files = new Set([...entries.map(({ name }) => name), 'specs/_index.json', importedProjectMdPath(bundle) || ''].map(fold));
+  for (const { at, name } of entries) {
+    const parts = name.split('/');
+    if (parts.some((part) => nameLength(part) > NAME_MAX)) addIssue(errors, 'PATH_TOO_LONG', at, `a name in the path is longer than ${NAME_MAX}`);
+    let folder = '';
+    for (const part of parts.slice(0, -1)) {
+      folder += folder ? `/${part}` : part;
+      if (files.has(fold(folder))) { addIssue(errors, 'PATH_CONFLICT', at, 'a folder of the path is a file in this bundle'); break; }
+    }
+  }
+}
+
+/**
+ * What the store would refuse, after the project was created already: then only
+ * the same bundle could use the name, and it would fail again.
+ */
+function scanStoredSizes(bundle, errors) {
+  const list = (value) => (Array.isArray(value) ? value.filter(isObject) : []);
+  const tooLong = (value, max) => typeof value === 'string' && value.length > max;
+  const blank = (value) => typeof value === 'string' && !value.trim();
+  const issue = (path, message) => addIssue(errors, 'LIMIT_EXCEEDED', path, message);
+  list(bundle?.tasks).forEach((task, index) => {
+    const path = `tasks[${index}]`;
+    if (tooLong(task.title, LIMITS.storedTitle)) issue(`${path}.title`, `must not exceed ${LIMITS.storedTitle} characters`);
+    for (const [key, max] of [['tags', LIMITS.storedTag], ['links', LIMITS.storedLink]]) {
+      if (Array.isArray(task[key]) && task[key].some((value) => tooLong(String(value).trim(), max))) issue(`${path}.${key}`, `must not exceed ${max} characters each`);
+    }
+    const { id, parentId, workState, workStateDetails, createdAt, completedAt, enteredStatusAt, design } = task;
+    const metadata = JSON.stringify({ id, parentId, workState, workStateDetails, createdAt, completedAt, enteredStatusAt, design });
+    if (metadata.length > LIMITS.storedMetadata) issue(path, `design and workStateDetails must not exceed ${LIMITS.storedMetadata} characters`);
+  });
+  list(bundle?.history?.comments).forEach((comment, index) => {
+    if (blank(comment.body)) addIssue(errors, 'LENGTH_INVALID', `history.comments[${index}].body`, 'must not be empty');
+  });
+  list(bundle?.history?.checkpoints).forEach((checkpoint, index) => {
+    if (blank(checkpoint.message)) addIssue(errors, 'LENGTH_INVALID', `history.checkpoints[${index}].message`, 'must not be empty');
+    if (tooLong(checkpoint.message, LIMITS.storedCheckpoint)) issue(`history.checkpoints[${index}].message`, `must not exceed ${LIMITS.storedCheckpoint} characters`);
+  });
+}
+
 function scanPathCollisions(bundle, errors) {
   const seen = new Map();
   for (const section of ['specs', 'files']) {
@@ -592,6 +645,8 @@ function previewBundle(bundle, { targetName: requestedTarget, existingProjects, 
   const errors = [...validation.errors, ...(design?.errors || [])];
   scanArchiveMetadata(bundle, errors);
   scanPathCollisions(bundle, errors);
+  scanPlaces(bundle, errors);
+  scanStoredSizes(bundle, errors);
   scanSuspiciousFilenames(bundle, errors);
   scanContentBoundary(bundle, errors);
 
