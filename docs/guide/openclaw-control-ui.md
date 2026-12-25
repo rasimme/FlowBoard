@@ -124,9 +124,10 @@ The page is the dashboard, so the dashboard's own documentation applies:
 
 - **Updating FlowBoard.** The self-update action is deliberately not forwarded
   by the Gateway. Update from the standalone dashboard or the command line.
-- **Very large imports.** One request through the Gateway is limited to
-  16 MiB, so a project bundle above that size has to be imported in the
-  standalone dashboard, which accepts up to 72 MB.
+- **Very large exports and imports.** One request or answer through the Gateway
+  is limited to 16 MiB. A project bundle above that size, usually one with many
+  images of design topics, has to be exported or imported in the standalone
+  dashboard, which accepts up to 72 MB. The dialogs say so and name its address.
 - **Signing in to the dashboard.** The page uses your Control UI session. The
   dashboard's own sign-in (for example Telegram) plays no role here.
 
