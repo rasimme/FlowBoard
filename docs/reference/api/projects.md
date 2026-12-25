@@ -61,7 +61,7 @@ mission, multi-agent, …) suggests `standard`, and anything else defaults to
 `GET|PUT /api/projects/:name/task-discipline` (see [tasks.md](tasks.md)).
 
 **Response 201:** `{"project": {<created project>}, "warnings"?: [...]}`
-**400** validation error. **409** duplicate name. **501** if HZL is not enabled.
+**400** validation error. **409** duplicate name. **501** if HZL is not enabled. **503** `VERSIONS_UNAVAILABLE` if design topic versions stored under that name cannot be set aside; nothing is created.
 
 ## `GET /api/projects/drift`
 

@@ -2194,6 +2194,7 @@ app.post('/api/projects', (req, res) => {
   } catch (e) {
     if (e.code === 'VALIDATION_ERROR') return res.status(400).json({ error: e.message });
     if (e.code === 'DUPLICATE') return res.status(409).json({ error: e.message });
+    if (e.code === 'VERSIONS_UNAVAILABLE') return res.status(503).json({ error: e.message, code: e.code });
     console.error('[projects] createProject failed:', e.message);
     return res.status(500).json({ error: 'Internal server error' });
   }

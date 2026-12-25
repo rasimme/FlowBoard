@@ -24,7 +24,7 @@ Without a fixed place, the intended result is spread over chats, tasks, specs an
 
 - The file is the source; the database only keeps versions ([ADR-0049](../adr/0049-design-topics-are-files.md)). They lie in a plain table in `flowboard.db`, like the canvas and for the same reason ([ADR-0025](../adr/0025-canvas-state-in-db.md)): they cannot be rebuilt from the task events and are not part of them.
 - Reading a topic compares the file with the latest version and records a new text. File and database are read in one step, so simultaneous requests record an edit once.
-- Writing records an unread edit on disk first, then replaces file and version together. If the versions cannot be reached, reading goes on and writing is refused.
+- Writing records an unread edit on disk first, then the new text, and only then replaces the file. So whatever fails, no saved text is missing; after a crash in between, a text that never reached the file can be one version too many. If the versions cannot be reached, reading goes on and writing is refused.
 - Headings of the third level are elements, labelled links between them are relations. See the [format](../reference/design-topics.md) with a complete [example](../reference/design-topic-example/context/D-002-loans.md).
 - Agents learn from the `design` rule section when to read a topic, how to change one and how to check their result against it. The rules manifest, `/api/status` and the external trigger lead there.
 

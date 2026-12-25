@@ -211,6 +211,9 @@ async function speed() {
   await timed('one of 4900 elements changed', all, all.replace('### Part 2500\n\n', '### Part 2500\n\nNew. '), r => r.changes.length === 1);
   await timed('every heading renamed', all, topic(4900, i => `Piece ${i}`, words), r => r.changes.length === 4900 && r.changes.every(c => c.renamedFrom));
   await timed('every heading and every text different', all, topic(4900, i => `Piece ${i}`, i => words(i + 5000)), r => r.changes.length > 4900);
+  // No word occurs twice, so nothing pairs before the comparison by similarity.
+  const own = side => i => Array.from({ length: 12 }, (_, n) => `${side}${i}x${n}`).join(' ');
+  await timed('no text like another, more pairs than are compared', topic(4900, i => `Old ${i}`, own('a')), topic(4900, i => `New ${i}`, own('b')), r => r.changes.length === 9800);
   await timed('every text changed', all, topic(4900, i => `Part ${i}`, i => `${words(i)}.`), r => r.changes.length === 4900);
   await timed('few long elements that share all their words', topic(30, i => `A ${i}`, () => 'same words here '.repeat(1000)),
     topic(30, i => `B ${i}`, i => `${i} ${'same words here '.repeat(1000)}`), r => r.changes.length === 30);

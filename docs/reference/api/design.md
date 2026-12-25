@@ -123,7 +123,7 @@ Mistakes in the format are never refused: the text is saved, and `warnings` name
 | `409` | `TOPIC_NOT_READABLE` | The file on disk is over 5 MB or cannot be read, so its text could not be kept. |
 | `413` | `TOPIC_TOO_LARGE` | `content` is over 100 KB (UTF-8). |
 | `500` | `TOPIC_WRITE_FAILED` | The disk refused; the topic is unchanged. |
-| `503` | `VERSIONS_UNAVAILABLE` | The stored versions cannot be reached, for example because the database is locked. Nothing is written, because the old text could not be kept. Requests for a version or for changes answer this too. |
+| `503` | `VERSIONS_UNAVAILABLE` | The stored versions cannot be reached, for example because the database is locked. Nothing is written, because the texts could not be kept. Requests for a version or for changes answer this too. |
 
 ## Open questions and assumptions
 

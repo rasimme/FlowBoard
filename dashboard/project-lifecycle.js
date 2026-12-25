@@ -138,7 +138,7 @@ function _scaffoldFilesystem(projectsDir, name, displayName, description) {
  *
  * @returns {{ project: object, warnings: string[] }}
  * @throws Error with .code in:
- *   'VALIDATION_ERROR' | 'DUPLICATE' | 'HZL_ERROR' | 'METADATA_ERROR' | 'SCAFFOLD_ERROR'
+ *   'VALIDATION_ERROR' | 'DUPLICATE' | 'VERSIONS_UNAVAILABLE' | 'HZL_ERROR' | 'METADATA_ERROR' | 'SCAFFOLD_ERROR'
  */
 function createProject(input, { hzlService, fbMeta, projectsDir }) {
   // 1. Validate
@@ -173,6 +173,18 @@ function createProject(input, { hzlService, fbMeta, projectsDir }) {
     throw Object.assign(
       new Error(`Project directory already exists: ${projectDir}`),
       { code: 'DUPLICATE' }
+    );
+  }
+
+  // Topic versions left under this name are not this project's (T-543-3). Before
+  // anything is created, so that a failure leaves nothing that would show them.
+  try {
+    const db = hzlService.getEventsDb?.();
+    if (db) setAsideVersions(db, name);
+  } catch (e) {
+    throw Object.assign(
+      new Error(`Project "${name}" was not created: stored design topic versions of that name could not be set aside (${e.code || 'unknown error'}). Try again`),
+      { code: 'VERSIONS_UNAVAILABLE', status: 503 }
     );
   }
 
@@ -227,14 +239,6 @@ function createProject(input, { hzlService, fbMeta, projectsDir }) {
     hzlService.canvasMarkMigrated(name);
   } catch (e) {
     warnings.push(`Could not mark canvas as DB-native: ${e.message}`);
-  }
-
-  // 7. Topic versions left under this name are not this project's (T-543-3).
-  try {
-    const db = hzlService.getEventsDb?.();
-    if (db) setAsideVersions(db, name);
-  } catch (e) {
-    warnings.push(`Could not set aside earlier design topic versions of this name: ${e.message}`);
   }
 
   const project = {

@@ -31,7 +31,7 @@ async function withDesignApp(fn, { taskReferences, onResolve } = {}) {
   fs.mkdirSync(context, { recursive: true });
   const dbPath = path.join(root, 'flowboard.db');
   const db = new Database(dbPath);
-  db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
+  db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;');
 
   const app = express();
   const { reader, versions, writer } = registerDesignRoutes(app, {
@@ -54,6 +54,14 @@ async function withDesignApp(fn, { taskReferences, onResolve } = {}) {
       write: (file, content) => fs.writeFileSync(path.join(context, file), content),
       stored: topic => sql('SELECT version, content, source FROM design_versions WHERE topic = ? ORDER BY version', topic)
         .map(row => ({ version: row.version, source: row.source, text: Buffer.from(row.content).toString('utf8') })),
+      // While `fn` runs, no change of a version can be committed: the statements
+      // succeed and COMMIT fails, as with a full disk.
+      withoutCommit: async fn => {
+        db.exec(`CREATE TABLE IF NOT EXISTS commit_target (id INTEGER PRIMARY KEY);
+          CREATE TABLE IF NOT EXISTS commit_probe (id INTEGER REFERENCES commit_target(id) DEFERRABLE INITIALLY DEFERRED);`);
+        for (const event of ['INSERT', 'UPDATE']) db.exec(`CREATE TRIGGER no_${event} AFTER ${event} ON design_versions BEGIN INSERT INTO commit_probe VALUES (1); END`);
+        try { await fn(); } finally { db.exec('DROP TRIGGER no_INSERT; DROP TRIGGER no_UPDATE;'); }
+      },
       // Make every version so far look `minutes` older.
       age: minutes => {
         for (const { rowid, created_at: at } of sql('SELECT rowid, created_at FROM design_versions')) {

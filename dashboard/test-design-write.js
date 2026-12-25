@@ -428,8 +428,122 @@ async function whileLookingUp() {
   }, { onResolve });
 }
 
+async function nothingLost() {
+  console.log('# 8. a saved text stays in the history');
+  await withDesignApp(async app => {
+    const file = path.join(app.context, 'D-001-a.md');
+    const disk = () => fs.readFileSync(file, 'utf8');
+    const edit = async text => { app.write('D-001-a.md', text); return (await app.api('GET', '/D-001')).body; };
+    const put = (content, revision, more) => app.api('PUT', '/D-001', { content, expectedRevision: revision, ...more });
+    const kept = (...texts) => {
+      const stored = app.stored('D-001').map(v => v.text);
+      for (const text of texts) assert.ok(stored.includes(text), `${text.trim()} is not in ${JSON.stringify(stored)}`);
+    };
+    // A direct edit that is still open for the next one.
+    const openEdit = async text => {
+      app.age(3);
+      const topic = await edit(text);
+      assert.equal(app.stored('D-001').at(-1).source, 'file');
+      return topic;
+    };
+    await edit('found\n');
+
+    await check('an editorial text is not replaced by the next edit on disk', async () => {
+      const { revision, version } = await openEdit('by hand\n');
+      const saved = await put('by hand, spelled right\n', revision, { editorial: true });
+      assert.equal(saved.body.version, version);
+      assert.equal((await edit('and by hand again\n')).version, version + 1);
+      kept('by hand, spelled right\n', 'and by hand again\n');
+    });
+    await check('nor one that only changed white space', async () => {
+      const { revision, version } = await openEdit('spaced\n');
+      await put('spaced\n\n\n', revision);
+      assert.equal((await edit('not spaced any more\n')).version, version + 1);
+      kept('spaced\n\n\n');
+    });
+    await check('if the version cannot be committed nothing is written: PUT', async () => {
+      const { revision, version } = await openEdit('before the failure\n');
+      await app.withoutCommit(async () => {
+        for (const editorial of [false, true]) {
+          const answer = await put('never saved\n', revision, { editorial });
+          assert.deepEqual([answer.status, answer.body.code], [503, 'VERSIONS_UNAVAILABLE']);
+        }
+      });
+      assert.equal(disk(), 'before the failure\n');
+      assert.equal(app.stored('D-001').at(-1).text, disk());
+      const again = await put('saved now\n', revision);
+      assert.deepEqual([again.status, again.body.version], [200, version + 1]);
+      await edit('by hand after it\n');
+      kept('before the failure\n', 'saved now\n', 'by hand after it\n');
+    });
+    await check('and POST: no topic is made that nobody can name', async () => {
+      const names = fs.readdirSync(app.context);
+      await app.withoutCommit(async () => {
+        const answer = await app.api('POST', '', { title: 'Once' });
+        assert.deepEqual([answer.status, answer.body.code], [503, 'VERSIONS_UNAVAILABLE']);
+      });
+      assert.deepEqual(fs.readdirSync(app.context), names);
+      const { status, body } = await app.api('POST', '', { title: 'Once' });
+      assert.deepEqual([status, body.id, body.title, body.file, body.version], [201, 'D-002', 'Once', 'context/D-002-once.md', 1]);
+      assert.equal(body.revision, sha('# Once\n'));
+    });
+    await check('a process that dies right before or after the file is replaced loses nothing', async () => {
+      const script = `
+        const fs = require('fs');
+        const [dir, dbPath, file, moment, before, after, editorial] = process.argv.slice(1);
+        const Database = require(require.resolve('libsql', { paths: [dir] }));
+        const { createDesignVersions } = require(dir + '/design-versions.js');
+        const { stateOf } = require(dir + '/design-files.js');
+        const db = new Database(dbPath);
+        const die = () => { process.kill(process.pid, 'SIGKILL'); for (;;); };
+        createDesignVersions({ getDb: () => db }).save('p', 'D-001', {
+          before: stateOf(Buffer.from(before)), after: stateOf(Buffer.from(after)), editorial: editorial === 'true',
+          write: () => { if (moment === 'before') die(); fs.writeFileSync(file, after); die(); },
+        });
+      `;
+      for (const moment of ['before', 'after']) {
+        for (const editorial of ['false', 'true']) {
+          // Read by nobody between the crash and the next edit, or read.
+          for (const read of [true, false]) {
+            const name = `${moment} ${editorial} ${read}`;
+            const [before, after, later] = [`hand ${name}\n`, `api ${name}\n`, `later ${name}\n`];
+            await openEdit(before);
+            const child = spawn(process.execPath, ['-e', script, __dirname, app.dbPath, file, moment, before, after, editorial], { stdio: ['ignore', 'ignore', 'inherit'] });
+            const signal = await new Promise(resolve => child.once('exit', (_, by) => resolve(by)));
+            assert.equal(signal, 'SIGKILL', name);
+            assert.equal(disk(), moment === 'before' ? before : after, name);
+            if (read) {
+              await app.api('GET', '/D-001');
+              assert.equal(app.stored('D-001').at(-1).text, disk(), name);
+              if (editorial === 'false') kept(before);
+            }
+            await edit(later);
+            kept(later);
+            if (moment === 'after') kept(after);
+            if (editorial === 'false') kept(before);
+          }
+        }
+      }
+    });
+    await check('a refused text that cannot be taken back does not hide the one in the file', async () => {
+      if (process.getuid?.() === 0) return;
+      const { revision } = await openEdit('in the file\n');
+      app.db.exec("CREATE TRIGGER no_delete BEFORE DELETE ON design_versions BEGIN SELECT RAISE(ABORT, 'no'); END");
+      fs.chmodSync(app.context, 0o500);
+      try {
+        assert.equal((await put('refused\n', revision)).body.code, 'TOPIC_WRITE_FAILED');
+      } finally {
+        fs.chmodSync(app.context, 0o700);
+        app.db.exec('DROP TRIGGER no_delete');
+      }
+      assert.equal((await app.api('GET', '/D-001?version=1')).body.currentVersion, app.stored('D-001').at(-1).version);
+      assert.equal(app.stored('D-001').at(-1).text, 'in the file\n');
+    });
+  });
+}
+
 async function projects({ api, base, projectsDir, dbPath }) {
-  console.log('# 8. deleted, restored and new projects');
+  console.log('# 9. deleted, restored and new projects');
   const design = (name, end = '') => `/projects/${name}/design${end}`;
   const exists = async (name, end) => (await api('GET', design(name, end))).status;
   const hardDelete = async name => {
@@ -443,9 +557,9 @@ async function projects({ api, base, projectsDir, dbPath }) {
   await api('POST', design('demo'), { title: 'Gone' });
   fs.rmSync(path.join(projectsDir, 'demo/context/D-002-gone.md'));
   const bundle = await (await fetch(`${base}/api/projects/demo/export`)).text();
-  const importAs = async name => {
+  const importAs = async (name, headers = {}) => {
     const response = await fetch(`${base}/api/projects/import?targetName=${name}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/vnd.flowboard.project+json' }, body: bundle,
+      method: 'POST', headers: { 'Content-Type': 'application/vnd.flowboard.project+json', ...headers }, body: bundle,
     });
     return { status: response.status, body: await response.json() };
   };
@@ -479,6 +593,45 @@ async function projects({ api, base, projectsDir, dbPath }) {
     assert.equal(await exists(name, '/D-001'), 200);
     fs.rmSync(path.dirname(context), { recursive: true });
   };
+  // Makes setting versions aside fail and nothing else.
+  const cannotSetAside = async fn => {
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.exec("CREATE TRIGGER no_move BEFORE UPDATE OF project ON design_versions BEGIN SELECT RAISE(ABORT, 'no'); END");
+      try { await fn(); } finally { db.exec('DROP TRIGGER no_move'); }
+    } finally { db.close(); }
+  };
+  await check('if they cannot be set aside no project is created, and the message says why', async () => {
+    await leaveVersions('stuck');
+    await cannotSetAside(async () => {
+      const refused = await api('POST', '/projects', { name: 'stuck' });
+      assert.deepEqual([refused.status, refused.body.code], [503, 'VERSIONS_UNAVAILABLE']);
+      assert.match(refused.body.error, /"stuck" was not created: .*versions/);
+    });
+    assert.ok(!fs.existsSync(path.join(projectsDir, 'stuck')));
+    assert.ok(!(await api('GET', '/projects')).body.projects.some(p => p.name === 'stuck'));
+    assert.equal((await api('POST', '/projects', { name: 'stuck' })).status, 201);
+    assert.equal(await exists('stuck', '/D-001?version=1'), 404);
+  });
+  await check('an import that is stopped and continued inherits nothing either', async () => {
+    const whole = async name => {
+      const topic = (await api('GET', design(name, '/D-001'))).body;
+      assert.deepEqual([topic.content, topic.version], ['# Old two\n', 1], name);
+    };
+    await leaveVersions('stopped');
+    await cannotSetAside(async () => assert.equal((await importAs('stopped')).status, 503));
+    assert.equal(await exists('stopped'), 404);
+    assert.equal((await importAs('stopped')).status, 201);
+    await whole('stopped');
+    for (const phase of ['project', 'task', 'file', 'finalize']) {
+      const name = `stopped-${phase}`;
+      await leaveVersions(name);
+      assert.ok((await importAs(name, { 'x-flowboard-test-import-failure': phase })).status >= 500, phase);
+      assert.equal(await exists(name, '/D-001?version=1'), 404, phase);
+      assert.equal((await importAs(name)).status, 201, phase);
+      await whole(name);
+    }
+  });
   await check('a new project inherits nothing from a directory that had its name', async () => {
     await leaveVersions('loose');
     const created = await api('POST', '/projects', { name: 'loose' });
@@ -508,6 +661,7 @@ async function projects({ api, base, projectsDir, dbPath }) {
   await unusual();
   await together();
   await whileLookingUp();
+  await nothingLost();
   await withIsolatedDashboard(projects, { prefix: 'flowboard-design-projects-' });
 })().catch(error => { failed += 1; console.error(error.stack || error); }).finally(() => {
   console.log(`\n${passed} passed, ${failed} failed`);

@@ -52,7 +52,6 @@ function createDesignWriter({ projectsDir, resolveFile, reader, versions }) {
   async function answer(projectName, id, state) {
     const described = await reader.describeWritten(projectName, id, state);
     const warnings = described?.warnings || [];
-    if (state.version === null) warnings.unshift('The text is saved, but its version could not be recorded; that happens when the topic is read next.');
     return {
       ok: true, id, title: described?.title ?? null, file: described?.file ?? null,
       revision: state.revision, version: state.version, versionAt: state.versionAt, warnings,

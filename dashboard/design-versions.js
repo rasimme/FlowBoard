@@ -78,8 +78,7 @@ function createDesignVersions({ getDb, taskReferences = NO_TASK_REFERENCES, now 
 
   /**
    * Run `work` on the database, waiting only briefly for a lock: the whole
-   * server waits with it. Every failure becomes VERSIONS_UNAVAILABLE, except
-   * one that `work` marks as its own (see inTransaction).
+   * server waits with it. Every failure becomes VERSIONS_UNAVAILABLE.
    */
   function withDb(patient, work) {
     if (!patient && performance.now() < restUntil) throw unavailable();
@@ -89,9 +88,10 @@ function createDesignVersions({ getDb, taskReferences = NO_TASK_REFERENCES, now 
       db = getDb();
       usual = db.prepare('PRAGMA busy_timeout').all()[0].timeout;
       db.exec(`PRAGMA busy_timeout=${patient ? limit.writeWaitMs : limit.readWaitMs}`);
-      return work(db);
+      const result = work(db);
+      restUntil = 0;
+      return result;
     } catch (error) {
-      if (error.fromFile) throw error.fromFile;
       console.warn('[design] versions not available:', error.code ? error.message : error);
       restUntil = performance.now() + limit.restMs;
       throw unavailable();
@@ -135,6 +135,7 @@ function createDesignVersions({ getDb, taskReferences = NO_TASK_REFERENCES, now 
   function add(db, project, topicId, state, source, last) {
     const row = {
       version: Math.max(last?.version || 0, taskReferences.highestVersion(project, topicId) || 0) + 1,
+      source,
       created_at: new Date(now()).toISOString(),
     };
     db.prepare('INSERT INTO design_versions (project, topic, version, content, revision, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
@@ -143,11 +144,14 @@ function createDesignVersions({ getDb, taskReferences = NO_TASK_REFERENCES, now 
   }
 
   // The number and its date stay, only the text is a new one.
-  function replace(db, project, topicId, state, last) {
-    db.prepare('UPDATE design_versions SET content = ?, revision = ? WHERE project = ? AND topic = ? AND version = ?')
-      .run(state.bytes, state.revision, project, topicId, last.version);
+  function replace(db, project, topicId, state, last, source = last.source) {
+    db.prepare('UPDATE design_versions SET content = ?, revision = ?, source = ? WHERE project = ? AND topic = ? AND version = ?')
+      .run(state.bytes, state.revision, source, project, topicId, last.version);
     return last;
   }
+
+  const remove = (db, project, topicId, version) => db.prepare('DELETE FROM design_versions WHERE project = ? AND topic = ? AND version = ?')
+    .run(project, topicId, version);
 
   // Only a version that itself came from an edit of the file takes in another
   // one: a text written through the API, or found when FlowBoard first looked,
@@ -169,27 +173,22 @@ function createDesignVersions({ getDb, taskReferences = NO_TASK_REFERENCES, now 
   }
 
   /**
-   * Record in the same transaction as `write` puts the file in place: if the
-   * file cannot be written, there is no version, and vice versa. Only a failing
-   * commit can come after the file; then the next read records the text.
+   * Commit the new text as a version first, then let `write` put it in the
+   * file. If the version cannot be kept, the file is not touched; if the process
+   * dies in between, the next read finds a file that differs from the latest
+   * version and records it. So no text that was saved is ever missing, whatever
+   * fails. `undo` takes the version back if the file cannot be written.
    */
-  function recordAndWrite(record, write) {
-    let written = false;
+  function keepThenWrite(record, write) {
+    const { topicId, row, undo } = withDb(true, db => inTransaction(db, () => record(db)));
     try {
-      return withDb(true, db => inTransaction(db, () => {
-        const { topicId, row } = record(db);
-        try {
-          write(topicId);
-        } catch (error) {
-          throw Object.assign(new Error('file not written'), { fromFile: error });
-        }
-        written = true;
-        return { topicId, ...answer(row) };
-      }));
+      write(topicId);
     } catch (error) {
-      if (!written) throw error;
-      return { version: null, versionAt: null };
+      // Should this fail too, the refused text stays as one version too many.
+      try { withDb(true, db => inTransaction(db, () => undo(db))); } catch { /* logged */ }
+      throw error;
     }
+    return { topicId, ...answer(row) };
   }
 
   return {
@@ -210,10 +209,13 @@ function createDesignVersions({ getDb, taskReferences = NO_TASK_REFERENCES, now 
 
     /** Replace `before`, the text of the file, by `after`; `write` does it on disk. */
     save(project, topicId, { before, after, editorial, write }) {
-      return recordAndWrite(db => {
+      return keepThenWrite(db => {
         const last = recordFile(db, project, topicId, before);
-        const keeps = editorial || sameText(before.bytes, after.bytes);
-        return { topicId, row: keeps ? replace(db, project, topicId, after, last) : add(db, project, topicId, after, 'api', last) };
+        if (editorial || sameText(before.bytes, after.bytes)) {
+          return { topicId, row: replace(db, project, topicId, after, last, 'api'), undo: again => replace(again, project, topicId, before, last) };
+        }
+        const row = add(db, project, topicId, after, 'api', last);
+        return { topicId, row, undo: again => remove(again, project, topicId, row.version) };
       }, write);
     },
 
@@ -224,7 +226,7 @@ function createDesignVersions({ getDb, taskReferences = NO_TASK_REFERENCES, now 
      * @param {(number: bigint) => string} idOf
      */
     create(project, { highestInFiles, idOf, after, write }) {
-      return recordAndWrite(db => {
+      return keepThenWrite(db => {
         const used = [
           ...rows(db, 'SELECT DISTINCT topic FROM design_versions WHERE project = ?', project).map(row => row.topic),
           ...taskReferences.topicIds(project),
@@ -234,7 +236,8 @@ function createDesignVersions({ getDb, taskReferences = NO_TASK_REFERENCES, now 
           return number > max ? number : max;
         }, highestInFiles);
         const topicId = idOf(highest + 1n);
-        return { topicId, row: add(db, project, topicId, after, 'api', null) };
+        const row = add(db, project, topicId, after, 'api', null);
+        return { topicId, row, undo: again => remove(again, project, topicId, row.version) };
       }, write);
     },
 
