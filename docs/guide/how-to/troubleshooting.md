@@ -171,7 +171,8 @@ notes anyone may have written. The message names what is missing:
   agent turns. Sign in to the provider with `openclaw models auth`, or set
   `SPECIFY_WORKER_AGENT` to an agent whose model has credentials in OpenClaw.
 - **This OpenClaw version can run only its default agent without tools.** Update
-  OpenClaw to 2026.8.1 or newer, or remove `SPECIFY_WORKER_AGENT`.
+  OpenClaw to 2026.8.1 or newer, or set `SPECIFY_WORKER_AGENT` to the default agent
+  the message names. Specify then uses the model and credentials of that agent.
 
 If neither is possible, `SPECIFY_WORKER_ALLOW_TOOLS=true` brings back full agent
 turns. The agent then reads the notes with all its tools, so use it only with

@@ -17,6 +17,7 @@
 const path = require('node:path');
 const { fork } = require('node:child_process');
 const { delimitBlock, defuseMarker } = require('./delimited-block.js');
+const { redactSensitiveContent } = require('./project-bundle-secrets.js');
 
 const RUNNER = path.join(__dirname, 'agent-call-process.js');
 
@@ -37,8 +38,7 @@ const ARGUMENT_MAX_BYTES = 96 * 1024;
 const STDIN_MAX_BYTES = 1024 * 1024; // the limit of --prompt-stdin itself
 const OUTPUT_MAX_BYTES = 4 * 1024 * 1024;
 
-// What hosts before 2026.8 run a model with; they cannot be told another agent.
-const HOST_DEFAULT_AGENT = 'main';
+const DEFAULT_AGENT = 'main';
 
 // What the CLI can do is read from its help, not from its version. It is asked
 // again after a while, because OpenClaw can be updated under a running server.
@@ -124,8 +124,8 @@ function extractJsonObject(text) {
 const STRIPPED_ENV_VARS = ['OPENCLAW_GATEWAY_URL', 'GATEWAY_URL', 'OPENCLAW_GATEWAY_PORT', 'GATEWAY_PORT'];
 
 function cliEnv() {
-  const env = { ...process.env };
-  for (const key of STRIPPED_ENV_VARS) delete env[key];
+  const env = { ...process.env, NO_COLOR: '1' }; // colors would hide the options in the help
+  for (const key of [...STRIPPED_ENV_VARS, 'FORCE_COLOR']) delete env[key];
   return env;
 }
 
@@ -151,10 +151,24 @@ function runCli({ cli, args, input = '', timeoutMs, signal }) {
   });
 }
 
-// The first line that says something, without the length and noise of a log.
-function firstLine(text) {
-  const line = String(text || '').split('\n').map(part => part.trim()).find(Boolean) || '';
-  return line.replace(/^(?:Error:\s*)+/, '').slice(0, 300);
+// Lines that stand above the reason: warnings, log lines, retries.
+const NOISE = /\bwarning\b|^\[|^\(node:|\bretrying in\b/i;
+
+/**
+ * Why a command failed, in one line: the error of the JSON envelope, or the first
+ * line of stderr that says something. Never a line of the prompt, and nothing
+ * that looks like a credential.
+ */
+function failureReason({ stdout, stderr, code }, prompt = '') {
+  const error = extractJsonObject(stdout)?.error;
+  const own = prompt.split('\n').map(line => line.trim()).filter(Boolean);
+  const ofPrompt = line => own.some(part => part === line || (part.length > 20 && line.includes(part)));
+  const reason = [error?.message || error, stderr]
+    .flatMap(text => (typeof text === 'string' ? text.split('\n') : []))
+    .map(line => line.trim())
+    .find(line => line && !NOISE.test(line) && !ofPrompt(line));
+  if (!reason) return `exit code ${code}`;
+  return redactSensitiveContent(reason.replace(/^(?:Error:\s*)+/, ''), () => '[redacted]').slice(0, 300);
 }
 
 /** The states a command shares, whatever it was meant to do. */
@@ -185,11 +199,23 @@ async function readHost({ cli, timeoutMs, signal }) {
     // Without the command the CLI refuses it or shows the help of another one.
     return result.code === 0 || /unknown command/i.test(result.stderr)
       ? outcome(STATES.TOOLS_NOT_DISABLEABLE, 'this OpenClaw version cannot run a model without tools (`openclaw infer model run` is missing)')
-      : outcome(STATES.FAILED, `the openclaw CLI does not work: ${firstLine(result.stderr) || `exit code ${result.code}`}`);
+      : outcome(STATES.FAILED, `the openclaw CLI does not work: ${failureReason(result)}`);
   }
   const host = { agent: has('--agent'), stdin: has('--prompt-stdin'), until: Date.now() + HOST_CHECK_VALID_MS };
   hosts.set(cli, host);
   return host;
+}
+
+/** The agent an older host runs a model with; `null` when it cannot be read. */
+async function readDefaultAgent({ cli, timeoutMs, signal }) {
+  const result = await runCli({ cli, args: ['agents', 'list', '--json'], timeoutMs, signal });
+  const early = stoppedEarly(result, cli, timeoutMs);
+  if (early) return early;
+  try {
+    return { id: JSON.parse(result.stdout).find(agent => agent.isDefault).id };
+  } catch {
+    return outcome(STATES.FAILED, `the default agent of OpenClaw could not be read: ${failureReason(result)}`);
+  }
 }
 
 /**
@@ -198,11 +224,17 @@ async function readHost({ cli, timeoutMs, signal }) {
  *
  * @returns {Promise<{state: 'ok'|string, message?: string}>}
  */
-async function checkAgentCall({ cli = 'openclaw', agent = HOST_DEFAULT_AGENT, timeoutMs = 30000, signal } = {}) {
+async function checkAgentCall({ cli = 'openclaw', agent = DEFAULT_AGENT, timeoutMs = 30000, signal } = {}) {
+  const started = performance.now();
   const host = await readHost({ cli, timeoutMs, signal });
   if (host.state) return host;
-  if (!host.agent && agent !== HOST_DEFAULT_AGENT) {
-    return outcome(STATES.TOOLS_NOT_DISABLEABLE, `this OpenClaw version can run only its default agent without tools, not "${agent}" (needs 2026.8.1 or newer)`);
+  if (!host.agent) {
+    // Its default agent need not be `main`, and may use another provider.
+    const only = await readDefaultAgent({ cli, timeoutMs: Math.max(1, timeoutMs - (performance.now() - started)), signal });
+    if (only.state) return only;
+    if (only.id !== agent) {
+      return outcome(STATES.TOOLS_NOT_DISABLEABLE, `this OpenClaw version can run only its default agent "${only.id}" without tools, not "${agent}" (needs 2026.8.1 or newer)`);
+    }
   }
   return { state: STATES.OK, host };
 }
@@ -236,7 +268,7 @@ function runArguments(host, agent, prompt) {
  *   never rejects for anything the host or the model does
  */
 async function callAgent(request) {
-  const { cli = 'openclaw', agent = HOST_DEFAULT_AGENT, check, timeoutMs, signal } = request;
+  const { cli = 'openclaw', agent = DEFAULT_AGENT, check, timeoutMs, signal } = request;
   const started = performance.now();
   const prompt = buildPrompt(request);
   const promptBytes = Buffer.byteLength(prompt, 'utf8');
@@ -256,22 +288,24 @@ async function callAgent(request) {
     timeoutMs: Math.max(1, timeoutMs - (performance.now() - started)),
     signal,
   });
-  const answer = readResult(result, { cli, timeoutMs, check });
+  const answer = readResult(result, { cli, timeoutMs, check, prompt });
   // The CLI may have been replaced since its help was read.
   if (answer.state === STATES.FAILED) hosts.delete(cli);
   return answer;
 }
 
-function readResult(result, { cli, timeoutMs, check }) {
+function readResult(result, { cli, timeoutMs, check, prompt }) {
   const early = stoppedEarly(result, cli, timeoutMs);
   if (early) return early;
   const envelope = extractJsonObject(result.stdout);
   if (result.code !== 0 || !envelope || envelope.ok !== true) {
-    const detail = firstLine(envelope?.error?.message || envelope?.error || result.stderr) || `exit code ${result.code}`;
+    const detail = failureReason(result, prompt);
     // A login that belongs to another CLI (Claude CLI, for example) works only
     // for turns that CLI runs, and those have tools.
-    if (/^No (?:API key|credentials) found\b/i.test(detail)) {
-      return outcome(STATES.NOT_CONFIGURED, `OpenClaw has no credentials of its own for this model: ${detail.split(/\.\s/)[0]}`, { missing: 'credentials' });
+    // Older hosts put more in front; what follows names internal paths.
+    const [missing] = /\bNo (?:API key|credentials) found\b.*?(?=\.\s|\.?$)/i.exec(detail) || [];
+    if (missing) {
+      return outcome(STATES.NOT_CONFIGURED, `OpenClaw has no credentials of its own for this model: ${missing} — sign in to it with \`openclaw models auth\``, { missing: 'credentials' });
     }
     return /\btimed? ?out\b/i.test(detail)
       ? outcome(STATES.TIMED_OUT, `OpenClaw stopped waiting: ${detail}`)
@@ -285,4 +319,4 @@ function readResult(result, { cli, timeoutMs, check }) {
   return { state: STATES.OK, reply };
 }
 
-module.exports = { ARGUMENT_MAX_BYTES, STATES, buildPrompt, callAgent, checkAgentCall, extractJsonObject, runCli };
+module.exports = { ARGUMENT_MAX_BYTES, STATES, buildPrompt, callAgent, checkAgentCall, extractJsonObject, failureReason, runCli };

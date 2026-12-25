@@ -34,8 +34,8 @@ function installFakeOpenClaw(dir, settings = {}) {
     set,
     /** Every command so far: `args`, what came in through `stdin`, and `env`. */
     calls: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)) : []),
-    /** The same without the reading of the help. */
-    runs() { return this.calls().filter(call => !call.args.includes('--help')); },
+    /** Only the calls that reach a model. */
+    runs() { return this.calls().filter(call => call.args[0] !== 'agents' && !call.args.includes('--help')); },
     forget: () => fs.rmSync(log, { force: true }),
   };
 }
@@ -52,7 +52,7 @@ async function main() {
   const value = option => (args.includes(option) ? args[args.indexOf(option) + 1] : undefined);
   const stdin = await readStdin();
   const env = ['OPENCLAW_GATEWAY_URL', 'GATEWAY_URL', 'OPENCLAW_GATEWAY_PORT', 'GATEWAY_PORT'].filter(key => key in process.env);
-  fs.appendFileSync(path.join(__dirname, 'calls.jsonl'), `${JSON.stringify({ args, stdin, env })}\n`);
+  fs.appendFileSync(path.join(__dirname, 'calls.jsonl'), `${JSON.stringify({ args, stdin, env, runner: process.ppid })}\n`);
 
   const options = HOSTS[settings.host];
   const isRun = args.slice(0, 3).join(' ') === 'infer model run';
@@ -61,7 +61,12 @@ async function main() {
     process.exit(1);
   }
   if (isRun && args.includes('--help')) {
-    console.log(`Usage: openclaw infer model run [options]\n\nOptions:\n${options.map(option => `  ${option.padEnd(26)}What it does`).join('\n')}`);
+    const color = process.env.FORCE_COLOR ? option => `\x1b[33m${option}\x1b[39m` : option => option;
+    console.log(`Usage: openclaw infer model run [options]\n\nOptions:\n${options.map(option => `  ${color(option.padEnd(26))}What it does`).join('\n')}`);
+    return;
+  }
+  if (args.join(' ') === 'agents list --json') {
+    console.log(JSON.stringify(['main', settings.defaultAgent || 'main'].map((id, i) => ({ id, isDefault: i === 1 }))));
     return;
   }
   const unknown = isRun && args.find(arg => arg.startsWith('--') && !options.some(option => option.split(' ')[0] === arg));
@@ -72,10 +77,11 @@ async function main() {
 
   if (settings.hang) {
     // A process of its own that does not end when asked to, as a tool or a
-    // provider's client might start one. The socket shows when it is gone.
-    const child = `process.on('SIGTERM', () => {}); require('node:net').connect(${settings.hang}, '127.0.0.1'); setInterval(() => {}, 1000)`;
-    require('node:child_process').spawn(process.execPath, ['-e', child], { stdio: 'inherit' });
-    setInterval(() => {}, 1000);
+    // provider's client might start one. The socket shows when it is gone, and
+    // ends the process with the test.
+    if (settings.stubborn) process.on('SIGTERM', () => {});
+    const child = `process.on('SIGTERM', () => {}); require('node:net').connect(${settings.hang}, '127.0.0.1').on('close', () => process.exit()).resume()`;
+    require('node:child_process').spawn(process.execPath, ['-e', child], { stdio: 'inherit' }).on('exit', () => process.exit());
     return;
   }
   if (settings.stdout !== undefined || settings.exitCode) {

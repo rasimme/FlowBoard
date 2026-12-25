@@ -103,6 +103,14 @@ async function hosts() {
     assert.equal((await ask(fake)).state, 'ok');
     assert.deepEqual(fake.runs()[0].args.slice(0, 5), ['infer', 'model', 'run', '--json', '--prompt']);
   });
+  await check('the oldest host runs only its own default agent, whatever that is called', async () => {
+    const fake = install({ host: 'oldest', defaultAgent: 'planner' });
+    assert.equal((await ask(fake, { agent: 'planner' })).state, 'ok');
+    const other = await ask(fake);
+    assert.equal(other.state, 'tools-not-disableable');
+    assert.match(other.message, /only its default agent "planner".*not "main"/);
+    assert.equal(fake.runs().length, 1);
+  });
   await check('the oldest host cannot use another agent and says so without a run', async () => {
     const fake = install({ host: 'oldest' });
     for (const result of [await ask(fake, { agent: 'planner' }), await checkAgentCall({ cli: fake.cli, agent: 'planner' })]) {
@@ -133,6 +141,11 @@ async function hosts() {
     fake.set({ host: 'agentOption' });
     assert.equal((await ask(fake)).state, 'failed');
     assert.equal((await ask(fake)).state, 'ok');
+  });
+  await check('FORCE_COLOR of the server does not hide what the host can do', async () => {
+    const fake = install();
+    process.env.FORCE_COLOR = '1';
+    try { assert.equal((await ask(fake)).state, 'ok'); } finally { delete process.env.FORCE_COLOR; }
   });
   await check('FlowBoard\'s own gateway variables do not reach the CLI', async () => {
     const fake = install();
@@ -169,10 +182,16 @@ async function answers() {
     assert.doesNotMatch(older.message, /Say whether/);
   });
   await check('a model without credentials of its own is not configured', async () => {
-    const message = 'No API key found for provider \\"anthropic\\". Auth store: /somewhere';
-    const result = await ask(install({ exitCode: 1, stdout: `{"ok":false,"error":{"message":"${message}"}}` }));
-    assert.deepEqual([result.state, result.missing], ['not-configured', 'credentials']);
-    assert.match(result.message, /provider "anthropic"$/);
+    const message = 'No API key found for provider "anthropic". Auth store: /somewhere/store.sqlite (agentDir: /somewhere). Configure it.';
+    for (const settings of [
+      { stdout: JSON.stringify({ ok: false, error: { message } }) },                                              // since 2026.8
+      { host: 'oldest', stderr: `Error: Auth lookup failed for provider "anthropic": ${message}\n` }, // 2026.6.6 to 2026.7.x
+    ]) {
+      const result = await ask(install({ exitCode: 1, ...settings }));
+      assert.deepEqual([result.state, result.missing], ['not-configured', 'credentials']);
+      assert.match(result.message, /: No API key found for provider "anthropic" — .*openclaw models auth/);
+      assert.doesNotMatch(result.message, /somewhere/);
+    }
   });
   await check('a host that stops waiting for the model counts as timed out', async () => {
     assert.equal((await ask(install({ exitCode: 1, stderr: 'Error: gateway request timed out after 120000ms' }))).state, 'timed-out');
@@ -195,13 +214,22 @@ async function answers() {
 async function endings() {
   console.log('# endings');
   const processes = await watchProcesses();
-  await check('an abort ends the CLI and what it started', async () => {
-    const fake = install({ hang: processes.port });
+  await check('an abort ends the CLI and what it started, also when they ignore it', async () => {
+    const fake = install({ hang: processes.port, stubborn: true });
     const controller = new AbortController();
     const started = processes.next();
     const result = ask(fake, { signal: controller.signal });
     const child = await Promise.race([started, result.then(early => { throw new Error(JSON.stringify(early)); })]);
     controller.abort();
+    assert.equal((await result).state, 'aborted');
+    await child.gone;
+  });
+  await check('ending the helper process ends the CLI too', async () => {
+    const fake = install({ hang: processes.port });
+    const started = processes.next();
+    const result = ask(fake);
+    const child = await Promise.race([started, result.then(early => { throw new Error(JSON.stringify(early)); })]);
+    process.kill(fake.runs()[0].runner, 'SIGTERM');
     assert.equal((await result).state, 'aborted');
     await child.gone;
   });
@@ -235,6 +263,9 @@ async function endings() {
   });
   processes.close();
 }
+
+// Only for a process that is never ended: the test would wait for it forever.
+setTimeout(() => { console.error('  not ok - something is still running'); process.exit(1); }, 2 * MINUTES).unref();
 
 (async () => {
   try {

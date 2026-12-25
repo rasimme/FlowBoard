@@ -32,7 +32,10 @@ configuration.
    |---|---|---|---|
    | 2026.11.10 and newer | on the Gateway (`--gateway`) | stdin | any |
    | 2026.8.1 to 2026.11.9 | on the Gateway | argument | any |
-   | 2026.6.6 to 2026.7.x | in the CLI | argument | the default agent |
+   | 2026.6.6 to 2026.7.x | in the CLI | argument | the host's default agent |
+
+   The default agent is read with `openclaw agents list`; if another one is wanted,
+   the call is refused instead of asking the wrong model.
 
    Before 2026.8 a run on the Gateway can carry OpenAI's hosted web search; a run
    in the CLI cannot. From 2026.8 on the Gateway leaves it out. There the Gateway
@@ -58,6 +61,9 @@ offered between 12 and 33.
 
 ## Consequences
 - An agent's persona and workspace files no longer influence Specify.
+- An agent that runs through Claude CLI or another CLI runtime is asked without it,
+  with the credentials stored in OpenClaw. If an API key is stored beside such a
+  login, a call can be billed to that key.
 - **Not excluded:** a model that searches by itself on the provider's side (search
   models, or tools a user configured in the raw request parameters of a model), and
   what plugins of the user do when a model is called. Neither gives the model access
