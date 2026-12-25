@@ -181,6 +181,32 @@ async function answers() {
     assert.match(older.message, /Gateway is not running$/);
     assert.doesNotMatch(older.message, /Say whether/);
   });
+  await check('an error that quotes the prompt in any way shows nothing of it', async () => {
+    const line = i => `Row ${i}: the "quince harvest" in the old orchard needs a ladder für Müller, see C:\\new\\plan.`;
+    const note = Array.from({ length: 300 }, (_, i) => line(i)).join('\n');
+    const data = [{ label: 'notes', content: JSON.stringify({ note }, null, 2) }];
+    const wrap = (text, width) => text.match(new RegExp(`.{1,${width}}`, 'gs')).join('\n');
+    const quotations = {
+      'cut at both ends': note.slice(33, 900),
+      'a single long line': note.replace(/\n/g, ' ').slice(7),
+      'among other words': `Error: 400 cannot process "${line(7).slice(9, 60)}" (request 12)`,
+      'as JSON': `Error: 400 ${JSON.stringify({ content: note.slice(5, 700) })}`,
+      'as JSON in JSON': `Error: 400 ${JSON.stringify(JSON.stringify({ content: note.slice(5, 700) }))}`,
+      'with escaped letters': `Error: 400 ${JSON.stringify(line(3)).replace(/[^ -~]|[a-e]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}`,
+      'wrapped': wrap(`Error: 400 cannot process ${line(4)}`, 40),
+      'wrapped narrowly': wrap(line(5) + line(6), 11),
+    };
+    for (const [how, text] of Object.entries(quotations)) {
+      for (const settings of [{ host: 'oldest', stderr: text }, { stdout: JSON.stringify({ ok: false, error: { message: text } }) }]) {
+        const { state, message } = await ask(install({ exitCode: 1, ...settings }), { data });
+        assert.deepEqual([how, state, message], [how, 'failed', 'OpenClaw reported an error: exit code 1']);
+      }
+    }
+    // An ordinary reason stays, also behind a quotation.
+    for (const stderr of ['Error: Rate limit exceeded, please try again later', `${wrap(line(5), 40)}\nError: Rate limit exceeded, please try again later`]) {
+      assert.match((await ask(install({ host: 'oldest', exitCode: 1, stderr }), { data })).message, /error: Rate limit exceeded, please try again later$/);
+    }
+  });
   await check('a model without credentials of its own is not configured', async () => {
     const message = 'No API key found for provider "anthropic". Auth store: /somewhere/store.sqlite (agentDir: /somewhere). Configure it.';
     for (const settings of [
@@ -254,7 +280,8 @@ async function endings() {
   await check('nothing is left when the server is killed', async () => {
     const fake = install({ hang: processes.port });
     const started = processes.next();
-    const server = spawn(process.execPath, ['-e', `require('./agent-call.js').callAgent({ cli: ${JSON.stringify(fake.cli)}, instructions: 'I', form: 'F', timeoutMs: ${MINUTES} })`], { cwd: __dirname, stdio: 'ignore' });
+    // Its time limit lies behind the end of this test and cannot stand in for the cleanup.
+    const server = spawn(process.execPath, ['-e', `require('./agent-call.js').callAgent({ cli: ${JSON.stringify(fake.cli)}, instructions: 'I', form: 'F', timeoutMs: ${3 * MINUTES} })`], { cwd: __dirname, stdio: 'ignore' });
     const died = new Promise(resolve => server.once('exit', resolve));
     const child = await Promise.race([started, died.then(() => { throw new Error('the server ended by itself'); })]);
     server.kill('SIGKILL');

@@ -62,8 +62,9 @@ offered between 12 and 33.
 ## Consequences
 - An agent's persona and workspace files no longer influence Specify.
 - An agent that runs through Claude CLI or another CLI runtime is asked without it,
-  with the credentials stored in OpenClaw. If an API key is stored beside such a
-  login, a call can be billed to that key.
+  with the credentials OpenClaw itself has. If there is an API key beside such a
+  login, stored or only in the environment of the Gateway, a call can be billed to
+  that key.
 - **Not excluded:** a model that searches by itself on the provider's side (search
   models, or tools a user configured in the raw request parameters of a model), and
   what plugins of the user do when a model is called. Neither gives the model access

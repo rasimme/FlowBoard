@@ -152,21 +152,59 @@ function runCli({ cli, args, input = '', timeoutMs, signal }) {
 }
 
 // Lines that stand above the reason: warnings, log lines, retries.
+const REASON_CHARS = 16 * 1024;
 const NOISE = /\bwarning\b|^\[|^\(node:|\bretrying in\b/i;
+
+// Letters and digits only: line breaks, quotes and JSON escapes hide no quotation.
+const plain = text => text
+  .replace(/\\+u([0-9a-f]{4})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+  .replace(/\\+[bfnrt]/g, '')
+  .normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase();
+
+// So many characters in a row are a quotation; ordinary words in common are shorter.
+const QUOTED_CHARS = 16;
+// Once something is quoted, its remains at the ends of lines are looked for too.
+const REMAINS_CHARS = 8;
+
+/** The runs of `size` characters that both texts contain. */
+function commonRuns(text, prompt, size) {
+  const runs = new Set();
+  for (let i = 0; i + size <= text.length; i++) runs.add(text.slice(i, i + size));
+  const common = new Set();
+  for (let i = 0; runs.size && i + size <= prompt.length; i++) {
+    const run = prompt.slice(i, i + size);
+    if (runs.has(run)) common.add(run);
+  }
+  return common;
+}
+
+/** Whether a line holds text of the prompt: cut, wrapped, escaped or among other words. */
+function quotationFinder(lines, prompt) {
+  const source = plain(prompt);
+  const all = plain(lines.join(''));
+  let size = QUOTED_CHARS;
+  let common = commonRuns(all, source, size);
+  if (common.size) common = commonRuns(all, source, size = REMAINS_CHARS);
+  return line => {
+    const text = plain(line);
+    if (text.length < size) return source.includes(text);
+    for (let i = 0; i + size <= text.length; i++) if (common.has(text.slice(i, i + size))) return true;
+    return false;
+  };
+}
 
 /**
  * Why a command failed, in one line: the error of the JSON envelope, or the first
- * line of stderr that says something. Never a line of the prompt, and nothing
- * that looks like a credential.
+ * line of stderr that says something. A provider may quote the prompt in its error;
+ * such lines are left out, and what looks like a credential is replaced.
  */
 function failureReason({ stdout, stderr, code }, prompt = '') {
   const error = extractJsonObject(stdout)?.error;
-  const own = prompt.split('\n').map(line => line.trim()).filter(Boolean);
-  const ofPrompt = line => own.some(part => part === line || (part.length > 20 && line.includes(part)));
-  const reason = [error?.message || error, stderr]
-    .flatMap(text => (typeof text === 'string' ? text.split('\n') : []))
-    .map(line => line.trim())
-    .find(line => line && !NOISE.test(line) && !ofPrompt(line));
+  const lines = [error?.message || error, stderr]
+    .flatMap(text => (typeof text === 'string' ? text.slice(0, REASON_CHARS).split('\n') : []))
+    .map(line => line.trim()).filter(Boolean).slice(0, 200);
+  const quotesPrompt = quotationFinder(lines, prompt);
+  const reason = lines.find(line => !NOISE.test(line) && !quotesPrompt(line));
   if (!reason) return `exit code ${code}`;
   return redactSensitiveContent(reason.replace(/^(?:Error:\s*)+/, ''), () => '[redacted]').slice(0, 300);
 }
