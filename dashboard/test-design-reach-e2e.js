@@ -16,14 +16,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { withDashboard, reporter } = require('./test-support/browser-harness.js');
+const { driver, instrument, WAIT, WIDE } = require('./test-support/design-views.js');
 const { bundleDir, close, pageHost } = require('./test-support/native-page.js');
 
 process.exitCode = 1; // until the end is reached: a promise that never settles ends the process
 
 const r = reporter('Design topics: search, links, changes (T-543-11)');
-const WAIT = { timeout: 30000 };
-const WIDE = { width: 1400, height: 900 };
-const PHONE = { width: 375, height: 760 };
 
 async function step(message, fn) {
   try {
@@ -75,173 +73,6 @@ async function seed(api, projects, name) {
   const { task } = (await api('POST', `/projects/${name}/tasks`, { title: `Repair the shed of ${name}` })).body;
   assert.equal(task.id, 'T-001', 'the same number in every project');
   return { name, context, write, task: task.id, api };
-}
-
-/** Timers of the page, and the visibility it believes in. */
-const instrument = page => page.evaluateOnNewDocument(() => {
-  window.timers = new Map();
-  window.hurry = null; // timers of this many milliseconds run at once
-  const { setTimeout: set, clearTimeout: clear } = window;
-  window.setTimeout = (fn, ms, ...rest) => {
-    const id = set(() => { window.timers.delete(id); fn(...rest); }, ms === window.hurry ? 5 : ms);
-    window.timers.set(id, ms);
-    return id;
-  };
-  window.clearTimeout = (id) => { window.timers.delete(id); clear(id); };
-  window.show = (visible) => {
-    Object.defineProperty(document, 'hidden', { configurable: true, get: () => !visible });
-    document.dispatchEvent(new Event('visibilitychange'));
-  };
-});
-
-/** One view of FlowBoard. `base` is where it is, `prefix` how it names parameters. */
-function driver(page, { base, prefix, asked }) {
-  const has = (selector, text = '') => page.waitForFunction((target, wanted) => [...document.querySelectorAll(target)]
-    .some(node => node.textContent.includes(wanted)), WAIT, selector, text);
-  const click = async (selector, text = '') => {
-    await has(selector, text);
-    await page.evaluate((target, wanted) => [...document.querySelectorAll(target)].find(node => node.textContent.includes(wanted)).click(), selector, text);
-  };
-  const d = {
-    page, has, click, asked, prefix,
-    // The project list lies over a narrow window until somebody closes it.
-    phone: async (narrow) => {
-      await page.setViewport(narrow ? PHONE : WIDE);
-      await page.evaluate(on => document.querySelector('#app').classList.toggle('sidebar-collapsed', on), narrow);
-    },
-    text: selector => page.$eval(selector, node => node.textContent),
-    open: async (params, { keep = false } = {}) => {
-      if (!keep) d.answer = null; // left over if the step before failed
-      const search = new URLSearchParams({ agentId: 'e2e', ...Object.fromEntries(Object.entries(params).map(([name, value]) => [prefix + name, value])) });
-      await page.goto('about:blank');
-      await page.goto(`${base}/?${search}`, { waitUntil: 'domcontentloaded' });
-      // The tabs are there before any data. The page is ready once it shows the
-      // project of the address, if there is such a project, or else any.
-      await page.waitForFunction((wanted) => {
-        const { projects = [], viewedProject } = window.appState || {};
-        return document.querySelector('#tabBar .tab.active') && viewedProject
-          && (viewedProject === wanted || !projects.some(({ name }) => name === wanted));
-      }, WAIT, params.project || null);
-    },
-    address: () => page.evaluate(start => Object.fromEntries([...new URLSearchParams(location.search)]
-      .filter(([name]) => (start ? name.startsWith(start) : !['agentId', 'theme'].includes(name))).map(([name, value]) => [name.slice(start.length), value])), prefix),
-    addressIs: async (wanted) => {
-      await page.waitForFunction((start, text) => {
-        const found = Object.fromEntries([...new URLSearchParams(location.search)]
-          .filter(([name]) => (start ? name.startsWith(start) : !['agentId', 'theme'].includes(name))).map(([name, value]) => [name.slice(start.length), value]).sort());
-        return JSON.stringify(found) === text;
-      }, WAIT, prefix, JSON.stringify(Object.fromEntries(Object.entries(wanted).sort()))).catch(async () => {
-        assert.deepEqual(await d.address(), wanted);
-      });
-    },
-    tab: id => page.evaluate(name => document.querySelector(`#tabBar .tab[data-tab="${name}"]`).click(), id),
-    isTab: id => page.waitForSelector(`#tabBar .tab.active[data-tab="${id}"]`, WAIT),
-    project: async (name) => {
-      await page.waitForSelector(`[data-project="${name}"]`, WAIT);
-      await page.evaluate(id => document.querySelector(`[data-project="${id}"]`).click(), name);
-      await page.waitForFunction(id => window.appState?.viewedProject === id, WAIT, name);
-    },
-    back: () => page.evaluate(() => history.back()),
-    forward: () => page.evaluate(() => history.forward()),
-    title: text => has('.design-topic h1', text),
-    // In sight and with the focus: that is where one reads on.
-    at: id => page.waitForFunction((wanted) => {
-      const node = document.activeElement;
-      const box = node?.getBoundingClientRect();
-      const area = document.querySelector('.design-scroll-inner')?.getBoundingClientRect();
-      return node?.dataset.designElement === wanted && box.top >= area.top - 1 && box.top < area.bottom - 20;
-    }, WAIT, id),
-    // Until it no longer moves.
-    settled: () => page.evaluate(async () => {
-      const area = document.querySelector('.design-scroll-inner');
-      let last = -1;
-      let same = 0;
-      while (same < 6) {
-        await new Promise(requestAnimationFrame);
-        same = area.scrollTop === last ? same + 1 : 0;
-        last = area.scrollTop;
-      }
-      return last;
-    }),
-    scroll: async (top) => {
-      await page.evaluate(async (to) => {
-        document.querySelector('.design-scroll-inner').scrollTop = to;
-        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
-      }, top);
-    },
-    scrolled: top => page.waitForFunction(wanted => Math.abs((document.querySelector('.design-scroll-inner')?.scrollTop ?? -9) - wanted) <= 1, WAIT, top),
-    // Where a line is, seen from the top of the page area.
-    line: text => page.evaluate((wanted) => {
-      const node = [...document.querySelectorAll('.design-topic p')].find(p => p.textContent === wanted);
-      return node.getBoundingClientRect().top - document.querySelector('.design-scroll-inner').getBoundingClientRect().top;
-    }, text),
-    // The dashboard looks for changes now; resolves when it has the answer.
-    look: async () => {
-      const answered = page.waitForResponse(response => d.isSnapshot(response.request()), WAIT);
-      await page.evaluate(() => window.show(true));
-      await (await answered).text().catch(() => {});
-      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-    },
-    pathOf: request => (new URL(request.url()).pathname === '/gateway' ? JSON.parse(request.postData() || '{}').params?.path || '' : new URL(request.url()).pathname),
-    isSnapshot: request => d.pathOf(request).startsWith('/api/dashboard/snapshot'),
-    toast: text => has('.toast', text),
-    // Another address, as after a click on a link in the host or in the page.
-    go: params => page.evaluate((wanted) => {
-      if (window.hostPage) { window.hostPage.open(wanted); return; }
-      history.pushState(null, '', `?${new URLSearchParams({ agentId: 'e2e', ...wanted })}`);
-      dispatchEvent(new PopStateEvent('popstate'));
-    }, params),
-    // The panel with this task, and closing it.
-    panel: title => page.waitForFunction(wanted => [...document.querySelectorAll('[data-detail-panel] *')].some(node => node.textContent === wanted), WAIT, title),
-    closePanel: async () => {
-      await page.evaluate(() => document.querySelector('[data-detail-panel]').previousElementSibling.click());
-      await d.noPanel();
-    },
-    noPanel: () => page.waitForFunction(() => !document.querySelector('[data-detail-panel]'), WAIT),
-    frames: () => page.evaluate(async () => { for (let i = 0; i < 20; i++) await new Promise(requestAnimationFrame); }),
-    // The next request for this path waits: resolves to a function that lets it go on.
-    hold: part => new Promise((resolve) => {
-      d.answer = (request, url) => {
-        if (!url.includes(part)) return false;
-        d.answer = null;
-        resolve(() => request.continue().catch(() => {}));
-        return true;
-      };
-    }),
-    // The next change of this task waits: resolves to the request.
-    holdChange: (project, id) => new Promise((resolve) => {
-      d.answer = (request, url) => {
-        const changes = prefix ? request.postData()?.includes('"flowboard.api.write"') : request.method() !== 'GET';
-        if (!changes || !url.startsWith(`/api/projects/${project}/tasks/${id}`)) return false;
-        d.answer = null;
-        resolve(request);
-        return true;
-      };
-    }),
-    // An answer of the test, in the envelope of the Gateway if it has to be.
-    reply: (request, status, body) => {
-      const text = JSON.stringify(body);
-      const gateway = { status: 200, contentType: 'application/json', body: JSON.stringify({ status, headers: { 'content-type': 'application/json' }, body: text }) };
-      request.respond(prefix ? gateway : { status, contentType: 'application/json', body: text }).catch(() => {});
-      return true;
-    },
-    answer: null, // (request, path) => true if it took care of it
-    toastsGone: () => page.evaluate(() => document.querySelectorAll('.toast').forEach(node => node.remove())),
-    fits: async selector => assert.deepEqual(await page.evaluate((target) => {
-      const wide = [...document.querySelectorAll(`${target}, ${target} *`)].filter((node) => {
-        const box = node.getBoundingClientRect();
-        return box.width && (box.right > window.innerWidth + 1 || box.left < -1);
-      });
-      return [document.documentElement.scrollWidth > window.innerWidth, wide.map(node => node.className).slice(0, 3)];
-    }, selector), [false, []]),
-    search: async (text) => {
-      await page.click('button[aria-label="Search tasks"]');
-      // The words of the last search are taken out just after it opens.
-      await page.waitForFunction(() => document.activeElement?.matches('input[aria-label="Search query"]') && document.activeElement.value === '', WAIT);
-      await page.type('input[aria-label="Search query"]', text);
-    },
-  };
-  return d;
 }
 
 async function searching(d, view, { name, task }, other) {

@@ -15,6 +15,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { withDashboard, reporter } = require('./test-support/browser-harness.js');
+const { contrasts } = require('./test-support/design-views.js');
 const { bundleDir, close, listen, pageHost } = require('./test-support/native-page.js');
 const { png } = require('./test-support/images.js');
 
@@ -208,37 +209,6 @@ function driver(page) {
   };
 }
 
-/**
- * The WCAG contrast of every text below `selector` against what is painted
- * behind it, the faintest first: `[[ratio, class, text]]`.
- */
-const contrasts = (page, selector = '.design-view') => page.$eval(selector, root => {
-  const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-  const paint = colors => {
-    canvas.clearRect(0, 0, 1, 1);
-    for (const color of colors) { canvas.fillStyle = color; canvas.fillRect(0, 0, 1, 1); }
-    return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3);
-  };
-  const light = rgb => rgb.map(v => v / 255).map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
-    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
-  const found = [];
-  for (const node of root.querySelectorAll('*')) {
-    const text = [...node.childNodes].filter(child => child.nodeType === 3).map(child => child.data).join('').trim();
-    if (!text || !node.getClientRects().length || node.closest('.sr-only, :disabled, svg')) continue;
-    const behind = [];
-    let opacity = 1;
-    for (let at = node; at; at = at.parentElement) {
-      behind.unshift(getComputedStyle(at).backgroundColor);
-      opacity *= Number(getComputedStyle(at).opacity);
-    }
-    const back = paint(behind);
-    const front = paint([...behind, getComputedStyle(node).color]).map((value, i) => value * opacity + back[i] * (1 - opacity));
-    const [a, b] = [front, back].map(light);
-    found.push([Math.round((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) * 100) / 100, node.className || node.tagName, text.slice(0, 30)]);
-  }
-  return found.sort((x, y) => x[0] - y[0]);
-});
-
 /** Nothing below `selector` may be fainter than 4.5; says what was measured. */
 async function readable(page, view, place, selector) {
   const all = await contrasts(page, selector);
@@ -261,13 +231,13 @@ async function walk(page, view, outside) {
   });
   await step(`${view}: the list says goal, state and number of open questions, what needs a look first`, async () => {
     assert.deepEqual(await page.$$eval('.design-card', cards => cards.map(card => card.dataset.topic)), ['D-002', 'D-004', 'D-003', 'D-001']);
-    assert.deepEqual(await d.texts('[data-topic="D-002"] > *'), ['Loans Changed since last check'.replace(' C', 'C'), 'Volunteers see at any time which tool is out.', '2 open questions']);
+    assert.deepEqual(await d.texts('[data-topic="D-002"] > *'), ['Loans Changed since last check'.replace(' C', 'C'), 'Volunteers see at any time which tool is out.', '0 of 1 task: 0 done, 1 in progress, 0 open2 open questions']);
     assert.match((await d.texts('[data-topic="D-001"]'))[0], /Checked.*Everybody is in a List<String>\..*No open questions/);
     assert.match((await d.texts('[data-topic="D-004"]'))[0], /^Bare titleBuilding/);
     assert.match((await d.texts('[data-topic="D-003"]'))[0], /Draft.*Not interpreted/);
   });
   await step(`${view}: buttons of later parts are not there yet`, async () => {
-    const words = /New topic|Discuss|Plan tasks|Without a topic|Needs you|Show on map/;
+    const words = /New topic|Discuss|Plan tasks|Needs you|Show on map/;
     assert.doesNotMatch(await page.$eval('.design-view', node => node.textContent), words);
     await d.topic('D-002');
     assert.doesNotMatch(await page.$eval('.design-view', node => node.textContent), words);

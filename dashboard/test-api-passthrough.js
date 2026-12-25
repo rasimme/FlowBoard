@@ -162,6 +162,19 @@ async function allowListTests() {
     }
     assert.ok(p.FORWARDED_RESPONSE_HEADERS.includes('etag'));
   });
+  await check('the topic of a task, its choice and what changed need nothing else (T-543-13)', () => {
+    const project = '/api/projects/demo';
+    for (const request of [`${project}/design`, `${project}/design/D-002`, `${project}/design/D-002/changes?from=1&to=2`,
+      `${project}/design/D-002/assets?path=design-assets%2FD-002%2Flist.png`, `${project}/tasks?includeArchived=true`]) {
+      assert.equal(verdict({ path: request }, false).ok, true, request);
+    }
+    for (const body of ['{"design":{"topic":"D-002"}}', '{"design":null}']) {
+      assert.equal(verdict({ method: 'PUT', path: `${project}/tasks/T-001`, body, contentType: 'application/json' }, true).ok, true);
+    }
+    for (const method of ['POST', 'PUT', 'DELETE']) {
+      assert.equal(verdict({ method, path: `${project}/design/D-002/changes` }, true).code, 'GATEWAY_PATH_NOT_ALLOWED', method);
+    }
+  });
   await check('excluded routes stay excluded in any letter case (T-540)', () => {
     // Express 5 routes case-insensitively; the allow-list must not be easier to pass.
     for (const variant of ['batch', 'BATCH', 'Batch', 'bAtCh']) {
