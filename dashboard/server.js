@@ -4010,6 +4010,7 @@ const designFeedback = createDesignFeedback({
     openDeviations: hzlService.getOpenDeviations,
     unasked: hzlService.getUnaskedDeviations,
     isSaved: hzlService.isCommentSaved,
+    comments: hzlService.getComments,
     renewWrites: hzlService.renewEventWrites,
     comment: hzlService.addComment,
     databases: () => [hzlService.getEventsDb(), hzlService.getCacheDb()],
@@ -5500,8 +5501,10 @@ app.post('/api/projects/:name/tasks/:id/release', (req, res) => {
 });
 
 // POST /api/projects/:name/tasks/:id/complete
-app.post('/api/projects/:name/tasks/:id/complete', express.json({ limit: COMPLETION_BODY_LIMIT }), (req, res) => {
+app.post('/api/projects/:name/tasks/:id/complete', express.json({ limit: COMPLETION_BODY_LIMIT }), async (req, res) => {
   try {
+    // T-543-9: to tell whether the topic has a newer version. Never rejects.
+    await designAssignment.ready();
     const { agent } = req.body;
     const identity = agentIdentity.validateAgentId(agent, 'agent');
     if (!identity.ok) return res.status(400).json({ error: identity.error });

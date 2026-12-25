@@ -47,6 +47,8 @@ Whoever completes a task says whether the result matches the topic (T-543-7). Th
 result belongs to the task and is gone once the task is open again. How far a topic
 is follows from tasks and results at the moment of the request and is stored nowhere.
 A deviation is a question to the user; it blocks neither completion nor approval.
+If the topic says something newer than the version the result is about, FlowBoard
+notes that on the task itself instead of relying on the agent to report it.
 
 This record sets the direction. Reading, versions and the task reference are
 built in separate steps; the `design` rule section describes only what works.
