@@ -49,15 +49,31 @@ function topicPointer(reference, { project, apiBase, warnings = ['The topic is n
   };
 }
 
-/** Run `work` with a short wait for a lock on each of `databases`: the whole server waits with it. */
-function withShortWait(databases, ms, work) {
+/**
+ * Run `work` with all of `databases` locked for writing, waiting `ms` at most:
+ * the whole server waits with it. All of it is written or nothing. The locks
+ * come first, because a write that is refused for one would leave its connection
+ * unable to finish later transactions.
+ */
+function inOneStep(databases, ms, work) {
+  const until = performance.now() + ms;
   const usual = [];
+  const open = [];
   try {
     for (const db of databases) {
       usual.push([db, db.prepare('PRAGMA busy_timeout').all()[0].timeout]);
-      db.exec(`PRAGMA busy_timeout=${ms}`);
+      db.exec(`PRAGMA busy_timeout=${Math.max(1, Math.round(until - performance.now()))}`);
+      db.exec('BEGIN IMMEDIATE');
+      open.push(db);
     }
-    return work();
+    work();
+    while (open.length) {
+      open[0].exec('COMMIT');
+      open.shift();
+    }
+  } catch (error) {
+    for (const db of open) try { db.exec('ROLLBACK'); } catch { /* SQLite has already done it */ }
+    throw error;
   } finally {
     for (const [db, before] of usual) db.exec(`PRAGMA busy_timeout=${before}`);
   }
@@ -94,7 +110,17 @@ function createDesignAssignment({ reader, versions, projectFound, tasks, apiBase
   // only showed that of its parent until now.
   function holdOn(project, taskId, { topic, element }, version) {
     const reference = { topic, version, ...(element ? { element } : {}), pinned: true };
-    withShortWait(tasks.databases(), limit.holdWaitMs, () => tasks.update(project, taskId, { design: reference }));
+    let begun = false;
+    try {
+      inOneStep(tasks.databases(), limit.holdWaitMs, () => {
+        begun = true;
+        tasks.update(project, taskId, { design: reference });
+      });
+    } catch (error) {
+      // Taken back in the database, so what is kept in memory is read again.
+      if (begun) tasks.update(project, taskId, {});
+      throw error;
+    }
     return reference;
   }
 
@@ -213,9 +239,11 @@ function createDesignAssignment({ reader, versions, projectFound, tasks, apiBase
 
     let changes = null;
     if (changed) {
-      const { diffTopics } = await import('./design-changes.mjs');
+      const { diffTopics, whole } = await import('./design-changes.mjs');
       const [before, after] = [await read(changed.before), await read(changed.after)];
-      const difference = diffTopics(before, after);
+      // Texts that were not interpreted can be large, and are not looked through here.
+      const difference = before.parsed && after.parsed ? diffTopics(before, after)
+        : { changes: whole(before, after), notices: ['A version could not be interpreted, so the change is shown for the whole topic.'] };
       if (difference.changes.length) {
         const url = `${base}/changes?from=${changed.from}&to=${changed.to}`;
         const { entries, omitted, truncated } = shortenChanges(difference.changes, { element, url });

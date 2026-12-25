@@ -101,6 +101,7 @@ async function units() {
     assert.deepEqual(visibleReference(null, parent), { topic: 'D-001', version: 2, element: 'loan', pinned: false, inheritedFrom: 'T-001' });
     assert.deepEqual(visibleReference(parent.design, { id: 'T-9', design: { topic: 'D-009', version: 1 } }), parent.design);
     assert.equal(visibleReference(null, null), null);
+    assert.deepEqual(ownReference({ topic: 'D-001', version: null, pinned: true }), { topic: 'D-001', version: null, pinned: false }, 'nothing to hold on to');
     for (const broken of [undefined, null, 'D-001', [], {}, { topic: 5 }, { topic: '' }]) assert.equal(ownReference(broken), null);
   });
   await check('the index answers the three questions of the versions, per project', () => {
@@ -633,9 +634,11 @@ async function family() {
       const follow = async (kind, fromTaskId, more) => ok('POST', `/workflows/${kind}`, { project: 'p', fromTaskId, title: 'Next', agent: 'worker', ...more });
       const running = async id => { await ok('POST', `${tasks}/${id}/claim`, { agent: 'worker' }); return id; };
       const top = await running(await parentWith());
-      assert.deepEqual((await follow('handoff', top)).followOnTask.design, LOAN);
+      // Running tasks hold on to the version that was current at the claim (T-543-5).
+      const held = { ...LOAN, version: 3 };
+      assert.deepEqual((await follow('handoff', top)).followOnTask.design, held);
       const sub = await running(await child(await parentWith()));
-      assert.deepEqual((await follow('handoff', sub)).followOnTask.design, LOAN);
+      assert.deepEqual((await follow('handoff', sub)).followOnTask.design, held);
       const source = await parentWith();
       assert.deepEqual((await follow('delegate', source)).delegatedTask.design, { ...LOAN, inheritedFrom: source });
       assert.deepEqual((await follow('delegate', source, { noDepends: true })).delegatedTask.design, LOAN);
@@ -669,15 +672,15 @@ async function family() {
       await put(parent.id, { design: LOAN });
       assert.equal((await design(sub.id)).inheritedFrom, parent.id);
     });
-    await check('claim, release, complete and approve leave it alone', async () => {
+    await check('claim holds on to the current version; release, complete and approve leave it alone', async () => {
       const { id } = (await create('Life', { design: LOAN, status: 'open' })).task;
       for (const [action, body] of [['claim', { agent: 'w2' }], ['release', { agent: 'w2' }], ['claim', { agent: 'w2' }], ['checkpoint', { agent: 'w2', message: 'm' }], ['complete', { agent: 'w2' }], ['reject', { reason: 'r' }]]) {
         await ok('POST', `${tasks}/${id}/${action}`, body);
-        assert.deepEqual(await design(id), LOAN, action);
+        assert.deepEqual(await design(id), { ...LOAN, version: 3, pinned: true }, action);
       }
       await put(id, { status: 'done' });
       await put(id, { status: 'archived' });
-      assert.deepEqual(await design(id), LOAN);
+      assert.deepEqual(await design(id), { ...LOAN, version: 3, pinned: true });
     });
 
     await check('deleting tasks touches neither topic, versions nor images', async () => {
