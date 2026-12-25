@@ -2,7 +2,7 @@
 
 A design topic is a Markdown file that says what should be true in the end. The [concept](../concepts/design-topics.md) explains why topics exist and what they are not. This page describes the file.
 
-> **State:** FlowBoard reads topics as this page says: the [design endpoints](api/design.md) return their text, elements, relations and notices. They also create and change topics and keep every version. The dashboard has no view of its own for them yet.
+> **State:** FlowBoard reads topics as this page says: the [design endpoints](api/design.md) return their text, elements, relations and notices. They also create and change topics, keep every version, and say from the tasks how far a topic is. The dashboard has no view of its own for them yet.
 
 A complete example lies next to this page: [`D-002-loans.md`](design-topic-example/context/D-002-loans.md) uses everything described here, [`D-001-members.md`](design-topic-example/context/D-001-members.md) is a short topic it links to.
 

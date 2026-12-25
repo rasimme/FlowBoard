@@ -43,6 +43,11 @@ change of the reference moves it. Topics reach agents in the answers to their ow
 requests, never in the context FlowBoard injects, so that the model's prompt cache
 stays valid.
 
+Whoever completes a task says whether the result matches the topic (T-543-7). The
+result belongs to the task and is gone once the task is open again. How far a topic
+is follows from tasks and results at the moment of the request and is stored nowhere.
+A deviation is a question to the user; it blocks neither completion nor approval.
+
 This record sets the direction. Reading, versions and the task reference are
 built in separate steps; the `design` rule section describes only what works.
 

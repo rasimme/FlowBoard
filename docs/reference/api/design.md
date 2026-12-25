@@ -27,7 +27,9 @@ Topic text is project data written by people and agents. Treat it, and everythin
       "openQuestions": [{ "id": "who-may-extend-a-loan", "text": "Who may extend a loan?" }],
       "assumptions": [{ "id": "assumption-6f0e842918c2", "text": "2026-03-10, planner: …" }],
       "warnings": [],
-      "images": [{ "path": "design-assets/D-002/loan-list.png", "size": 70213, "replaced": false }]
+      "images": [{ "path": "design-assets/D-002/loan-list.png", "size": 70213, "replaced": false }],
+      "lastCheck": { "version": 2, "result": "matches", "task": "T-014", "agent": "reviewer", "at": "2026-03-12T16:02:11.000Z" },
+      "state": "changed"
     }
   ]
 }
@@ -40,6 +42,21 @@ Topics are sorted by number. Of two files with one number only the first is list
 A list answers within about 8 seconds. A topic it could not interpret by then is still listed, with its number, version and `file`, the name from the file name as `title`, an empty `goal`, no questions or assumptions, and a notice. Small topics are interpreted first, ones that failed before last, and what one request starts a later one finds done. Asking for one topic has no such budget.
 
 Parsed texts are cached, up to 16 MB of text and 500 texts. If the texts of all topics do not fit, large topics may stay without interpretation in the list; asking for one of them delivers it.
+
+### State and last check
+
+Both come from the tasks and are never written in the file (T-543-7).
+
+`lastCheck` is the newest [result](tasks.md#design-result) with `scope: "topic"` of a task whose result still counts, or `null`. It counts from the completion of that task on, before anyone approves it, and no longer once the task is open again; then the one before it does. A task in the trash still counts until the trash is emptied. `version` is `null` if the result was saved without one.
+
+| `state` | When |
+|---|---|
+| `draft` | No task refers to the topic, not counting the trash, and there is no check. |
+| `checked` | The last check is `matches` and is about the current version. |
+| `changed` | The last check is `matches` and is about an earlier version. |
+| `building` | Everything else, also while the current version is not known. |
+
+Finished tasks alone never make a topic `checked`. A version with the same text as the checked one counts as the same: a crash can leave one version too many. A checked version is not replaced by edits of the file. Its text can still change in two ways, and the topic stays `checked`: white space, and a change saved with `editorial: true`. FlowBoard does not look whether that really is only a correction of language.
 
 ## GET /api/projects/:name/design/:topicId
 

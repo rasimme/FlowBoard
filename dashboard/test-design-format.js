@@ -175,7 +175,10 @@ async function served({ api }) {
   const reading = part(rule, 'Read');
   ok(says(reading, /assignment\.design/, /claim/i, /start/, /handoff/) && says(reading, /hold on to the version/i) && says(reading, /changes/, /newer/) && says(reading, /note/i, /left out/, /address/)
     && says(reading, /not yours until/i, /on purpose/i) && says(reading, /do not switch silently/i, /checkpoint/) && !/does not hand topics out/i.test(rule), 'it says that the topic comes with the assignment, what is held, and that nobody switches silently');
-  ok(!/\bdesign\b/.test(part(rule, 'Check')), 'it promises no report field, which does not exist yet');
+  const checking = part(rule, 'Check');
+  ok(/`design: \{ result, version, note \}`/.test(checking) && says(checking, /before you complete/i, /read it again/, /compare/) && says(checking, /evidence/, /note/) && says(checking, /warnings/), 'before completing: read again, compare, and send the result with evidence');
+  ok(says(checking, /no result replaces/i, /approval/) && says(checking, /do not post it again/) && says(checking, /finished tasks do not mean/i, /scope: "topic"/),
+    'a result is no approval, a deviation is asked once, and the whole topic is a check of its own');
   ok(SECTIONS.every(s => rule.includes(`## ${s}`)), 'it shows every section of the format');
 
   const when = text => String(text).split('\n').some(l => l.includes('→ `design`') && /D-/.test(l));
@@ -215,6 +218,13 @@ async function served({ api }) {
   const checkpoint = length => api('POST', `${base}/tasks/${task.id}/checkpoint`, { agent: 'design-reader', message: 'x'.repeat(length) });
   ok((await checkpoint(256)).status === 200 && (await checkpoint(257)).status === 400 && (await comment(3000)).status < 300,
     'a checkpoint holds 256 characters, a comment holds the details');
+  // What the rule says to send, as it is written there.
+  const holds = await api('PUT', `${base}/tasks/${task.id}`, { design: { topic: second.body.id } });
+  const { version } = holds.body.task.design;
+  const completed = await api('POST', `${base}/tasks/${task.id}/complete`, { agent: 'design-reader', design: { result: 'deviates', version, note: 'x' } });
+  const asked = (await api('GET', `${base}/questions`)).body.questions;
+  ok(completed.status === 200 && completed.body.warnings.length === 0 && completed.body.task.designCheck.version === version && asked.length === 1 && asked[0].taskId === task.id,
+    'a deviation is sent with complete, stops nothing, and becomes one question');
 }
 
 process.exitCode = 1; // until the end is reached: a promise that never settles ends the process

@@ -25,7 +25,7 @@ function resolveFile(projectDir, filePath, { forWrite }) {
 }
 
 // Image checksums are noted at once, unless a test asks for the waiting time.
-async function withDesignApp(fn, { taskReferences, onResolve, limits = { settleMs: 0 } } = {}) {
+async function withDesignApp(fn, { taskReferences, taskStandings, onResolve, limits = { settleMs: 0 } } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-design-app-'));
   const projectsDir = path.join(root, 'projects');
   const context = path.join(projectsDir, 'p', 'context');
@@ -36,7 +36,7 @@ async function withDesignApp(fn, { taskReferences, onResolve, limits = { settleM
 
   const app = express();
   const { images, reader, versions, writer } = registerDesignRoutes(app, {
-    projectsDir, isProjectVisible: () => true, getDb: () => db, taskReferences, limits,
+    projectsDir, isProjectVisible: () => true, getDb: () => db, taskReferences, taskStandings, limits,
     resolveFile: (projectDir, filePath, options) => {
       onResolve?.(filePath);
       return resolveFile(projectDir, filePath, options);

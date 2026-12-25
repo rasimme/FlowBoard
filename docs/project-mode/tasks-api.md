@@ -17,6 +17,7 @@ These are the names the API returns. The project is the `:name` in the path.
 | `description` | Max 16KB |
 | `specFile` | The linked spec |
 | `design` | The design topic the task refers to: `{ topic, version, element?, pinned, inheritedFrom? }` or `null` (see `design`). `pinned`: an agent took the task over with this version. Not the spec link |
+| `designCheck` | The result on that topic the task was completed with: `{ topic, version, result, scope, agent, at }`, `null` while it is open or without a topic |
 | `parentId`, `subtaskIds` | One level of nesting |
 | `progress` | Parents only: `{ done, inProgress, total }` |
 | `agent`, `claimedAt`, `leaseUntil` | A claim is live while `claimedAt` is set; `agent` stays afterwards as history |
@@ -133,7 +134,7 @@ Paths below start with `/projects/:name/tasks/:id`.
 | `POST` | `…/claim` | `{ agent, lease?, sessionKey? }` (`lease` in minutes, default 30). Sets `in-progress`, returns `task` and `assignment`. `409` another agent's lease runs, `403` routed elsewhere, `400` not claimable (`review`, `done`) |
 | `GET` | `…/handoff` | Markdown package for spawning; `?format=json` returns `assignment` and context |
 | `POST` | `…/checkpoint` | `{ agent, message, progress?, sessionKey? }`. `message` holds at most 256 characters (`400`); longer text goes in a comment |
-| `POST` | `…/complete` | `{ agent, sessionKey? }` — to `review` |
+| `POST` | `…/complete` | `{ agent, sessionKey?, design? }` — to `review`. `design`: `{ result, version, scope?, note? }`, for a task with a design topic (`design` § Check) |
 | `POST` | `…/release` | `{ agent, force? }` — back to `open` or `backlog` |
 | `POST` | `…/comment` | `{ agent, message, kind?, questionId? }` (`author` instead of `agent` for people) |
 | `POST` | `…/route` | `{ agent }`; empty clears |

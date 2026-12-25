@@ -480,7 +480,9 @@ Query: `limit` (default 20). Open agent questions — comment events with
 `kind: "question"` that no `kind: "answer"` comment references via
 `questionId`. Answering through the comment endpoint resolves a question;
 everything stays append-only on the task's activity feed.
-**200** `{ ok, questions: [{ id, taskId, title, author, message, timestamp }] }`
+**200** `{ ok, questions: [{ id, taskId, title, author, message, timestamp, design? }] }`.
+`design` is there for a deviation from a design topic, see
+[Design result](tasks.md#design-result).
 
 ### GET /api/projects/:name/activity/daily
 Query: `days` (default 14, max 90). Per-day event counts for the project

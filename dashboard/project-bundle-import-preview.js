@@ -470,7 +470,10 @@ function scanStoredSizes(bundle, errors) {
     const path = `tasks[${index}]`;
     if (tooLong(task.title, LIMITS.storedTitle)) issue(`${path}.title`, `must not exceed ${LIMITS.storedTitle} characters`);
     for (const [key, max] of [['tags', LIMITS.storedTag], ['links', LIMITS.storedLink]]) {
-      if (Array.isArray(task[key]) && task[key].some((value) => tooLong(String(value).trim(), max))) issue(`${path}.${key}`, `must not exceed ${max} characters each`);
+      const values = Array.isArray(task[key]) ? task[key].filter((value) => typeof value === 'string') : [];
+      if (values.some((value) => tooLong(value, max))) issue(`${path}.${key}`, `must not exceed ${max} characters each`);
+      // Stored without the space around them, they would not be those of the bundle.
+      if (values.some((value) => blank(value) || value !== value.trim())) addIssue(errors, 'FORMAT_INVALID', `${path}.${key}`, 'must not be empty, or begin or end with white space');
     }
     const { id, parentId, workState, workStateDetails, createdAt, completedAt, enteredStatusAt, design } = task;
     const metadata = JSON.stringify({ id, parentId, workState, workStateDetails, createdAt, completedAt, enteredStatusAt, design });

@@ -6,7 +6,8 @@ const os = require('os');
 const { parseQuery, rankTasks } = require('./smart-search');
 const { DEFAULT_DASHBOARD_PORT } = require('./flowboard-url.cjs');
 const { buildAssignment, closeOpenFence, delimitParentBlock, doubtfulSpecNote, oversizedSpecNote } = require('./task-assignment.js');
-const { topicSection } = require('./design-handoff.js');
+const { completionField, completionNotes, topicSection } = require('./design-handoff.js');
+const designFeedback = require('./design-feedback.js');
 const {
   DEFAULT_WORK_STATE,
   normalizeStoredWorkState,
@@ -307,6 +308,8 @@ function _toFbTask(hzlTask, project) {
     specFile: null, // populated from specs index
     // T-543-4: the task's own reference; _publicTask adds an inherited one.
     design: designReferences.ownReference(fb.design),
+    // T-543-7: the result on the topic the task was completed with.
+    designCheck: designFeedback.currentCheck({ ...fb, status: fb.status || HZL_TO_FB[hzlTask.status] }),
     created: fb.created || null,
     // T-379: when the task entered its current status (recency sort). Falls back
     // to created for legacy tasks predating the field.
@@ -634,6 +637,12 @@ function _restoreChild(project, cached) {
   cached.status = 'done';
 }
 
+// What the versions of topics have to know about a task of the database.
+function _indexReference({ task_id: ulid, project, metadata }) {
+  const { flowboard } = metadata || {};
+  _referenceIndex.set(ulid, project, flowboard?.design, designFeedback.currentCheck(flowboard));
+}
+
 /**
  * Persist a metadata patch as one `task_updated` event.
  *
@@ -665,9 +674,18 @@ function _updateMetadata(ulid, newMetadata) {
       && mergedMetadata.flowboard.status !== oldMeta?.flowboard?.status) {
     mergedMetadata.flowboard.enteredStatusAt = new Date().toISOString();
   }
+  // T-543-7: whichever way a task is opened again or gets another topic, its result
+  // is not the current one any more. Its note stays in the history. One that did not
+  // count before, left by an earlier version, does not come to count now.
+  const check = mergedMetadata?.flowboard?.designCheck;
+  const old = oldMeta.flowboard;
+  if (check && (!designFeedback.currentCheck(mergedMetadata.flowboard)
+      || (!designFeedback.currentCheck(old) && _jsonDeepEqual(check, old?.designCheck)))) {
+    delete mergedMetadata.flowboard.designCheck;
+  }
   // T-533: no-op guard. Nothing changed, so nothing is appended; the
   // projection already reflects this exact value.
-  const indexReference = () => _referenceIndex.set(ulid, current.project, mergedMetadata.flowboard?.design);
+  const indexReference = () => _indexReference({ ...current, metadata: mergedMetadata });
   if (_jsonDeepEqual(oldMeta, mergedMetadata)) {
     // The project may be another one all the same: taking back a failed move
     // brings a subtask that was elsewhere into the project of its parent.
@@ -852,7 +870,7 @@ async function rebuildCache() {
 
   // Every id is assigned before the first task is built: a parent is named by its listed id.
   _assignIds([...active, ...archived]);
-  for (const t of [...active, ...archived]) _referenceIndex.set(t.task_id, t.project, t.metadata?.flowboard?.design);
+  for (const t of [...active, ...archived]) _indexReference(t);
 
   // Collect tasks per project to group them
   const byProject = new Map();
@@ -1182,6 +1200,15 @@ function _rememberWorkflowOp(key, result) {
   return result;
 }
 
+// The reference of a cached task: its own or that of its parent.
+const _visibleDesign = task => designReferences.visibleReference(task.design, task.parentId && _cache.get(`${task._project}:${task.parentId}`));
+
+/** What the tasks of a project say about its design topics, see `standings`. */
+function designStandings(project) {
+  return designFeedback.standings([..._cache.values()].filter(t => t._project === project)
+    .map(t => ({ id: t.id, trashedAt: t.trashedAt, designCheck: t.designCheck, design: _visibleDesign(t) })));
+}
+
 function _publicTask(t) {
   // Return a copy without internal fields; expose canonical work state and
   // Normalize the canonical work-state on every read.
@@ -1192,7 +1219,10 @@ function _publicTask(t) {
   const cloned = _cloneJson(t) || {};
   const { _ulid, _project, ...pub } = cloned;
   // Cached tasks hold their own reference only; a public one is complete.
-  if (_project) pub.design = designReferences.visibleReference(t.design, t.parentId && _cache.get(`${_project}:${t.parentId}`));
+  if (_project) {
+    pub.design = _visibleDesign(t);
+    pub.designCheck = designFeedback.visibleCheck(t.designCheck, pub);
+  }
   const normalized = _normalizeTaskWorkState({
     workState: pub.workState,
     workStateDetails: pub.workStateDetails,
@@ -2586,6 +2616,7 @@ function _moveTaskRecords(project, toProject, moving) {
         parentId: t.parentId,
         movedFrom: `${project}:${t.oldId}`,
         design: undefined,
+        designCheck: undefined,
       } });
     }
     return originals.map(({ flowboard }, i) => ({ oldId: moving[i].oldId, design: designReferences.ownReference(flowboard.design) }))
@@ -3124,9 +3155,11 @@ function releaseTask(project, flowboardId, opts = {}) {
  * Complete a task (agent says "done implementing").
  * Uses hzl-core native completeTask() which transitions in_progress/blocked → done.
  * FlowBoard maps this to "review" status (human approval comes later).
+ * `designCheck`: the result on the design topic (T-543-7), written together with
+ * the status. Without one an earlier result is gone.
  */
 function completeTask(project, flowboardId, opts = {}) {
-  const { agent } = opts;
+  const { agent, designCheck } = opts;
 
   const ulid = _fbToUlid.get(`${project}:${flowboardId}`);
   if (!ulid) throw new Error(`Task not found: ${flowboardId}`);
@@ -3151,6 +3184,9 @@ function completeTask(project, flowboardId, opts = {}) {
       ..._clearStuckStateMetadata(hzlTask?.metadata?.flowboard || {}),
       status: 'review',
       completed: completedDate,
+      designCheck: designCheck || undefined,
+      // The result is about this topic, whatever the parent refers to later.
+      ...(designCheck && !cached.design ? { design: designReferences.copyReference(_visibleDesign(cached)) } : {}),
     }
   };
   _updateMetadata(ulid, meta);
@@ -3382,6 +3418,7 @@ function getProjectHistory(project, flowboardIds = null) {
           body: String(data.text || ''),
           kind: HISTORY_IMPORT_KINDS.has(data.kind) ? data.kind : 'comment',
           questionEventRowId: Number.isInteger(data.questionId) ? data.questionId : null,
+          ...(data.design ? { design: data.design } : {}),
         });
       } else {
         const checkpointData = data.data && typeof data.data === 'object' ? data.data : {};
@@ -3494,9 +3531,10 @@ function getCheckpoints(project, flowboardId) {
 /**
  * Add a comment to a task.
  * Uses hzl-core native addComment().
+ * `design`: what a result on the design topic was about (T-543-7).
  */
 function addComment(project, flowboardId, opts) {
-  const { message, author, kind = null, questionId = null } = opts;
+  const { message, author, kind = null, questionId = null, design = null } = opts;
   if (!message) throw new Error('Comment message is required');
 
   const ulid = _fbToUlid.get(`${project}:${flowboardId}`);
@@ -3517,7 +3555,7 @@ function addComment(project, flowboardId, opts) {
 
   let id;
   let timestamp;
-  if (kind) {
+  if (kind || design) {
     // T-307: typed comments (question/answer) carry extra fields hzl-core's
     // addComment would drop — append the same event type directly
     const event = _eventStore.append({
@@ -3525,7 +3563,8 @@ function addComment(project, flowboardId, opts) {
       type: 'comment_added',
       data: {
         text: message,
-        kind,
+        ...(kind ? { kind } : {}),
+        ...(design ? { design } : {}),
         ...(questionId ? { questionId: Number(questionId) } : {}),
         ...(author ? { author } : {}),
       },
@@ -3565,6 +3604,7 @@ function getComments(project, flowboardId) {
     author: r.authorLabel,
     ...(r.kind ? { kind: r.kind } : {}),
     ...(r.questionEventRowId ? { questionId: r.questionEventRowId } : {}),
+    ...(r.design ? { design: r.design } : {}),
     timestamp: r.createdAt,
     ...(r.sourceId ? { sourceId: r.sourceId } : {}),
   }));
@@ -3735,11 +3775,54 @@ function getOpenQuestions(project, limit = 20) {
       title: cached?.title || null,
       author: data.author || r.agent_id || null,
       message: String(data.text || ''),
+      ...(data.design ? { design: data.design } : {}),
       timestamp: r.timestamp,
     });
   }
   return questions.filter(q => !answered.has(Number(q.id))).slice(-Math.max(1, Math.min(limit, 100))).reverse();
 }
+
+/**
+ * T-543-7: the questions about a deviation from the design topic that this task has
+ * asked and nobody has answered, `{ id, design }`. An answer can lie on another task.
+ */
+function getOpenDeviations(project, flowboardId) {
+  // "+type" here and below: SQLite would go through all comments there are instead
+  // of the events of this one task.
+  const field = name => `json_extract(data, '$.${name}')`;
+  return _eventsDb.prepare(`
+    SELECT id, data FROM events AS question
+    WHERE task_id = ? AND +type = 'comment_added' AND ${field('kind')} = 'question' AND ${field('design.result')} = 'deviates'
+      AND NOT EXISTS (SELECT 1 FROM events WHERE type = 'comment_added' AND id > question.id
+        AND ${field('kind')} = 'answer' AND CAST(${field('questionId')} AS INTEGER) = question.id)
+    ORDER BY id`).all(_fbToUlid.get(`${project}:${flowboardId}`) ?? null)
+    .map(row => ({ id: Number(row.id), design: safeJson(row.data).design }));
+}
+
+/**
+ * T-543-7: tasks completed with a result that deviates, and no question since, of
+ * whatever kind and answered or not: `{ project, id }`. All, or the one named.
+ */
+function getUnaskedDeviations(project, flowboardId) {
+  const tasks = project ? [_cache.get(`${project}:${flowboardId}`)] : [..._cache.values()];
+  const asked = _eventsDb.prepare(`
+    SELECT 1 FROM events WHERE task_id = ? AND +type = 'comment_added' AND json_extract(data, '$.kind') = 'question'
+      AND (timestamp >= ? OR json_extract(data, '$.design.at') = ?) LIMIT 1`);
+  return tasks.filter(t => t?.designCheck?.result === 'deviates' && t.designCheck.at
+    && !asked.all(t._ulid, t.designCheck.at, t.designCheck.at).length)
+    .map(t => ({ project: t._project, id: t.id }));
+}
+
+/**
+ * After an event was refused, the driver answers every later use of that statement
+ * with the same error: no task could be changed until the next start. Whoever goes
+ * on after such an error has to replace the statement.
+ */
+function renewEventWrites() {
+  _eventStore.insertReturningStmt = new _eventStore.constructor(_eventsDb).insertReturningStmt;
+}
+
+const isCommentSaved = id => _eventsDb.prepare("SELECT 1 FROM events WHERE id = ? AND type = 'comment_added'").all(id).length > 0;
 
 // hzl-core's getByTaskId returns at most 1000 events per call (T-534). Page
 // through it with the row id cursor so long-lived tasks never lose their
@@ -4937,9 +5020,11 @@ function buildHandoffMarkdown(project, flowboardId, options = {}) {
   lines.push(`\`\`\`json`);
   lines.push(`POST ${apiBase}/api/projects/${project}/tasks/${flowboardId}/complete`);
   lines.push(`{`);
-  lines.push(`  "agent": "${targetAgentId}"`);
+  lines.push(`  "agent": "${targetAgentId}"${assignment.design ? ',' : ''}`);
+  if (assignment.design) lines.push(`  ${completionField(assignment.design)}`);
   lines.push(`}`);
   lines.push(`\`\`\``);
+  if (assignment.design) lines.push(...completionNotes(assignment.design));
   lines.push('');
   lines.push('### Deactivate Project Context');
   lines.push('Do this after completion for short-lived task agents. Persistent orchestrators/workers may stay active only when the handoff or user explicitly says so.');
@@ -5637,6 +5722,11 @@ module.exports = {
   getProjectActivity,
   getProjectActivityDaily,
   getOpenQuestions,
+  getOpenDeviations,
+  getUnaskedDeviations,
+  isCommentSaved,
+  renewEventWrites,
+  designStandings,
   moveTaskToProject,
   setTaskParent,
   listTasks,

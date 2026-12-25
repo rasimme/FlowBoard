@@ -70,19 +70,22 @@ const nameReference = ({ topic, version, element }) => [
 // ---------------------------------------------------------------------------
 
 /**
- * Which versions the tasks of all projects refer to, kept beside the task cache:
- * the versions ask on every text they record, so no answer may depend on the
- * number of tasks. `questions` is the taskReferences of design-versions.js.
+ * Which versions the tasks of all projects refer to, or were compared with when
+ * they were completed (T-543-7), kept beside the task cache: the versions ask on
+ * every text they record, so no answer may depend on the number of tasks.
+ * `questions` is the taskReferences of design-versions.js.
  */
 function createReferenceIndex() {
   const projects = new Map();   // project -> topic -> version -> number of tasks
-  const places = new Map();     // task -> [project, topic, version]
+  const places = new Map();     // task -> [[project, topic, version], …]
 
   function remove(task) {
-    const place = places.get(task);
-    if (!place) return;
+    const all = places.get(task) || [];
     places.delete(task);
-    const [project, topic, version] = place;
+    all.forEach(leave);
+  }
+
+  function leave([project, topic, version]) {
     const topics = projects.get(project);
     const counts = topics.get(topic);
     if (counts.get(version) > 1) { counts.set(version, counts.get(version) - 1); return; }
@@ -91,19 +94,26 @@ function createReferenceIndex() {
     if (!topics.size) projects.delete(project);
   }
 
+  function enter([project, topic, version]) {
+    if (!projects.has(project)) projects.set(project, new Map());
+    const topics = projects.get(project);
+    if (!topics.has(topic)) topics.set(topic, new Map());
+    const counts = topics.get(topic);
+    counts.set(version, (counts.get(version) || 0) + 1);
+  }
+
   return {
-    /** Record what `task` (its id in the database) refers to now. */
-    set(task, project, value) {
+    /**
+     * Record what `task` (its id in the database) refers to now. `check`: its
+     * result on a topic, `{ topic, version }` as far as this index is concerned.
+     */
+    set(task, project, value, check = null) {
       remove(task);
       const own = ownReference(value);
-      if (!own) return;
-      const { topic, version } = own;
-      if (!projects.has(project)) projects.set(project, new Map());
-      const topics = projects.get(project);
-      if (!topics.has(topic)) topics.set(topic, new Map());
-      const counts = topics.get(topic);
-      counts.set(version, (counts.get(version) || 0) + 1);
-      places.set(task, [project, topic, version]);
+      const all = [own, check].filter(Boolean).map(({ topic, version }) => [project, topic, version]);
+      if (!all.length) return;
+      all.forEach(enter);
+      places.set(task, all);
     },
     remove,
     clear() { projects.clear(); places.clear(); },

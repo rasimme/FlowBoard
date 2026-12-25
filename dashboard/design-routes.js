@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * T-543-2, T-543-3, T-543-6: the design topic endpoints. Registered on the app
+ * T-543-2, T-543-3, T-543-6, T-543-7: the design topic endpoints. Registered on the app
  * itself, so the project name validation (`app.param('name')`) applies as for
  * every other project route; a project the file API hides is hidden here too.
  */
@@ -9,6 +9,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const express = require('express');
+const { addStandings } = require('./design-feedback.js');
 const { refusal } = require('./design-files.js');
 const { IMAGE_MAX_BYTES, createDesignImages } = require('./design-images.js');
 const { createDesignReader } = require('./design-reader.js');
@@ -47,10 +48,12 @@ function versionNumber(value, name) {
  * @param {() => object} deps.getDb connection to flowboard.db
  * @param {object} [deps.taskReferences] what tasks know about versions, see
  *   NO_TASK_REFERENCES in design-versions.js
+ * @param {(project: string) => Map} [deps.taskStandings] what tasks and checks say
+ *   about the topics now, see `standings` of design-feedback.js
  * @param {object} [deps.limits] overrides for tests, see design-reader.js and
  *   `settleMs` of design-images.js
  */
-function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile, getDb, taskReferences, limits }) {
+function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile, getDb, taskReferences, taskStandings = () => new Map(), limits }) {
   const versions = createDesignVersions({ getDb, taskReferences });
   const images = createDesignImages({ resolveFile, versions, settleMs: limits?.settleMs });
   const reader = createDesignReader({ projectsDir, resolveFile, versions, images, limits });
@@ -66,6 +69,22 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
     }
   }
 
+  // Tasks and checks as they are when the request comes in: a version that is
+  // made while the topics are read is newer than every check among them.
+  async function withStandings(project, read) {
+    const known = taskStandings(project);
+    const found = await read();
+    await addStandings([found].flat(), known, (...asked) => {
+      try {
+        return versions.sameText(project, ...asked);
+      } catch (error) {
+        if (error.code !== 'VERSIONS_UNAVAILABLE') throw error;
+        return false; // then only the numbers count
+      }
+    });
+    return found;
+  }
+
   const handle = work => async (req, res) => {
     if (!projectFound(req.params.name)) return res.status(404).json({ error: 'Project not found' });
     try {
@@ -78,7 +97,8 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
   };
 
   app.get('/api/projects/:name/design', handle(async (req, res) => {
-    res.json({ topics: await reader.listTopics(req.params.name) });
+    const { name } = req.params;
+    res.json({ topics: await withStandings(name, () => reader.listTopics(name)) });
   }));
 
   app.post('/api/projects/:name/design', parseTopicBody, handle(async (req, res) => {
@@ -88,9 +108,9 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
   app.get('/api/projects/:name/design/:topicId', handle(async (req, res) => {
     const { name, topicId } = req.params;
     const { version } = req.query;
-    res.json(version === undefined
-      ? await reader.getTopic(name, topicId)
-      : await reader.getVersion(name, topicId, versionNumber(version, 'version')));
+    res.json(await withStandings(name, () => (version === undefined
+      ? reader.getTopic(name, topicId)
+      : reader.getVersion(name, topicId, versionNumber(version, 'version')))));
   }));
 
   app.put('/api/projects/:name/design/:topicId', parseTopicBody, handle(async (req, res) => {

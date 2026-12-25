@@ -331,12 +331,13 @@ async function together() {
       const readers = Array.from({ length: 8 }, async (_, i) => {
         while (writing) assert.equal((await app.api('GET', i % 2 ? '/D-001' : '')).status, 200);
       });
-      for (let n = 0; n < 60; n++) {
-        const answer = await put(`# Write ${n}\n`, revision);
-        assert.equal(answer.status, 200, `write ${n}`);
-        ({ revision } = answer.body);
-      }
-      writing = false;
+      try {
+        for (let n = 0; n < 60; n++) {
+          const answer = await put(`# Write ${n}\n`, revision);
+          assert.equal(answer.status, 200, `write ${n}`);
+          ({ revision } = answer.body);
+        }
+      } finally { writing = false; }
       await Promise.all(readers);
       assert.deepEqual(app.stored('D-001').slice(from).map(v => v.text), Array.from({ length: 60 }, (_, n) => `# Write ${n}\n`));
     });

@@ -315,4 +315,4 @@ function createDesignAssignment({ reader, versions, projectFound, tasks, apiBase
   };
 }
 
-module.exports = { LIMITS, createDesignAssignment, topicPointer };
+module.exports = { LIMITS, createDesignAssignment, inOneStep, topicPointer };

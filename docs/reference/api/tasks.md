@@ -216,7 +216,8 @@ What happens to a reference:
   trash with the parent in it:** a subtask that stays gets the inherited one as
   its own.
 - **Moving to another project:** it is removed, because topics belong to their
-  project. The comment about the move names it.
+  project. The comment about the move names it. The [result](#design-result) goes
+  with it; an open question about a deviation comes along with the task.
 - **`workflows/handoff`, `workflows/delegate`:** the new task gets the same topic,
   version and element; a delegated subtask inherits them. Nobody holds on to the
   version for the new task yet.
@@ -227,8 +228,70 @@ What happens to a reference:
   versions are not in it: a task that holds on to one gets the current text and a
   notice. See [export](projects.md#design-topics-in-a-bundle).
 
-As long as a task refers to a topic or version, also from the trash, the number of
-the topic is not given away and an edit of the file does not replace that version.
+As long as a task refers to a topic or version, or has a result on one, also from the
+trash, the number of the topic is not given away and an edit of the file does not
+replace that version.
+
+## Design result
+
+Whoever completes a task with a design topic says whether the result matches it
+(T-543-7), with `design` in the body of
+[`complete`](#post-apiprojectsnametasksidcomplete):
+`"design": { "result", "version", "scope"?, "note"? }`.
+
+- `result` is `matches`, `deviates` or `unchecked`. Without `design` it is `unchecked`.
+- `version` is the version the result was compared with.
+- `scope` is `task` (default), or `topic` for the check of the whole topic. That is a
+  task of its own that refers to the topic; see `lastCheck` and `state` of a
+  [topic](design.md#state-and-last-check). It counts only for the version the task
+  holds on to (`pinned`), because the text of any other one can be replaced by edits
+  of the file in a row. To check a newer version: `PUT` with `design.version`, read
+  the topic again, then complete.
+- `note` is the evidence, or what deviates and where. It becomes a comment on the
+  task, with every line quoted. After 4,000 characters it is cut.
+
+**The result never refuses the completion** and never replaces the approval by the
+user. The answer to a body with `design` has `warnings`, empty if all is well:
+
+| Sent | What happens |
+|---|---|
+| Not the form above, or an unknown `result` | `unchecked` |
+| An unknown `scope` | `task` |
+| `design` for a task without a topic | Not used |
+| `matches` or `deviates` without `note` | Saved, with a notice |
+| No `version` | The one the task holds on to (`pinned`), without one none |
+| A `version` that exists but is not the held one | With `scope: "task"` saved for the version that was named, and the task stays with the one it has. With `scope: "topic"` saved with `version: null`, and the notice says what to do |
+| A `version` that does not exist, is no number, or cannot be checked at the moment | Saved with `version: null`, which counts for no version |
+
+A body of up to 8 MB is read, so that a long note is cut and not refused.
+
+**`deviates` puts a question to the user on the task**, like any other
+[open question](projects.md#get-apiprojectsnamequestions), and the answer has
+`"question": { "id" }`. It keeps nobody from approving or completing. If the task is
+opened and completed again with `deviates`, the open one from before is answered as
+outdated, by `system`. `matches` does that only with a version that counts and for the
+same topic, and for a question about the whole topic only with `scope: "topic"`. An
+open question that a result does not settle stays, and `warnings` says so. So a task has one open
+question about a deviation at most. If the question cannot be saved, the task is
+completed all the same, and `warnings` says how to ask. If FlowBoard is stopped
+between the two, it asks at the next start, without the note.
+
+**Read**, on every task: `"designCheck": { "topic", "version", "result", "scope",
+"agent", "at" }` or `null`. It is the current result: `null` until the task is
+completed, and again once it is opened, whichever way that happens. A task that comes
+to `review` or `done` without a result, such as a parent through its subtasks, by `PUT`
+or by `workflows/handoff`, shows `unchecked` with `version`, `agent` and `at` `null`.
+If the reference is changed to another topic or removed, the result goes with it. A
+subtask that only inherited its reference gets it as its own when it is completed with
+a result, so a change at the parent does not touch it.
+
+The comment with the note and the question have `design: { project, topic, version,
+result, scope, element?, at }`, which tells them from others. None of this is in a
+project bundle: not `designCheck`, nor these comments and questions in its history.
+What a person answered stays, as a comment. So no topic is `checked` after an import,
+and no deviation is asked again. An earlier FlowBoard version ignores results:
+one it leaves on a task it opened, or gave another topic, does not count here, but it
+does if that version also completed the task again.
 
 ## Specs
 
@@ -315,8 +378,8 @@ Release a claim. The task returns to the status it had before the first claim (`
 
 Transition the task to `review` (work done, awaiting acceptance). For subtasks, the parent's status is recalculated.
 
-**Body:** `{"agent": "<id>", "sessionKey"?: "<key>"}`
-**Response 200:** `{"ok": true, "task": {<task in review>}}`
+**Body:** `{"agent": "<id>", "sessionKey"?: "<key>", "design"?: {"result": "matches", "version": 3, "note": "<evidence>"}}`
+**Response 200:** `{"ok": true, "task": {<task in review>}}`, with `design` also `warnings` and, after a deviation, `question`. See [Design result](#design-result).
 **409** `NOT_CLAIMED` — the caller holds no claim on the task (see [Claim required](#claim-required-for-checkpoint-and-complete)).
 **403** `AGENT_REQUIRED` or `NOT_OWNER` (another agent holds a live claim).
 **404** if the task doesn't exist.
@@ -431,7 +494,7 @@ Add a comment. Author may differ from current claimant — comments are not leas
 
 ### `GET /api/projects/:name/tasks/:id/comments`
 
-**Response 200:** `{"ok": true, "comments": [{<entry>}, ...]}`
+**Response 200:** `{"ok": true, "comments": [{<entry>}, ...]}`. An entry about a [design result](#design-result) has `design`.
 
 ### `GET /api/projects/:name/tasks/:id/events`
 
