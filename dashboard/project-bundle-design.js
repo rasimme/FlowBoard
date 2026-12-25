@@ -86,8 +86,15 @@ function chunkText(bytes, mime) {
   }
   return [...texts, bytes.toString('latin1', at)].join(' ');
 }
-/** What looks like a credential in an image, such as in a comment. */
-const scanImage = (bytes, mime) => scanSensitiveContent(mime === 'image/jpeg' ? jpegText(bytes) : chunkText(bytes, mime));
+/**
+ * What looks like a credential in an image, such as in a comment; each code once.
+ * Also in the plain bytes: lengths can be wrong, and would then cut a key apart.
+ */
+function scanImage(bytes, mime) {
+  const plain = bytes.toString('latin1');
+  const readings = mime === 'image/jpeg' ? [plain.replace(JPEG_TABLE, ' '), jpegText(bytes)] : [plain, chunkText(bytes, mime)];
+  return [...new Map(readings.flatMap(scanSensitiveContent).map(finding => [finding.code, finding])).values()];
+}
 /** Something from a project or bundle, as it may be shown: never a credential. */
 function shown(text) {
   if (sensitive(text)) return '[redacted]';

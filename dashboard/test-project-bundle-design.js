@@ -279,6 +279,14 @@ async function units() {
     assert.equal(scanImage(jpegWith(0xec, with0('x\0\xff\xfe', TOKEN)), 'image/jpeg').length, 1);
     // A chunk that claims to be longer than the file hides nothing.
     assert.equal(scanImage(with0(png().subarray(0, 8), '\xff\xff\xff\xfftEXtComment\0', TOKEN), 'image/png').length, 1);
+    // Nor do wrong lengths, or bytes that only look like the start of a field.
+    for (const [place, bytes, mime] of [
+      ['PNG', with0(png().subarray(0, 8), Buffer.from([0, 0, 0, 10]), 'tEXtComment\0', TOKEN, '\0'.repeat(20)), 'image/png'],
+      ['WebP', with0('RIFF', Buffer.alloc(4), 'WEBPEXIF', Buffer.from([10, 0, 0, 0]), 'Comment\0', TOKEN, '\0'.repeat(20)), 'image/webp'],
+      ['JPEG', jpegWith(0xec, with0('x\0\x1c\x02', TOKEN)), 'image/jpeg'],
+    ]) assert.deepEqual(scanImage(bytes, mime).map(({ code }) => code), ['GITHUB_TOKEN'], place);
+    // Found in both readings, it is still one finding.
+    assert.equal(scanImage(pngWith('tEXt', with0('Comment\0', TOKEN, ' ')), 'image/png').length, 1);
     for (const [bytes, mime] of [[usualJpeg(), 'image/jpeg'], [jpeg(), 'image/jpeg'], [png(), 'image/png'], [webp(), 'image/webp']]) assert.deepEqual(scanImage(bytes, mime), []);
   });
   await check('tags and links leave as FlowBoard stores them, also if another program wrote them', () => {
