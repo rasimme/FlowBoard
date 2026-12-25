@@ -38,10 +38,10 @@ const LIMITS = Object.freeze({
 });
 
 /**
- * What tasks and checks know about versions. Nothing refers to a topic yet:
- * the task reference (T-543-4) passes its own implementation to
- * registerDesignRoutes, checks (T-543-7) extend it. All three are synchronous,
- * and tasks in the trash count too.
+ * What tasks and checks know about versions; these answers are for a store
+ * without tasks. The dashboard passes the index of design-references.js
+ * (T-543-4), checks (T-543-7) extend it. All three are synchronous, and tasks
+ * in the trash count too.
  */
 const NO_TASK_REFERENCES = Object.freeze({
   /** Ids (`D-002`) of all topics a task of the project refers to. */
