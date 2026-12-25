@@ -9,9 +9,9 @@
  */
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { monitorEventLoopDelay } = require('node:perf_hooks');
 const { pathToFileURL } = require('node:url');
 const Database = require('libsql');
 const { createDesignReader } = require('./design-reader.js');
@@ -445,12 +445,18 @@ async function cost() {
 
     await check('the server keeps answering while it reads them', async () => {
       for (const file of files) fs.utimesSync(path.join(app.context, file), new Date(), new Date(Date.now() + 9000));
-      const delay = monitorEventLoopDelay({ resolution: 5 });
-      delay.enable();
-      await get(app, '/D-001');
-      delay.disable();
-      // Hashing 200 MB in one piece would hold the loop far longer.
-      assert.ok(delay.max / 1e6 < 100, `longest pause ${(delay.max / 1e6).toFixed(0)} ms`);
+      const { most, hashed } = await bytesPerTurn(async () => {
+        // On a busy computer one request does not wait for all of them.
+        let topic;
+        for (let i = 0; i < 60; i++) {
+          topic = await get(app, '/D-001');
+          if (!has(topic.warnings, /still being checked/)) break;
+        }
+        assert.deepEqual(about(topic.warnings), []);
+      });
+      assert.ok(hashed >= files.length * image.length, `only ${(hashed / MB).toFixed(0)} MB were seen being hashed`);
+      // A few images between two turns, never all of them in one piece.
+      assert.ok(most <= 4 * image.length, `${(most / MB).toFixed(0)} MB between two turns of the event loop`);
     });
   });
 }
@@ -462,6 +468,43 @@ async function replacing(object, name, replacement, fn) {
   const original = object[name];
   object[name] = replacement(original);
   try { return await fn(); } finally { object[name] = original; }
+}
+
+/**
+ * Runs `fn` and counts the bytes it hashes: all of them, and the most that are
+ * hashed, or read synchronously, between two turns of the event loop. Unlike
+ * the time a turn takes, this does not depend on how busy the computer is.
+ */
+async function bytesPerTurn(fn) {
+  let turn = { hashed: 0, read: 0 }, most = 0, hashed = 0, counting = true, inRead = false;
+  const count = (kind, length) => { turn[kind] += length; most = Math.max(most, turn[kind]); };
+  const next = () => { turn = { hashed: 0, read: 0 }; if (counting) setImmediate(next); };
+  setImmediate(next);
+  const hashes = create => (...args) => {
+    const hash = create(...args);
+    const update = hash.update.bind(hash);
+    hash.update = (data, ...rest) => { hashed += data.length; count('hashed', data.length); update(data, ...rest); return hash; };
+    return hash;
+  };
+  // readFileSync may call readSync itself: those bytes count once.
+  const reads = read => (...args) => {
+    if (inRead) return read(...args);
+    inRead = true;
+    try {
+      const result = read(...args);
+      count('read', typeof result === 'number' ? result : result.length);
+      return result;
+    } finally {
+      inRead = false;
+    }
+  };
+  try {
+    await replacing(crypto, 'createHash', hashes, () =>
+      replacing(fs, 'readFileSync', reads, () => replacing(fs, 'readSync', reads, fn)));
+  } finally {
+    counting = false;
+  }
+  return { most, hashed };
 }
 
 async function halfCopies() {
