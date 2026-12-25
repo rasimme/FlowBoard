@@ -7,6 +7,7 @@ import { useHaptic } from '../hooks/useHaptic.js';
 import { useCustomScroll } from '../hooks/useCustomScroll.js';
 import { FolderOpen, Folder, FileText, FileJson, FileCode, File, Image as ImageIcon, Pencil, Save, X, Trash2, Upload, Download, FilePlus } from 'lucide-react';
 import { apiFetch } from '../utils/apiFetch.js';
+import { copyText } from '../utils/clipboard.js';
 import { isAuthHalted, subscribeAuthState } from '../state/authState.mjs';
 import {
   fileExists,
@@ -163,10 +164,12 @@ function FilePreview({
   fromBackTab,
   onBackToTask,
   onBackToOverview,
+  onBackToDesign,
   onBackToList,
   conflict,
   onReloadFromDisk,
   onKeepLocalChanges,
+  onSaveRefused,
   onDirtyChange,
   images,
   onOpenFile,
@@ -236,14 +239,22 @@ function FilePreview({
     onReloadFromDisk?.();
   };
 
-  const handleSave = async () => {
+  // T-543-10: a text is saved only over the version it was made from. If the
+  // file is another one by now, nothing is written, the text stays in the editor
+  // and the banner says what can be done. `over` is the version to replace then.
+  const handleSave = async ({ over } = {}) => {
     if (saving) return;
     const operationTarget = { project: projectName, path: filePath };
     if (isCurrentFileTarget && !isCurrentFileTarget(operationTarget)) return;
     setSaving(true);
     try {
-      const saved = await onSaveFile?.(operationTarget, editContent);
+      const saved = await onSaveFile?.(operationTarget, editContent, over === undefined ? fileData.version : over);
       if (!saved || (isCurrentFileTarget && !isCurrentFileTarget(operationTarget))) return;
+      if (saved.refused) {
+        haptic.error();
+        onSaveRefused?.(saved.refused);
+        return;
+      }
       haptic.medium();
       if (window.showToast) window.showToast('File saved', 'success');
       onSaved?.({
@@ -258,10 +269,15 @@ function FilePreview({
       if (isCurrentFileTarget && !isCurrentFileTarget(operationTarget)) return;
       console.warn('[file-save]', err);
       haptic.error();
-      if (window.showToast) window.showToast('Save failed', 'error');
+      if (window.showToast) window.showToast(err.message || 'Save failed', 'error');
     } finally {
       if (!isCurrentFileTarget || isCurrentFileTarget(operationTarget)) setSaving(false);
     }
+  };
+
+  const handleCopyText = async () => {
+    const copied = await copyText(editContent);
+    window.showToast?.(copied ? 'Your text is copied' : 'Not copied: the browser refused. Select the text to copy it.', copied ? 'success' : 'warn');
   };
 
   const handleDelete = async () => {
@@ -313,6 +329,9 @@ function FilePreview({
         {!fromTaskId && fromBackTab === 'overview' && (
           <button className="file-back-btn" onClick={onBackToOverview}>← Back to Overview</button>
         )}
+        {!fromTaskId && fromBackTab === 'ideas' && (
+          <button className="file-back-btn" onClick={onBackToDesign}>← Back to Design</button>
+        )}
         <div className="file-preview-info">
           <span className="file-preview-name">
             {filePath}
@@ -333,7 +352,7 @@ function FilePreview({
           )}
           {editing && (
             <>
-              <button className="btn btn-ghost btn-sm" onClick={handleSave} disabled={saving} title="Save (Ctrl+S)" style={{ color: 'var(--ok)' }}>
+              <button className="btn btn-ghost btn-sm" onClick={() => handleSave()} disabled={saving} title="Save (Ctrl+S)" style={{ color: 'var(--ok)' }}>
                 <Save size={14} />
               </button>
               <button className="btn btn-ghost btn-sm" onClick={handleCancel} title="Cancel (Esc)">
@@ -362,10 +381,16 @@ function FilePreview({
         </div>
       </div>
       {conflict && (
-        <div className="file-conflict-banner">
-          <span>{conflict.deleted ? 'File was deleted on disk.' : 'File changed on disk.'}</span>
-          <button className="btn btn-ghost btn-sm" onClick={handleReloadFromDisk}>Reload</button>
-          <button className="btn btn-ghost btn-sm" onClick={onKeepLocalChanges}>Keep editing</button>
+        <div className="file-conflict-banner" role="alert">
+          <span>
+            {conflict.refused && <strong>Not saved. </strong>}
+            {conflict.deleted ? 'This file was deleted' : 'This file was changed'} while you were editing. Your text is still here.
+          </span>
+          <button className="btn btn-sm" onClick={handleCopyText}>Copy my text</button>
+          <button className="btn btn-sm" onClick={handleReloadFromDisk}>{conflict.deleted ? 'Discard my text' : 'Discard my text, load the file'}</button>
+          {conflict.refused
+            ? <button className="btn btn-sm" disabled={saving} onClick={() => handleSave({ over: conflict.version })}>{conflict.deleted ? 'Save as a new file' : 'Overwrite with my text'}</button>
+            : <button className="btn btn-sm" onClick={onKeepLocalChanges}>Keep editing</button>}
         </div>
       )}
       <div className={`file-preview-body${editing ? '' : ''}`} ref={editing ? undefined : previewScrollRef}>
@@ -378,7 +403,7 @@ function FilePreview({
             <MarkdownEditor
               value={editContent}
               onChange={setEditContent}
-              onSave={handleSave}
+              onSave={() => handleSave()}
               onCancel={handleCancel}
             />
           </Suspense>
@@ -748,7 +773,7 @@ export default function FilesView() {
     setFromTaskId(pendingTaskId);
     setTriggerFromPanel(pendingFromPanel);
     setFromBackTab(pendingBackTab);
-    selectFile(pending, { keepFromTaskId: true });
+    selectFile(pending, { keepFromTaskId: true, asked: true });
   });
 
   // Scroll selected tree item into view
@@ -804,6 +829,8 @@ export default function FilesView() {
         setSelectedFile(null);
         setFileData(null);
         setFileConflict(null);
+        // Somebody followed a link to it: say why another file or none is open.
+        if (opts.asked) window.showToast?.(`${filePath} is not there any more`, 'warn');
         return null;
       }
       if (!res.ok) throw new Error('File load failed');
@@ -830,7 +857,7 @@ export default function FilesView() {
     }
   }, [captureTarget, clearLastOpenedFile, fileTargetRuntime, imagesOf, setLastOpenedFile, viewedProject, showHidden]);
 
-  const runFileMutation = useCallback(async ({ operationTarget, method, content, parseJson = false }) => {
+  const runFileMutation = useCallback(async ({ operationTarget, method, content, expectedVersion, parseJson = false }) => {
     if (!operationTarget?.project || !operationTarget.path
       || operationTarget.project !== viewedProject
       || selectedFileRef.current !== operationTarget.path) return null;
@@ -846,11 +873,19 @@ export default function FilesView() {
       const res = await apiFetch(`/api/projects/${operationTarget.project}/files/${operationTarget.path}`, {
         method,
         headers: content === undefined ? undefined : { 'Content-Type': 'application/json' },
-        body: content === undefined ? undefined : JSON.stringify({ content }),
+        body: content === undefined ? undefined : JSON.stringify({ content, expectedVersion }),
         signal: active.controller.signal,
       });
       if (!isCurrentMutation()) return null;
-      if (!res.ok) throw new Error(method === 'PUT' ? 'Save failed' : 'Delete failed');
+      if (!res.ok && method === 'PUT') {
+        const answer = await res.json().catch(() => null);
+        if (!isCurrentMutation()) return null;
+        if (answer?.code === 'FILE_VERSION_CONFLICT') {
+          return { refused: { path: operationTarget.path, version: answer.version, deleted: answer.version === null, refused: true } };
+        }
+        throw new Error(answer?.error ? `Not saved: ${answer.error}` : 'Save failed');
+      }
+      if (!res.ok) throw new Error('Delete failed');
       if (!parseJson) return true;
       const data = await res.json();
       return isCurrentMutation() ? data : null;
@@ -859,8 +894,8 @@ export default function FilesView() {
     }
   }, [captureTarget, fileTargetRuntime, showHidden, viewedProject]);
 
-  const saveFile = useCallback((operationTarget, content) => (
-    runFileMutation({ operationTarget, method: 'PUT', content, parseJson: true })
+  const saveFile = useCallback((operationTarget, content, expectedVersion) => (
+    runFileMutation({ operationTarget, method: 'PUT', content, expectedVersion, parseJson: true })
   ), [runFileMutation]);
 
   const deleteFile = useCallback((operationTarget) => (
@@ -1059,7 +1094,8 @@ export default function FilesView() {
     }
 
     if (action.type === 'conflict') {
-      setFileConflict(action.conflict);
+      // What a refused save says stays until it is dealt with.
+      setFileConflict(before => (before?.refused && before.path === action.conflict.path ? before : action.conflict));
       return;
     }
 
@@ -1248,6 +1284,7 @@ export default function FilesView() {
             fromTaskId={fromTaskId}
             fromBackTab={fromBackTab}
             onBackToOverview={() => { setFromBackTab(null); switchTab('overview'); }}
+            onBackToDesign={() => { setFromBackTab(null); switchTab('ideas'); }}
             onBackToList={() => { setSelectedFile(null); setFileData(null); }}
             conflict={fileConflict}
             onReloadFromDisk={reloadSelectedFromDisk}
@@ -1255,6 +1292,7 @@ export default function FilesView() {
               if (fileConflict) ignoredConflictRef.current = fileConflict;
               setFileConflict(null);
             }}
+            onSaveRefused={setFileConflict}
             onDirtyChange={handleDirtyChange}
             images={images}
             onOpenFile={selectFile}

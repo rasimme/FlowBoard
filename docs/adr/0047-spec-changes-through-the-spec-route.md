@@ -45,8 +45,8 @@ API. An agent that had to correct a spec therefore had no permitted way to do it
 - A spec that several tasks share cannot be changed through this route. The file
   API writes up to 100 KB, so a larger shared document cannot be changed through
   the API.
-- A file API caller that leaves `expectedVersion` out, such as the dashboard
-  editor, still overwrites as before.
+- A file API caller that leaves `expectedVersion` out still overwrites as
+  before. The dashboard editor did so until T-543-10; it sends the version now.
 - On a volume with fine file times, a tool that replaces the content with text of
   the same length and then sets the old modification time again leaves the
   version unchanged. Such an edit is not noticed.

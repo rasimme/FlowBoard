@@ -4,7 +4,7 @@ The Files page lets you read and edit a project's knowledge without dropping to 
 
 ## Browse
 
-The file tree shows the project's canonical knowledge Markdown by default — `PROJECT.md`, `SESSIONS.md`, `DECISIONS.md`, plus one-level `specs/*.md` and `context/*.md` files. Select a file to preview it (Markdown is rendered). The view auto-refreshes; if a file changed underneath you while editing, a conflict banner warns you before you overwrite.
+The file tree shows the project's canonical knowledge Markdown by default — `PROJECT.md`, `SESSIONS.md`, `DECISIONS.md`, plus one-level `specs/*.md` and `context/*.md` files. Select a file to preview it (Markdown is rendered). The view auto-refreshes; if a file changed underneath you while editing, a banner says so, see [below](#if-somebody-else-changed-the-file).
 
 ### Show hidden / operational files
 
@@ -22,11 +22,22 @@ The built-in CodeMirror editor opens on a file's preview. A few rules:
 - **Save** with `Cmd/Ctrl+S`, cancel with `Esc`. You can also download a file.
 - **Spec files are not hand-written** — they're created by the Specify flow / the API (`POST /api/projects/:name/specs/:taskId`), which names and links them. Edit an existing spec's prose freely; just don't create specs by hand.
 
+### If somebody else changed the file
+
+Agents and other programs write the same files. **Save** only replaces the version you started from. If the file is another one by now, nothing is written and your text stays in the editor. The banner offers:
+
+- **Copy my text**, for example to load the file and put your change in again.
+- **Discard my text, load the file** shows what is in the file now.
+- **Overwrite with my text** replaces the other change. If the file changes once more before that, you are asked again.
+
+If the file was deleted, **Save as a new file** writes your text again.
+
 ## Add files
 
 Create a new `.md` file or drag-and-drop uploads into `context/` from the Files page.
 
 ## See also
 
+- [Read the design of a project](read-design-topics.md)
 - [Brainstorm on the canvas](canvas-and-promote.md)
 - [Manage projects](manage-projects.md)
