@@ -160,7 +160,7 @@
       "path": "/api/projects/:name/design",
       "auth": "user",
       "group": "design",
-      "description": "List the design topics of a project with goal, open questions, assumptions and notices (read-only).",
+      "description": "List the design topics of a project with goal, open questions, assumptions and notices (read-only); answers within a time budget.",
       "doc": "api/design.md"
     },
     {
@@ -168,7 +168,7 @@
       "path": "/api/projects/:name/design/:topicId",
       "auth": "user",
       "group": "design",
-      "description": "One design topic: text, checksum, elements with relations and references, open questions, assumptions and notices.",
+      "description": "One design topic: text, checksum, sections, elements with relations and references, open questions, assumptions and notices.",
       "doc": "api/design.md"
     },
     {

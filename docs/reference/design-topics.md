@@ -237,3 +237,4 @@ A topic is meant to be short. These bounds keep a very large or unusual file fro
 | Elements | 5000 per topic | The first ones are interpreted, with a notice. |
 | Relations, references and assumptions | 10000 per topic | The first ones are interpreted, with a notice. |
 | Notices | 100 per topic | The number of the others is given. |
+| Listing all topics | about 8 seconds per request | The remaining topics are listed by number and file, with a notice; a later request continues. |
