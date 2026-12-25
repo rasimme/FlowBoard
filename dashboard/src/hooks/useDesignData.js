@@ -35,12 +35,10 @@ async function read(url, signal) {
 
 /**
  * T-543-11: changes when the design topics of a project do; undefined while that
- * is not known. A view that uses it also has the dashboard look often enough.
+ * is not known. `watchDesign` of the dashboard context has it looked at often.
  */
 export function useDesignStamp(project) {
-  const { state, watchDesign } = useDashboard();
-  useEffect(() => watchDesign(), [watchDesign]);
-  const { designStamp } = state;
+  const { designStamp } = useDashboard().state;
   return project && designStamp?.project === project ? designStamp.value : undefined;
 }
 

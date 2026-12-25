@@ -42,6 +42,17 @@ Paper cards get lost.
 ### Who may extend a loan?
 `;
 
+/** Asks until all topics were read. A search that never gets there fails. */
+async function complete(ask, isPending) {
+  const end = Date.now() + 60000;
+  for (;;) {
+    const answer = await ask();
+    if (!isPending(answer)) return answer;
+    assert.ok(Date.now() < end, 'topics are still missing after a minute');
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+}
+
 // The search waits for all topics here, so that no result depends on the load.
 const PATIENT = { settleMs: 0, search: { waitMs: 60000 } };
 
@@ -108,14 +119,29 @@ async function alone() {
     });
   }, { limits: PATIENT, onResolve: file => looked.push(file) });
 
+  const read = [];
+  await withDesignApp(async ({ search, write }) => {
+    await check('a file changed behind a run that has passed it is found by the searches that come then, which share one run', async () => {
+      for (let i = 100; i < 160; i++) write(`D-${i}-t.md`, `# Topic ${i}\n`);
+      const first = search('topic', { projects: ['p'] });
+      const end = Date.now() + 60000;
+      while (!read.some(file => file.includes('D-101')) && Date.now() < end) await new Promise(resolve => setImmediate(resolve));
+      assert.ok(read.length < 60, 'the first run is still on its way');
+      read.length = 0;
+      write('D-100-t.md', '# Gooseberry\n');
+      const later = await Promise.all(['gooseberry', 'gooseberry', 'gooseberry'].map(text => search(text, { projects: ['p'] })));
+      assert.deepEqual(later.map(({ topics }) => topics[0]?.id), ['D-100', 'D-100', 'D-100']);
+      assert.equal(read.filter(file => file.includes('D-100')).length, 1);
+      await first;
+    });
+  }, { limits: PATIENT, onResolve: file => read.push(file) });
+
   await withDesignApp(async ({ search, write }) => {
     await check('a search does not wait for many new topics: it says that some are missing, and has them later', async () => {
       for (let i = 100; i < 160; i++) write(`D-${i}-t.md`, `# Topic ${i}\n`);
       const first = await search('topic', { projects: ['p'] });
       assert.equal(first.pending, true);
-      let last;
-      do last = await search('"159"', { projects: ['p'] }); while (last.pending);
-      last = await search('topic 159', { projects: ['p'] });
+      const last = await complete(() => search('topic 159', { projects: ['p'] }), ({ pending }) => pending);
       assert.equal(last.topics[0].id, 'D-159');
     });
   }, { limits: { settleMs: 0, search: { waitMs: 0 } } });
@@ -129,11 +155,7 @@ async function whole({ api, projectsDir }) {
     files[name] = path.join(projectsDir, name, 'context');
     fs.mkdirSync(files[name], { recursive: true });
   }
-  const find = async (query) => {
-    let answer;
-    do answer = (await api('GET', `/search?${query}`)).body; while (answer.topicsPending);
-    return answer;
-  };
+  const find = query => complete(async () => (await api('GET', `/search?${query}`)).body, ({ topicsPending }) => topicsPending);
   await api('POST', '/projects/library/tasks', { title: 'Loans in the app' });
   await api('POST', '/projects/library/canvas/notes', { text: 'loans, loosely', color: 'blue' });
   const before = await find('q=loans');

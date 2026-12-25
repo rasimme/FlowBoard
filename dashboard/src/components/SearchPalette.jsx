@@ -32,6 +32,7 @@ export default function SearchPalette({ open, onClose, projects = [] }) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [incomplete, setIncomplete] = useState(false); // not all topics were read yet
   const [active, setActive] = useState(0);
   const inputRef = useRef(null);
   const overlayRef = useRef(null);
@@ -51,6 +52,7 @@ export default function SearchPalette({ open, onClose, projects = [] }) {
 
   useEffect(() => {
     if (!open) return undefined;
+    setIncomplete(false);
     if (!query.trim()) {
       setResults([]);
       setLoading(false);
@@ -74,6 +76,7 @@ export default function SearchPalette({ open, onClose, projects = [] }) {
         ] : [];
         setResults(flat);
         setActive(left === TOPICS_AT_MOST ? 0 : Math.max(flat.findIndex(r => keyOf(r) === chosenRef.current), 0));
+        setIncomplete(Boolean(data.topicsPending));
         again = Boolean(data.topicsPending) && left > 0;
         if (again) debounceRef.current = setTimeout(ask, TOPICS_AGAIN_MS, left - 1);
       } finally {
@@ -206,7 +209,11 @@ export default function SearchPalette({ open, onClose, projects = [] }) {
             ))}
           </ul>
         )}
-        {!loading && query.trim() && results.length === 0 && (
+        {/* Always there, so that a screen reader hears of the words in it. */}
+        <div role="status" className={incomplete ? 'px-4 py-3 border-t border-border text-[11px] text-muted leading-relaxed' : ''}>
+          {incomplete && 'FlowBoard is still reading design topics. Some may be missing here.'}
+        </div>
+        {!loading && !incomplete && query.trim() && results.length === 0 && (
           <div className="px-4 py-6 text-sm text-muted text-center">No tasks, topics, notes or projects found</div>
         )}
         {!query.trim() && (

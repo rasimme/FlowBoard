@@ -58,8 +58,9 @@ function PlainText({ content }) {
  * One topic to read. `element` is where to start, if it was asked for;
  * `onElementShown` hears of every place in the topic somebody goes to, and
  * `onElementMissing` if there is none. Another `stamp`: read the topic again.
+ * `opened` is another object each time somebody opens the topic, also this one.
  */
-export default function TopicPage({ project, topicId, element: wantedElement, stamp, onElementShown, onElementMissing, onAllTopics, onOpenTopic, onOpenFile }) {
+export default function TopicPage({ project, topicId, element: wantedElement, stamp, opened, onElementShown, onElementMissing, onAllTopics, onOpenTopic, onOpenFile }) {
   const [version, setVersion] = useState(null);
   const { data: topic, error, loading, reload } = useDesignData(
     `/api/projects/${project}/design/${encodeURIComponent(topicId)}${version ? `?version=${version}` : ''}`, { unfinished: imagesPending, stamp });
@@ -130,10 +131,10 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
     if (version && topic?.file) setVersion(null);
   }, [version, topic]);
 
-  // The card that was clicked is gone: the keyboard goes on at the title.
+  // The card or search result that was chosen is gone: the keyboard goes on at the title.
   useEffect(() => {
     if (ready && document.activeElement === document.body) titleRef.current.focus({ preventScroll: true });
-  }, [ready]);
+  }, [ready, opened]);
 
   const actions = useMemo(() => ({
     project,

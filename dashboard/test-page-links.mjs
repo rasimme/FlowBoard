@@ -83,6 +83,23 @@ check('an address nobody was at is a new step without a place, and ends the way 
   steps.arrive({ project: 'p', topic: 'D-001' })
   assert.equal(steps.current.place, null)
 })
+check('with the id of a step the step itself is found, not another one with its address', () => {
+  const steps = createPageHistory()
+  const ids = [{ project: 'p' }, { project: 'p', topic: 'D-001' }, { project: 'p' }].map((params, i) => {
+    steps.push(params)
+    steps.note({ i })
+    return steps.current.id
+  })
+  assert.equal(new Set(ids).size, 3)
+  steps.arrive({ project: 'p', topic: 'D-001' }, ids[1])
+  assert.equal(steps.arrive({ project: 'p' }, ids[2]), true)
+  assert.equal(steps.current.place.i, 2)
+  assert.equal(steps.arrive({ project: 'p' }, ids[2]), false)
+  steps.replace({ project: 'q' })
+  assert.equal(steps.current.id, ids[2], 'another address of the same step')
+  assert.equal(steps.arrive({ project: 'p' }, 'from-an-earlier-visit'), true)
+  assert.deepEqual([steps.current.id, steps.current.place], ['from-an-earlier-visit', null])
+})
 check('very many steps are not kept', () => {
   const steps = createPageHistory()
   for (let i = 0; i < 1000; i++) { steps.push({ project: 'p', topic: `D-${i}` }); steps.note({ i }) }

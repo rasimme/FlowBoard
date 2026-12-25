@@ -145,7 +145,9 @@ The page's own URL carries what you are looking at:
 Opening a link with a task selects that project and opens the task's detail
 panel, so a link you share and a reload land on the same task. While a design
 topic is open, the page puts it into the URL itself, and the back button leads
-to where you were. A link to something that is not there says so. The
+to where you were. After going back from a topic, the forward button can lead to
+the tab you were on before the topic instead of the one after it. A link to
+something that is not there says so. The
 standalone dashboard understands the same parameters without `p.`:
 `?project=my-app&topic=D-002&element=loan`. The "Needs me"
 widget and the session task panel use the same links.

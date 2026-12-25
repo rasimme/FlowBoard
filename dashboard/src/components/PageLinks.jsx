@@ -25,13 +25,16 @@ function write(step) {
   const shown = getState();
   const params = addressOf(shown);
   const before = steps.current?.params || {};
-  if (topicKey(params) !== topicKey(before)) {
+  const otherTopic = topicKey(params) !== topicKey(before);
+  // An address with a project names the one on screen, and a task only in it:
+  // every project has a T-001.
+  if (otherTopic || (before.project && before.project !== params.project)) {
     leave();
     // An address that named a part the topic does not have is put right.
     const corrected = topicOnScreen(shown)?.corrected && before.topic === params.topic && before.project === params.project;
-    const how = step && !corrected ? 'push' : 'replace';
+    const how = otherTopic && step && !corrected ? 'push' : 'replace';
     steps[how](params);
-    getPageAddress()[how](params);
+    getPageAddress()[how](params, steps.current.id);
   }
   steps.note(placeOf(shown));
   scrollKept();
@@ -67,7 +70,7 @@ export default function PageLinks() {
       showToast(`There is no project “${project}” here. It may have been renamed, archived or deleted.`, 'warn');
       return;
     }
-    if (place) {
+    if (place && (!link.project || place.project === link.project)) {
       if (place.design?.topic && place.scroll !== null) restoreScroll(scrollKey(place.design), place.scroll);
       await showIn(place.project, { currentTab: place.tab, design: place.design });
     } else if (link.topic) {
@@ -76,7 +79,7 @@ export default function PageLinks() {
       const leaves = !start && !link.task && topicOnScreen(getState());
       await showIn(project, leaves ? { currentTab: 'overview' } : {});
     }
-    if (link.task && wanted()) {
+    if (link.task && wanted() && getState().viewedProject === link.project) {
       switchTab('tasks');
       window.openTaskDetail?.(link.task);
     }
@@ -84,12 +87,17 @@ export default function PageLinks() {
 
   const follow = useRef(null);
   follow.current = async (start) => {
-    const params = getPageAddress().read();
-    if (start && !Object.keys(params).length) steps.push(params); // opened anew: what was on screen stays
+    const address = getPageAddress();
+    const params = address.read();
+    const id = address.step?.();
+    let moved = true;
+    if (start && !Object.keys(params).length) steps.push(params, id); // opened anew: what was on screen stays
     else {
       if (!start) leave();
-      if (!steps.arrive(params) && !start) return;
+      moved = steps.arrive(params, id);
     }
+    if (id !== steps.current.id) address.mark?.(steps.current.id);
+    if (!moved && !start) return;
     const mine = {};
     going.current = mine;
     const wanted = () => going.current === mine;

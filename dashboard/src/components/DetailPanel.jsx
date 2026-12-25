@@ -21,6 +21,7 @@ import useTaskActions from '../hooks/useTaskActions.jsx';
 import { isActivelyClaimed, ownerLabel } from '../utils/formatting.js';
 import { buildRoutableAgentRows } from '../utils/activeAgents.js';
 import { getTasks, replaceTasks } from '../state/appStateBridge.mjs';
+import { getState } from '../state/appStore.mjs';
 import { applyTaskResponse, patchTask } from '../state/taskState.mjs';
 import { apiJson as apiFetch } from '../utils/apiFetch.js';
 import { fetchTasksForProject } from '../utils/dashboardApi.js';
@@ -230,6 +231,7 @@ export default function DetailPanel() {
   // sidebar width (which is responsive — `w-full max-w-[480px]` — not a
   // fixed value we could hard-code).
   const panelRef = useRef(null);
+  const openedInRef = useRef(null); // the project the open task belongs to
   // T-161-4 Activity Feed: sticky-to-bottom flag. Starts true so the
   // feed anchors to the latest entry on first open, but flips to false
   // as soon as the user scrolls up, which stops the 12 s poll from
@@ -265,6 +267,7 @@ export default function DetailPanel() {
   // used by sibling React surfaces (task cards, ActiveAgentsBar, Files back-to-task).
   useEffect(() => {
     const handler = (id) => {
+      openedInRef.current = getState().viewedProject;
       setTaskId(id);
       setTask(null);
       setFeed([]);
@@ -280,6 +283,12 @@ export default function DetailPanel() {
   // --- Fetch task when taskId changes ---
   useEffect(() => {
     if (!taskId || !project) return;
+    // T-543-11: the back button or a link can change the project below the open
+    // panel. The same number is another task there.
+    if (openedInRef.current !== project) {
+      close();
+      return;
+    }
     let cancelled = false;
     const controller = new AbortController();
 

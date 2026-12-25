@@ -72,16 +72,18 @@ async function seed(api, projects, name) {
   write('notes.md', '# Notes\n\nFirst.\n');
   await api('GET', `/projects/${name}/design`); // versions
   fs.rmSync(path.join(context, 'D-003-gone.md'));
-  const { task } = (await api('POST', `/projects/${name}/tasks`, { title: 'Repair the shed' })).body;
+  const { task } = (await api('POST', `/projects/${name}/tasks`, { title: `Repair the shed of ${name}` })).body;
+  assert.equal(task.id, 'T-001', 'the same number in every project');
   return { name, context, write, task: task.id };
 }
 
-/** Timers and requests of the page, and the visibility it believes in. */
+/** Timers of the page, and the visibility it believes in. */
 const instrument = page => page.evaluateOnNewDocument(() => {
   window.timers = new Map();
+  window.hurry = null; // timers of this many milliseconds run at once
   const { setTimeout: set, clearTimeout: clear } = window;
   window.setTimeout = (fn, ms, ...rest) => {
-    const id = set(() => { window.timers.delete(id); fn(...rest); }, ms);
+    const id = set(() => { window.timers.delete(id); fn(...rest); }, ms === window.hurry ? 5 : ms);
     window.timers.set(id, ms);
     return id;
   };
@@ -101,7 +103,7 @@ function driver(page, { base, prefix, asked }) {
     await page.evaluate((target, wanted) => [...document.querySelectorAll(target)].find(node => node.textContent.includes(wanted)).click(), selector, text);
   };
   const d = {
-    page, has, click, asked,
+    page, has, click, asked, prefix,
     // The project list lies over a narrow window until somebody closes it.
     phone: async (narrow) => {
       await page.setViewport(narrow ? PHONE : WIDE);
@@ -176,6 +178,37 @@ function driver(page, { base, prefix, asked }) {
     pathOf: request => (new URL(request.url()).pathname === '/gateway' ? JSON.parse(request.postData() || '{}').params?.path || '' : new URL(request.url()).pathname),
     isSnapshot: request => d.pathOf(request).startsWith('/api/dashboard/snapshot'),
     toast: text => has('.toast', text),
+    // Another address, as after a click on a link in the host or in the page.
+    go: params => page.evaluate((wanted) => {
+      if (window.hostPage) { window.hostPage.open(wanted); return; }
+      history.pushState(null, '', `?${new URLSearchParams({ agentId: 'e2e', ...wanted })}`);
+      dispatchEvent(new PopStateEvent('popstate'));
+    }, params),
+    // The panel with this task, and closing it.
+    panel: title => page.waitForFunction(wanted => [...document.querySelectorAll('[data-detail-panel] *')].some(node => node.textContent === wanted), WAIT, title),
+    closePanel: async () => {
+      await page.evaluate(() => document.querySelector('[data-detail-panel]').previousElementSibling.click());
+      await d.noPanel();
+    },
+    noPanel: () => page.waitForFunction(() => !document.querySelector('[data-detail-panel]'), WAIT),
+    frames: () => page.evaluate(async () => { for (let i = 0; i < 20; i++) await new Promise(requestAnimationFrame); }),
+    // The next request for this path waits: resolves to a function that lets it go on.
+    hold: part => new Promise((resolve) => {
+      d.answer = (request, url) => {
+        if (!url.includes(part)) return false;
+        d.answer = null;
+        resolve(() => request.continue().catch(() => {}));
+        return true;
+      };
+    }),
+    // An answer of the test, in the envelope of the Gateway if it has to be.
+    reply: (request, status, body) => {
+      const text = JSON.stringify(body);
+      const gateway = { status: 200, contentType: 'application/json', body: JSON.stringify({ status, headers: { 'content-type': 'application/json' }, body: text }) };
+      request.respond(prefix ? gateway : { status, contentType: 'application/json', body: text }).catch(() => {});
+      return true;
+    },
+    answer: null, // (request, path) => true if it took care of it
     toastsGone: () => page.evaluate(() => document.querySelectorAll('.toast').forEach(node => node.remove())),
     fits: async selector => assert.deepEqual(await page.evaluate((target) => {
       const wide = [...document.querySelectorAll(`${target}, ${target} *`)].filter((node) => {
@@ -216,6 +249,16 @@ async function searching(d, view, { name, task }, other) {
     await page.keyboard.press('Enter');
     await d.isTab('tasks');
   });
+  await step(`${view}: the topic that is already open starts anew at the top, and the keyboard goes on at its title`, async () => {
+    await d.open({ project: name, topic: 'D-002' });
+    await d.title('Loans');
+    await d.scroll(500);
+    await d.search(`project:${name} loans`);
+    await d.has('[role="option"]', 'Loans');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.activeElement?.matches('.design-topic h1'), WAIT);
+    await d.scrolled(0);
+  });
   await step(`${view}: at 375 pixels a result fits, and arrow keys bring the chosen one into sight`, async () => {
     await d.phone(true);
     await d.search('e');
@@ -230,6 +273,43 @@ async function searching(d, view, { name, task }, other) {
     }));
     await page.keyboard.press('Escape');
     await d.phone(false);
+  });
+}
+
+/** What the search says while the server is still reading topics. */
+async function incomplete(d, view, { name }) {
+  const { page } = d;
+  const notice = '[role="dialog"] [role="status"]';
+  const said = 'still reading design topics';
+  const nothing = { ok: true, tasks: [], total: 0, notes: [], projects: [], topicsPending: true };
+  let asked = 0;
+  await step(`${view}: while topics are missing in the result the search says so and asks again until they are there`, async () => {
+    await d.open({ project: name });
+    let enough = false;
+    d.answer = (request, url) => url.startsWith('/api/search') && (asked += 1) && d.reply(request, 200, enough
+      ? { ...nothing, topicsPending: undefined, topics: [{ project: name, id: 'D-002', title: 'Loans', goal: '', element: null, exact: false }] }
+      : { ...nothing, topics: [] });
+    await d.search('loans');
+    await d.has(notice, said);
+    assert.doesNotMatch(await d.text('[role="dialog"]'), /No tasks/);
+    enough = true;
+    await d.has('[role="option"]', 'Loans');
+    assert.equal(await d.text(notice), '');
+    assert.ok(asked >= 2);
+  });
+  await step(`${view}: it says so after the last try as well`, async () => {
+    await d.open({ project: name });
+    asked = 0;
+    await page.evaluate(() => { window.hurry = 1000; });
+    d.answer = (request, url) => url.startsWith('/api/search') && (asked += 1) && d.reply(request, 200, { ...nothing, topics: [] });
+    await d.search('loans');
+    await page.waitForFunction(() => document.querySelector('[role="dialog"] [role="status"]').textContent && !document.querySelector('[role="dialog"] .animate-spin'), WAIT);
+    const tries = asked;
+    await d.frames();
+    assert.equal(asked, tries, 'it has given up');
+    assert.match(await d.text(notice), new RegExp(said));
+    assert.doesNotMatch(await d.text('[role="dialog"]'), /No tasks/);
+    d.answer = null;
   });
 }
 
@@ -280,14 +360,13 @@ async function links(d, view, { name, task }) {
       await d.open(params);
       await d.toast(`its ${what} is missing or not valid`);
       assert.equal(await page.$('.toast img'), null);
-      assert.ok(await page.evaluate(() => document.querySelector('#content').textContent.length > 0));
+      await page.waitForFunction(() => document.querySelector('#content').textContent.length > 0, WAIT);
     }
   });
   await step(`${view}: a link to a task opens it`, async () => {
     await d.open({ project: name, task });
     await d.isTab('tasks');
-    await d.has('#modalRoot, body', 'Repair the shed');
-    await page.waitForFunction(() => [...document.querySelectorAll('button, h1, h2, h3, div')].some(node => node.textContent === 'Repair the shed' && node.closest('[class*="max-w-[480px]"]')), WAIT);
+    await d.panel(`Repair the shed of ${name}`);
     await d.addressIs({ project: name, task });
   });
 }
@@ -372,17 +451,129 @@ async function goingBack(d, view, { name, task }, other) {
     await d.open({ project: name, topic: 'D-001', element: 'member' });
     await d.at('member');
     await d.click('.md-content p', 'Member line 1.');
-    const go = params => page.evaluate((prefix, wanted) => {
-      if (window.hostPage) { window.hostPage.open(wanted); return; }
-      history.pushState(null, '', `?${new URLSearchParams({ agentId: 'e2e', ...wanted })}`);
-      dispatchEvent(new PopStateEvent('popstate'));
-    }, '', params);
-    await go({ project: name, task });
+    await d.go({ project: name, task });
     await d.isTab('tasks');
     await d.addressIs({ project: name, task });
     await d.back();
     await d.title('Members');
     await d.addressIs({ project: name, topic: 'D-001', element: 'member' });
+  });
+}
+
+/** Every project has a T-001: a link must never open the one of another project. */
+async function sameNumbers(d, view, { name, task }, other) {
+  const { page } = d;
+  const mine = `Repair the shed of ${name}`;
+  await step(`${view}: the same link to a task, followed again after a change of the project, opens the task it names`, async () => {
+    await d.open({ project: name, task });
+    await d.panel(mine);
+    await d.closePanel();
+    const before = await page.evaluate(() => history.length);
+    await d.project(other.name);
+    await d.addressIs({ project: other.name });
+    assert.equal(await page.evaluate(() => history.length), before, 'another project is no step');
+    if (d.prefix) { // the widget is on another page of the host
+      await page.evaluate(() => window.hostPage.leave());
+      await d.go({ project: name, task });
+      await page.evaluate(() => window.hostPage.mount());
+    } else await d.go({ project: name, task });
+    await d.panel(mine);
+    assert.equal(await page.evaluate(() => window.appState.viewedProject), name);
+    await d.addressIs({ project: name, task });
+  });
+  await step(`${view}: after a link to a task, another project and a topic there, back opens no task`, async () => {
+    await d.open({ project: name, task });
+    await d.panel(mine);
+    await d.closePanel();
+    await d.project(other.name);
+    await d.tab('ideas');
+    await d.click('[data-topic="D-002"] button');
+    await d.title('Loans');
+    await d.back();
+    await page.waitForFunction(() => !document.querySelector('.design-topic'), WAIT);
+    await d.frames();
+    assert.equal(await page.$('[data-detail-panel]'), null);
+    assert.equal(await page.evaluate(() => window.appState.viewedProject), other.name);
+    await d.addressIs({ project: other.name });
+  });
+  await step(`${view}: back from a link to a task leaves no task of the other project open`, async () => {
+    await d.open({ project: other.name, topic: 'D-002' });
+    await d.title('Loans');
+    await d.go({ project: name, task });
+    await d.panel(mine);
+    const seen = page.evaluate(wanted => new Promise((resolve) => {
+      new MutationObserver(() => {
+        const panel = document.querySelector('[data-detail-panel]');
+        if (!panel) resolve('closed');
+        else if (panel.textContent.includes(wanted)) resolve('the other task');
+      }).observe(document.body, { subtree: true, childList: true, characterData: true });
+    }), `Repair the shed of ${other.name}`);
+    await d.back();
+    assert.equal(await seen, 'closed');
+    await d.title('Loans');
+    await d.frames();
+    assert.equal(await page.$('[data-detail-panel]'), null);
+  });
+}
+
+/** A newer address counts, also while the page is still on its way to an older one. */
+async function overtaken(d, view, { name }, other) {
+  const { page } = d;
+  await step(`${view}: a link that is overtaken by another one says and changes nothing any more`, async () => {
+    await d.open({ project: name });
+    let held = d.hold('/api/dashboard/snapshot');
+    await d.go({ project: 'nowhere', topic: 'D-002' }); // looks for a newer list of projects
+    let release = await held;
+    await d.go({ project: name, topic: 'D-001' });
+    await d.title('Members');
+    const answered = page.waitForResponse(response => d.isSnapshot(response.request()), WAIT);
+    release();
+    await answered;
+    await d.frames();
+    assert.equal(await page.$('.toast'), null);
+    await d.addressIs({ project: name, topic: 'D-001' });
+
+    await d.open({ project: name });
+    held = d.hold(`/projects/${other.name}/tasks`);
+    await d.go({ project: other.name, topic: 'D-001' });
+    release = await held;
+    held = d.hold(`/projects/${name}/tasks`);
+    await d.go({ project: name, topic: 'D-002' });
+    release();
+    release = await held;
+    await d.frames();
+    assert.deepEqual(await d.address(), { project: name, topic: 'D-002' }, 'the address of the newer link stays');
+    release();
+    await d.title('Loans');
+    assert.equal(await page.evaluate(() => window.appState.viewedProject), name);
+  });
+}
+
+/** What only an address of its own can do. */
+async function ownHistory(d, view, { name }, other) {
+  const { page } = d;
+  await step(`${view}: forward leads to the tab after the topic, although the one before has the same address`, async () => {
+    await d.open({ project: name });
+    await page.evaluate(() => history.replaceState({ ...history.state, kept: 'by somebody else' }, ''));
+    await d.tab('tasks');
+    await d.isTab('tasks');
+    await d.search(`project:${name} loans`);
+    await d.click('[role="option"] button', 'Loans');
+    await d.title('Loans');
+    await d.click('.design-crumbs button', 'Open file');
+    await d.isTab('files');
+    await d.back();
+    await d.title('Loans');
+    await d.forward();
+    await d.isTab('files');
+    await d.back();
+    await d.title('Loans');
+    await d.back();
+    await d.isTab('tasks');
+    assert.equal(await page.evaluate(() => history.state.kept), 'by somebody else');
+    await d.project(other.name);
+    await d.addressIs({ project: other.name });
+    assert.equal(await page.evaluate(() => history.state.kept), 'by somebody else', 'also when the address is replaced');
   });
 }
 
@@ -440,6 +631,24 @@ async function changes(d, view, { name, context, write }) {
     await d.has('.design-topic', 'One more.');
     for (let i = 0; i < 4; i++) await d.look();
     assert.equal(requests('/design/D-002'), topic + 1);
+  });
+  await step(`${view}: a change shows up while somebody types in the search`, async () => {
+    await d.search('nothing');
+    fs.appendFileSync(path.join(context, 'D-002-loans.md'), '\nMeanwhile.\n');
+    await d.look();
+    await d.has('.design-topic', 'Meanwhile.');
+    assert.equal(await page.evaluate(() => document.activeElement.value), 'nothing');
+    await page.keyboard.press('Escape');
+  });
+  await step(`${view}: a change that cannot be read says so and is read by itself a little later`, async () => {
+    let refused = 0;
+    d.answer = (request, url) => url.split('?')[0].endsWith('/design/D-002') && refused === 0 && (refused += 1) && d.reply(request, 500, { error: 'Not now' });
+    fs.appendFileSync(path.join(context, 'D-002-loans.md'), '\nSecond try.\n');
+    await d.look();
+    await d.has('.design-topic [role="alert"]', 'Not now');
+    await d.has('.design-topic', 'Second try.');
+    await page.waitForFunction(() => !document.querySelector('.design-topic [role="alert"]'), WAIT);
+    d.answer = null;
   });
   for (const native of [true, false]) {
     await step(`${view}: the line one reads stays where it is when text is added or removed above, ${native ? 'as it is' : 'in a browser that does not help'}`, async () => {
@@ -505,8 +714,9 @@ async function changes(d, view, { name, context, write }) {
     await d.has('.design-view [role="alert"]', 'D-002 is not there');
     await d.click('.design-view [role="alert"] button', 'Show version');
     await d.has('.is-notices', 'this is a stored version');
-    fs.writeFileSync(file, text);
+    fs.writeFileSync(file, `${text}\nBack again.\n`);
     await d.look();
+    await d.has('.design-topic', 'Back again.');
     await page.waitForFunction(() => document.querySelector('.design-topic') && !document.querySelector('.is-notices')?.textContent.includes('stored version'), WAIT);
     await d.has('.design-crumbs button', 'Open file');
   });
@@ -526,6 +736,11 @@ async function changes(d, view, { name, context, write }) {
     const now = await page.evaluate(wanted => document.querySelector(`[data-topic="${wanted}"]`).getBoundingClientRect().top
       - document.querySelector('.design-scroll-inner').getBoundingClientRect().top, id);
     assert.ok(Math.abs(now - before) <= 2, `moved by ${now - before}`);
+  });
+  await step(`${view}: the ideas are not looked at more often than other tabs`, async () => {
+    await d.click('.design-switch button', 'Ideas');
+    await page.evaluate(() => { window.hurry = 5000; });
+    await page.waitForFunction(() => [...window.timers.values()].some(ms => ms === 20000 || ms === 30000), WAIT);
   });
   await step(`${view}: a text that is being edited under Files is left alone`, async () => {
     await d.open({ project: name, topic: 'D-001' });
@@ -566,12 +781,21 @@ async function main() {
           await instrument(page);
           const asked = [];
           const d = driver(page, { base: at, prefix, asked });
-          page.on('request', request => asked.push(d.pathOf(request).split('?')[0]));
+          await page.setRequestInterception(true);
+          page.on('request', (request) => {
+            const url = d.pathOf(request);
+            asked.push(url.split('?')[0]);
+            if (!d.answer?.(request, url)) request.continue().catch(() => {});
+          });
           page.on('pageerror', error => errors.push(`${view}: ${error.message}`));
           await page.bringToFront();
           await searching(d, view, library, other);
+          await incomplete(d, view, library);
           await links(d, view, library);
           await goingBack(d, view, library, other);
+          await sameNumbers(d, view, library, other);
+          await overtaken(d, view, library, other);
+          if (!prefix) await ownHistory(d, view, library, other);
           if (prefix) await hosted(d, library);
           await changes(d, view, library);
           await page.close();

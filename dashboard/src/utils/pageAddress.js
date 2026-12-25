@@ -5,7 +5,8 @@
  *
  * `{ read(), push(params), replace(params), subscribe(listener) }`. The listener
  * is called when the address changed in another way: the back button, or a link
- * somebody followed.
+ * somebody followed. The browser's own address also keeps the id of a step
+ * beside it, see state/pageHistory.mjs; `history.state` can hold more than that.
  */
 import { ELEMENT_PARAM, FILE_PARAM, PROJECT_PARAM, TAB_PARAM, TASK_PARAM, TOPIC_PARAM } from './pageLink.mjs';
 
@@ -18,13 +19,21 @@ function hrefWith(params) {
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
+const STEP = 'flowboardStep';
+const stateWith = (id) => {
+  const { state } = window.history;
+  return state === null || typeof state === 'object' ? { ...state, [STEP]: id } : state;
+};
+
 const browserAddress = {
   read() {
     const given = new URLSearchParams(window.location.search);
     return Object.fromEntries(NAMES.filter(name => given.has(name)).map(name => [name, given.get(name)]));
   },
-  push(params) { window.history.pushState(null, '', hrefWith(params)); },
-  replace(params) { window.history.replaceState(window.history.state, '', hrefWith(params)); },
+  step: () => window.history.state?.[STEP],
+  mark(id) { window.history.replaceState(stateWith(id), ''); },
+  push(params, id) { window.history.pushState({ [STEP]: id }, '', hrefWith(params)); },
+  replace(params, id) { window.history.replaceState(stateWith(id), '', hrefWith(params)); },
   subscribe(listener) {
     window.addEventListener('popstate', listener);
     return () => window.removeEventListener('popstate', listener);

@@ -5,10 +5,11 @@
  * or leaving a topic is a step in the history of the browser. Everything else,
  * such as the tab, is not in the address and makes no step, as before. What was
  * on screen at each step is kept here, beside the parameters of its address, so
- * that going back leads to the same tab and the same reading position. The
- * browser only says which address it is at now; the nearest step with that
- * address is the one. After a reload there are no steps, and the address alone
- * says where to go.
+ * that going back leads to the same tab and the same reading position. Each step
+ * has an id, which the standalone dashboard keeps in the browser's history. A
+ * host page only says which address it is at now; there the nearest step with
+ * that address is the one, the earlier of two that are equally near. After a
+ * reload there are no steps, and the address alone says where to go.
  */
 import { buildPageParams, ELEMENT_PARAM, PROJECT_PARAM, TOPIC_PARAM } from '../utils/pageLink.mjs';
 
@@ -41,10 +42,12 @@ export function placeOf({ currentTab, viewedProject, design }, scroll = null) {
 export function createPageHistory() {
   let steps = [];
   let at = -1;
+  // Ids of an earlier visit are still in the history of the browser.
+  const visit = Math.random().toString(36).slice(2);
+  let count = 0;
 
-  const step = params => ({ params, place: null });
-  function add(params) {
-    steps = [...steps.slice(0, at + 1), step(params)].slice(-KEPT);
+  function add(params, id) {
+    steps = [...steps.slice(0, at + 1), { id: id || `${visit}-${++count}`, params, place: null }].slice(-KEPT);
     at = steps.length - 1;
   }
 
@@ -52,13 +55,21 @@ export function createPageHistory() {
     get current() { return steps[at] || null; },
     /** What is on screen at the current step. */
     note(place) { if (steps[at]) steps[at].place = place; },
-    push(params) { add(params); },
+    push(params, id) { add(params, id); },
     replace(params) { if (steps[at]) steps[at].params = params; else add(params); },
     /**
      * The browser is at this address now. False if it is the one it was at;
      * otherwise `current` is the step it went to, without a place if it is new.
+     * `id` is the one the browser has for the step, if it has one.
      */
-    arrive(params) {
+    arrive(params, id) {
+      if (id) {
+        const index = steps.findIndex(step => step.id === id);
+        const moved = index !== at;
+        if (index < 0) add(params, id);
+        else at = index;
+        return moved;
+      }
       const key = addressKey(params);
       if (steps[at] && addressKey(steps[at].params) === key) return false;
       for (let distance = 1; distance < steps.length; distance++) {

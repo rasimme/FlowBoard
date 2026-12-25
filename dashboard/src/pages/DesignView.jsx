@@ -24,7 +24,7 @@ const someUnread = ({ topics }) => topics.some(topic => !topic.interpreted);
  */
 export default function DesignView() {
   const { state } = useAppState();
-  const { openDesign, openSpec, showTopic, switchTab } = useDashboard();
+  const { openDesign, openSpec, showTopic, switchTab, watchDesign } = useDashboard();
   const { intent } = useNavigation();
   const project = state?.viewedProject || null;
   const chosen = project && state.design?.project === project ? state.design : null;
@@ -45,6 +45,7 @@ export default function DesignView() {
     if (project && firstView && first.project !== project) setFirst({ project, view: firstView });
   }, [project, firstView, first.project]);
   const view = project ? chosen?.view || firstView : 'ideas';
+  useEffect(() => (view === 'topics' ? watchDesign() : undefined), [view, watchDesign]);
 
   // A new note or a note that was searched for is shown by the canvas.
   const { pendingNewNote, scrollToNote } = intent;
@@ -74,6 +75,7 @@ export default function DesignView() {
             topicId={topicId}
             element={chosen.jump ? chosen.element : null}
             stamp={now}
+            opened={chosen}
             onAllTopics={() => openDesign({})}
             onOpenTopic={openTopic}
             onElementShown={elementShown}
