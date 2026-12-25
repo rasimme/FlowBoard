@@ -4,7 +4,7 @@
 
 A design topic describes what one area of a project should be in the end: why it exists, how it behaves, its limits, screens, parts and decisions. It is a Markdown file `context/D-<number>-<name>.md` in the project. The design says what should be true, tasks say what to do next for it.
 
-**State:** the decision, the format and the agent rules exist, and FlowBoard reads topics: the [design endpoints](../reference/api/design.md) return their elements, relations and notices. Topics are written as ordinary project files. Versions, a reference on the task and a view in the dashboard follow.
+**State:** the decision, the format and the agent rules exist, and FlowBoard reads topics: the [design endpoints](../reference/api/design.md) return their elements, relations and notices. They also create and change topics, keep every version and show what changed between two of them. A reference on the task and a view in the dashboard follow.
 
 ## Why it exists
 
@@ -22,7 +22,9 @@ Without a fixed place, the intended result is spread over chats, tasks, specs an
 
 ## How it works
 
-- The file is the source; the database is only meant to keep earlier versions ([ADR-0049](../adr/0049-design-topics-are-files.md)).
+- The file is the source; the database only keeps versions ([ADR-0049](../adr/0049-design-topics-are-files.md)). They lie in a plain table in `flowboard.db`, like the canvas and for the same reason ([ADR-0025](../adr/0025-canvas-state-in-db.md)): they cannot be rebuilt from the task events and are not part of them.
+- Reading a topic compares the file with the latest version and records a new text. File and database are read in one step, so simultaneous requests record an edit once.
+- Writing records an unread edit on disk first, then replaces file and version together. If the versions cannot be reached, reading goes on and writing is refused.
 - Headings of the third level are elements, labelled links between them are relations. See the [format](../reference/design-topics.md) with a complete [example](../reference/design-topic-example/context/D-002-loans.md).
 - Agents learn from the `design` rule section when to read a topic, how to change one and how to check their result against it. The rules manifest, `/api/status` and the external trigger lead there.
 
@@ -36,8 +38,12 @@ Without a fixed place, the intended result is spread over chats, tasks, specs an
 
 - `docs/project-mode/design.md` — the rule section, registered in `dashboard/rules-api.js`.
 - `dashboard/design-format.mjs` — the format as pure functions, without file access.
-- `dashboard/design-reader.js` — finds and reads the files and checks links and references.
+- `dashboard/design-files.js` — finds the files and reads them safely.
+- `dashboard/design-reader.js` — reads topics and earlier versions, and checks links and references.
+- `dashboard/design-versions.js` — the table, and the rules for a new version and its number. `NO_TASK_REFERENCES` is where the references of tasks connect.
+- `dashboard/design-writer.js` — creates and changes topics.
+- `dashboard/design-changes.mjs` — what changed between two versions, as a pure function.
 - `dashboard/design-parse-host.js`, `design-parse-process.mjs` — parse in a process of their own, with a time and memory budget.
 - `dashboard/design-routes.js` — the endpoints.
-- `dashboard/test-design-format.js` checks format, example and rule against each other; `test-design-topics.js`, `test-design-api.js` and `test-design-limits.js` check the reading.
+- `dashboard/test-design-format.js` checks format, example and rule against each other; `test-design-topics.js`, `test-design-api.js` and `test-design-limits.js` check the reading; `test-design-versions.js`, `test-design-write.js` and `test-design-changes.js` check versions, writing and changes.
 - Related: [Project File Structure](project-file-structure.md), [Lazy Loading](lazy-loading.md).

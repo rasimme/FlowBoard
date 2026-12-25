@@ -209,8 +209,8 @@ async function speed() {
   await timed('every text changed', all, topic(4900, i => `Part ${i}`, i => `${words(i)}.`), r => r.changes.length === 4900);
   await timed('few long elements that share all their words', topic(30, i => `A ${i}`, () => 'same words here '.repeat(1000)),
     topic(30, i => `B ${i}`, i => `${i} ${'same words here '.repeat(1000)}`), r => r.changes.length === 30);
-  await timed('white space in the way of every comparison', topic(20, i => `A ${i}`, i => `${i}${' '.repeat(20000)}x`),
-    topic(20, i => `A ${i}`, i => `${i}${'\t '.repeat(10000)}y`), r => r.changes.length === 20);
+  await timed('white space in the way of every comparison', topic(200, i => `A ${i}`, i => `${i}${' '.repeat(2000)}x`),
+    topic(200, i => `A ${i}`, i => `${i}${'\t '.repeat(1000)}y`), r => r.changes.length === 200);
   await check('elements beyond the limit of the format are not missed', () => {
     const many = topic(5003, i => `Part ${i}`, i => `${i}`);
     assert.deepEqual(brief(diff(many, many.replace('\n5002\n', '\nother\n'))), ['changed topic']);

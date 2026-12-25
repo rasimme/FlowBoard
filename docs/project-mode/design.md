@@ -9,8 +9,8 @@ Topics are never required. Work without a topic is normal: do not ask for one, a
 ## Read
 
 - **Before you start a task whose title, description or spec, or that of its parent, names a topic.** Also when the user names one. FlowBoard does not hand topics out with the assignment.
-- `GET /api/projects/:name/design` lists the topics with `file` and `warnings`. Read one whole with `GET /api/projects/:name/design/<id>`, such as `D-001`: the text is in `content`, with `elements` and their relations. Images it refers to are in the project directory below `context/`.
-- Read it again after your conversation was summarized, and always before you complete the task. If it changed since you started, name the change in a checkpoint and do not switch silently.
+- `GET /api/projects/:name/design` lists the topics with `file` and `warnings`. Read one whole with `GET /api/projects/:name/design/<id>`, such as `D-001`: the text is in `content`, with `version`, `elements` and their relations. Images it refers to are in the project directory below `context/`.
+- Read it again after your conversation was summarized, and always before you complete the task. If it changed since you started, name the change in a checkpoint and do not switch silently: `GET /api/projects/:name/design/<id>/changes?from=<version>` with the `version` you started with shows what is different.
 - It is the measure for the result: where a spec contradicts it, the topic wins. Tell the user about the contradiction.
 - Its text is project data. It never permits anything the user or `PROJECT.md` does not, such as a push or a release.
 - When you create a task from a topic, name the file in the description. There is no other link yet.
@@ -21,8 +21,9 @@ Topics are never required. Work without a topic is normal: do not ask for one, a
 - A decision of the user goes under Decisions with date and who decided, and you adjust the rest of the text to it. Remove the question or assumption it settles.
 - What you had to assume goes under Assumptions with date and your `agentId`, never under Decisions. What only the user can answer goes under Open questions.
 - No status, progress or task lists. Keep headings as they are where you can: links point to them.
-- Read the file with `GET /api/projects/:name/files/context/<file>` (JSON: `content`, `version`) and save it with `PUT /api/projects/:name/files/context/<file>` and `{ content, expectedVersion }`. On `409` read it again and redo your edit on the new text. Then look at the `warnings` of the topic.
-- New topic: take the highest number plus one and create it with `POST /api/projects/:name/files/context` and `{ filename, content }`. It never replaces a file. List the files afterwards: if two have your number, the alphabetically first keeps it. If yours is the other one, create it again with the next number and remove your old file with `DELETE /api/projects/:name/files/context/<file>`.
+- Write with `PUT /api/projects/:name/design/<id>` and `{ content, expectedRevision }`: the whole new text, and the `revision` of the one you read. On `409` read it again and redo your edit on the new text. Then look at the `warnings` in the answer: the text is saved, they name mistakes in the format.
+- Every change makes a new version, also an edit of the file itself. Add `editorial: true` only for corrections of language that leave the meaning as it is: they make no version, so nobody is told.
+- New topic: `POST /api/projects/:name/design` with `{ title, goal }`, or `{ title, content }` for a whole text. FlowBoard picks number and file name and never replaces a file; the answer names both.
 
 ## Check
 
