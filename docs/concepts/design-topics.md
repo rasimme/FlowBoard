@@ -4,7 +4,7 @@
 
 A design topic describes what one area of a project should be in the end: why it exists, how it behaves, its limits, screens, parts and decisions. It is a Markdown file `context/D-<number>-<name>.md` in the project. The design says what should be true, tasks say what to do next for it.
 
-**State:** the decision, the format and the agent rules exist. FlowBoard does not interpret topics yet; they are read and written as ordinary project files. Versions, a reference on the task and a view in the dashboard follow.
+**State:** the decision, the format and the agent rules exist, and FlowBoard reads topics: the [design endpoints](../reference/api/design.md) return their elements, relations and notices. Topics are written as ordinary project files. Versions, a reference on the task and a view in the dashboard follow.
 
 ## Why it exists
 
@@ -35,5 +35,9 @@ Without a fixed place, the intended result is spread over chats, tasks, specs an
 ## Where the code lives
 
 - `docs/project-mode/design.md` — the rule section, registered in `dashboard/rules-api.js`.
-- `dashboard/test-design-format.js` — checks format, example and rule against each other.
+- `dashboard/design-format.mjs` — the format as pure functions, without file access.
+- `dashboard/design-reader.js` — finds and reads the files and checks links and references.
+- `dashboard/design-parse-host.js`, `design-parse-process.mjs` — parse in a process of their own, with a time and memory budget.
+- `dashboard/design-routes.js` — the endpoints.
+- `dashboard/test-design-format.js` checks format, example and rule against each other; `test-design-topics.js`, `test-design-api.js` and `test-design-limits.js` check the reading.
 - Related: [Project File Structure](project-file-structure.md), [Lazy Loading](lazy-loading.md).

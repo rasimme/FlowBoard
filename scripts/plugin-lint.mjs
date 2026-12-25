@@ -76,7 +76,11 @@ const PACKED_SUSPICIOUS_PATTERNS = [
       'scripts/setup.mjs',
       'dashboard/server.js',
       'dashboard/snippets-doctor.js',
-      'dashboard/specify-worker-openclaw.js'
+      'dashboard/specify-worker-openclaw.js',
+      // T-543-2: starts only our own parser script, no shell, no arguments from
+      // outside. A hostile topic file can exhaust memory, and only a process of
+      // its own contains that.
+      'dashboard/design-parse-host.js'
     ])
   },
   {

@@ -106,6 +106,7 @@ const { updateSpawnEnv } = require('./update-env.js');
 const overview = require('./overview.js');
 const github = require('./github.js');
 const { isEditorVisible } = require('./file-visibility.js');
+const { registerDesignRoutes } = require('./design-routes.js');
 const { isDirectLoopbackRequest, isLoopbackHost } = require('./host-utils.js');
 const { createCrossSiteReadGuard, createHostGuard } = require('./host-allowlist.js');
 const { buildStuckNotifications } = require('./stuck-notify.js');
@@ -3930,6 +3931,13 @@ function resolveEditableProjectFile(projectDir, filePath, { forWrite = true } = 
 hzlService.setSpecFileAccess({
   projectDir: projectName => path.join(PROJECTS_DIR, projectName),
   resolve: resolveEditableProjectFile,
+});
+
+// GET /api/projects/:name/design[/:topicId] — design topics, read-only (T-543-2)
+registerDesignRoutes(app, {
+  projectsDir: PROJECTS_DIR,
+  isProjectVisible: projectVisibleToFileApi,
+  resolveFile: resolveEditableProjectFile,
 });
 
 // GET /api/projects/:name/files/{*filePath} — read file content

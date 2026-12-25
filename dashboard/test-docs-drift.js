@@ -4,7 +4,8 @@
  * Mechanical drift tests for the documentation reference layer (T-197-8).
  *
  *   1. Manifest coverage — every app.<verb>('/api/...') in dashboard/server.js
- *      has a matching entry in docs/reference/api-manifest.json, and vice versa.
+ *      and in every route module next to it has a matching entry in
+ *      docs/reference/api-manifest.json, and vice versa.
  *
  *   2. Env-var coverage — every process.env.<NAME> lookup in dashboard/server.js
  *      and hooks/project-context/handler.js has a backticked entry in
@@ -33,6 +34,12 @@ const TOOL_PATHS     = [
   path.join(REPO_ROOT, 'dashboard', 'rate-limiter.js'),
   path.join(REPO_ROOT, 'dashboard', 'host-allowlist.js'),
 ];
+// Modules beside server.js that register endpoints themselves (T-543-2). Found
+// by what they do, so that a new one cannot be forgotten here.
+const ROUTE_PATHS    = fs.readdirSync(path.join(REPO_ROOT, 'dashboard'))
+  .filter(name => /\.(?:js|cjs|mjs)$/.test(name) && !name.startsWith('test-') && name !== 'server.js')
+  .map(name => path.join(REPO_ROOT, 'dashboard', name))
+  .filter(file => /\bapp\.(?:get|post|put|delete|patch)\(\s*['"]\/api\//.test(fs.readFileSync(file, 'utf8')));
 const MANIFEST_PATH  = path.join(REPO_ROOT, 'docs', 'reference', 'api-manifest.json');
 const ENV_DOCS_PATH  = path.join(REPO_ROOT, 'docs', 'reference', 'env-vars.md');
 
@@ -76,10 +83,11 @@ function loadManifestEndpoints() {
   return raw.endpoints.map(e => ({ method: e.method, path: e.path }));
 }
 
-section('manifest coverage — server.js ↔ api-manifest.json');
+section('manifest coverage — server.js + route modules ↔ api-manifest.json');
 {
-  const server   = fs.readFileSync(SERVER_PATH, 'utf8');
-  const inCode   = extractEndpointsFromServer(server);
+  const routes   = [SERVER_PATH, ...ROUTE_PATHS].map(file => fs.readFileSync(file, 'utf8')).join('\n');
+  const inCode   = extractEndpointsFromServer(routes);
+  assert(ROUTE_PATHS.some(file => path.basename(file) === 'design-routes.js'), `route modules are read (${ROUTE_PATHS.map(file => path.basename(file)).join(', ')})`);
   const inDocs   = loadManifestEndpoints();
 
   const codeKeys = new Set(inCode.map(e => `${e.method} ${e.path}`));
@@ -89,11 +97,11 @@ section('manifest coverage — server.js ↔ api-manifest.json');
   const missingInCode = [...docsKeys].filter(k => !codeKeys.has(k)).sort();
 
   if (missingInDocs.length > 0) {
-    console.error('    Endpoints present in server.js but missing in api-manifest.json:');
+    console.error('    Endpoints present in the code but missing in api-manifest.json:');
     for (const k of missingInDocs) console.error(`      - ${k}`);
   }
   if (missingInCode.length > 0) {
-    console.error('    Endpoints present in api-manifest.json but missing in server.js:');
+    console.error('    Endpoints present in api-manifest.json but missing in the code:');
     for (const k of missingInCode) console.error(`      - ${k}`);
   }
 
@@ -156,7 +164,7 @@ section('env-var coverage — server.js + handler.js + tooling ↔ env-vars.md')
 {
   const server   = fs.readFileSync(SERVER_PATH, 'utf8');
   const hook     = fs.readFileSync(HOOK_PATH, 'utf8');
-  const toolSrcs = TOOL_PATHS
+  const toolSrcs = [...TOOL_PATHS, ...ROUTE_PATHS]
     .filter(p => fs.existsSync(p))
     .map(p => ({
       path: p,
