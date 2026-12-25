@@ -132,6 +132,11 @@ async function main() {
         await banner('Not saved.');
         assert.equal(onDisk(), '# Loans\n\nTheirs.\n');
       });
+      await step('looking for changes does not turn a refused save into a mere hint', async () => {
+        await page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/p/files'), POLL);
+        for (let i = 0; i < 20; i++) await settled(); // time for the file view to compare
+        assert.match(await page.$eval('.file-conflict-banner', node => node.textContent), /Not saved\..*Overwrite with my text/);
+      });
       await step('the own text can be copied', async () => {
         await click('.file-conflict-banner button', 'Copy my text');
         await page.waitForFunction(() => window.copied.length === 1, WAIT);
@@ -232,11 +237,7 @@ async function main() {
         await has('.cm-content', 'Back.');
         await has('.cm-content', 'early');
       });
-      await step('looking for changes does not turn a refused save into a mere hint', async () => {
-        await page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/p/files'), POLL);
-        await settled();
-        await banner('Not saved.');
-        await has('.file-conflict-banner button', 'Overwrite with my text');
+      await step('and the file is shown as it is once the own text is given up', async () => {
         await click('.file-conflict-banner button', 'load the file');
         await has('.md-content', 'Written by an agent.');
       });
