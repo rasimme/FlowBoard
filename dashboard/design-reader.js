@@ -218,10 +218,23 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
     };
   }
 
+  // Thousands of references take long together: other requests are answered in
+  // between. `lookup` then finds every one already looked up.
+  async function lookUpFiles(parsed, lookup) {
+    let since = Date.now();
+    for (const reference of filesOf(parsed)) {
+      lookup(reference.path);
+      if (Date.now() - since < 20) continue;
+      await breathe();
+      since = Date.now();
+    }
+  }
+
   // The images among the files a parsed text refers to, looked at. `budget` is
   // the time all topics of one request wait for this together.
   async function lookAtImages(scanned, topicId, state, parsed, lookup, budget) {
     if (!images || !parsed) return { images: [], notices: [] };
+    await lookUpFiles(parsed, lookup);
     const references = filesOf(parsed).map(({ path: written, kind }) => ({ ...lookup(written), kind }));
     const { quote } = await format();
     const started = Date.now();
@@ -301,19 +314,8 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
       }
       const topicFiles = new Map([...topics.values()].flatMap(t => [t.fileName, ...t.duplicates]
         .map(fileName => [`context/${fileName}`, t.id])));
-      // Thousands of references take long together: other requests are answered
-      // in between. resolveTopic then finds every one already looked up.
       const file = fileLookup(projectDir);
-      let since = Date.now();
-      for (const element of loaded.parsed.elements) {
-        for (const reference of element.references) {
-          if (reference.kind === 'code') continue;
-          file(reference.path);
-          if (Date.now() - since < 20) continue;
-          await breathe();
-          since = Date.now();
-        }
-      }
+      await lookUpFiles(loaded.parsed, file);
       const resolved = resolveTopic(loaded.parsed, {
         id: topic.id,
         elementIdsOf: id => linked.get(id),

@@ -157,7 +157,7 @@ async function units() {
 }
 
 /** Reading `design` alone, over throwaway topics, with a parser that can be slow. */
-async function withRequests(fn, { checkMs, writeWaitMs = 1000 } = {}) {
+async function withRequests(fn, { checkMs, writeWaitMs = 1000, onResolve } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-reference-requests-'));
   const context = path.join(root, 'p', 'context');
   fs.mkdirSync(context, { recursive: true });
@@ -165,7 +165,10 @@ async function withRequests(fn, { checkMs, writeWaitMs = 1000 } = {}) {
   const db = new Database(dbPath);
   db.exec('PRAGMA journal_mode=WAL');
   const versions = createDesignVersions({ getDb: () => db, limits: { writeWaitMs } });
-  const resolveFile = (dir, file) => (fs.existsSync(path.join(dir, file)) ? { ok: true, resolved: path.join(dir, file) } : { ok: false, code: 404 });
+  const resolveFile = (dir, file) => {
+    onResolve?.();
+    return fs.existsSync(path.join(dir, file)) ? { ok: true, resolved: path.join(dir, file) } : { ok: false, code: 404 };
+  };
   const reader = createDesignReader({
     projectsDir: root, versions, resolveFile, images: createDesignImages({ resolveFile, versions, settleMs: 0 }),
     limits: { script: path.join(__dirname, 'test-support', 'design-parser-fake.mjs') },
@@ -257,7 +260,9 @@ async function reading() {
 
   await check('nobody joins a text whose time ran out just when it was to be started', () => withRequests(async ({ reader, versions, write }) => {
     write('D-001', LOAN);
-    await reader.identify('p', 'D-001', { patient: true });
+    // Read to the end, so that the parser has nothing to do and asks at once
+    // whether the next text is still wanted, before it is kept for others.
+    await reader.getTopic('p', 'D-001');
     const row = { ...versions.get('p', 'D-001', 1), revision: 'not read yet' };
     const { now } = Date;
     const start = now();
@@ -286,6 +291,17 @@ async function reading() {
     fs.writeFileSync(image, png({ size: 5000 }));
     assert.equal((await reader.getTopic('p', 'D-001')).images[0].replaced, true);
   }));
+  await check('noting thousands of references lets other requests in between', async () => {
+    const count = 10000;
+    let inOneGo = 0, most = 0, all = 0;
+    await withRequests(async ({ ask, reader, write }) => {
+      write('D-001', `${LOAN}\n${Array.from({ length: count }, (_, i) => `- file: [x](i/${i}.png)`).join('\n')}\n`);
+      await ask({ title: 'x', design: { topic: 'D-001' } });
+      while (all < count) { inOneGo = 0; await new Promise(resolve => setImmediate(resolve)); most = Math.max(most, inOneGo); }
+      await reader.getTopic('p', 'D-001');
+    }, { onResolve: () => { inOneGo += 1; all += 1; } });
+    assert.ok(most < count, `${most} files looked up in one go`);
+  });
   await check('edits, tasks and every way of reading at once: all are answered, no version is above the current one', () => withRequests(async ({ ask, context, reader, versions, write }) => {
     fs.writeFileSync(path.join(context, 'x.png'), png());
     const text = n => `${LOAN}\nText ${n}.\n\n- file: [x](x.png)\n\nfake:slow:${n % 5 ? 1 : 60}\n`;
