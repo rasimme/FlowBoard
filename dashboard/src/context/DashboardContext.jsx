@@ -755,6 +755,7 @@ export function DashboardProvider({ children }) {
     const live = getLiveUpdates();
     let running = false;
     let rerun = false;
+    let switched = false; // another project: its first look says nothing about the pace
 
     const scheduleNext = () => {
       if (cancelled || document.hidden) return;
@@ -782,10 +783,15 @@ export function DashboardProvider({ children }) {
       } finally {
         running = false;
       }
+      if (switched) resetPollInterval();
+      switched = false;
       scheduleNext();
     };
 
-    pollNowRef.current = runTick;
+    pollNowRef.current = () => {
+      switched = true;
+      runTick();
+    };
     const unsubscribeLive = live?.subscribe(() => { runTick(); });
 
     const onVisibilityChange = () => {

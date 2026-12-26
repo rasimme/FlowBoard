@@ -919,7 +919,12 @@ async function meanwhile(v, view, { name, ids, P, api, create, take, complete, t
     await v.known(name);
     await v.section(ids.free);
     await v.says('Choose a topic');
-    await page.waitForFunction(() => [...window.timers.values()].filter(ms => ms >= 5000 && ms % 5000 === 0).length === 1, WAIT);
+    // One timer, and that at the first pace: the look after the change does not slow it down.
+    const paces = await page.waitForFunction(() => {
+      const found = [...window.timers.values()].filter(ms => ms >= 5000 && ms % 5000 === 0);
+      return found.length > 0 && found;
+    }, WAIT);
+    assert.deepEqual(await paces.jsonValue(), [v.prefix ? 30000 : 5000]); // a host says itself when something changes
   });
   const editor = '[data-detail-panel] textarea[placeholder="Describe what this task is about"]';
   await step(`${view}: back does not lose a description that is not saved; screen, address and history stay together`, async () => {
