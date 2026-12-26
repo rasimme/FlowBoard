@@ -27,6 +27,7 @@ const LIMITS = Object.freeze({
   ageMs: 24 * 60 * 60 * 1000,    // since a plan last changed
   readMs: 10 * 1000,             // for interpreting the topic
   note: 4000,                    // characters of one request for changes
+  versions: 5,                   // older versions of tasks, the newest ones, each with its difference
   parts: 20,                     // changed parts of a topic named in a conflict
 });
 
@@ -179,6 +180,8 @@ function createDesignPlans({ reader, versions, projectFound, tasks, ask = callAg
   async function differencesSince(project, topicId, { tasks: known, version }) {
     const older = [...new Set(known.filter(task => !task.trashedAt).map(task => task.design.version))].filter(from => from && from < version).sort((a, b) => b - a);
     const [differences, notices] = [[], []];
+    const rest = older.splice(limit.versions);
+    if (rest.length) notices.push(`The tasks have many versions of the topic. What changed since version ${rest.length > 1 ? `${rest.at(-1)} to ${rest[0]}` : rest[0]} was not given to the agent.`);
     for (const from of older) {
       try {
         const { changes } = await reader.getChanges(project, topicId, from, version);
@@ -279,7 +282,7 @@ function createDesignPlans({ reader, versions, projectFound, tasks, ask = callAg
     }
     // Another plan, or somebody by hand: the same work could be there already.
     if (chosen.some(({ action }) => action === 'create')) {
-      const known = new Set(basis.keys.values());
+      const known = new Set(basis.tasks.filter(task => !task.trashedAt).map(task => basis.keys.get(task.id)));
       for (const task of topicTasks(project, topicId)) {
         if (task.trashedAt || known.has(tasks.key(project, task.id))) continue;
         conflicts.push({ kind: 'new-task', task: task.id, fields: [], message: `${task.id} “${task.title}” was added to this topic since.` });

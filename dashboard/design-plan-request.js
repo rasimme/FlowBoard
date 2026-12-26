@@ -25,7 +25,6 @@ const LIMITS = Object.freeze({
 // Characters for each part of the data, before anything is scaled down.
 const ROOM = Object.freeze({ topic: 16000, changes: 16000, tasks: 24000, proposal: 24000 });
 const SCALES = [1, 0.7, 0.5, 0.35, 0.25];
-const CHANGED_VERSIONS = 5;  // the newest versions tasks have, each with its difference
 const FINISHED_CHARS = 600;  // of the description of a task that cannot be changed
 const CUT_CHARS = 300;       // of one that could be, but is too long
 
@@ -71,14 +70,16 @@ const FORM = `Respond with EXACTLY ONE JSON object and nothing else: no markdown
   ]
 }`;
 
-/** The first request, or one that asks for changes to `proposal`. */
-function instructions(notes) {
+/** The first request, or one that follows what the person asked for since. */
+function instructions(notes, hasProposal) {
   if (!notes.length) return RULES;
   // The person's own words, so they stand with the instructions, each on one line.
   const asked = notes.slice(-LIMITS.notes).map((note, i) => `${i + 1}. ${defuseMarker(JSON.stringify(note))}`);
   return [
     RULES, '',
-    'You have made a proposal already, "last-proposal". The person read it and asks for changes, the newest request last:',
+    hasProposal
+      ? 'You have made a proposal already, "last-proposal". The person read it and asks for changes, the newest request last:'
+      : 'The person asks for this, the newest request last:',
     ...asked,
     'Follow them as far as the rules allow. An existing task the person names can be a main task too. Answer with the whole proposal, not only with what is different.',
   ].join('\n');
@@ -160,7 +161,7 @@ const plural = (count, one, more) => `${count} ${count === 1 ? one : more}`;
  */
 async function planRequest(basis, { notes = [], proposal = null } = {}) {
   const { shortenTopic, shortenChanges } = await import('./design-shorten.mjs');
-  const differences = basis.differences.slice(0, CHANGED_VERSIONS);
+  const { differences } = basis;
   let result;
   for (const scale of SCALES) {
     const room = part => Math.floor(ROOM[part] * scale);
@@ -171,7 +172,7 @@ async function planRequest(basis, { notes = [], proposal = null } = {}) {
     }));
     const tasks = describeTasks(basis.tasks, room('tasks'));
     const request = {
-      instructions: instructions(notes),
+      instructions: instructions(notes, Boolean(proposal)),
       data: [
         { label: `design-topic ${basis.topic} version ${basis.version}`, content: topic.content },
         ...changed.map(({ from, entries }) => ({ label: `changes-since-version-${from}`, content: entries.map(json).join('\n') })),
@@ -180,11 +181,9 @@ async function planRequest(basis, { notes = [], proposal = null } = {}) {
       ],
       form: FORM,
     };
-    const older = basis.differences.length - differences.length;
     const notices = [
       topic.truncated && 'The topic is too long for one request, so the agent got a shortened text.',
       changed.some(({ truncated }) => truncated) && 'What changed since the versions of the tasks is too long for one request, so the agent got it shortened.',
-      older && `What changed since ${plural(older, 'older version', 'older versions')} was not given to the agent.`,
       tasks.shortened && `The agent got ${plural(tasks.shortened, 'task', 'tasks')} with a shortened description.`,
       tasks.leftOut && `${plural(tasks.leftOut, 'task', 'tasks')} of this topic did not fit in the request, so the agent does not know about ${tasks.leftOut === 1 ? 'it' : 'them'}.`,
     ].filter(Boolean);
@@ -195,4 +194,4 @@ async function planRequest(basis, { notes = [], proposal = null } = {}) {
   return result;
 }
 
-module.exports = { CHANGED_VERSIONS, LIMITS, planRequest };
+module.exports = { LIMITS, planRequest };

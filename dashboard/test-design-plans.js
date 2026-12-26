@@ -85,17 +85,20 @@ async function requests() {
     assert.match(block(request, 'last-proposal'), /Old row/);
     const many = await planRequest(basis(LOANS), { notes: Array.from({ length: 9 }, (_, i) => `note-${i}`), proposal });
     assert.ok(!many.request.instructions.includes('note-3') && many.request.instructions.includes('note-8'));
+    const after = await planRequest(basis(LOANS), { notes: ['Try again.'], proposal: null });
+    assert.match(after.request.instructions, /The person asks for this, the newest request last:\n1\. "Try again\."/);
+    assert.ok(!after.request.instructions.includes('last-proposal'), 'where there is none');
   });
   await check('what is too long is shortened as for an assignment, and the answer names it', async () => {
     const { request, whole, notices } = await planRequest(basis(`${LOANS}\n## Notes\n\n${'word '.repeat(5000)}`, {
       tasks: [task({ description: 'x'.repeat(LIMITS.description + 1) }), task({ id: 'T-002' }), ...Array.from({ length: 300 }, (_, i) => task({ id: `T-${i + 100}`, status: 'done', changeable: false, finished: true, description: 'y'.repeat(900) }))],
-      differences: Array.from({ length: 7 }, (_, i) => ({ from: 10 - i, changes: [{ kind: 'section', change: 'changed', title: 'Behavior', section: null, before: 'b '.repeat(9000), after: 'a '.repeat(9000) }] })),
+      differences: Array.from({ length: 5 }, (_, i) => ({ from: 10 - i, changes: [{ kind: 'section', change: 'changed', title: 'Behavior', section: null, before: 'b '.repeat(9000), after: 'a '.repeat(9000) }] })),
     }));
     assert.match(block(request, 'design-topic'), /\[FlowBoard: /);
     assert.equal(request.data.filter(({ label }) => label.startsWith('changes-')).length, 5);
     assert.deepEqual([whole.has('T-001'), whole.has('T-002')], [false, true]);
     assert.equal(JSON.parse(block(request, 'tasks').split('\n').find(line => line.includes('"T-001"'))).changeable, false);
-    for (const said of [/topic is too long/, /What changed .* too long/, /2 older versions/, /shortened description/, /did not fit/]) assert.ok(notices.some(notice => said.test(notice)), `${said}`);
+    for (const said of [/topic is too long/, /What changed .* too long/, /shortened description/, /did not fit/]) assert.ok(notices.some(notice => said.test(notice)), `${said}`);
   });
   await check('it always fits in one argument, also where each character takes three bytes', async () => {
     const wide = '\u20ac'.repeat(3900);
@@ -313,6 +316,17 @@ async function proposing() {
       assert.deepEqual([after.state, after.failure.code, after.proposal], ['ready', 'AGENT_REPLY_UNUSABLE', first.proposal]);
       app.answers(entry());
     });
+    await check('of tasks with many versions the agent gets the newest differences, and the answer says so', async () => {
+      for (let days = 9; days > 3; days--) {
+        await add({ title: `Made at ${days}` });
+        await app.write(`${['three', 'four', 'five', 'six', 'seven', 'eight', 'nine'][days - 3]} days`, `${['three', 'four', 'five', 'six', 'seven', 'eight', 'nine'][days - 4]} days`);
+      }
+      fake.forget();
+      const { proposal } = await plan();
+      const sent = [...fake.runs()[0].stdin.matchAll(/<<<DATA_BLOCK changes-since-version-(\d+)/g)].map(([, from]) => Number(from));
+      assert.deepEqual(sent, [1, 2, 3, 4, 5].map(back => proposal.version - back));
+      assert.match(proposal.notices[0].message, /since version 1 to 3 was not given/);
+    });
     await check('requests that make no sense are refused', async () => {
       const { id } = await plan();
       const wrong = [['POST', `${plans}/${id}/revise`, {}, 400, 'NOTE_REQUIRED'], ['POST', `${plans}/${id}/revise`, { note: 'x'.repeat(4001) }, 400, 'NOTE_TOO_LONG'], ['POST', '/projects/p/design/D-009/plans', {}, 404, 'TOPIC_NOT_FOUND'], ['POST', '/projects/q/design/D-001/plans', {}, 404, undefined],
@@ -356,6 +370,7 @@ async function confirming() {
         [true, undefined, version, [['1.1', true, 'Return page'], ['1.2', true, 'Sort the page'], ['1.3', true, 'Label the shelf']], [['1.5', old.id], ['1.4', inherits.id]]]);
       const [a, b, c] = await Promise.all(body.created.map(({ id }) => task(id)));
       assert.deepEqual([a.status, a.agent, a.priority, a.parentId, a.description], ['backlog', null, 'medium', null, 'A page with every loan that ends today.\n\n## Done when\n\n- A loan that ends today is listed.']);
+      assert.deepEqual([a.creationAudit.origin, a.creationAudit.principal], [old.creationAudit.origin, old.creationAudit.principal], 'whoever confirms has created them');
       assert.deepEqual([a.design, b.parentId, b.design, c.parentId, c.priority, c.design], [{ topic: 'D-001', version, pinned: false }, a.id, { topic: 'D-001', version, pinned: false, inheritedFrom: a.id }, main.id, 'high', { topic: 'D-001', version, pinned: false }]);
       const [now, sub] = [await task(old.id), await task(inherits.id)];
       assert.deepEqual([now.title, now.description, now.design, now.priority, now.status], ['Lend a tool for ten days', 'Lend it for ten days.\n\n## Done when\n\n- Ten days.', { topic: 'D-001', version, pinned: false }, 'high', 'backlog']);
@@ -376,6 +391,20 @@ async function confirming() {
       const seen = await app.get(proposed.id);
       assert.deepEqual([seen.state, seen.result.created[0].task.title], ['confirmed', 'Once']);
       for (const [method, action, body] of [['DELETE', ''], ['POST', '/revise', { note: 'x' }]]) assert.equal((await api(method, `${plans}/${proposed.id}${action}`, body)).body.code, 'PLAN_CONFIRMED');
+    });
+    await check('a changed task keeps the part it is about as long as the topic has it, and that it holds on to a version', async () => {
+      const { id } = await add({ title: 'About a part', design: { topic: 'D-001', element: 'return-list' } });
+      await ok('POST', `/projects/p/tasks/${id}/claim`, { agent: 'worker' });
+      await ok('POST', `/projects/p/tasks/${id}/release`, { agent: 'worker' });
+      app.answers(entry({ change: id, title: 'About a part' }));
+      for (const [from, to, element] of [['Everything that is due', 'All that is due', 'return-list'], ['### Return list', '### Due today', undefined]]) {
+        const { version } = await app.write(from, to);
+        const proposed = await plan();
+        assert.equal(proposed.proposal.rows[0].notices.length, element ? 0 : 2, 'the part and the place are gone');
+        assert.equal((await confirm(proposed)).status, 200);
+        assert.deepEqual((await task(id)).design, { topic: 'D-001', version, ...(element ? { element } : {}), pinned: true });
+      }
+      await app.write('### Due today', '### Return list');
     });
     await check('a subtask without its main task is refused', async () => {
       app.answers(entry({ key: 'a', title: 'Main one' }), entry({ key: 'b', title: 'Below it', parent: 'a' }));
@@ -429,6 +458,14 @@ async function confirming() {
       const { status, body } = await confirm(two);
       assert.deepEqual([status, body.conflicts.map(({ kind, task: at }) => [kind, at]), await state()], [409, [['new-task', id]], before]);
     });
+    await check('a task that came back from the trash meanwhile counts as new', async () => {
+      const { id } = await add({ title: 'Thrown away' });
+      await edit(id, { trashedAt: new Date().toISOString() });
+      app.answers(entry({ title: 'While it was away' }));
+      const proposed = await plan();
+      await edit(id, { trashedAt: null });
+      assert.deepEqual((await confirm(proposed)).body.conflicts.map(({ kind, task: at }) => [kind, at]), [['new-task', id]]);
+    });
     await check('the topic was changed, on disk or as a correction: the answer names the part; white space is no change', async () => {
       app.answers(entry({ title: 'After white space' }));
       const spaced = await plan();
@@ -458,6 +495,26 @@ async function confirming() {
       assert.deepEqual([body.created[0].task.structureReview?.reasons, body.updated[0].task.structureReview], [['title_pattern'], null]);
     });
   });
+}
+
+/** Two tasks with one id, as an earlier version could leave them (T-545). */
+async function sharedIds() {
+  console.log('# 4b. a task that shares its id');
+  const kept = path.join(root, 'shared');
+  await withPlans(async (app) => { for (const title of ['One', 'Two']) await app.add({ title }); }, { keep: kept });
+  const db = new Database(path.join(kept, 'flowboard-cache.db'));
+  db.prepare("UPDATE tasks_current SET metadata = json_set(metadata, '$.flowboard.id', 'T-001') WHERE project = 'p'").run();
+  db.close();
+  await withPlans(async (app) => {
+    await check('no task is created below it, and the answer says why', async () => {
+      const { id } = (await app.tasks()).find(task => task.id.includes('.dup_'));
+      app.answers(entry({ parent: id }), entry({ key: 'n2', title: 'Below the other', parent: 'T-001' }));
+      const proposed = await app.plan();
+      assert.deepEqual(proposed.proposal.rows.map(({ parent }) => parent.task), ['T-001']);
+      assert.match(proposed.proposal.notices[0].message, /shares its id with another task/);
+      assert.equal((await app.confirm(proposed)).status, 200);
+    });
+  }, { restartFrom: kept });
 }
 
 // ---------------------------------------------------------------------------
@@ -726,7 +783,7 @@ async function memory() {
 (async () => {
   const only = process.argv[2];
   try {
-    for (const part of [requests, answers, proposing, confirming, interrupted, agents, memory]) if (!only || part.name === only) await part();
+    for (const part of [requests, answers, proposing, confirming, sharedIds, interrupted, agents, memory]) if (!only || part.name === only) await part();
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
