@@ -21,7 +21,7 @@ The state comes from tasks, never from the file. Finished tasks alone do not mak
 
 ## The page
 
-The page has a fixed order, whatever the order in the file: Why, Screens, Behavior, Parts, What goes away, Limits, Decisions, Assumptions, Open questions, then sections FlowBoard does not know. What is not written is left out.
+The page has a fixed order, whatever the order in the file: Why, Screens, Behavior, Parts, What goes away, Limits, Decisions, Assumptions, Open questions, then sections FlowBoard does not know. What is not written is left out, except on the page of a [draft](#start-a-topic).
 
 - **Decisions** were made by people. **Assumptions** were made by agents to keep going, and nobody has decided them yet.
 - Underlined names lead to that part, also in another topic.
