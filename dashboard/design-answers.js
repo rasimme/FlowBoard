@@ -112,6 +112,13 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
     return state.revision === row.after || Boolean(row.written) || Boolean(decisionIn(parsed, row.decision));
   }
 
+  // What a repeated request may claim: nobody can tell a decision that was taken out
+  // from one that has another heading now, so neither is called entered.
+  function asItIs(parsed, id) {
+    const decision = decisionIn(parsed, id);
+    return decision ? { decision, warnings: [] } : { decision: null, warnings: ['The decision was entered before, but it was changed or removed since: the topic has none under that heading. Look at its decisions.'] };
+  }
+
   // --- The topic --------------------------------------------------------------
   async function read(project, topicId) {
     await reader.ready();
@@ -156,7 +163,7 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
     const { state, version, parsed } = found;
     const row = noted(project, topicId, request);
     if (isEntered(row, state, parsed)) {
-      return { decision: decisionIn(parsed, row.decision) || { id: row.decision, title: null }, version: row.version || version, revision: state.revision, warnings: [], repeated: true };
+      return { ...asItIs(parsed, row.decision), version: row.version || version, revision: state.revision, repeated: true };
     }
     if (typeof expectedRevision !== 'string' || !expectedRevision) {
       throw refusal(400, 'TOPIC_REVISION_REQUIRED', 'expectedRevision is required: the revision of the text the answer is about', { revision: state.revision, version });
@@ -175,7 +182,7 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
   }
 
   const said = ({ decision, version, revision, warnings, repeated }) => ({
-    decision: { id: decision.id, title: decision.title }, version, revision, warnings, ...(repeated ? { repeated } : {}),
+    decision: decision && { id: decision.id, title: decision.title }, version, revision, warnings, ...(repeated ? { repeated } : {}),
   });
 
   // --- The task ---------------------------------------------------------------
@@ -210,7 +217,10 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
 
   async function accept(project, topicId, { target, expectedRevision }) {
     const { deviation, design } = questionFor(project, topicId, { kind: 'accept', target });
-    if (!deviation) return { decision: design.decision, version: design.version, repeated: true, warnings: [] };
+    if (!deviation) {
+      const { parsed, state } = await read(project, topicId);
+      return said({ ...asItIs(parsed, design.decision?.id), version: design.version, revision: state.revision, repeated: true });
+    }
     const { task, version, element, scope, note: report } = deviation;
     const entered = await enter(project, topicId, requestOf(target), {
       kind: 'accept',
@@ -225,7 +235,10 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
     }
     const { decision } = answer;
     try {
-      answerOnTask(project, still, `What this task built counts: the design has it as a decision now (${nameReference({ topic: topicId, version: answer.version })}${decision.title ? `, “${decision.title}”` : ''}).`,
+      const where = nameReference({ topic: topicId, version: answer.version });
+      answerOnTask(project, still, decision
+        ? `What this task built counts: the design has it as a decision now (${where}${decision.title ? `, “${decision.title}”` : ''}).`
+        : `What this task built counts. The decision was entered in the design (${where}), but it was changed or removed there since.`,
         { project, topic: topicId, answer: 'accept', decision, version: answer.version });
     } catch {
       throw refusal(503, 'ANSWER_NOT_SAVED', 'The decision is in the topic, but the answer was not saved on the task. Send the request again: nothing is entered twice',

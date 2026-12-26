@@ -7,7 +7,7 @@ import { useDesignData } from '../../hooks/useDesignData.js';
 import { leaveScroll, useScrollMemory } from '../../hooks/useScrollMemory.js';
 import { copyText } from '../../utils/clipboard.js';
 import { copyablePath, dateOf, fileAction, isPending, pageSections, projectPath, readNotice, slug, stateSentence, withExplanations } from '../../utils/designTopics.mjs';
-import { pointsOf } from '../../utils/designPoints.mjs';
+import { pointsOf, pointsWithoutFile } from '../../utils/designPoints.mjs';
 import { lastChecked, tasksOfTopic } from '../../utils/designTasks.mjs';
 import { showToast } from '../../utils/toast.js';
 import ChangesDialog from './ChangesDialog.jsx';
@@ -166,7 +166,7 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
   });
   // Its buttons are gone with the next answer: the keyboard goes on in their section.
   useEffect(() => {
-    if (!settledIn.current || document.activeElement !== document.body) return;
+    if (!topic || !settledIn.current || document.activeElement !== document.body) return;
     const section = [...scrollRef.current.querySelectorAll('[data-section]')].find(({ dataset }) => dataset.section === settledIn.current);
     settledIn.current = null;
     (section || titleRef.current).focus({ preventScroll: true });
@@ -218,6 +218,7 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
 
   if (!topic) {
     const gone = error?.code === 'TOPIC_NOT_FOUND';
+    const waiting = gone ? pointsWithoutFile(error.deviations || []) : [];
     return (
       <>
         {crumbs}
@@ -231,6 +232,7 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
             {error.version ? 'Its file was deleted or renamed. FlowBoard kept the text of its versions.' : 'There is no file for this topic in context/.'}
           </Alert>
         )}
+        {waiting.length > 0 && <ScrollArea className="design-scroll mt-3" innerClassName="design-scroll-inner"><div className="design-side"><DeviationPanels project={project} points={waiting} /></div></ScrollArea>}
         {error && !gone && <Alert variant="error" title={`${topicId} cannot be shown`} action={retry}>{error.message}</Alert>}
       </>
     );

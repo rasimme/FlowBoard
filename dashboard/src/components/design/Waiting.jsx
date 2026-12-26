@@ -32,12 +32,13 @@ export default function Waiting({ project, data, onChanged, onOpenTopic, onOpenT
     settledHere.current = true;
     onChanged();
   });
-  // The row of what was settled is gone with the next answer, and the focus with it.
+  // The row of what was settled is gone with the next answer, and the focus with it. A
+  // dialog that is open keeps the focus itself.
   useEffect(() => {
-    if (!settledHere.current || document.activeElement !== document.body) return;
+    if (chosen || !settledHere.current || document.activeElement !== document.body) return;
     settledHere.current = false;
     headingRef.current.focus({ preventScroll: true });
-  }, [data]);
+  }, [data, chosen]);
 
   const isThere = useCallback((topic, key) => {
     const found = (data?.topics || []).find(({ id }) => id === topic);

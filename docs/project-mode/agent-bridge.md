@@ -53,6 +53,7 @@ Use `claim` for one specific task: a handoff package, a task the user names, or 
 - A missing description or spec blocks nothing. `mayBelongToAnotherTask: true` means: check that the spec fits before you follow it.
 - **Re-read it after your conversation was summarized, and again before you complete the task:**
   `GET /api/projects/:name/tasks/:id/handoff?format=json` returns the current version in `assignment`, has no side effect and works in every status. Claiming your running task again returns it too and renews the lease. This includes the design topic: `design.content` is the version your task holds on to, `design.changes` what is newer.
+- `sentBack` is there after the user rejected a deviation from a design topic: `topic` and `reason`. Work from it, also if the task refers to another topic now.
 - It holds no comments or checkpoints: read `GET …/tasks/:id/comments` and `…/checkpoints` when you claim or resume. Comments are steering signals, not chat.
 
 ### Lifecycle

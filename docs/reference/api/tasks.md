@@ -630,6 +630,8 @@ The assignment can be re-read at any time, always in its current version, with `
 
 `parent` is `null` for a top-level task, `spec` is `null` without a spec link. A linked spec that cannot be read has `content: null` and `missing: true`; nothing is blocked by either. A spec over 10,000 characters is shortened: `content` ends with a note naming the URL of the whole file, and the object adds `truncated: true`, `totalChars` and `fullTextUrl`. A spec whose link is in doubt because the task id is or was shared (see *Specs of a shared id*) has `mayBelongToAnotherTask: true`, and its `content` starts with a note saying so; so does `spec` in the JSON handoff.
 
+`sentBack: { topic, reason, at }` is only there while the task is open again because the user kept the design after a [deviation](design.md#post-apiprojectsnamedesigntopicidanswers) (T-543-17), whatever topic the task refers to by now, or none. `project` is added if the task has moved to another one since. It is gone once the task is completed again.
+
 `design` is the [design topic](design.md) the task refers to, `null` without one. Another topic of the parent is in `parent.design`; the field is absent there if the parent has none or the same one.
 
 ```json
@@ -652,7 +654,6 @@ The assignment can be re-read at any time, always in its current version, with `
 - `content` over 16,000 characters is shortened, `truncated` is `true` then. Goal, the element of the reference, Behavior, Limits and Decisions share the room, the rest follows as far as it fits. Every place where something is missing has a note with an address that returns the whole text. A text FlowBoard cannot interpret is cut at the end. `changes` has the same limit: long texts are cut in place, entries that do not fit are counted in its `warnings`, and `url` returns all of it.
 - `screens` are the images of the elements: `path` is absolute on the host FlowBoard runs on, `url` returns the image through the API. Missing images and those outside `context/` are named in `warnings`. The first 100 are looked at, for 0.3 seconds at most, and the list ends after 16,000 characters; `warnings` says how many are not listed.
 - `element` and `inheritedFrom` are only there if the reference has them.
-- `sentBack: { reason, at }` is only there while the task is open again because the user kept the design after a [deviation](design.md#post-apiprojectsnamedesigntopicidanswers) (T-543-17). It is gone once the task is completed again.
 - `warnings` says what is wrong or missing: no such topic, a file that is gone, an element the text does not have, the text of a held version that is lost (the current one is delivered instead), a version that could not be noted, or mistakes in the format, such as an image that is no reference. At most 20 are listed.
 
 The topic never keeps a task from being claimed, started or handed on. Interpreting it is waited for 2 seconds at most, a locked database 1 second for reading the version and 1 second for noting it. Without the version nothing is held, `warnings` says so, and the next claim makes up for it.

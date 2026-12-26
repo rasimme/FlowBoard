@@ -6,7 +6,7 @@ const os = require('os');
 const { parseQuery, rankTasks } = require('./smart-search');
 const { DEFAULT_DASHBOARD_PORT } = require('./flowboard-url.cjs');
 const { buildAssignment, closeOpenFence, delimitParentBlock, doubtfulSpecNote, oversizedSpecNote } = require('./task-assignment.js');
-const { completionField, completionNotes, topicSection } = require('./design-handoff.js');
+const { completionField, completionNotes, sentBackSection, topicSection } = require('./design-handoff.js');
 const { createDeviations } = require('./design-deviations.js');
 const designFeedback = require('./design-feedback.js');
 const {
@@ -3840,8 +3840,9 @@ function getAnswer(questionId) {
 }
 
 /**
- * T-543-17: why the user sent a task back that deviated from the design, `{ reason, at }`,
- * or null: only until the task is completed again.
+ * T-543-17: why the user sent a task back that deviated from the design, `{ topic, reason,
+ * at }`, or null: only until the task is completed again. The task can refer to another
+ * topic by now, or to none. `project` is there if it has moved since.
  */
 function getSentBack(project, flowboardId) {
   const row = _eventsDb.prepare(`SELECT id, timestamp, data FROM events WHERE task_id = ? AND +type = 'comment_added'
@@ -3849,7 +3850,9 @@ function getSentBack(project, flowboardId) {
     AND NOT EXISTS (SELECT 1 FROM events AS later WHERE later.task_id = events.task_id AND later.id > events.id
       AND later.type = 'status_changed' AND json_extract(later.data, '$.to') = 'done')
     ORDER BY id DESC LIMIT 1`).all(_fbToUlid.get(`${project}:${flowboardId}`) ?? null)[0];
-  return row ? { reason: safeJson(row.data).design.reason, at: row.timestamp } : null;
+  if (!row) return null;
+  const { project: from, topic, reason } = safeJson(row.data).design;
+  return { topic, ...(from === project ? {} : { project: from }), reason, at: row.timestamp };
 }
 
 /**
@@ -4985,6 +4988,7 @@ function buildHandoffMarkdown(project, flowboardId, options = {}) {
 
   if (assignment.spec) pushSpec(lines, '## Spec', assignment.spec);
 
+  if (assignment.sentBack) lines.push(...sentBackSection(assignment.sentBack));
   if (assignment.design) lines.push(...topicSection(assignment.design, 'Design Topic'));
 
   // Delimited, so headings inside the parent's texts cannot pass for this

@@ -71,6 +71,9 @@ export const dropAnswer = id => change(id, NOTHING);
 const WITH_TEXT = new Set(['reopen', 'decide', 'answer']);
 
 const GONE = new Set(['POINT_SETTLED', 'POINT_NOT_FOUND', 'TOPIC_NOT_FOUND']);
+// What FlowBoard says itself when it failed and has written nothing. Any other failure
+// can come from in between, such as the Gateway, after the answer was saved.
+const NOT_WRITTEN = new Set(['TOPIC_WRITE_FAILED', 'VERSIONS_UNAVAILABLE', 'TASK_NOT_REOPENED']);
 
 /** What an answer that is no success means for the form. */
 function problemOf(status, body, kind) {
@@ -81,17 +84,18 @@ function problemOf(status, body, kind) {
   // The server knows the request, and the next one has to be the same.
   if (code === 'ANSWER_NOT_SAVED') return { problem: { type: 'unfinished', message: kind === 'accept' ? 'The design has the decision, but the task does not know it yet. Try again: nothing is entered twice.' : message } };
   // An answer from in between, or none at all: nobody knows.
-  if (!status || (status >= 500 && !/^[A-Z_]+$/.test(code)) || !message) return { problem: { type: 'unknown' } };
+  if (!status || (status >= 500 && !NOT_WRITTEN.has(code)) || !message) return { problem: { type: 'unknown' } };
   return { problem: { type: 'refused', message }, sent: null };
 }
 
 /** What to say about a success, also to somebody who is elsewhere by now. */
-function told(project, { about }, { task, reopened, decision }) {
+function told(project, { about }, { kind, task, reopened, decision }) {
   const where = getCurrentProject() === project ? '' : ` in ${project}`;
-  if (!decision) {
+  if (kind === 'reopen') {
     const name = task && !/\.dup_/.test(task.id) ? task.id : 'The task';
     return reopened === false ? `${name}${where} was open already. It has your reason now.` : `${name}${where} is open again, with your reason.`;
   }
+  if (!decision) return `The decision was added to “${about.topic}”${where} before, but it was changed or removed there since. Look at it.`;
   return `Added to the decisions of “${about.topic}”${where}.`;
 }
 
@@ -120,7 +124,7 @@ export async function sendAnswer(project, point, kind, { again = false } = {}) {
   } catch { /* no answer, or half of one */ }
   if (res?.ok && body?.ok) {
     change(id, NOTHING);
-    showToast(told(project, { about }, body), 'success');
+    showToast(told(project, { about }, body), body.kind !== 'reopen' && !body.decision ? 'warn' : 'success');
     if (getCurrentProject() === project) refreshTasks(project);
   } else {
     const { problem, ...rest } = problemOf(res?.ok ? 0 : res?.status, body, kind);

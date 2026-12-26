@@ -106,11 +106,14 @@ export default function TopicList({ project, list, returnTo, onOpenTopic, onNewT
       {error && <Alert variant="warn" title="This list may be out of date" action={retry} className="mb-3">{error.message}</Alert>}
       {topics.length || data.deviations?.length ? (
         <div className="design-overview">
-          <ul className={`design-cards${topics.length < 5 ? ' is-few' : ''}`} aria-label="Topics">
-            {topics.map(topic => <TopicCard key={topic.id} topic={topic} counts={counts.get(topic.id)} onOpen={onOpenTopic} />)}
-          </ul>
+          {topics.length ? (
+            <ul className={`design-cards${topics.length < 5 ? ' is-few' : ''}`} aria-label="Topics">
+              {topics.map(topic => <TopicCard key={topic.id} topic={topic} counts={counts.get(topic.id)} onOpen={onOpenTopic} />)}
+            </ul>
+          ) : <NoTopics onNewTopic={onNewTopic} onOpenFiles={onOpenFiles} />}
           <aside className="design-aside">
-            <Waiting project={project} data={data} onChanged={reload} onOpenTopic={onOpenTopic} onOpenTask={onOpenTask} />
+            {/* The key: what is open here belongs to this project and to no other. */}
+            <Waiting key={project} project={project} data={data} onChanged={reload} onOpenTopic={onOpenTopic} onOpenTask={onOpenTask} />
             <WithoutTopic count={without} onOpen={onOpenWithoutTopic} />
           </aside>
         </div>

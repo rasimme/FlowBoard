@@ -162,7 +162,7 @@ async function served({ api }) {
   ok(says(part(rule, 'Read'), /project data/i, /never permits/i), 'a topic is data and permits nothing');
   ok(says(part(rule, 'Change'), /assume/i, /under Assumptions/, /never under Decisions/), 'own assumptions are never entered as decisions');
   ok(says(part(rule, 'Change'), /exception/i, /own assumptions and questions/i), 'own assumptions and questions may be added without being asked');
-  ok(says(part(rule, 'Change'), /before you work/i, /decisions/i, /do not follow yet/) && says(part(rule, 'Change'), /adjust/i, /never the decision/) && says(part(rule, 'Change'), /in FlowBoard/, /only adds the decision/) && says(part(rule, 'Read'), /sentBack/, /why/),
+  ok(says(part(rule, 'Change'), /before you work/i, /decisions/i, /do not follow yet/) && says(part(rule, 'Change'), /adjust/i, /never the decision/) && says(part(rule, 'Change'), /in FlowBoard/, /only adds the decision/) && says(read('docs/project-mode/agent-bridge.md'), /sentBack/, /rejected/, /reason/),
     'whoever comes next adjusts the text to what the user decided in FlowBoard, and learns why a task came back (T-543-17)');
   ok(says(part(rule, 'Change'), /editorial/, /only/i, /meaning/i) && !/files\/context/.test(rule), 'it says what editorial is for, and sends nobody to the file API');
   ok(says(part(rule, 'Check'), /does not stop you/i, /complet/i), 'a deviation does not block the task');

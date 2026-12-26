@@ -31,7 +31,7 @@ export async function readDesign(url, { signal, timeoutMs } = {}) {
   let body = null;
   try { body = JSON.parse(text); } catch { /* said below */ }
   if (res.ok && body) return { text, data: body };
-  return { error: { status: res.status, code: body?.code, version: body?.version, message: body?.error || `FlowBoard answered with an error (${res.status}).` } };
+  return { error: { status: res.status, code: body?.code, version: body?.version, deviations: body?.deviations, message: body?.error || `FlowBoard answered with an error (${res.status}).` } };
 }
 
 /**

@@ -49,6 +49,9 @@ export function pointsOf(topic) {
   };
 }
 
+/** The deviations from a topic that has no file any more. */
+export const pointsWithoutFile = deviations => deviations.map(deviation => deviationPoint(deviation, null));
+
 /**
  * What waits in a project: `needs` are the deviations, the newest first, then the
  * questions in the order of the topics. `without` are deviations whose topic has no
@@ -56,7 +59,7 @@ export function pointsOf(topic) {
  */
 export function waitingIn({ topics = [], deviations: without = [] } = {}) {
   const all = topics.map(pointsOf);
-  const deviations = [...all.flatMap(points => points.deviations), ...without.map(deviation => deviationPoint(deviation, null))]
+  const deviations = [...all.flatMap(points => points.deviations), ...pointsWithoutFile(without)]
     .sort((a, b) => b.target - a.target);
   return { needs: [...deviations, ...all.flatMap(points => points.questions)], assumed: all.flatMap(points => points.assumptions) };
 }

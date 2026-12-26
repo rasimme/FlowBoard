@@ -46,9 +46,10 @@ function Problem({ problem, typed }) {
 /**
  * The answers to one point, and the field for those that need words. `open` is the
  * answer whose field is there from the start. `gone` says that the point is not in
- * the topic any more; what was typed can still be read then.
+ * the topic any more; what was typed can still be read then. `explained`: say what the
+ * answers to a deviation do.
  */
-export function PointForm({ project, point, open = null, gone = false }) {
+export function PointForm({ project, point, open = null, gone = false, explained = false }) {
   const id = answerId(project, point);
   const { kind: chosen, text, sent, waiting, problem } = useAnswer(id);
   const kind = FIELDS[chosen] ? chosen : open;
@@ -89,6 +90,12 @@ export function PointForm({ project, point, open = null, gone = false }) {
           {type === 'assumption' && <Button {...outline} aria-expanded={kind === 'decide'} onClick={() => choose('decide')}>Decide differently</Button>}
           {type === 'question' && <Button {...outline} onClick={() => choose('answer')}>Answer</Button>}
         </div>
+      )}
+      {type === 'deviation' && explained && !gone && (
+        <ul className="design-answers">
+          {accept && <li><strong>Update design</strong>: what the task built becomes a decision in the topic, the rest of its text stays as it is for now.</li>}
+          {reopen && <li><strong>Keep design</strong>: {working ? 'whoever works on the task gets your reason.' : 'the task goes back to work with your reason.'}</li>}
+        </ul>
       )}
       {type === 'deviation' && limitOf(point) && <p className="design-hint">{limitOf(point)}</p>}
       {type === 'deviation' && reopen && working && <p className="design-hint">{deviation.task.sharesId ? 'The task' : deviation.task.id} is open again already.</p>}
@@ -133,7 +140,7 @@ export function Deviation({ project, point, gone, titled = true }) {
         ? <p className="design-note" tabIndex={deviation.note.length > 600 ? 0 : undefined}>{deviation.note}</p>
         : <p>The agent did not say what is different. The comments of the task may.</p>}
       <p className="design-hint">{reportedBy(deviation)}</p>
-      <PointForm project={project} point={point} gone={gone} />
+      <PointForm project={project} point={point} gone={gone} explained={!titled} />
     </>
   );
 }
@@ -199,11 +206,24 @@ const LISTED_AT_FIRST = 20;
 /** Assumptions of agents, each with its answers. A settled one goes, the others stay. */
 function Assumptions({ project, points, onOpenTopic }) {
   const [shown, setShown] = useState(LISTED_AT_FIRST);
-  if (!points.length) return <p role="status">Nothing is left to confirm.</p>;
+  const listRef = useRef(null);
+  const settledAt = useRef(null); // the place in the list of the one settled last
+  const isAt = (topic, key) => points.findIndex(point => point.topic === topic && point.key === key);
+  useSettled(project, (topic, key) => { settledAt.current = { topic, key, index: isAt(topic, key) }; });
+  // Its buttons go with the next answer: the keyboard goes on at the one after it.
+  useEffect(() => {
+    const { topic, key, index } = settledAt.current || {};
+    if (!topic || isAt(topic, key) !== -1) return;
+    settledAt.current = null;
+    if (document.activeElement !== document.body) return;
+    const next = listRef.current.children[Math.min(index, listRef.current.children.length - 1)];
+    (next?.querySelector('.design-point-form button') || listRef.current).focus();
+  }, [points]);
+  if (!points.length) return <p ref={listRef} role="status" tabIndex={-1}>Nothing is left to confirm.</p>;
   return (
     <>
       <p className="design-hint">Agents assumed this to keep going. Nobody has decided it yet.</p>
-      <ul className="design-point-list">
+      <ul className="design-point-list" ref={listRef}>
         {points.slice(0, shown).map(point => (
           <li key={`${point.topic} ${point.key}`}>
             <button type="button" className="design-link is-quiet" onClick={() => onOpenTopic(point.topic, 'assumptions')}>{point.topicTitle}</button>

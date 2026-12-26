@@ -86,7 +86,7 @@ Finished tasks alone never make a topic `checked`. A version with the same text 
 
 ## GET /api/projects/:name/design/:topicId
 
-`topicId` is read like a link: `D-2` is `D-002`. `404` with `code: "TOPIC_NOT_FOUND"` if there is no such topic. If only its file is gone, the answer has the `version` its stored texts go up to.
+`topicId` is read like a link: `D-2` is `D-002`. `404` with `code: "TOPIC_NOT_FOUND"` if there is no such topic. If only its file is gone, the answer has the `version` its stored texts go up to, and in both cases the open `deviations` from it.
 
 The response has the fields of a list entry and these:
 
@@ -184,7 +184,7 @@ Settle one point that waits for the user (T-543-17): `{ kind, target, text?, exp
 | `kind` | `target` | `text` | What happens |
 |---|---|---|---|
 | `accept` | `id` of a deviation | – | What was built counts: a decision with date, task, the report of the agent and the part it is about. The task stays as it is. |
-| `reopen` | `id` of a deviation | the reason | The topic stays. A task in `review`, `done` or `archived` goes back to `in-progress`; one that is being worked on stays with whoever holds it. The next [assignment](tasks.md#assignment) has the reason in `design.sentBack`. |
+| `reopen` | `id` of a deviation | the reason | The topic stays. A task in `review`, `done` or `archived` goes back to `in-progress`; one that is being worked on stays with whoever holds it. The next [assignment](tasks.md#assignment) has topic and reason in `sentBack`. |
 | `confirm` | `id` of an assumption | – | The assumption becomes a decision in its own words. |
 | `decide` | `id` of an assumption | the decision | The decision takes its place. |
 | `answer` | `id` of an open question | the answer | The question becomes a decision under the same heading, so links to it still work. What was written below it stays there. |
@@ -192,7 +192,7 @@ Settle one point that waits for the user (T-543-17): `{ kind, target, text?, exp
 - `expectedRevision` is the `revision` of the text the answer is about, as for [`PUT`](#put-apiprojectsnamedesigntopicid). `reopen` changes no file and needs none.
 - `text` has up to 10,000 characters and is plain text, like the report of the agent: Markdown in it is escaped where it would act.
 - A decision goes to the end of Decisions, dated in UTC like every date FlowBoard writes. Nothing else in the file changes, and no notice is new. An empty section stays; the rest of the text is for the next agent to adjust.
-- **Sending a request again is safe**, also after a crash, with an old `expectedRevision`, or at the same time: nothing is entered twice, and the answer has `repeated: true`. What was missing is done, such as the answer on the task.
+- **Sending a request again is safe**, also after a crash, with an old `expectedRevision`, or at the same time: nothing is entered twice, and the answer has `repeated: true`. What was missing is done, such as the answer on the task. If the decision was changed or removed since, `decision` is `null` and `warnings` says so: nobody can tell one that was taken out from one with another heading.
 
 ```json
 {

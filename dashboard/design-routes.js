@@ -128,7 +128,12 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
       res.json(await withStandings(name, () => reader.getVersion(name, topicId, versionNumber(version, 'version'))));
       return;
     }
-    const topic = await withStandings(name, () => reader.getTopic(name, topicId));
+    const topic = await withStandings(name, () => reader.getTopic(name, topicId)).catch(async (error) => {
+      if (error.code !== 'TOPIC_NOT_FOUND') throw error;
+      // Its deviations wait all the same, and can still be sent back.
+      const id = await reader.topicId(topicId);
+      throw refusal(404, error.code, error.message, { ...error.details, deviations: taskDeviations(name).filter(deviation => deviation.topic === id) });
+    });
     withDeviations(name, [topic]);
     res.json(topic);
   }));

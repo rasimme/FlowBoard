@@ -243,15 +243,33 @@ async function reopening() {
       const { body } = await reopen(question);
       assert.deepEqual([body.task.status, body.task.completed, body.reopened], ['in-progress', null, true], 'also when it was approved');
       const { assignment } = await act(id, 'claim');
-      assert.equal(assignment.design.sentBack.reason, 'Fourteen days, please.');
+      assert.deepEqual([assignment.sentBack.topic, assignment.sentBack.reason, assignment.sentBack.project], ['D-001', 'Fourteen days, please.', undefined]);
       const started = await ok('POST', '/workflows/start', { agent: AGENT, project: 'p' });
-      assert.equal(started.assignment.design.sentBack.reason, 'Fourteen days, please.');
+      assert.equal(started.assignment.sentBack.reason, 'Fourteen days, please.');
       const handoff = await ok('GET', `${tasks}/${id}/handoff?agentId=${AGENT}`);
-      assert.match(handoff, /### Sent Back by the User\n[^\n]*\n> Fourteen days, please\./);
+      assert.match(handoff, /## Sent Back by the User\n[^\n]*design topic `D-001`[^\n]*\n> Fourteen days, please\./);
       await act(id, 'complete', { design: { result: 'matches', version: 1, note: 'test 4' } });
       await act(id, 'reject', { actor: 'user', reason: 'typo' });
-      assert.equal((await act(id, 'claim')).assignment.design.sentBack, undefined);
+      assert.equal((await act(id, 'claim')).assignment.sentBack, undefined);
       await act(id, 'complete', {});
+    });
+    await check('the reason names its topic, also if the task refers to another one or to none by now, or is in another project', async () => {
+      await ok('POST', '/projects/p/design', { title: 'Members' });
+      for (const design of [{ topic: 'D-002' }, null]) {
+        const { id, question } = await deviate();
+        await reopen(question);
+        await ok('PUT', `${tasks}/${id}`, { design });
+        const { assignment } = await act(id, 'claim');
+        assert.deepEqual([assignment.design?.topic ?? null, assignment.sentBack.topic, assignment.sentBack.reason], [design?.topic ?? null, 'D-001', 'Fourteen days, please.']);
+        assert.match(await ok('GET', `${tasks}/${id}/handoff?agentId=${AGENT}`), /deviated from design topic `D-001`[^\n]*\n> Fourteen days, please\./);
+        await act(id, 'complete', {});
+      }
+      await ok('POST', '/projects', { name: 'away' });
+      const { id, question } = await deviate();
+      await reopen(question);
+      const { task: moved } = await ok('POST', `${tasks}/${id}/move`, { toProject: 'away' });
+      const { assignment } = await ok('POST', `/projects/away/tasks/${moved.id}/claim`, { agent: AGENT });
+      assert.deepEqual([assignment.sentBack.project, assignment.sentBack.topic, assignment.design], ['p', 'D-001', null]);
     });
     await check('another agent has it already: it keeps it, and the answer is there', async () => {
       const { id, question } = await deviate();
@@ -314,7 +332,9 @@ async function reopening() {
       const text = app.text();
       fs.rmSync(app.file);
       const { topics, deviations } = await app.list();
-      assert.deepEqual([topics, deviations.map(d => [d.id, d.topic])], [[], [[question, 'D-001']]]);
+      assert.deepEqual([topics.filter(t => t.id === 'D-001'), deviations.map(d => [d.id, d.topic])], [[], [[question, 'D-001']]]);
+      const page = await app.api('GET', '/projects/p/design/D-001');
+      assert.deepEqual([page.status, page.body.code, page.body.deviations.map(d => d.id)], [404, 'TOPIC_NOT_FOUND', [question]]);
       const refused = await send({ kind: 'accept', target: question, expectedRevision: 'x' });
       assert.deepEqual([refused.status, refused.body.code], [404, 'TOPIC_NOT_FOUND']);
       assert.equal((await reopen(question)).status, 200);
@@ -454,6 +474,44 @@ async function once() {
     });
   });
 
+  await withProject(async (app) => {
+    const { deviate, send, topic, text, answers, act } = app;
+    const Database = require('libsql');
+    const refusing = async (file, sql, undo, work) => {
+      const db = new Database(file);
+      try {
+        db.exec(sql);
+        return await work();
+      } finally { db.exec(undo); db.close(); }
+    };
+    await check('the database itself refuses the answer: every later event can be written all the same', async () => {
+      const { id, question } = await deviate();
+      const request = { kind: 'accept', target: question, expectedRevision: (await topic()).revision };
+      const first = await refusing(app.dbPath, "CREATE TRIGGER refuse BEFORE INSERT ON events WHEN json_extract(NEW.data, '$.kind') = 'answer' BEGIN SELECT RAISE(ABORT, 'refused'); END", 'DROP TRIGGER refuse', () => send(request));
+      assert.deepEqual([first.status, first.body.code], [503, 'ANSWER_NOT_SAVED']);
+      await act(id, 'comment', { message: 'Goes on.' });
+      assert.equal((await send(request)).status, 200);
+      assert.deepEqual([entered(text()), (await answers(id)).length], [1, 1]);
+    });
+    await check('only the second of the two databases refuses: the answer is saved, and is not called missing', async () => {
+      const { id, question } = await deviate('Other.', { title: 'Half' });
+      const { revision } = await topic();
+      const { status, body } = await refusing(app.cacheDbPath, `CREATE TABLE commit_target (id INTEGER PRIMARY KEY); CREATE TABLE commit_probe (id INTEGER REFERENCES commit_target(id) DEFERRABLE INITIALLY DEFERRED);
+        CREATE TRIGGER no_commit AFTER INSERT ON task_comments BEGIN INSERT INTO commit_probe VALUES (1); END`, 'DROP TRIGGER no_commit; DROP TABLE commit_probe; DROP TABLE commit_target',
+      () => send({ kind: 'accept', target: question, expectedRevision: revision }));
+      assert.match(app.readLogs(), /answer not saved: .*FOREIGN KEY/i, 'the second commit did fail');
+      assert.deepEqual([status, body.repeated, (await answers(id)).length, (await topic()).deviations], [200, undefined, 1, []], JSON.stringify(body));
+    });
+    await check('an answer typed in the questions widget cannot reach a question of another project', async () => {
+      await app.ok('POST', '/projects', { name: 'other' });
+      await app.ok('POST', '/projects/other/tasks', { title: 'Same number', description: 'x', status: 'open' });
+      const { id, question } = await deviate('Other.', { title: 'Here' });
+      const answer = await app.api('POST', '/projects/other/tasks/T-001/comment', { author: 'human', message: 'Yes.', kind: 'answer', questionId: question });
+      assert.equal(answer.status, 400);
+      assert.deepEqual([(await app.ok('GET', '/projects/other/tasks/T-001/comments')).comments, (await answers(id)).length], [[], 0]);
+    });
+  });
+
   const os = require('node:os');
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-answers-fault-'));
   const faultFile = path.join(scratch, 'fault');
@@ -475,6 +533,21 @@ async function once() {
         const second = await send({ kind: 'accept', target: question, expectedRevision: (await topic()).revision });
         assert.deepEqual([second.status, second.body.repeated], [200, true]);
         assert.deepEqual([entered(text()), (await answers(id)).length, (await questions()).length], [0, 1, 0]);
+      });
+      await check('the decision is not in the topic any more: neither the answer nor the task claims that it is', async () => {
+        const { id, question } = await deviate('Other.', { title: 'Taken out' });
+        const before = text();
+        fs.writeFileSync(faultFile, 'answer');
+        assert.equal((await send({ kind: 'accept', target: question, expectedRevision: (await topic()).revision })).status, 503);
+        app.write(before.replace('One tool, one member.', 'One tool, one card.'));
+        const again = { kind: 'accept', target: question, expectedRevision: (await topic()).revision };
+        for (const { status, body } of [await send(again), await send(again)]) {
+          assert.deepEqual([status, body.repeated, body.decision], [200, true, null]);
+          assert.match(body.warnings.join(), /changed or removed since/);
+        }
+        const [said, ...more] = await answers(id);
+        assert.match(said.message, /was changed or removed there since\.$/);
+        assert.deepEqual([more, entered(text())], [[], 0]);
       });
       await check('the reason cannot be saved: the question still waits, and the next attempt adds it', async () => {
         const { id, question } = await deviate();
@@ -672,6 +745,29 @@ async function forms() {
     });
   }, { answerTasks: { deviation: () => null, answerTo: () => null } });
 
+  await check('each part of the text is compared for itself: only the decision may be new, only the point may be gone', async () => {
+    const { parseTopic } = await import('./design-format.mjs');
+    const { onlyThat } = await import('./design-entries.mjs');
+    const before = '[top]: #x\n\n# T\n\nGoal.\n\n## Behavior\n\nOne.\n\n## Parts\n\n### Part\n\nText.\n\n#### Steps\n\n## Decisions\n\n## Assumptions\n\n- First\n- Second\n';
+    const parsed = parseTopic(before);
+    const wanted = { id: 'new', taken: parsed.assumptions[0].id, relations: 0 };
+    const right = before.replace('## Decisions\n', '## Decisions\n\n### New\n\nBody.\n').replace('- First\n', '');
+    const fits = (text, more) => onlyThat(parsed, parseTopic(text), { ...wanted, ...more });
+    assert.equal(fits(right), true);
+    const changes = {
+      'the title': ['# T\n', '# U\n'], 'the goal': ['Goal.', 'Aim.'], 'what is outside': ['#x', '#y'], 'a section': ['One.', 'Two.'], 'an element': ['Text.', 'Other.'],
+      'another assumption': ['- Second', '- Third'], 'the kind of the entry': ['### New\n\nBody.', ''], 'a relation in the entry': ['Body.', '- shows: [Part](#part)'], 'a reference in the entry': ['Body.', '- file: [a](a.pdf)'],
+      'a notice': ['Body.', '![i](j.png)'],
+    };
+    for (const [what, [from, to]] of Object.entries(changes)) {
+      const text = right.replace(from, to);
+      assert.notEqual(text, right, what);
+      assert.equal(fits(text), false, what);
+    }
+    // The text of every part is the same here, but a heading in one has another id now.
+    const [open, settled] = ['### Foo\n\n', ''].map(gone => parseTopic(`# T\n\n## Decisions\n${gone ? '' : '\n### New\n\nBody.\n'}\n## Open questions\n\n${gone}### Bar\n\n#### Foo\n`));
+    assert.equal(onlyThat(open, settled, { id: 'new', taken: 'foo', relations: 0 }), false, 'an id');
+  });
   await check('whatever is typed or reported stays text: nothing else changes, no notice, and it reads as it was typed', async () => {
     const { parseTopic } = await import('./design-format.mjs');
     const { entryFor, textsWith, onlyThat, plainText } = await import('./design-entries.mjs');
