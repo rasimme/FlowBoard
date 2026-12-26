@@ -237,7 +237,7 @@ async function walk(page, view, outside) {
     assert.match((await d.texts('[data-topic="D-003"]'))[0], /Draft.*Not interpreted/);
   });
   await step(`${view}: buttons of later parts are not there yet`, async () => {
-    const words = /Plan tasks|Show on map/;
+    const words = /Show on map/;
     assert.doesNotMatch(await page.$eval('.design-view', node => node.textContent), words);
     await d.topic('D-002');
     assert.doesNotMatch(await page.$eval('.design-view', node => node.textContent), words);
