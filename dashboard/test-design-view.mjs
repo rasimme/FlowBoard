@@ -92,6 +92,7 @@ check('HTML in a heading is part of the title, not of the id, and hides no secti
 check('states, versions and dates in words', () => {
   assert.equal(stateLabel('changed'), 'Changed since last check')
   assert.equal(stateLabel('something new'), 'State not known')
+  assert.deepEqual([stateLabel('draft'), stateSentence({ state: 'draft', version: 1 })], ['No tasks linked', 'No tasks linked'], 'nothing says that it is unfinished')
   assert.equal(stateSentence({ state: 'changed', lastCheck: { version: 3 }, version: 4 }), 'Version 3 checked, version 4 open')
   assert.equal(stateSentence({ state: 'changed', lastCheck: { version: null }, version: 4 }), 'Changed since last check')
   assert.equal(stateSentence({ state: 'checked', lastCheck: { version: 4 }, version: 4 }), 'Checked')

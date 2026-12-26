@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ChevronRight } from 'lucide-react';
 import { isBehind, progressOf, TASK_STATUS } from '../../utils/designTasks.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
 import { Mark } from './TaskMarks.jsx';
@@ -32,6 +33,7 @@ export default function TopicTasks({ tasks, version, onOpenTask }) {
                 <Mark progress={progressOf(task)} />
                 <span className="design-task-title">{task.title}</span>
                 <code>{task.id}</code>
+                <ChevronRight size={14} aria-hidden="true" />
                 <span className="design-task-status">
                   {TASK_STATUS[task.status] || task.status}
                   {isBehind(task, version) && <span className="is-warn"> · version {task.design.version}</span>}

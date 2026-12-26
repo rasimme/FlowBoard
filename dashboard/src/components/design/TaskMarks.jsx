@@ -4,7 +4,7 @@ const KINDS = ['done', 'active', 'open'];
 
 export const Mark = ({ progress }) => <i className={`design-mark is-${progress}`} aria-hidden="true" />;
 
-/** What the marks mean, beside a list of topics. */
+/** What the marks mean, beside a list of topics that has some. */
 export function MarkLegend() {
   return (
     <ul className="design-legend" aria-label="Marks of tasks">

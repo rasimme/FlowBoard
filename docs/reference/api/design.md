@@ -77,7 +77,7 @@ Both come from the tasks and are never written in the file (T-543-7).
 
 | `state` | When |
 |---|---|
-| `draft` | No task refers to the topic, not counting the trash, and there is no check. |
+| `draft` | No task refers to the topic, not counting the trash, and there is no check. The dashboard says **No tasks linked**: what the topic says may be built already. |
 | `checked` | The last check is `matches` and is about the current version. |
 | `changed` | The last check is `matches` and is about an earlier version. |
 | `building` | Everything else, also while the current version is not known. |

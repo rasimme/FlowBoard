@@ -5,7 +5,7 @@
  * Run: node test-design-points.mjs
  */
 import assert from 'node:assert/strict'
-import { ageOf, limitOf, pointsOf, reportedBy, topicsOf, waitingIn } from './src/utils/designPoints.mjs'
+import { ageOf, limitOf, pointsOf, reportedBy, topicsOf, waitingIn, waitingSentence } from './src/utils/designPoints.mjs'
 
 process.exitCode = 1 // until the end is reached
 
@@ -33,8 +33,15 @@ check('needs are deviations, the newest first whatever their topic, then the que
   assert.deepEqual(needs.map(({ topic: of, key }) => [of, key]), [['D-002', 'deviation:9'], ['D-007', 'deviation:6'], ['D-001', 'deviation:4'], ['D-001', 'question:who'], ['D-002', 'question:when'], ['D-002', 'question:x']])
   assert.deepEqual(needs.map(({ about }) => about), ['T-7 built something different', 'T-7 built something different', 'T-7 built something different', 'Who?', 'When?', 'Untitled'])
   assert.deepEqual(assumed.map(({ target, revision, topicTitle }) => [target, revision, topicTitle]), [['assumption-1', 'r-D-001', 'Members']])
-  assert.deepEqual(topicsOf([...needs, ...assumed]), ['Loans', 'D-007', 'Members'])
+  assert.deepEqual(topicsOf([...needs, ...assumed]), ['Loans', 'D-007, its file is gone', 'Members'])
   assert.deepEqual(waitingIn(undefined), { needs: [], assumed: [] })
+})
+check('what waits in a sentence: each kind with its number, none that is not there (T-543-19)', () => {
+  const says = (needs, assumed, left) => waitingSentence({ needs: needs.map(type => ({ type })), assumed: Array(assumed).fill({}), left })
+  assert.equal(says([], 0), '')
+  assert.equal(says(['question', 'deviation', 'question'], 10).replaceAll('\u00a0', ' '), '1 deviation from the design, 2 questions, 10 assumptions to confirm')
+  assert.equal(says([], 1), '1\u00a0assumption to confirm', 'a number stays with its word')
+  assert.equal(says(['question'], 0, 2).replaceAll('\u00a0', ' '), '2 answers not settled, 1 question')
 })
 check('which answers there are follows from the topic and the task', () => {
   const answers = (more, of = topic('D-001', 'Members')) => {

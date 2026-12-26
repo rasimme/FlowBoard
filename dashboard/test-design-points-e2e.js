@@ -130,7 +130,7 @@ function helpers(d, s) {
       await d.title(title);
       await d.toastsGone();
     },
-    rows: () => page.$$eval(ROW, nodes => nodes.map(node => [...node.children].map(part => part.textContent))),
+    rows: () => page.$$eval(ROW, nodes => nodes.map(node => ['.design-waiting-title', '.design-of-topic'].map(part => node.querySelector(part).textContent))),
     noRow: text => page.waitForFunction((selector, wanted) => ![...document.querySelectorAll(selector)].some(node => node.textContent.includes(wanted)), WAIT, ROW, text),
     noDialog: () => page.waitForFunction(selector => !document.querySelector(selector), WAIT, DIALOG),
     gone: selector => page.waitForFunction(target => !document.querySelector(target), WAIT, selector),
@@ -172,7 +172,7 @@ async function collecting(d, view, s, h) {
     await h.list();
     await d.has(ROW, 'built something different');
     assert.deepEqual(await h.rows(), [
-      [`${id} built something different from the design`, 'Loans · today'], ['Who may extend a loan?', 'Loans'], ['May a loan start early?', 'Loans'], ['3 assumptions to confirm', 'Members, Loans'],
+      [`${id} built something different from the design`, 'Topic: Loans · today'], ['Who may extend a loan?', 'Topic: Loans'], ['May a loan start early?', 'Topic: Loans'], ['3 assumptions to confirm', 'Topics: Members, Loans'],
     ]);
     assert.match(await d.text('[data-topic="D-002"] .design-card-foot'), /1 deviation\s*2 open questions/);
     assert.equal((await s.questions()).length, 1);
@@ -201,7 +201,7 @@ async function collecting(d, view, s, h) {
   });
   await step(`${view}: where nothing waits the list says so, and shows no empty part`, async () => {
     await h.list(s.quiet);
-    assert.deepEqual(await page.$$eval('.design-aside h2', nodes => nodes.map(node => node.textContent)), ['Needs you', 'Without a topic']);
+    assert.deepEqual(await page.$$eval('.design-aside h2', nodes => nodes.map(node => node.textContent)), ['Needs you']);
     await d.has('.design-aside', 'Nothing is waiting for you.');
     await h.readable('.design-view');
   });
@@ -395,13 +395,16 @@ async function limits(d, view, s, h) {
     await d.phone(false);
     await s.fresh(page);
   });
-  await step(`${view}: on a phone what waits comes before the cards, and everything can be answered`, async () => {
+  await step(`${view}: on a phone the cards come before what waits, a line above them leads there, and everything can be answered`, async () => {
     const { id } = await s.deviate('On the phone');
     await d.phone(true);
     await h.list();
     await d.phone(true);
     await d.has(ROW, id);
-    assert.ok(await page.evaluate(() => document.querySelector('.design-aside').getBoundingClientRect().top < document.querySelector('.design-cards').getBoundingClientRect().top));
+    const tops = await page.$$eval('.design-waits, .design-cards, .design-aside', nodes => nodes.map(node => [node.className.split(' ')[0], node.getBoundingClientRect().top]));
+    assert.deepEqual(tops.sort((a, b) => a[1] - b[1]).map(([name]) => name), ['design-waits', 'design-cards', 'design-aside']);
+    await d.click('.design-waits', 'Waiting for you: 1');
+    await h.focusOn('Needs you');
     await d.fits('.design-view');
     await d.click(ROW, id);
     await d.click(`${DIALOG} button`, 'Keep design');

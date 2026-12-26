@@ -4,29 +4,31 @@ A [design topic](../../concepts/design-topics.md) says what one part of a projec
 
 ## The list
 
-**Topics** shows a card for each topic with its goal, how many deviations and questions are open, and its state:
+**Topics** shows a card for each topic with its goal, how many deviations and questions are open, and its state. Select a card to read the topic; on its page you can also [discuss it with an agent](#discuss-a-topic-with-an-agent) and [plan tasks](#plan-tasks). Buttons, underlined words and whatever has an arrow can be selected, everything else is information.
+
+The state of a topic:
 
 | State | Meaning |
 |---|---|
-| Draft | No task refers to the topic yet. |
+| No tasks linked | No task refers to the topic. That says nothing about whether it is built already. |
 | Building | Tasks refer to it, and nobody has checked the result against the whole topic yet. |
 | Checked | The result was compared with the whole topic as it is now. |
 | Changed since last check | The topic was changed after that. |
 
-Marks beside it say how the work stands: one for each task that refers to the topic, done, in progress or open, and a bar with the numbers if there are many. Tasks in review count as in progress until they are approved, archived tasks do not count.
+Marks on the card say how the work stands: one for each task that refers to the topic, done, in progress or open, and a bar with the numbers if there are many. Tasks in review count as in progress until they are approved, archived tasks do not count. The marks are explained above the cards as soon as a card has some.
 
-**Without a topic** is the number of open tasks that refer to none. That is fine for small fixes, and there is nothing to do about it. Select it to see these tasks on the board; **Back to Design** leads back.
+The line at the end says how many open tasks are without a topic. That is fine for small fixes, and there is nothing to do about it. **Show tasks** shows them on the board; **Back to Design** leads back.
 
 The state comes from tasks, never from the file. Finished tasks alone do not make a topic checked. Topics that changed since the last check come first.
 
 ## Settle what waits for you
 
-Beside the cards, on a phone above them, stands what waits for you in all topics:
+Beside the cards stands what waits for you in all topics. On a phone it stands below them, and a line above the cards, **Waiting for you**, says how much there is of each kind. Tap it to get there. If nothing waits, it says so. It also names how many topics could not be read, because something may wait there.
 
 - **Needs you**: results that deviate from the design, the newest first, and open questions.
 - **Assumed by agents**: what agents assumed to keep going, until you confirm it or decide differently.
 
-Select an entry to answer it there. The page of a topic has the same answers: deviations in a box beside the text, questions and assumptions where they stand.
+Each entry names its topic. Select it to answer it there. The page of a topic has the same answers: deviations in a box beside the text, questions and assumptions where they stand.
 
 | What | Answers |
 |---|---|
@@ -45,7 +47,7 @@ The widget **Agent Questions** on the overview shows deviations too, and leads t
 
 ## The page
 
-The page has a fixed order, whatever the order in the file: Why, Screens, Behavior, Parts, What goes away, Limits, Decisions, Assumptions, Open questions, then sections FlowBoard does not know. What is not written is left out, except on the page of a [draft](#start-a-topic).
+The page has a fixed order, whatever the order in the file: Why, Screens, Behavior, Parts, What goes away, Limits, Decisions, Assumptions, Open questions, then sections FlowBoard does not know. What is not written is left out, except on the page of a topic [without tasks](#start-a-topic).
 
 - **Decisions** were made by people. **Assumptions** were made by agents to keep going, and nobody has decided them yet.
 - Underlined names lead to that part, also in another topic.
@@ -92,7 +94,7 @@ If the file of a topic was deleted, its page offers the last version FlowBoard k
 
 ## Start a topic
 
-Select **New topic** in the list, enter a title and, best, a goal of one or two sentences. FlowBoard picks the number, writes the file and opens the page as a draft. Until a task refers to the topic, the page says for each section that is not written yet what belongs there. These explanations are on the page only, never in the file.
+Select **New topic** in the list, enter a title and, best, a goal of one or two sentences. FlowBoard picks the number, writes the file and opens the page. Until a task refers to the topic, the page says for each section that is not written yet what belongs there. These explanations are on the page only, never in the file.
 
 If the connection is lost, what you typed stays, and FlowBoard says that nobody knows yet whether the topic was created. Try again: it first looks whether the topic is there. In rare cases, if the first attempt arrives very late, there can still be two; delete one of the files then.
 

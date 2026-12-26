@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Alert from '../Alert.jsx';
 import Button from '../Button.jsx';
 import MarkdownPreview from '../MarkdownPreview.jsx';
@@ -6,10 +6,21 @@ import Modal from '../Modal.jsx';
 import ScrollArea from '../ScrollArea.jsx';
 import Textarea from '../Textarea.jsx';
 import { answerId, answerOf, askAgain, closeAnswer, dropAnswer, leftAnswers, onAnswers, onSettled, openAnswer, sendAnswer, showAnswer, startOver, typeAnswer } from '../../utils/designAnswers.mjs';
-import { limitOf, reportedBy } from '../../utils/designPoints.mjs';
+import { limitOf, reportedBy, topicsOf } from '../../utils/designPoints.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
 import { copyText } from '../../utils/clipboard.js';
 import { showToast } from '../../utils/toast.js';
+
+/** Which topic some points are about, said wherever one is shown outside its topic. */
+export function OfTopic({ points, onOpen, children }) {
+  const titles = topicsOf(points);
+  const names = titles.join(', ');
+  return (
+    <span className="design-of-topic">
+      {titles.length > 1 ? 'Topics' : 'Topic'}: {onOpen ? <button type="button" className="design-link" onClick={onOpen}>{names}</button> : <strong>{names}</strong>}{children}
+    </span>
+  );
+}
 
 const useAnswer = id => useSyncExternalStore(onAnswers, () => answerOf(id));
 
@@ -183,10 +194,15 @@ export function DeviationPanels({ project, points }) {
   );
 }
 
-/** Answers that were typed for something that is not there any more. */
-export function LeftAnswers({ project, isThere, heading = 'h2' }) {
+/** Answers that were typed for something that is not there any more, see `isThere` of leftAnswers. */
+export function useLeftAnswers(project, isThere) {
   const text = useSyncExternalStore(onAnswers, () => JSON.stringify(leftAnswers(project, isThere)));
-  const left = JSON.parse(text);
+  return useMemo(() => JSON.parse(text), [text]);
+}
+
+/** Shows them, each with what can still be done. */
+export function LeftAnswers({ project, isThere, heading = 'h2' }) {
+  const left = useLeftAnswers(project, isThere);
   if (!left.length) return null;
   const Heading = heading;
   return left.map(({ id, topic, key, about, text: typed, open, savedBefore }) => {
@@ -248,7 +264,7 @@ function Assumptions({ project, points, onOpenTopic }) {
       <ul className="design-point-list" ref={listRef}>
         {points.slice(0, shown).map(point => (
           <li key={`${point.topic} ${point.key}`}>
-            <button type="button" className="design-link is-quiet" onClick={() => onOpenTopic(point.topic, 'assumptions')}>{point.topicTitle}</button>
+            <OfTopic points={[point]} onOpen={() => onOpenTopic(point.topic, 'assumptions')} />
             <MarkdownPreview content={point.text} links={false} loadImages={false} showHtml />
             <PointForm project={project} point={point} />
           </li>
@@ -295,7 +311,7 @@ export function PointDialog({ project, chosen, points, onOpenTopic, onOpenTask, 
     >
       <ScrollArea className="design-points" innerClassName="design-points-inner">
         {chosen === 'assumed' && <Assumptions project={project} points={points} onOpenTopic={go} />}
-        {point && <p className="design-hint">{[point.topicTitle || point.topic, point.deviation && !point.deviation.task.sharesId && point.deviation.task.title].filter(Boolean).join(' · ')}</p>}
+        {point && <p><OfTopic points={[point]}>{point.deviation && !point.deviation.task.sharesId && ` · Task: ${point.deviation.task.title}`}</OfTopic></p>}
         {point?.type === 'deviation' && <Deviation project={project} point={point} titled={false} gone={!now && !form.sending} />}
         {point?.type === 'question' && <PointForm project={project} point={point} open="answer" gone={!now && !form.sending} />}
       </ScrollArea>
