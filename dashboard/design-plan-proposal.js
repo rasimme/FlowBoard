@@ -188,7 +188,8 @@ function readProposal(reply, { round, topic, version, parsed, tasks, taskAt, sha
     }
     row.task = { id: task.id, title: task.title, status: task.status, version: task.design.version };
     row.before = { title: task.title, description: task.description };
-    row.changes = [title !== task.title && 'title', describeTask(row) !== task.description && 'description', task.design.version !== version && 'version'].filter(Boolean);
+    row.after = { title, description: describeTask(row) };
+    row.changes = [title !== task.title && 'title', row.after.description !== task.description && 'description', task.design.version !== version && 'version'].filter(Boolean);
     if (!row.changes.length) return `A change of ${task.id} was left out: nothing would be different.`;
     const { element } = task.design;
     if (element && parsed && row.changes.includes('version') && !parsed.elements.some(({ id: known }) => known === element)) {
