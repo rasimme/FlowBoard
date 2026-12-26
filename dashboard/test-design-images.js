@@ -23,6 +23,7 @@ const { onlyFetch } = require('./test-support/only-fetch.js');
 const { withIsolatedDashboard } = require('./test-support/server-harness.js');
 
 const MB = 1024 * 1024;
+const HOUR = 3600000;
 const SECRET = 'outside-content-that-must-not-be-served';
 
 process.exitCode = 1; // until the end is reached: a promise that never settles ends the process
@@ -32,6 +33,7 @@ async function check(name, fn) {
   try { await fn(); passed += 1; console.log(`  ok - ${name}`); }
   catch (error) { failed += 1; console.error(`  not ok - ${name}\n     ${error.stack}`); }
 }
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const has = (warnings, pattern) => warnings.some(warning => pattern.test(warning));
 const about = warnings => warnings.filter(warning => /image|referenced file/i.test(warning));
 const get = async (app, url) => {
@@ -392,6 +394,17 @@ async function checksums() {
   });
 }
 
+/** Asks until every image was looked at: on a busy computer one request does not wait for all of them. */
+async function untilLooked(ask) {
+  for (const started = performance.now(); performance.now() - started < 2 * 60 * 1000;) {
+    const topic = await ask();
+    if (!has(topic.warnings, /still being checked/)) return topic;
+    await sleep(20);
+  }
+  throw new Error('the images are still being checked after 2 minutes');
+}
+const looked = (app, url) => untilLooked(() => get(app, url));
+
 async function cost() {
   console.log('# 7. looking at many large images');
   await withDesignApp(async app => {
@@ -406,7 +419,7 @@ async function cost() {
     fs.promises.open = (file, ...rest) => { if (String(file).includes('shots')) opened.push(file); return open(file, ...rest); };
     try {
       await check('an unchanged image is read once, not again with every request', async () => {
-        await get(app, '/D-001');
+        await looked(app, '/D-001');
         assert.equal(opened.length, files.length);
         await get(app, '/D-001');
         await get(app, '');
@@ -431,13 +444,7 @@ async function cost() {
         assert.ok(has(first.warnings, /still being checked/), first.warnings.join(' | '));
         assert.equal(first.images.length, files.length);
         assert.ok(has((await reader.listTopics('p'))[0].warnings, /still being checked/));
-        let next;
-        for (let i = 0; i < 100; i++) {
-          await new Promise(resolve => setTimeout(resolve, 100));
-          next = await reader.getTopic('p', 'D-001');
-          if (!has(next.warnings, /still being checked/)) break;
-        }
-        assert.deepEqual(about(next.warnings), []);
+        assert.deepEqual(about((await untilLooked(() => reader.getTopic('p', 'D-001'))).warnings), []);
       } finally {
         reader.close();
       }
@@ -446,13 +453,7 @@ async function cost() {
     await check('the server keeps answering while it reads them', async () => {
       for (const file of files) fs.utimesSync(path.join(app.context, file), new Date(), new Date(Date.now() + 9000));
       const { most, hashed } = await bytesPerTurn(async () => {
-        // On a busy computer one request does not wait for all of them.
-        let topic;
-        for (let i = 0; i < 60; i++) {
-          topic = await get(app, '/D-001');
-          if (!has(topic.warnings, /still being checked/)) break;
-        }
-        assert.deepEqual(about(topic.warnings), []);
+        assert.deepEqual(about((await looked(app, '/D-001')).warnings), []);
       });
       assert.ok(hashed >= files.length * image.length, `only ${(hashed / MB).toFixed(0)} MB were seen being hashed`);
       // A few images between two turns, never all of them in one piece.
@@ -460,8 +461,6 @@ async function cost() {
     });
   });
 }
-
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 /** Puts `replacement` in place of `object[name]` while `fn` runs. */
 async function replacing(object, name, replacement, fn) {
@@ -509,7 +508,10 @@ async function bytesPerTurn(fn) {
 
 async function halfCopies() {
   console.log('# 8. a checksum is only noted of a whole file that stays as it is');
-  await withDesignApp(async app => {
+  // The waiting time passes when the test says so, not while a busy computer is slow.
+  let ahead = 0;
+  const wait = () => { ahead += HOUR; };
+  await replacing(performance, 'now', now => () => now.call(performance) + ahead, () => withDesignApp(async app => {
     const whole = png({ size: 4000 });
     put(app, 'a.png', whole.subarray(0, 2000));
     app.write('D-001-a.md', topicText('a.png'));
@@ -517,14 +519,14 @@ async function halfCopies() {
 
     await check('a copy that pauses halfway is never taken for the image', async () => {
       await read();
-      await sleep(400);
+      wait();
       const paused = await read();
       assert.deepEqual(noted(app), []);
       assert.ok(has(paused.warnings, /"a\.png" is not complete yet/), paused.warnings.join(' | '));
       put(app, 'a.png', whole);
       await read();
       assert.deepEqual(noted(app), [], 'it has only just changed');
-      await sleep(400);
+      wait();
       const done = await read();
       assert.deepEqual([noted(app), about(done.warnings), done.images[0].replaced], [['1 a.png'], [], false]);
     });
@@ -533,13 +535,13 @@ async function halfCopies() {
       put(app, 'c.webp', webp().subarray(0, 20));
       app.write('D-002-b.md', topicText('b.jpg', 'c.webp'));
       await get(app, '/D-002');
-      await sleep(400);
+      wait();
       const topic = await get(app, '/D-002');
       assert.equal(topic.warnings.filter(warning => /not complete yet or is damaged/.test(warning)).length, 2, topic.warnings.join(' | '));
       put(app, 'b.jpg', jpeg());
       put(app, 'c.webp', webp());
       await get(app, '/D-002');
-      await sleep(400);
+      wait();
       assert.deepEqual(about((await get(app, '/D-002')).warnings), []);
       assert.equal(app.sql("SELECT count(*) AS n FROM design_images WHERE topic = 'D-002'")[0].n, 2);
     });
@@ -548,20 +550,22 @@ async function halfCopies() {
       app.write('D-003-c.md', topicText('d.png'));
       await get(app, '/D-003');
       put(app, 'd.png', png({ color: [2, 2, 2] }));
-      await sleep(400);
+      wait();
       await get(app, '/D-003');
+      assert.ok(!noted(app).some(row => row.endsWith(' d.png')), 'it has only just changed');
+      wait();
       const topic = await get(app, '/D-003');
       assert.deepEqual([about(topic.warnings), topic.images[0].replaced], [[], false]);
       assert.equal(app.sql("SELECT count(*) AS n FROM design_images WHERE topic = 'D-003'")[0].n, 1);
     });
     await check('times ahead of the clock do not keep a file from ever being noted', async () => {
-      await replacing(Date, 'now', now => () => now() - 3600000, async () => {
+      await replacing(Date, 'now', now => () => now() - 1000 * HOUR, async () => {
         put(app, 'e.png', png({ color: [3, 3, 3] }));
         app.write('D-004-d.md', topicText('e.png'));
         const count = () => noted(app).filter(row => row.endsWith(' e.png')).length;
         await get(app, '/D-004');
         assert.equal(count(), 0);
-        await sleep(400);
+        wait();
         await get(app, '/D-004');
         assert.equal(count(), 1);
       });
@@ -570,7 +574,7 @@ async function halfCopies() {
     // Read, wait, read: what a file that stays as it is gets.
     const settled = async id => {
       await get(app, `/${id}`);
-      await sleep(400);
+      wait();
       return get(app, `/${id}`);
     };
     const video = Buffer.from('....ftypmp42 the video of a motion photo');
@@ -612,7 +616,7 @@ async function halfCopies() {
       const topic = await settled('D-007');
       assert.deepEqual([about(topic.warnings), topic.images[0].replaced, rowsOf('D-007')], [[], false, 1]);
     });
-  }, { limits: { settleMs: 300 } });
+  }, { limits: { settleMs: HOUR } }));
 
   await withDesignApp(async app => {
     await check('an uploaded photo with data behind it stays the same image when read from disk', async () => {
@@ -748,7 +752,7 @@ async function afterReview() {
       put(app, 'a.png', png({ color: [8, 8, 8] }));
       const { revision } = await get(app, '/D-001');
       assert.equal((await app.api('PUT', '/D-001', { content: text('Two.'), expectedRevision: revision })).body.version, 2);
-      await replacing(Date, 'now', now => () => now() + 3600000, async () => { // the file has long been as it is
+      await replacing(Date, 'now', now => () => now() + HOUR, async () => { // the file has long been as it is
         for (let i = 0; i < 2; i++) assert.deepEqual([await marks('/D-001?version=1'), await marks()], [[null], [false]], 'nobody knows what version 1 showed');
         assert.deepEqual([noted(app), (await asset(app, 'a.png')).body.replaced], [['2 a.png'], false]);
         put(app, 'a.png', png({ color: [9, 9, 9] }));
@@ -794,19 +798,24 @@ async function afterReview() {
       app.write(`D-00${i + 1}-t.md`, topicText(`shots/${i}.png`));
     }
     await check('a list waits for images once, not once for every topic', async () => {
+      // No image can be read before the list is there, so each wait takes all of its time.
+      const { promise: answered, resolve: release } = Promise.withResolvers();
+      const waits = [];
       await replacing(fs.promises, 'open', open => async (target, ...rest) => {
-        if (String(target).includes('shots')) await sleep(400);
+        if (String(target).includes('shots')) await answered;
         return open(target, ...rest);
+      }, () => replacing(app.images, 'check', look => (state, references, quote, waitMs) => {
+        waits.push(waitMs);
+        return look(state, references, quote, waitMs);
       }, async () => {
-        const started = Date.now();
         const { topics } = await get(app, '');
-        const took = Date.now() - started;
+        release();
         assert.equal(topics.filter(topic => has(topic.warnings, /still being checked/)).length, 5);
-        assert.ok(took < 1500, `${took} ms`);
-        await sleep(1500);
-      });
+        assert.deepEqual(waits, [200, 25, 25, 25, 25], 'the first one has used the time of all');
+        for (let i = 1; i <= 5; i++) await looked(app, `/D-00${i}`);
+      }));
     });
-  }, { limits: { settleMs: 0, imageMs: 5000, listImageMs: 50 } });
+  }, { limits: { settleMs: 0, imageMs: 5000, listImageMs: 200 } });
 
   await withDesignApp(async app => {
     put(app, 'old.png', png());
