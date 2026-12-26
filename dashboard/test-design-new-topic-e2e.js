@@ -115,7 +115,7 @@ function helpers(d, { prefix, seeded }) {
     readable: async (selector) => {
       await page.waitForFunction(target => getComputedStyle(document.querySelector(target)).opacity === '1', WAIT, selector);
       const faint = (await contrasts(page, selector)).filter(([ratio]) => ratio < 4.5);
-      assert.deepEqual(faint.filter(([, , text]) => !['Create topic', 'Copy text', 'New topic'].includes(text)), []); // the shared accent button
+      assert.deepEqual(faint.filter(([, , text]) => !['Create topic', 'Copy text'].includes(text)), []); // the shared accent button
     },
   };
   return h;
@@ -412,7 +412,9 @@ async function talking(d, view, seeded, h) {
     d.answer = (request, url) => url.startsWith('/chat/') && (refused += 1) && request.respond({ status: 204 }).then(() => true);
     await page.evaluate(() => { window.hurry = 6000; });
     for (let i = 1; i <= 2; i++) {
+      const asked = page.waitForResponse(response => new URL(response.url()).pathname.startsWith('/chat/'), WAIT);
       await d.click(DISCUSS, 'Discuss with agent');
+      await asked;
       await d.has('.design-discuss', 'was started but did not open. It is still empty');
       assert.equal(refused, i);
       assert.equal(await h.text(), textAbout(seeded.name, version + 1));

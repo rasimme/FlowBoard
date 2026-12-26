@@ -53,7 +53,7 @@ function NoTopics({ onNewTopic, onOpenFiles }) {
         name it <code>D-001-name.md</code>, and upload it to <code>context/</code> under Files.
       </p>
       <div className="design-actions">
-        <Button onClick={onNewTopic}>New topic</Button>
+        <Button className="design-outline" variant="secondary" onClick={onNewTopic}>New topic</Button>
         <Button className="design-outline" variant="secondary" onClick={onOpenFiles}>Open Files</Button>
       </div>
     </div>
