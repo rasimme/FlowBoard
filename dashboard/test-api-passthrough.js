@@ -154,6 +154,16 @@ async function allowListTests() {
     assert.equal(verdict({ path: answers }, false).code, 'GATEWAY_PATH_NOT_ALLOWED');
     assert.equal(verdict({ method: 'POST', path: `${answers}/1` }, true).code, 'GATEWAY_PATH_NOT_ALLOWED');
   });
+  await check('tasks can be planned from a topic, step by step, and nothing beside that (T-543-15)', () => {
+    const [plans, plan] = ['/api/projects/demo/design/D-002/plans', '/api/projects/demo/design/D-002/plans/0a1b2c3d-1111-4222-8333-444455556666'];
+    const allowed = [];
+    for (const method of ['GET', 'POST', 'PUT', 'DELETE']) {
+      for (const path of [plans, plan, `${plan}/revise`, `${plan}/confirm`, `${plan}/anything`, `${plan}/confirm/1`]) {
+        if (verdict({ method, path }, method !== 'GET').ok) allowed.push(`${method} ${path.slice(plans.length)}`);
+      }
+    }
+    assert.deepEqual(allowed, ['GET /0a1b2c3d-1111-4222-8333-444455556666', 'POST ', 'POST /0a1b2c3d-1111-4222-8333-444455556666/revise', 'POST /0a1b2c3d-1111-4222-8333-444455556666/confirm', 'DELETE /0a1b2c3d-1111-4222-8333-444455556666']);
+  });
   await check('a new topic and the text about one need nothing else (T-543-14)', () => {
     const project = '/api/projects/demo/design';
     assert.equal(verdict({ method: 'POST', path: project, body: '{"title":"Loans","goal":"G"}' }, true).ok, true);
