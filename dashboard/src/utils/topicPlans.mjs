@@ -9,14 +9,15 @@
 // that no task was created, and the very same request is sent again.
 import { getCurrentProject, refreshTasks } from '../state/appStateBridge.mjs';
 import { draftOf, keepDraft, onOtherDrafts } from '../state/drafts.mjs';
-import { apiFetch } from './apiFetch.js';
 import { chosenRows, madeSentence } from './planRows.mjs';
+import { requestJson } from './requestJson.mjs';
 import { showToast } from './toast.js';
 
 const ANSWER_WITHIN_MS = 35000; // longer than the Gateway waits for FlowBoard
 const LOOK_WITHIN_MS = 10000;
+const END_AGAIN_AFTER_MS = [2000, 5000]; // ending an agent, if FlowBoard did not answer
 const DRAFT = 'plan';
-const NOTHING = Object.freeze({ planId: null, since: null, note: '', sent: false, dropped: [], open: null, plan: null, busy: null, problem: null, unreachable: false });
+const NOTHING = Object.freeze({ planId: null, since: null, note: '', sent: false, dropped: [], open: null, plan: null, outdated: null, busy: null, problem: null, unreachable: false });
 
 /** Sent for whoever wants a new proposal after topic or tasks have changed. */
 export const AFTER_CHANGES = 'The topic or its tasks have changed since your last proposal. Make the proposal again from how they are now.';
@@ -50,7 +51,8 @@ export function showPlan(subject) {
  * What is known: `plan` is the last answer of the server, `since` when the agent was
  * asked, by the clock here. `note` is what was typed as a request for changes, `sent`
  * that the agent has it. `dropped` are the rows left out, `open` the confirmation nobody
- * knows the outcome of. `busy` names the request that is on its way, `problem` what went
+ * knows the outcome of, `outdated` why a proposal cannot be confirmed any more (see
+ * conflictsOf). `busy` names the request that is on its way, `problem` what went
  * wrong, and `unreachable` that the last look got no answer, or one that did not help.
  */
 export function planOf(subject) {
@@ -70,6 +72,12 @@ export function phaseOf({ busy, planId, plan, problem }) {
   if (planId) return 'loading';
   return problem ? 'stopped' : 'none';
 }
+
+/**
+ * What has changed since the proposal was made, or null. It belongs to the proposal, so
+ * it counts until there is another one, whatever fails on the way there.
+ */
+export const conflictsOf = ({ plan, outdated }) => (outdated && plan?.proposal?.rows.some(({ id }) => id === outdated.row) ? outdated.conflicts : null);
 
 function change(subject, patch) {
   const id = idOf(subject);
@@ -96,8 +104,7 @@ function begin(subject) {
 /** One request about plans: `status` is 0 without an answer. */
 async function ask({ project, topicId }, method, path = '', body, timeoutMs = ANSWER_WITHIN_MS) {
   try {
-    const res = await apiFetch(`/api/projects/${project}/design/${encodeURIComponent(topicId)}/plans${path}`, { method, timeoutMs, body });
-    const answer = await res.json();
+    const { res, body: answer } = await requestJson(`/api/projects/${project}/design/${encodeURIComponent(topicId)}/plans${path}`, { method, timeoutMs, body });
     return { ok: res.ok, status: res.status, code: answer?.code || '', message: answer?.error || '', answer };
   } catch {
     return { ok: false, status: 0, code: '', message: '', answer: null };
@@ -110,6 +117,8 @@ const askFor = (subject, planId) => ask(subject, 'GET', `/${planId}`, undefined,
 const isRefused = ({ status, code, message }) => Boolean(status && message) && (status < 500 || code === 'VERSIONS_UNAVAILABLE');
 
 // FlowBoard has looked for a confirmed plan before it says this, so nothing was created.
+// When it refuses to confirm, that is also true of PLAN_NOT_READY, PLAN_CHANGED,
+// PLAN_OUTDATED and ROW_NEEDS_PARENT, and of no other code (see confirm in design-plans.js).
 const GONE = new Set(['PLAN_LOST', 'PLAN_NOT_FOUND']);
 
 const nameOf = ({ project, title }) => (getCurrentProject() === project ? `“${title}”` : `“${title}” in ${project}`);
@@ -124,6 +133,18 @@ function settle(subject, result) {
   if (result) tell(subject, result);
   settled.forEach(listener => listener(subject.project, subject.topicId));
 }
+
+/** End a plan that was put away. It is tried a few times, and not beyond this page. */
+async function end(subject, planId, isWorking) {
+  for (const wait of [0, ...END_AGAIN_AFTER_MS]) {
+    if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+    const { ok, code, answer } = await ask(subject, 'DELETE', `/${planId}`, undefined, LOOK_WITHIN_MS);
+    if (code === 'PLAN_CONFIRMED') tell(subject, answer.result); // in another window
+    if (ok || code === 'PLAN_CONFIRMED') return;
+  }
+  if (isWorking) sayStillAtWork(subject);
+}
+const sayStillAtWork = subject => showToast(`FlowBoard did not answer: the agent for ${nameOf(subject)} may still be at work. No task is created without your confirmation.`, 'warn');
 
 /** What an answer about the plan itself means. */
 function take(subject, { ok, code, message, answer }) {
@@ -173,11 +194,16 @@ export async function startPlan(subject) {
   const reply = await ask(subject, 'POST');
   const { ok, code, message, answer } = reply;
   if (!isMine()) { // cancelled before it had a name
-    if (answer?.planId) ask(subject, 'DELETE', `/${answer.planId}`);
+    if (answer?.planId) end(subject, answer.planId, true);
+    else if (!isRefused(reply)) sayStillAtWork(subject);
     return;
   }
-  if (ok && answer?.planId) change(subject, { busy: null, planId: answer.planId, plan: { state: 'working', proposal: null } });
-  else change(subject, { busy: null, problem: { type: isRefused(reply) ? 'not-started' : 'no-name', code, message } });
+  if (ok && answer?.planId) {
+    change(subject, { busy: null, planId: answer.planId, plan: { state: 'working', proposal: null } });
+    return;
+  }
+  change(subject, { busy: null, problem: { type: isRefused(reply) ? 'not-started' : 'no-name', code, message } });
+  if (!shown.has(idOf(subject))) showToast(`There is no proposal for ${nameOf(subject)}: ${message.replace(/\.$/, '') || 'FlowBoard did not answer'}.`, 'warn');
 }
 
 /** Ask for another proposal, with what was typed or with `standing` words. */
@@ -236,14 +262,13 @@ export async function confirmPlan(subject) {
   else if (code === 'PLAN_CONFIRMED') {
     say({ type: 'confirmed', result: answer.result }, { ...NOTHING, note: planOf(subject).note });
     if (getCurrentProject() === subject.project) refreshTasks(subject.project);
-  } else if (code === 'PLAN_OUTDATED') say({ type: 'outdated', conflicts: answer.conflicts || [] }, { open: null });
+  } else if (code === 'PLAN_OUTDATED') say(null, { open: null, outdated: { row: rows[0], conflicts: answer.conflicts || [] } });
   else if (code === 'PLAN_CHANGED' || code === 'PLAN_NOT_READY') {
     say({ type: 'other' }, { open: null });
     await lookAtPlan(subject);
-  } else if (isRefused(reply) && (code === 'ROW_NEEDS_PARENT' || !open)) {
-    say({ type: 'refused', message }, { open: null });
-  } else {
-    // No answer, one from in between, or a refusal that says nothing about the attempt before.
+  } else if (code === 'ROW_NEEDS_PARENT') say({ type: 'refused', message }, { open: null });
+  else {
+    // No answer, or one that came before FlowBoard has looked: ask what the plan is.
     const now = await askFor(subject, planId);
     if (!isMine()) return;
     if (now.answer?.state === 'confirmed' || GONE.has(now.code) || now.code === 'PLAN_NOT_FINISHED') {
@@ -256,14 +281,13 @@ export async function confirmPlan(subject) {
 /** Put the plan away and end its agent; what was typed goes only with `withNote`. */
 export async function leavePlan(subject, { withNote = false } = {}) {
   const { planId, open, busy, note } = planOf(subject);
+  const isWorking = phaseOf(planOf(subject)) === 'waiting';
   if (busy === 'confirm' || busy === 'cancel') return;
   const isMine = begin(subject);
   const rest = { ...NOTHING, note: withNote ? '' : note };
   if (!open) {
     change(subject, rest);
-    if (!planId) return;
-    const { code, answer } = await ask(subject, 'DELETE', `/${planId}`);
-    if (code === 'PLAN_CONFIRMED') tell(subject, answer.result); // in another window
+    if (planId) end(subject, planId, isWorking);
     return;
   }
   // First of all it has to be known what the confirmation did. Once the plan is put

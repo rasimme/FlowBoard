@@ -7,7 +7,7 @@
 // is sent again. It goes once FlowBoard says something about the entry itself.
 import { getCurrentProject, refreshTasks } from '../state/appStateBridge.mjs';
 import { draftOf, draftsOf, keepDraft, onOtherDrafts } from '../state/drafts.mjs';
-import { apiFetch } from './apiFetch.js';
+import { requestJson } from './requestJson.mjs';
 import { showToast } from './toast.js';
 
 const ANSWER_WITHIN_MS = 35000; // longer than the Gateway waits for FlowBoard
@@ -141,8 +141,7 @@ async function send(project, point, request, { ask = false } = {}) {
   let res = null;
   let body = null;
   try {
-    res = await apiFetch(`/api/projects/${project}/design/${encodeURIComponent(point.topic)}/answers`, { method: 'POST', timeoutMs: ANSWER_WITHIN_MS, body: ask ? { ...request, ask } : request });
-    body = await res.json();
+    ({ res, body } = await requestJson(`/api/projects/${project}/design/${encodeURIComponent(point.topic)}/answers`, { method: 'POST', timeoutMs: ANSWER_WITHIN_MS, body: ask ? { ...request, ask } : request }));
   } catch { /* no answer, or half of one */ }
   const refresh = () => settled.forEach(listener => listener(project, point.topic, point.key));
   if (res?.ok && body?.ok) {

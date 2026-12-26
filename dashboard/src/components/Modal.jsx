@@ -110,7 +110,7 @@ export default function Modal({
         {(title || showClose) && (
           <div className="flex items-start justify-between px-5 pt-5 pb-0">
             {title && (
-              <h3 id={titleId} className="text-base font-semibold text-text-strong m-0">
+              <h3 id={titleId} className="min-w-0 [overflow-wrap:anywhere] text-base font-semibold text-text-strong m-0">
                 {title}
               </h3>
             )}
@@ -120,7 +120,7 @@ export default function Modal({
                 onClick={onClose}
                 disabled={!dismissible}
                 aria-label="Close"
-                className="inline-flex items-center justify-center w-7 h-7 -mt-1 -mr-1 ml-auto rounded-md border-0 bg-transparent text-muted cursor-pointer hover:bg-bg-hover hover:text-text disabled:opacity-50 disabled:cursor-default"
+                className="shrink-0 inline-flex items-center justify-center w-7 h-7 -mt-1 -mr-1 ml-auto rounded-md border-0 bg-transparent text-muted cursor-pointer hover:bg-bg-hover hover:text-text disabled:opacity-50 disabled:cursor-default"
               >
                 <X size={16} />
               </button>

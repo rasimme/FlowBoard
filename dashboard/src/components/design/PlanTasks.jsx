@@ -11,7 +11,7 @@ import { startAdaptivePoll } from '../../utils/adaptivePoll.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
 import { arrangeRows, chosenRows, confirmLabel, madeSentence, partSentence, rowSentences } from '../../utils/planRows.mjs';
 import { planningText } from '../../utils/topicDiscussion.mjs';
-import { AFTER_CHANGES, chooseRow, confirmPlan, leavePlan, lookAtPlan, onPlans, onPlanSettled, phaseOf, planOf, revisePlan, showPlan, startPlan, typeNote } from '../../utils/topicPlans.mjs';
+import { AFTER_CHANGES, chooseRow, confirmPlan, conflictsOf, leavePlan, lookAtPlan, onPlans, onPlanSettled, phaseOf, planOf, revisePlan, showPlan, startPlan, typeNote } from '../../utils/topicPlans.mjs';
 import AgentText, { useAgentText } from './AgentText.jsx';
 import TextChange from './TextChange.jsx';
 
@@ -32,42 +32,44 @@ const FAILED = {
 };
 
 /** What went wrong with a request: its title, and a text where the server gave none. */
-function problemWords({ type, code, message, asked }, typed) {
+function problemWords({ type, code, message, asked }, typed, isOutdated) {
   const text = message ? `${message.replace(/\.$/, '')}.` : '';
   const kept = typed ? ' Your text is still here.' : '';
   switch (type) {
     case 'not-started': return [code === 'PLANS_BUSY' ? 'Other plans are being made' : 'No agent was asked', `${text}${kept}`];
     case 'no-name': return ['FlowBoard did not answer', `An agent may be at work all the same, but its proposal cannot be shown here. Try again. Tasks are only created when you confirm.${kept}`];
-    case 'not-revised': return ['Your request did not reach the agent', `${text || 'FlowBoard did not take it so far.'} The proposal below still counts.${kept}`];
-    case 'not-known': return ['Nobody knows whether the agent has your request', `FlowBoard did not answer. Send it again.${kept}`];
+    case 'not-revised': return ['Your request did not reach the agent', `${text || 'FlowBoard did not take it so far.'}${isOutdated ? '' : ' The proposal below still counts.'}${kept}`];
+    case 'not-known': return ['Nobody knows whether the agent has your request', `FlowBoard did not answer. Try again.${kept}`];
     case 'other': return ['This is not the proposal you had before', `A new one was asked for meanwhile, by you before the connection was lost or in another window. Nothing was created from the one before.${typed ? ' Look whether this one follows your text, which is still here.' : ''}`];
     case 'refused': return ['Nothing was created or changed', text];
     case 'unsaved': return ['FlowBoard could not finish this', text];
     case 'unfinished': return ['The plan is saved, but its tasks cannot be used yet', text];
-    case 'unknown': return ['Nobody knows yet whether the tasks were created', `${text || (asked ? 'The connection was lost, and FlowBoard has not created them so far.' : 'FlowBoard did not answer.')} Try again: nothing is created twice.`];
+    case 'unknown': return ['Nobody knows yet whether the tasks were created', `${[text || (asked ? 'The connection was lost.' : 'FlowBoard did not answer.'), asked && 'FlowBoard still has the plan as not confirmed.'].filter(Boolean).join(' ')} Try again: nothing is created twice.`];
     case 'lost': return ['The proposal is gone', `${text}${kept && ' Your text is still here and can go to the next proposal.'}`];
     default: return ['', ''];
   }
 }
 
-function Problem({ problem, typed }) {
-  if (problem.type === 'outdated') {
-    return (
-      <Alert variant="warn" title="Something has changed since the proposal was made">
-        <p>Nothing was created or changed.</p>
-        <ul className="design-plan-conflicts">
-          {problem.conflicts.map(({ message, parts = [] }, i) => (
-            <li key={i}>
-              {message}
-              {parts.length > 0 && <ul>{parts.map((part, at) => <li key={at}>{partSentence(part)}</li>)}</ul>}
-              {parts.length >= MOST_PARTS && <p>More parts may have changed; only the first {MOST_PARTS} are listed.</p>}
-            </li>
-          ))}
-        </ul>
-        <p>A new proposal is made from how topic and tasks are now.</p>
-      </Alert>
-    );
-  }
+/** Every place that is not as it was when the proposal was made. */
+function Outdated({ conflicts }) {
+  return (
+    <Alert variant="warn" title="Something has changed since the proposal was made">
+      <p>Nothing was created or changed.</p>
+      <ul className="design-plan-conflicts">
+        {conflicts.map(({ message, parts = [] }, i) => (
+          <li key={i}>
+            {message}
+            {parts.length > 0 && <ul>{parts.map((part, at) => <li key={at}>{partSentence(part)}</li>)}</ul>}
+            {parts.length >= MOST_PARTS && <p>More parts may have changed; only the first {MOST_PARTS} are listed.</p>}
+          </li>
+        ))}
+      </ul>
+      <p>A new proposal is made from how topic and tasks are now.</p>
+    </Alert>
+  );
+}
+
+function Problem({ problem, typed, isOutdated }) {
   if (problem.type === 'confirmed') {
     return (
       <Alert variant="warn" title="This plan was confirmed before, with other rows">
@@ -75,7 +77,7 @@ function Problem({ problem, typed }) {
       </Alert>
     );
   }
-  const [title, text] = problemWords(problem, typed);
+  const [title, text] = problemWords(problem, typed, isOutdated);
   return <Alert variant={['refused', 'not-started'].includes(problem.type) ? 'error' : 'warn'} title={title}>{text}</Alert>;
 }
 
@@ -237,20 +239,22 @@ function PlanDialog({ subject, stamp, onClose }) {
   useEffect(() => { if (phase === 'waiting') setAsking(false); }, [phase]);
 
   const contentRef = useRef(null);
+  const askRef = useRef(null); // Request changes, if it is there
   // The button that had the focus is gone with the last state: the keyboard stays here.
   const wasShown = useRef(false);
   useEffect(() => {
     const dialog = contentRef.current.closest('[role="dialog"]');
     if (wasShown.current && (!dialog.contains(document.activeElement) || document.activeElement.disabled)) dialog.focus();
     wasShown.current = true;
-  }, [phase, busy, form.problem]);
+  }, [phase, busy, form.problem, form.outdated]);
   // A new proposal is read from its beginning, and that is where a problem is said.
-  useEffect(() => { contentRef.current.scrollTop = 0; }, [phase, form.problem, plan?.failure]);
+  useEffect(() => { contentRef.current.scrollTop = 0; }, [phase, form.problem, form.outdated, plan?.failure]);
 
   const rows = proposal?.rows || [];
   const chosen = chosenRows(rows, dropped);
   const unsettled = ['unknown', 'unsaved', 'unfinished'].includes(problem?.type);
-  const isOutdated = problem?.type === 'outdated';
+  const conflicts = conflictsOf(form);
+  const isOutdated = Boolean(conflicts);
   const isSending = busy === 'confirm' || busy === 'cancel';
   // Closing keeps what somebody could go on with; a message that was read is no such thing.
   const isOver = phase === 'failed' || phase === 'stopped' || (proposal && !rows.length && !typed && !problem);
@@ -285,7 +289,7 @@ function PlanDialog({ subject, stamp, onClose }) {
     actions = (
       <>
         {cancelButton}
-        <Button {...outline} aria-expanded={asking || typed} onClick={() => setAsking(true)} disabled={isSending || asking || typed}>Request changes</Button>
+        <Button {...outline} ref={askRef} aria-expanded={asking || typed} onClick={() => setAsking(true)} disabled={isSending || asking || typed}>Request changes</Button>
         {isOutdated && <Button onClick={() => revisePlan(subject, AFTER_CHANGES)}>Make a new proposal</Button>}
         {!isOutdated && rows.length > 0 && <Button onClick={() => confirmPlan(subject)} disabled={isSending || typed || !chosen.length}>{busy === 'confirm' ? 'Saving…' : confirmLabel(rows, chosen)}</Button>}
       </>
@@ -296,7 +300,8 @@ function PlanDialog({ subject, stamp, onClose }) {
     <Modal open size="xl" title={`Plan tasks for “${subject.title}”`} onClose={close} showClose actions={actions}>
       <p className="sr-only" role="status">{said}</p>
       <ScrollArea ref={contentRef} className="design-points" innerClassName="design-points-inner design-plan" tabIndex={0} role="region" aria-label="Plan">
-        {problem && !isSending && <Problem problem={problem} typed={typed} />}
+        {problem && !isSending && <Problem problem={problem} typed={typed} isOutdated={isOutdated} />}
+        {proposal && isOutdated && <Outdated conflicts={conflicts} />}
         {phase === 'waiting' && (
           <>
             <Waiting since={since} unreachable={unreachable} />
@@ -322,19 +327,24 @@ function PlanDialog({ subject, stamp, onClose }) {
             </AgentText>
           </>
         )}
-        {proposal && plan.failure && <Alert variant="warn" title={`${FAILED[plan.failure.code] || 'There is no new proposal'}. This is the one before`}>{plan.failure.message}{typed && ' Your text is still here.'}</Alert>}
+        {proposal && plan.failure && <Alert variant="warn" title={`${FAILED[plan.failure.code] || 'There is no new proposal'}${isOutdated ? '' : '. This is the one before'}`}>{plan.failure.message}{typed && ' Your text is still here.'}</Alert>}
         {proposal && <Proposal proposal={proposal} dropped={dropped} locked={isSending || unsettled || isOutdated} onChoose={(row, on) => chooseRow(subject, row, on)} />}
-        {(typed || (asking && proposal)) && phase !== 'waiting' && !unsettled && (
+        {(typed || asking) && phase !== 'waiting' && !unsettled && (
           <NoteField
             note={note}
             busy={isSending}
             isAsked={asking}
-            onType={text => typeNote(subject, text)}
+            onType={(text) => { typeNote(subject, text); setAsking(true); }} // it stays, also once it is empty
             onSend={proposal ? () => revisePlan(subject) : null}
-            onClear={() => { typeNote(subject, ''); setAsking(false); }}
+            onClear={() => {
+              const dialog = contentRef.current.closest('[role="dialog"]');
+              typeNote(subject, '');
+              setAsking(false);
+              requestAnimationFrame(() => (askRef.current || dialog).focus());
+            }}
           />
         )}
-        {proposal && rows.length > 0 && !problem && <p className="design-hint">Nothing is created before you confirm. {typed ? 'Close keeps the proposal and your text, Cancel throws both away.' : 'Close keeps the proposal, Cancel throws it away.'}</p>}
+        {proposal && rows.length > 0 && !problem && !isOutdated && !isSending && !open && <p className="design-hint">Nothing is created before you confirm. {typed ? 'Close keeps the proposal and your text, Cancel throws both away.' : 'Close keeps the proposal, Cancel throws it away.'}</p>}
       </ScrollArea>
     </Modal>
   );

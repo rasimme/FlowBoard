@@ -329,6 +329,7 @@
 .design-plan-task label > span:first-child { flex: none; margin-top: 2px; border-color: var(--muted); }
 .design-plan-task label:has(input:checked) > span:first-child { border-color: transparent; }
 .design-plan-task label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+.design-plan-task input { scroll-margin: 48px 0; } /* it is one pixel high: with it the title comes into sight */
 .design-plan-about { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 4px 0 0 26px; }
 .design-plan-about .design-link { justify-self: start; font-size: 12.5px; }
 .design-plan-about .md-content { font-size: inherit; line-height: 1.5; }
