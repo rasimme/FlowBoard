@@ -39,8 +39,8 @@ check('needs are deviations, the newest first whatever their topic, then the que
 check('what waits in a sentence: each kind with its number, none that is not there (T-543-19)', () => {
   const says = (needs, assumed, left) => waitingSentence({ needs: needs.map(type => ({ type })), assumed: Array(assumed).fill({}), left })
   assert.equal(says([], 0), '')
-  assert.equal(says(['question', 'deviation', 'question'], 10).replaceAll('\u00a0', ' '), '1 deviation, 2 questions, 10 assumptions')
-  assert.equal(says([], 1), '1\u00a0assumption', 'a number stays with its word')
+  assert.equal(says(['question', 'deviation', 'question'], 10).replaceAll('\u00a0', ' '), '1 deviation from the design, 2 questions, 10 assumptions to confirm')
+  assert.equal(says([], 1), '1\u00a0assumption to confirm', 'a number stays with its word')
   assert.equal(says(['question'], 0, 2).replaceAll('\u00a0', ' '), '2 answers not settled, 1 question')
 })
 check('which answers there are follows from the topic and the task', () => {

@@ -159,10 +159,10 @@ function firstLook(d, view, s, { narrow }) {
     async () => step(`${at}: what waits is in sight with the number of each kind`, async () => {
       await list(s.busy);
       if (narrow) {
-        assert.equal(await hint(), 'Waiting for you: 1 deviation, 112 questions, 63 assumptions');
+        assert.equal(await hint(), 'Waiting for you: 1 deviation from the design, 112 questions, 63 assumptions to confirm');
         assert.equal(await inSight(page, HINT), true);
         const [{ height }] = await looks(page, HINT);
-        assert.ok(height >= 44 && height <= 64, `two lines at most: ${height}`);
+        assert.ok(height >= 44 && height <= 80, `three lines at most: ${height}`);
         assert.ok(await page.evaluate(hint => document.querySelector(hint).getBoundingClientRect().bottom <= document.querySelector('.design-topics').getBoundingClientRect().top, HINT));
       } else {
         assert.equal((await looks(page, '.design-waits')).length, 0, 'the list itself stands beside the topics');
@@ -182,11 +182,86 @@ function firstLook(d, view, s, { narrow }) {
       // Only assumptions wait.
       s.write(s.fresh, 'D-001-loans', '# Loans\n\nA goal.\n');
       await list(s.fresh);
-      assert.equal(await hint(), 'Waiting for you: 1 assumption');
+      assert.equal(await hint(), 'Waiting for you: 1 assumption to confirm');
       await d.click(HINT);
       await page.waitForFunction(() => document.activeElement?.textContent === 'Assumed by agents', WAIT);
       assert.doesNotMatch(await d.text('.design-aside'), /Nothing is waiting/);
       s.reset();
+    })),
+    async () => step(`${at}: a short sentence under each heading says what to do there, and none where there is nothing to do`, async () => {
+      await list(s.busy);
+      const says = () => page.$$eval('.design-aside-part', nodes => nodes.map(node => [...node.querySelectorAll('h2, h2 + p')].map(part => part.textContent)));
+      assert.deepEqual(await says(), [
+        ['Needs you', 'Only you can settle these. Select one to answer.'],
+        ['Assumed by agents', 'Agents use these until you confirm or change them.'],
+      ]);
+      await list(s.quiet);
+      assert.deepEqual(await says(), [['Needs you', 'Nothing is waiting for you.']]);
+    }),
+    async () => step(`${at}: a topic nobody could read is not taken for one where nothing waits, and what was typed for it is not called unsettled`, async () => {
+      s.write(s.fresh, 'D-002-members', '# Members\n\nA goal.\n');
+      await list(s.fresh);
+      await d.click(ROW, 'Who may extend a loan?');
+      await page.waitForSelector(`${DIALOG} textarea`, WAIT);
+      await page.type(`${DIALOG} textarea`, 'Only a volunteer.');
+      await noDialog();
+      s.write(s.fresh, 'D-001-loans', `${loans}\n${'A long line of text. '.repeat(30000)}\n`); // over what is interpreted
+      await list(s.fresh);
+      await d.has('[data-topic="D-001"]', 'Not interpreted');
+      const shown = await page.$$eval('.design-view p', nodes => nodes.filter(node => node.getClientRects().length && /waiting/.test(node.textContent)).map(node => node.textContent));
+      assert.deepEqual(shown, ['Nothing known is waiting. 1 topic could not be read.']);
+      assert.equal(await page.$(HINT), null);
+      assert.equal(await page.$('.design-left'), null);
+      s.write(s.fresh, 'D-001-loans', loans);
+      await list(s.fresh);
+      await d.click(ROW, 'Who may extend a loan?');
+      await page.waitForSelector(`${DIALOG} textarea`, WAIT);
+      assert.equal(await page.$eval(`${DIALOG} textarea`, node => node.value), 'Only a volunteer.');
+      await d.click(`${DIALOG} button`, 'Clear');
+      await noDialog();
+      s.reset();
+    }),
+    async () => step(`${at}: the last thing is gone by a change from outside: the focus stays in its part, which is in sight as long as it has it`, async () => {
+      const goal = name => `# ${name}\n\nA goal.\n`;
+      const question = `${goal('Loans')}\n## Open questions\n\n### Who pays?\n`;
+      const assumption = `${goal('Loans')}\n## Assumptions\n\n- Nobody pays.\n`;
+      s.write(s.fresh, 'D-002-members', goal('Members'));
+      await page.evaluate(() => { if (location.protocol !== 'about:') sessionStorage.removeItem('flowboard:drafts'); }); // left over if the step before failed
+      for (const [text, where] of [[question, 'h2'], [question, ROW], [assumption, 'h2'], [assumption, ROW]]) {
+        s.write(s.fresh, 'D-001-loans', text);
+        await list(s.fresh);
+        await page.evaluate((row, target) => {
+          const node = document.querySelector(row);
+          (target === 'h2' ? node.closest('section').querySelector('h2') : node).focus();
+        }, ROW, where);
+        s.write(s.fresh, 'D-001-loans', goal('Loans'));
+        await d.look();
+        await page.waitForFunction(selector => !document.querySelector(selector), WAIT, ROW);
+        await page.waitForFunction(() => document.activeElement?.textContent === 'Needs you' && document.activeElement.getClientRects().length > 0, WAIT);
+        await d.has('.design-aside', 'Nothing is waiting for you.');
+      }
+      s.reset();
+    }),
+    narrow && (async () => step(`${at}: the line somebody reads in the list of what waits stays where it is when a topic is added above`, async () => {
+      s.reset();
+      await list(s.busy);
+      // Not every browser keeps the place by itself, those on many phones do not.
+      await page.addStyleTag({ content: '.design-scroll-inner { overflow-anchor: none !important; }' });
+      await d.click('.design-aside button', 'Show 100 more');
+      await page.waitForFunction(selector => document.querySelectorAll(selector).length > 100, WAIT, ROW);
+      await page.evaluate(selector => document.querySelectorAll(selector)[20].scrollIntoView({ block: 'start' }), ROW);
+      const place = () => page.$$eval(ROW, nodes => Math.round(nodes[20].getBoundingClientRect().top));
+      const before = await place();
+      const added = s.file(s.busy, 'D-004-added');
+      s.write(s.busy, 'D-004-added', '# Added\n\nIt came later.\n');
+      try {
+        await d.look();
+        await page.waitForSelector('[data-topic="D-004"]', WAIT);
+        await d.frames();
+        assert.ok(Math.abs(await place() - before) <= 1, `${before} became ${await place()}`);
+      } finally {
+        fs.rmSync(added);
+      }
     })),
     async () => step(`${at}: where nothing waits a short sentence says so, once`, async () => {
       await list(s.quiet);

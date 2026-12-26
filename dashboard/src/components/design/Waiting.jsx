@@ -7,11 +7,11 @@ import { LeftAnswers, OfTopic, PointDialog, useLeftAnswers, useSettled } from '.
 const AT_FIRST = 5;
 const MORE = 100;
 
-const NOTHING = 'Nothing is waiting for you.';
 
 /**
  * What waits in all topics of a project, for `Waiting` and `WaitingHint`. `data` is the
- * answer of the design list. `sentence` is empty if nothing waits.
+ * answer of the design list. `sentence` is empty if nothing waits, `nothing` says so then: a
+ * topic that could not be read may have something, so it is named.
  */
 export function useWaiting(project, data) {
   const { needs, assumed } = useMemo(() => waitingIn(data || {}), [data]);
@@ -21,12 +21,14 @@ export function useWaiting(project, data) {
     return [...needs, ...assumed].some(point => point.topic === topic && point.key === key);
   }, [data, needs, assumed]);
   const left = useLeftAnswers(project, isThere).length;
-  return { needs, assumed, isThere, sentence: waitingSentence({ needs, assumed, left }) };
+  const unread = (data?.topics || []).filter(({ interpreted }) => !interpreted).length;
+  const nothing = unread ? `Nothing known is waiting. ${countOf(unread, 'topic')} could not be read.` : 'Nothing is waiting for you.';
+  return { needs, assumed, isThere, sentence: waitingSentence({ needs, assumed, left }), nothing };
 }
 
 /** On a narrow window the topics come first: this says above them what waits, and leads there. */
-export function WaitingHint({ sentence, onGo }) {
-  if (!sentence) return <p className="design-waits">{NOTHING}</p>;
+export function WaitingHint({ waiting: { sentence, nothing }, onGo }) {
+  if (!sentence) return <p className="design-waits">{nothing}</p>;
   return (
     <button type="button" className="design-waits" onClick={onGo}>
       <span><strong>Waiting for you:</strong> {sentence}</span>
@@ -52,34 +54,35 @@ function Row({ title, points, age, onOpen, ...rest }) {
  * narrow window, below it: "Needs you" and "Assumed by agents". `waiting` is from useWaiting.
  */
 export default function Waiting({ project, waiting, onChanged, onOpenTopic, onOpenTask }) {
-  const { needs, assumed, isThere, sentence } = waiting;
+  const { needs, assumed, isThere, sentence, nothing } = waiting;
   const [shown, setShown] = useState(AT_FIRST);
   const [chosen, setChosen] = useState(null);
   const headingRef = useRef(null);
   const close = useCallback(() => setChosen(null), []);
   const settledHere = useRef(false);
-  const [answered, setAnswered] = useState(false);
   useSettled(project, () => {
     settledHere.current = true;
-    setAnswered(true);
     onChanged();
   });
-  // The row of what was settled is gone with the next answer, and the focus with it. A
-  // dialog that is open keeps the focus itself.
+  // Is somebody here with the keyboard, before this change is on screen?
+  const isHere = Boolean(document.activeElement?.closest('.design-aside-part'));
+  // The row of what was settled, here or elsewhere, is gone with the next answer, and the
+  // focus with it. A dialog that is open keeps the focus itself.
   useEffect(() => {
-    if (chosen || !settledHere.current || document.activeElement !== document.body) return;
+    if (chosen || !(settledHere.current || isHere) || document.activeElement !== document.body) return;
     settledHere.current = false;
     headingRef.current.focus({ preventScroll: true });
-  }, [needs, assumed, chosen]);
+  }, [needs, assumed, sentence, chosen]);
 
   const left = needs.length - shown;
   return (
     <>
-      {/* On a narrow window the hint says already that nothing waits, unless somebody has just settled it here. */}
-      <section className={`design-aside-part${sentence || answered ? '' : ' is-said-above'}`} aria-label="Needs you">
+      {/* On a narrow window the hint says already that nothing waits. It stays while somebody is here. */}
+      <section className={`design-aside-part${sentence || isHere || settledHere.current ? '' : ' is-said-above'}`} aria-label="Needs you">
         <h2 ref={headingRef} tabIndex={-1}>Needs you</h2>
+        {needs.length > 0 && <p className="design-hint">Only you can settle these. Select one to answer.</p>}
         <LeftAnswers project={project} isThere={isThere} heading="h3" />
-        {!needs.length && <p className="design-hint">{sentence ? 'No deviations and no questions.' : NOTHING}</p>}
+        {!needs.length && <p className="design-hint">{sentence ? 'No deviations and no questions.' : nothing}</p>}
         {needs.length > 0 && (
           <ul className="design-waiting-list">
             {needs.slice(0, shown).map(point => (
@@ -104,6 +107,7 @@ export default function Waiting({ project, waiting, onChanged, onOpenTopic, onOp
       {assumed.length > 0 && (
         <section className="design-aside-part" aria-label="Assumed by agents">
           <h2 tabIndex={-1}>Assumed by agents</h2>
+          <p className="design-hint">Agents use these until you confirm or change them.</p>
           <ul className="design-waiting-list">
             <Row data-waiting="assumed" title={`${countOf(assumed.length, 'assumption')} to confirm`} points={assumed} onOpen={() => setChosen('assumed')} />
           </ul>

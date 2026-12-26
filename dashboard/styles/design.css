@@ -80,7 +80,8 @@
 .design-topics-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 4px 16px; margin-bottom: 14px; }
 .design-topics-head p { grid-column: 1 / -1; max-width: 76ch; font-size: 13px; line-height: 1.45; color: var(--muted); }
 .design-topics-head h2, .design-aside-part h2 { font-size: 15px; font-weight: 600; color: var(--text-strong); }
-.design-aside-part h2 { margin-bottom: 8px; }
+.design-aside-part h2 { margin-bottom: 4px; }
+.design-aside-part h2 + .design-hint { margin-bottom: 10px; }
 .design-aside-part .design-link { color: var(--text); }
 .design-aside { display: grid; gap: 24px; }
 .design-without { font-size: 12px; color: var(--muted); }

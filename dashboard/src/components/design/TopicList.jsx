@@ -129,7 +129,7 @@ export default function TopicList({ project, list, returnTo, onOpenTopic, onNewT
       {error && <Alert variant="warn" title="This list may be out of date" action={retry} className="mb-3">{error.message}</Alert>}
       {topics.length || data.deviations?.length ? (
         <>
-          <WaitingHint sentence={waiting.sentence} onGo={goToWaiting} />
+          <WaitingHint waiting={waiting} onGo={goToWaiting} />
           <div className="design-overview">
             {topics.length ? (
               <section className="design-topics">

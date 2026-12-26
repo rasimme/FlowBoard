@@ -68,17 +68,17 @@ export function waitingIn({ topics = [], deviations: without = [] } = {}) {
 export const topicsOf = points => [...new Set(points.map(({ topic, topicTitle }) => topicTitle || `${topic}, its file is gone`))];
 
 /**
- * How many of each kind wait, in words: "1 deviation, 2 questions, 3 assumptions", empty
- * if nothing does. `left` is the number of answers that were typed and are not settled.
+ * How many of each kind wait, in words: "1 deviation from the design, 2 questions", empty if
+ * nothing does. `left` is the number of answers that were typed and are not settled.
  */
 export function waitingSentence({ needs, assumed, left = 0 }) {
   const deviations = needs.filter(({ type }) => type === 'deviation').length;
   return [
     [left, 'answer not settled', 'answers not settled'],
-    [deviations, 'deviation'],
+    [deviations, 'deviation from the design', 'deviations from the design'],
     [needs.length - deviations, 'question'],
-    [assumed.length, 'assumption'],
-  ].filter(([number]) => number > 0).map(words => countOf(...words).replaceAll(' ', '\u00a0')).join(', '); // a line breaks between two kinds
+    [assumed.length, 'assumption to confirm', 'assumptions to confirm'],
+  ].filter(([number]) => number > 0).map(words => countOf(...words).replace(' ', '\u00a0')).join(', '); // a number stays with its word
 }
 
 const REASON = { trash: 'is in the trash', archive: 'is archived together with its parent task' };
