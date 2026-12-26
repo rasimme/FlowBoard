@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft } from 'lucide-react';
 import Alert from '../Alert.jsx';
 import Button from '../Button.jsx';
 import ScrollArea from '../ScrollArea.jsx';
@@ -217,7 +218,7 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
 
   const crumbs = (
     <nav className="design-crumbs" aria-label="Topic">
-      <button type="button" onClick={onAllTopics}>All topics</button>
+      <button type="button" onClick={onAllTopics}><ArrowLeft size={14} aria-hidden="true" />All topics</button>
       {topic?.file && <><span aria-hidden="true">/</span><button type="button" onClick={() => onOpenFile(topic.file)}>Open file</button></>}
     </nav>
   );
