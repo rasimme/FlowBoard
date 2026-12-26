@@ -58,7 +58,13 @@ function linesOf(given) {
 }
 
 /** `given` as Markdown that shows it as it was typed, line by line. */
-export const plainText = (given, eol = '\n') => linesOf(given).map(line => plainLine(line)).join(eol)
+export function plainText(given, eol = '\n') {
+  const lines = linesOf(given)
+  // Without it the lines of a paragraph would run together. A web address would take
+  // the backslash along, so two spaces do the same after one.
+  const lineBreak = line => (/(?:https?:\/\/|www\.)\S*$/i.test(line) ? '  ' : '\\')
+  return lines.map((line, i) => plainLine(line) + (line && lines[i + 1] ? lineBreak(line) : '')).join(eol)
+}
 
 /** Is there anything to read in it? */
 export const saysSomething = given => typeof given === 'string' && /[\p{L}\p{N}\p{S}\p{P}]/u.test(clean(given.split(LINE_END).join(' ')))

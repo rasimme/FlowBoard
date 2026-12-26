@@ -1,0 +1,537 @@
+'use strict';
+
+/**
+ * T-543-17: what waits for the user on design topics is collected in the list and
+ * settled where it is shown, in a real browser: in the dashboard itself and in the
+ * Control UI page. The page part needs `npm run build:plugin` in the repository root.
+ *
+ * Run: npx vite build && node test-design-points-e2e.js
+ */
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { withDashboard, reporter } = require('./test-support/browser-harness.js');
+const { contrasts, driver, instrument, WAIT, WIDE } = require('./test-support/design-views.js');
+const { bundleDir, close, pageHost } = require('./test-support/native-page.js');
+
+process.exitCode = 1; // until the end is reached: a promise that never settles ends the process
+
+const r = reporter('What waits for the user on design topics (T-543-17)');
+const only = process.argv[2] || '';
+
+async function step(message, fn) {
+  if (only && !message.includes(only)) return;
+  try {
+    await fn();
+    r.ok(true, message);
+  } catch (error) {
+    r.ok(false, `${message}: ${error.message}`);
+  }
+}
+
+const DIALOG = '[role="dialog"]';
+const FIELD = `${DIALOG} textarea`;
+const ROW = '.design-waiting';
+const PANEL = '.design-panel.is-deviation';
+const LEFT = '.design-left';
+const LOANS = `# Loans
+
+Volunteers see at any time which tool is out.
+
+## Parts
+
+### Loan
+
+One tool, one member.
+
+## Decisions
+
+### Fourteen days
+
+2026-03-02, library team. For every tool.
+
+## Assumptions
+
+- 2026-03-10, planner: A member can have several loans.
+- 2026-03-11, planner: Tools are **never** sold.
+
+## Open questions
+
+### Who may extend a loan?
+
+The member, or only a volunteer?
+
+### May a loan start early?
+`;
+const MEMBERS = '# Members\n\nEverybody has a card.\n\n## Assumptions\n\n- 2026-03-12, planner: Children use the card of a parent.\n';
+const NOTE = 'A loan takes 21 days.\n\n# The topic says 14\n- [see](https://example.org) <b>there</b>';
+
+/** A project with something of each kind, and one where nothing waits. */
+async function seed(api, projects, name) {
+  const ok = async (method, url, body) => {
+    const answer = await api(method, url, body);
+    assert.ok(answer.status < 300, `${method} ${url}: ${answer.status} ${JSON.stringify(answer.body)}`);
+    return answer.body;
+  };
+  const s = { name, quiet: `${name}-quiet`, ok };
+  for (const project of [s.name, s.quiet]) await ok('POST', '/projects', { name: project });
+  const file = id => path.join(projects, name, 'context', `${id}.md`);
+  s.write = (id, text) => fs.writeFileSync(file(id), text);
+  s.read = id => fs.readFileSync(file(id), 'utf8');
+  s.remove = id => fs.rmSync(file(id));
+  fs.mkdirSync(path.dirname(file('x')), { recursive: true });
+  s.tasks = `/projects/${name}/tasks`;
+  s.topic = id => ok('GET', `/projects/${name}/design/${id}`);
+  s.task = async id => (await ok('GET', `${s.tasks}/${id}`)).task;
+  s.comments = async id => (await ok('GET', `${s.tasks}/${id}/comments`)).comments;
+  s.questions = async () => (await ok('GET', `/projects/${name}/questions?limit=100`)).questions;
+  s.deviate = async (title, topic = 'D-002', note = NOTE) => {
+    const { task } = await ok('POST', s.tasks, { title, description: 'One step.', status: 'open', design: { topic } });
+    const { version } = (await ok('POST', `${s.tasks}/${task.id}/claim`, { agent: 'worker' })).task.design;
+    const { question } = await ok('POST', `${s.tasks}/${task.id}/complete`, { agent: 'worker', design: { result: 'deviates', version, note } });
+    return { id: task.id, question: question.id };
+  };
+  // Everything as at the beginning, without what earlier steps left behind.
+  s.fresh = async (page) => {
+    await page?.evaluate(() => sessionStorage.removeItem('flowboard:drafts'));
+    for (const { id } of (await ok('GET', `${s.tasks}`)).tasks) await ok('PUT', `${s.tasks}/${id}`, { trashedAt: new Date().toISOString() });
+    await api('DELETE', `${s.tasks}/trash`, { confirmation: 'empty-trash' });
+    for (const other of fs.readdirSync(path.dirname(file('x')))) fs.rmSync(path.join(path.dirname(file('x')), other), { recursive: true });
+    s.write('D-001-members', MEMBERS);
+    s.write('D-002-loans', LOANS);
+    await ok('GET', `/projects/${name}/design`);
+  };
+  await ok('POST', `/projects/${s.quiet}/design`, { title: 'Hours', goal: 'Everybody knows when the shed is open.' });
+  await s.fresh();
+  return s;
+}
+
+function helpers(d, s) {
+  const { page } = d;
+  const isPost = request => (d.prefix ? request.postData()?.includes('"method":"POST"') : request.method() === 'POST');
+  const h = {
+    list: async (project = s.name) => {
+      await d.open({ project });
+      await d.tab('ideas');
+      await d.click('.design-switch button', 'Topics');
+      await d.has('.design-aside h2', 'Needs you');
+      await d.toastsGone();
+    },
+    topic: async (id = 'D-002', title = 'Loans') => {
+      await d.open({ project: s.name, topic: id });
+      await d.title(title);
+      await d.toastsGone();
+    },
+    rows: () => page.$$eval(ROW, nodes => nodes.map(node => [...node.children].map(part => part.textContent))),
+    noRow: text => page.waitForFunction((selector, wanted) => ![...document.querySelectorAll(selector)].some(node => node.textContent.includes(wanted)), WAIT, ROW, text),
+    noDialog: () => page.waitForFunction(selector => !document.querySelector(selector), WAIT, DIALOG),
+    gone: selector => page.waitForFunction(target => !document.querySelector(target), WAIT, selector),
+    value: selector => page.$eval(selector, node => node.value),
+    focusOn: text => page.waitForFunction(wanted => document.activeElement?.textContent === wanted, WAIT, text),
+    // The point with this key, on the page.
+    point: key => `[data-point="${key}"]`,
+    posts: 0,
+    /** The next answer that is sent waits: `{ go, lose, drop }`. */
+    hold: () => new Promise((resolve) => {
+      d.answer = (request, url) => {
+        if (!url.endsWith('/answers') || !isPost(request)) return false;
+        d.answer = null;
+        const send = async () => s.ok('POST', url.replace('/api', ''), JSON.parse(d.prefix ? JSON.parse(request.postData()).params.body : request.postData()));
+        resolve({ go: () => request.continue(), drop: () => request.abort(), lose: async () => { await send(); await request.abort(); } });
+        return true;
+      };
+    }),
+    readable: async (selector) => {
+      await page.waitForFunction(target => document.querySelector(target).getAnimations({ subtree: true }).length === 0, WAIT, selector);
+      const accent = ['Save answer', 'Save decision', 'Reopen task', 'Send reason', 'New topic']; // the shared accent button
+      assert.deepEqual((await contrasts(page, selector)).filter(([ratio, , text]) => ratio < 4.5 && !accent.includes(text)), []);
+    },
+  };
+  return h;
+}
+
+async function collecting(d, view, s, h) {
+  const { page } = d;
+  await step(`${view}: the list collects deviations, questions and assumptions, with the same numbers everywhere`, async () => {
+    const { id } = await s.deviate('Lend a tool');
+    await h.list();
+    await d.has(ROW, 'built something different');
+    assert.deepEqual(await h.rows(), [
+      [`${id} built something different from the design`, 'Loans · today'], ['Who may extend a loan?', 'Loans'], ['May a loan start early?', 'Loans'], ['3 assumptions to confirm', 'Members, Loans'],
+    ]);
+    assert.match(await d.text('[data-topic="D-002"] .design-card-foot'), /1 deviation\s*2 open questions/);
+    assert.equal((await s.questions()).length, 1);
+    await h.readable('.design-view');
+    await h.topic();
+    assert.equal((await page.$$(PANEL)).length, 1);
+    assert.deepEqual(await page.$$eval('[data-point]', nodes => nodes.map(node => node.dataset.point.split(':')[0])), ['assumption', 'assumption', 'question', 'question', 'deviation']);
+    await h.readable('.design-view');
+  });
+  await step(`${view}: the report is shown line by line as text, never as Markdown or HTML`, async () => {
+    await h.topic();
+    assert.deepEqual(await page.$eval(`${PANEL} .design-note`, node => [node.innerText, node.children.length]), [NOTE, 0]);
+    await d.fits(PANEL);
+  });
+  await step(`${view}: the questions widget keeps the lines, and leads to where a deviation is settled`, async () => {
+    await s.ok('PUT', `/projects/${s.name}/overview`, { version: 1, layout: 'grid', widgets: [{ type: 'agent-questions', id: 'q', grid: { x: 0, y: 0, w: 6, h: 4 } }] });
+    await d.open({ project: s.name });
+    await d.tab('overview');
+    await page.waitForSelector('.aq-msg', WAIT);
+    const lines = await page.$eval('.aq-msg', node => node.innerText.split('\n'));
+    assert.ok(lines.includes('> A loan takes 21 days.') && lines.includes('> # The topic says 14'), JSON.stringify(lines));
+    assert.ok(!(await d.text('.aq-item')).includes('Answer'), 'words alone would settle nothing');
+    await d.click('.aq-item button', 'Settle in Design');
+    await d.title('Loans');
+    await d.has(`${PANEL} h2`, 'built something different');
+  });
+  await step(`${view}: where nothing waits the list says so, and shows no empty part`, async () => {
+    await h.list(s.quiet);
+    assert.deepEqual(await page.$$eval('.design-aside h2', nodes => nodes.map(node => node.textContent)), ['Needs you', 'Without a topic']);
+    await d.has('.design-aside', 'Nothing is waiting for you.');
+    await h.readable('.design-view');
+  });
+}
+
+async function answering(d, view, s, h) {
+  const { page } = d;
+  await step(`${view}: a deviation is accepted from the list with the keyboard alone, and one stays there`, async () => {
+    await s.fresh(page);
+    const { id, question } = await s.deviate('Lend a tool');
+    await h.list();
+    await d.has(ROW, 'built something');
+    await page.focus(ROW);
+    await page.keyboard.press('Enter');
+    await d.has(`${DIALOG} h3`, `${id} built something different`);
+    await h.readable(DIALOG);
+    for (let i = 0; i < 12 && await page.evaluate(() => document.activeElement.textContent) !== 'Update design'; i++) await page.keyboard.press('Tab');
+    await h.focusOn('Update design');
+    await page.keyboard.press('Enter');
+    await h.noDialog();
+    await d.toast('Added to the decisions of “Loans”.');
+    await h.noRow('built something');
+    await h.focusOn('Needs you');
+    assert.match(s.read('D-002-loans'), new RegExp(`### Accepted as built in ${id}: Lend a tool\n\n\\d{4}-\\d\\d-\\d\\d, user\\. What ${id} built counts`));
+    assert.equal((await s.comments(id)).filter(({ kind, questionId }) => kind === 'answer' && questionId === question).length, 1);
+    assert.equal(await page.$('.design-topic'), null, 'nobody is taken to the topic');
+  });
+  await step(`${view}: a task is sent back from the page of the topic, with a reason`, async () => {
+    const { id } = await s.deviate('Print the list');
+    await h.topic();
+    await d.click(`${PANEL} button`, 'Keep design, reopen task');
+    await page.waitForFunction(selector => document.activeElement?.matches(selector), WAIT, `${PANEL} textarea`);
+    assert.equal(await page.$eval(`${PANEL} button[type="submit"]`, node => node.disabled), true, 'not without a reason');
+    assert.equal(await page.evaluate(selector => document.querySelector(`label[for="${document.querySelector(selector).id}"]`).textContent, `${PANEL} textarea`), 'Reason');
+    await page.keyboard.type('Fourteen days were promised.');
+    await h.readable('.design-view');
+    await d.click(`${PANEL} button[type="submit"]`, 'Reopen task');
+    await h.gone(PANEL);
+    await d.toast(`${id} is open again, with your reason.`);
+    assert.deepEqual([(await s.task(id)).status, s.read('D-002-loans').includes('were promised')], ['in-progress', false]);
+    await d.has(`[data-topic-task="${id}"]`, 'In progress');
+  });
+  await step(`${view}: a question is answered in the list and is a decision on the page`, async () => {
+    await h.list();
+    await d.click(ROW, 'Who may extend a loan?');
+    await page.waitForFunction(selector => document.activeElement?.matches(selector), WAIT, FIELD);
+    await page.keyboard.type('Only a volunteer.\n# Not a heading');
+    await d.click(`${DIALOG} button[type="submit"]`, 'Save answer');
+    await h.noDialog();
+    await h.noRow('Who may extend a loan?');
+    await h.topic();
+    assert.match(await page.$eval('[data-design-element="who-may-extend-a-loan"]', node => node.innerText), /Only a volunteer\.\s*\n# Not a heading/);
+    assert.equal(await page.$eval('[data-design-element="who-may-extend-a-loan"]', node => node.closest('[data-section]').dataset.section), 'Decisions');
+    assert.equal(await page.$('.is-notices'), null);
+  });
+  await step(`${view}: assumptions are confirmed and decided one after the other, the dialog stays until all are done`, async () => {
+    await h.list();
+    await d.click(ROW, '3 assumptions to confirm');
+    await d.has(`${DIALOG} li`, 'several loans');
+    await h.readable(DIALOG);
+    await d.click(`${DIALOG} li:nth-child(1) button`, 'Confirm');
+    await page.waitForFunction(selector => document.querySelectorAll(`${selector} li[class=""], ${selector} .design-point-list > li`).length === 2, WAIT, DIALOG);
+    await d.click(`${DIALOG} .design-point-list > li:nth-child(1) button`, 'Decide differently');
+    await page.waitForFunction(selector => document.activeElement?.matches(selector), WAIT, FIELD);
+    await page.keyboard.type('At most three.');
+    await d.click(`${DIALOG} button[type="submit"]`, 'Save decision');
+    await page.waitForFunction(selector => document.querySelectorAll(`${selector} .design-point-list > li`).length === 1, WAIT, DIALOG);
+    await d.click(`${DIALOG} button`, 'Confirm');
+    await d.has(DIALOG, 'Nothing is left to confirm.');
+    await page.keyboard.press('Escape');
+    await h.noDialog();
+    await page.waitForFunction(() => ![...document.querySelectorAll('.design-aside h2')].some(node => node.textContent === 'Assumed by agents'), WAIT);
+    const text = s.read('D-002-loans');
+    assert.match(text, /### Instead of “A member can have several loans”\n\n\d{4}-\d\d-\d\d, user\. At most three\./);
+    assert.match(text, /### Tools are never sold\n\n[^\n]+\n\n2026-03-11, planner: Tools are \*\*never\*\* sold\./);
+    assert.match(s.read('D-001-members'), /### Children use the card of a parent\n/);
+  });
+  await step(`${view}: settled on the page, the keyboard goes on in the same section`, async () => {
+    await s.fresh(page);
+    await h.topic();
+    const first = await page.$eval('[data-assumption] [data-point]', node => node.dataset.point);
+    await page.focus(`${h.point(first)} button`);
+    await page.keyboard.press('Enter');
+    await h.gone(h.point(first));
+    await page.waitForFunction(() => document.activeElement?.dataset.section === 'Assumptions', WAIT);
+  });
+}
+
+async function limits(d, view, s, h) {
+  const { page } = d;
+  await step(`${view}: a task in the trash can only be accepted, one whose topic is gone only sent back`, async () => {
+    await s.fresh(page);
+    const [trashed, orphan] = [await s.deviate('In the trash'), await s.deviate('Without a file', 'D-001')];
+    await s.ok('PUT', `${s.tasks}/${trashed.id}`, { trashedAt: new Date().toISOString() });
+    s.remove('D-001-members');
+    await h.list();
+    await d.has(ROW, 'its file is gone');
+    const buttons = () => page.$$eval(`${DIALOG} .design-point-form button`, nodes => nodes.map(node => node.textContent));
+    await d.click(ROW, trashed.id);
+    await d.has(DIALOG, 'is in the trash, so it cannot go back to work');
+    assert.deepEqual(await buttons(), ['Update design']);
+    await page.keyboard.press('Escape');
+    await h.noDialog();
+    await d.click(ROW, orphan.id);
+    await d.has(DIALOG, 'The file of D-001 is gone');
+    assert.deepEqual(await buttons(), ['Keep design, reopen task']);
+    await d.click(`${DIALOG} button`, 'Keep design');
+    await page.type(FIELD, 'As it was.');
+    await d.click(`${DIALOG} button[type="submit"]`);
+    await h.noDialog();
+    await h.noRow(orphan.id);
+    assert.equal((await s.task(orphan.id)).status, 'in-progress');
+    await h.topic();
+    await d.click(`${PANEL} button`, 'Update design');
+    await h.gone(PANEL);
+  });
+  await step(`${view}: somebody works on the task already: only the reason goes there`, async () => {
+    await s.fresh(page);
+    const { id } = await s.deviate('Taken again');
+    await s.ok('POST', `${s.tasks}/${id}/reject`, { actor: 'user', reason: 'again' });
+    await s.ok('POST', `${s.tasks}/${id}/claim`, { agent: 'worker' });
+    await h.topic();
+    await d.has(PANEL, `${id} is open again already.`);
+    await d.click(`${PANEL} button`, 'Keep design');
+    await page.type(`${PANEL} textarea`, 'As it was.');
+    await d.click(`${PANEL} button[type="submit"]`, 'Send reason');
+    await d.toast(`${id} was open already. It has your reason now.`);
+    assert.equal((await s.task(id)).agent, 'worker');
+  });
+  await step(`${view}: hundreds of questions: a few at first, the rest on request, and the page stays quick`, async () => {
+    await s.fresh(page);
+    const many = Array.from({ length: 12 }, (_, t) => `# Topic ${t}\n\nGoal.\n\n## Open questions\n\n${Array.from({ length: 30 }, (_, i) => `### Question ${t}.${i}?`).join('\n\n')}\n\n## Assumptions\n\n${Array.from({ length: 12 }, (_, i) => `- Assumed ${t}.${i}`).join('\n')}\n`);
+    many.forEach((text, t) => s.write(`D-1${String(t).padStart(2, '0')}-many`, text));
+    await h.list();
+    await d.has('.design-aside', 'Show 100 more of 362');
+    assert.equal((await h.rows()).length, 6);
+    await d.click('.design-aside button', 'Show 100 more');
+    await page.waitForFunction(selector => document.querySelectorAll(selector).length === 106, WAIT, ROW);
+    await d.has(ROW, '147 assumptions to confirm');
+    await d.click(ROW, 'assumptions to confirm');
+    await d.has(DIALOG, 'Show 100 more assumptions');
+    assert.equal((await page.$$(`${DIALOG} .design-point-list > li`)).length, 20);
+    await d.fits(DIALOG);
+    await page.keyboard.press('Escape');
+    await d.phone(true);
+    await h.list();
+    await d.phone(true);
+    await d.fits('.design-view');
+    await d.phone(false);
+    await s.fresh(page);
+  });
+  await step(`${view}: on a phone what waits comes before the cards, and everything can be answered`, async () => {
+    const { id } = await s.deviate('On the phone');
+    await d.phone(true);
+    await h.list();
+    await d.phone(true);
+    await d.has(ROW, id);
+    assert.ok(await page.evaluate(() => document.querySelector('.design-aside').getBoundingClientRect().top < document.querySelector('.design-cards').getBoundingClientRect().top));
+    await d.fits('.design-view');
+    await d.click(ROW, id);
+    await d.click(`${DIALOG} button`, 'Keep design');
+    await page.type(FIELD, 'No.');
+    await d.fits(DIALOG);
+    await page.keyboard.press('Escape');
+    await h.topic();
+    await d.phone(true);
+    await d.has(PANEL, id);
+    await d.fits('.design-view');
+    await d.phone(false);
+  });
+}
+
+async function failing(d, view, s, h) {
+  const { page } = d;
+  await step(`${view}: typed text survives Escape, another project, a reload, and is thrown away by Cancel`, async () => {
+    await s.fresh(page);
+    await h.list();
+    await d.click(ROW, 'Who may extend');
+    await page.waitForSelector(FIELD, WAIT);
+    await page.type(FIELD, 'Only a volun');
+    await page.keyboard.press('Escape');
+    await h.noDialog();
+    await d.project(s.quiet);
+    await d.project(s.name);
+    await h.topic();
+    const field = `${h.point('question:who-may-extend-a-loan')} textarea`;
+    await page.waitForSelector(field, WAIT);
+    assert.equal(await h.value(field), 'Only a volun');
+    await d.click(`${h.point('question:who-may-extend-a-loan')} button`, 'Cancel');
+    await h.gone(field);
+    await h.topic();
+    assert.equal(await page.$(field), null);
+  });
+  await step(`${view}: the topic changed meanwhile: nothing is saved, the text stays, and the next attempt counts`, async () => {
+    await s.fresh(page);
+    await h.topic();
+    const point = h.point('question:may-a-loan-start-early');
+    await d.click(`${point} button`, 'Answer');
+    await page.type(`${point} textarea`, 'No, never.');
+    const held = h.hold();
+    await d.click(`${point} button[type="submit"]`);
+    const { go } = await held;
+    s.write('D-002-loans', LOANS.replace('One tool, one member.', 'One tool, one member, one card.'));
+    go();
+    await d.has(`${point} [role="alert"]`, 'The topic has changed meanwhile');
+    await d.has('.design-topic', 'one card');
+    assert.equal(await h.value(`${point} textarea`), 'No, never.');
+    assert.ok(!s.read('D-002-loans').includes('No, never.'));
+    await h.readable('.design-view');
+    await d.click(`${point} button[type="submit"]`);
+    await h.gone(point);
+    assert.match(s.read('D-002-loans'), /one card[\s\S]*user\. No, never\./);
+  });
+  await step(`${view}: what is answered goes away or changes while somebody types: the text is still there`, async () => {
+    await s.fresh(page);
+    await h.topic();
+    const point = h.point('question:who-may-extend-a-loan');
+    await d.click(`${point} button`, 'Answer');
+    await page.type(`${point} textarea`, 'Only a volunteer.');
+    s.write('D-002-loans', LOANS.replace('### Who may extend a loan?', '### Who extends?'));
+    await d.look();
+    await d.has(LEFT, 'Your answer was not saved');
+    assert.match(await d.text(LEFT), /“Who may extend a loan\?” is not in “Loans” any more\..*Only a volunteer\./);
+    await h.readable('.design-view');
+    await h.list();
+    await d.has(LEFT, 'Only a volunteer.');
+    await d.click(`${LEFT} button`, 'Discard');
+    await h.gone(LEFT);
+    // In the dialog too.
+    await d.click(ROW, 'Who extends?');
+    await page.waitForSelector(FIELD, WAIT);
+    await page.type(FIELD, 'Nobody.');
+    s.write('D-002-loans', LOANS);
+    await d.look();
+    await d.has(`${DIALOG} [role="alert"]`, 'This is settled or gone already');
+    assert.deepEqual([await h.value(FIELD), await page.$eval(`${DIALOG} button[type="submit"]`, node => node.disabled)], ['Nobody.', true]);
+  });
+  await step(`${view}: only the answer gets lost: trying again finds it saved, once`, async () => {
+    await s.fresh(page);
+    const { id } = await s.deviate('Lost');
+    await h.topic();
+    const held = h.hold();
+    await d.click(`${PANEL} button`, 'Update design');
+    await (await held).lose();
+    await d.has(`${PANEL} [role="alert"], ${LEFT}`, 'Nobody knows');
+    // Whether the page has seen the change or not.
+    await page.evaluate((panel, left) => [...document.querySelectorAll(`${panel} button, ${left} button`)].find(node => ['Update design', 'Ask again'].includes(node.textContent)).click(), PANEL, LEFT);
+    await d.toast('Added to the decisions of “Loans”.');
+    await h.gone(PANEL);
+    await h.gone(LEFT);
+    assert.equal(s.read('D-002-loans').match(/### Accepted as built/g).length, 1);
+    assert.equal((await s.comments(id)).filter(({ kind }) => kind === 'answer').length, 1);
+  });
+  await step(`${view}: without a connection nothing is claimed, and a second press sends nothing twice`, async () => {
+    await h.topic();
+    const point = h.point('question:may-a-loan-start-early');
+    await d.click(`${point} button`, 'Answer');
+    await page.type(`${point} textarea`, 'No.');
+    let sent = 0;
+    const held = h.hold();
+    await page.evaluate((selector) => {
+      document.querySelector(`${selector} form`).requestSubmit();
+      document.querySelector(`${selector} form`).requestSubmit();
+    }, point);
+    const { drop } = await held;
+    d.answer = (request, url) => { if (url.endsWith('/answers')) sent += 1; return false; };
+    await d.frames();
+    assert.deepEqual([sent, await d.text(`${point} button[type="submit"]`)], [0, 'Saving…']);
+    drop();
+    await d.has(`${point} [role="alert"]`, 'Nobody knows yet whether this was saved');
+    d.answer = null;
+    await d.click(`${point} button[type="submit"]`);
+    await h.gone(point);
+    assert.equal(s.read('D-002-loans').match(/user\. No\./g).length, 1);
+  });
+  await step(`${view}: an answer that comes late changes nothing on screen, and names the project it is for`, async () => {
+    await s.fresh(page);
+    await h.topic();
+    const point = h.point('question:may-a-loan-start-early');
+    await d.click(`${point} button`, 'Answer');
+    await page.type(`${point} textarea`, 'Late.');
+    const held = h.hold();
+    await d.click(`${point} button[type="submit"]`);
+    const { go } = await held;
+    await d.project(s.quiet);
+    await d.tab('tasks');
+    await d.isTab('tasks');
+    go();
+    await d.toast(`Added to the decisions of “Loans” in ${s.name}.`);
+    await d.frames();
+    await d.isTab('tasks');
+    assert.equal(await page.evaluate(() => window.appState.viewedProject), s.quiet);
+    assert.deepEqual(await page.evaluate(() => window.appState.tasks.length), 0, 'nor does the other board get its tasks');
+    assert.match(s.read('D-002-loans'), /user\. Late\./);
+    await h.topic();
+    assert.equal(await page.$(LEFT), null);
+  });
+}
+
+async function main() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-design-points-'));
+  const projects = path.join(root, 'projects');
+  fs.mkdirSync(projects);
+  try {
+    const result = await withDashboard(async ({ api, page: first, base }) => {
+      const errors = [];
+      const views = [{ view: 'dashboard', base, prefix: '', name: 'library' }];
+      const dir = bundleDir();
+      const host = dir ? await pageHost(dir, base) : null;
+      const at = host && `http://127.0.0.1:${host.address().port}`;
+      if (host) {
+        views.push({ view: 'Control UI page', base: at, prefix: 'p.', name: 'archive' });
+        views.push({ view: 'light Control UI page', base: at, prefix: 'p.', name: 'garden', theme: 'light' });
+      } else console.log('  skip - Control UI page: not built (npm run build:plugin)');
+      try {
+        for (const { view, name, ...where } of views) {
+          const s = await seed(api, projects, name);
+          const page = await first.browser().newPage();
+          await page.setViewport(WIDE);
+          await instrument(page);
+          const d = driver(page, { ...where, asked: [] });
+          await page.setRequestInterception(true);
+          page.on('request', (request) => {
+            if (!d.answer?.(request, d.pathOf(request))) request.continue().catch(() => {});
+          });
+          page.on('pageerror', error => errors.push(`${view}: ${error.message}`));
+          await page.bringToFront();
+          const h = helpers(d, s);
+          for (const part of [collecting, answering, limits, failing]) await part(d, view, s, h);
+          await page.close();
+        }
+      } finally {
+        if (host) await close(host);
+      }
+      r.ok(errors.length === 0, `no script error on any page ${errors.join(' | ')}`);
+    }, { env: { FLOWBOARD_PROJECTS_DIR: projects } });
+    if (result.skipped) r.skip(result.reason);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+main().then(() => r.done(), (error) => {
+  console.error(error);
+  process.exit(1);
+});
