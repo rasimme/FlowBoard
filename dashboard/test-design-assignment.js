@@ -605,9 +605,12 @@ async function outages() {
         waits['400 images'] = took;
         const { screens, warnings } = result.assignment.design;
         assert.ok(took < SOON, `${took} ms`);
-        // How many are found in this time depends on the machine; see failures() for a list without that.
+        // How far it gets in this time depends on the machine, and the answer says how far;
+        // see failures() for the list without a time limit.
         assert.ok(JSON.stringify(screens).length < 25000, `${screens.length} images, ${JSON.stringify(screens).length} characters`);
-        assert.ok(has(warnings, new RegExp(`${400 - screens.length} more images are not listed`)) && warnings.length <= LIMITS.notices + 1);
+        const isInterpreted = !has(warnings, /not interpreted/);
+        assert.ok(isInterpreted ? has(warnings, new RegExp(`${400 - screens.length} more images are not listed`)) : !screens.length, warnings.join(' | '));
+        assert.ok(warnings.length <= LIMITS.notices + 1);
       } finally {
         fs.writeFileSync(file, before);
       }
