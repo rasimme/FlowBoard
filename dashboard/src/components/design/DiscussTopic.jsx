@@ -22,6 +22,7 @@ const WHY = {
   failed: 'OpenClaw did not confirm a new conversation. If its list has an empty one now, it is from here.',
   slow: 'OpenClaw has not answered yet.',
   unopened: 'A new conversation was started, but it did not open from here.',
+  loading: 'A new conversation was started, but it takes long to open. It can still open by itself until you close this.',
   task: 'A new conversation was started. It was not opened, because a task is open here.',
 };
 const READ_WITHIN_MS = 10000;
@@ -41,7 +42,7 @@ const isBusy = () => Boolean(getPortalRoot().querySelector('[role="dialog"]')
   || document.activeElement?.closest('input, textarea, select, [contenteditable="true"]'));
 
 /** The text to copy. It is made from the topic as it is now, whatever the page shows. */
-function DiscussDialog({ project, topicId, stamp, why, conversation, onClose }) {
+function DiscussDialog({ project, topicId, stamp, why, conversation, onShow, onClose }) {
   const { data, error, loading, reload } = useDesignData(addressOf(project, topicId), { stamp });
   const [server, setServer] = useState(null);
   useEffect(() => {
@@ -70,7 +71,7 @@ function DiscussDialog({ project, topicId, stamp, why, conversation, onClose }) 
       actions={(
         <>
           <Button className="design-outline" variant="secondary" onClick={onClose}>Close</Button>
-          {conversation && <Button className="design-outline" variant="secondary" onClick={() => getAgentChat()?.show(conversation)} disabled={unsaved}>Open the conversation</Button>}
+          {conversation && <Button className="design-outline" variant="secondary" onClick={() => onShow(conversation)} disabled={unsaved}>Open the conversation</Button>}
           <Button onClick={copy} disabled={!text}>Copy text</Button>
         </>
       )}
@@ -113,18 +114,27 @@ export default function DiscussTopic({ project, topicId, stamp }) {
   const [dialog, setDialog] = useState(null); // { why, conversation }
   const attempt = useRef(null); // the one that may still open a conversation
   const late = useRef(null); // the one the dialog has stopped waiting for
+  const leaving = useRef(null); // the chat this page is being left for; nothing may be typed here then
+  const [leavingFor, setLeavingFor] = useState(null); // its conversation, as long as one waits for it
 
   /** The attempt is over; `shown` is what the dialog says about it. */
   const end = (shown) => {
     clearTimeout(attempt.current?.timer);
     attempt.current = null;
     setOpening(false);
+    setLeavingFor(null);
     if (shown) setDialog({ conversation: null, ...shown });
+  };
+  /** The page stays, also if the chat answers later. */
+  const stay = () => {
+    leaving.current?.stay();
+    leaving.current = null;
   };
   useEffect(() => {
     // The page is left. A browser can bring it back later as it was, and then the
     // conversation is no longer new.
     const left = () => {
+      leaving.current = null;
       end();
       late.current = null;
       setDialog(shown => (shown?.conversation ? null : shown));
@@ -132,6 +142,7 @@ export default function DiscussTopic({ project, topicId, stamp }) {
     window.addEventListener('pagehide', left);
     return () => {
       window.removeEventListener('pagehide', left);
+      stay(); // somebody went elsewhere after all
       end();
       late.current = null;
     };
@@ -192,7 +203,9 @@ export default function DiscussTopic({ project, topicId, stamp }) {
     }
     if (left) {
       clearTimeout(mine.timer);
-      mine.timer = setTimeout(() => end({ why: 'unopened', conversation }), UNOPENED_AFTER_MS);
+      leaving.current = chat;
+      setLeavingFor(conversation);
+      mine.timer = setTimeout(() => end({ why: 'loading', conversation }), UNOPENED_AFTER_MS);
       return;
     }
     if (waited()) end();
@@ -205,13 +218,24 @@ export default function DiscussTopic({ project, topicId, stamp }) {
       <Button className="design-outline" variant="secondary" onClick={discuss} aria-disabled={opening || undefined} aria-busy={opening || undefined}>
         {opening ? 'Opening…' : 'Discuss with agent'}
       </Button>
+      {leavingFor && (
+        <Modal
+          open
+          dismissible={false}
+          title="Opening the conversation"
+          actions={<Button className="design-outline" variant="secondary" autoFocus onClick={() => { stay(); end({ why: 'unopened', conversation: leavingFor }); }}>Stay here</Button>}
+        >
+          <p role="status">This page is left as soon as the conversation answers.</p>
+        </Modal>
+      )}
       {dialog && (
         <DiscussDialog
           project={project}
           topicId={topicId}
           stamp={stamp}
           {...dialog}
-          onClose={() => { late.current = null; setDialog(null); }}
+          onShow={(conversation) => { stay(); getAgentChat()?.show(conversation); }}
+          onClose={() => { stay(); late.current = null; setDialog(null); }}
         />
       )}
     </>

@@ -131,6 +131,10 @@ normal navigation and does not imitate the host's router.
   the meantime, and the host does not say for sure that nobody was.
 - Somebody who went to another topic, project or page meanwhile stays there. While a task, a dialog or a
   text field is in use the page is not left either; over a task the dialog offers text and conversation.
+- From then until the chat answers a dialog covers the page, so that nothing is typed there that would be
+  lost. Whoever chooses to stay, closes it after 6 seconds or goes back calls the navigation off with
+  `window.stop()`. That also ends other HTTP requests of the Control UI page that are under way at that
+  moment, but not its WebSocket, which carries everything FlowBoard asks for.
 - Comments and a new topic that were typed and not sent outlast the page in the `sessionStorage` of the tab,
   not in `host.recoveryStorage`: that one does not exist in the older supported hosts or standalone.
 

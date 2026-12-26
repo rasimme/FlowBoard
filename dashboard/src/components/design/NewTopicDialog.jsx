@@ -68,7 +68,7 @@ export default function NewTopicDialog({ project, known, onCreated, onClose }) {
     onClose();
   };
 
-  const { refused, unknown, asked, earlier, own } = answer || {};
+  const { refused, unknown, asked, unread, earlier, own } = answer || {};
   return (
     <Modal
       open
@@ -88,6 +88,15 @@ export default function NewTopicDialog({ project, known, onCreated, onClose }) {
           <Alert variant="warn" title="Nobody knows yet whether the topic was created">
             {asked ? 'The connection was lost, and FlowBoard does not have the topic so far.' : 'FlowBoard cannot be reached.'}
             {' '}Your text is still here. Try again: FlowBoard looks for the topic before it creates one.
+          </Alert>
+        )}
+        {unread && (
+          <Alert
+            variant="warn"
+            title={`${unread.id} can be the topic you wanted to create`}
+            action={<Button className="design-outline" variant="secondary" size="sm" onClick={() => { onClose(); onCreated(unread.id); }}>Open it</Button>}
+          >
+            It appeared after the connection was lost, and FlowBoard cannot read it so far. Look at it first: if that stays so, Create topic makes another one.
           </Alert>
         )}
         {earlier && (

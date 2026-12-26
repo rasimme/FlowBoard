@@ -216,6 +216,14 @@ await check('who asks again before there is an answer gets the conversation, who
   assert.deepEqual(calls.opened, [{ sessionKey: next.sessionKey, agentId: 'planner' }])
   assert.notEqual((await chat.start('a')).sessionKey, next.sessionKey)
 })
+await check('leaving the page can be called off', async () => {
+  let stopped = 0
+  const chat = createHostChat(fakeHost().host, {}, () => {}, () => { stopped += 1 })
+  chat.open(await chat.start('a'), 'x')
+  assert.equal(stopped, 0)
+  chat.stay()
+  assert.equal(stopped, 1)
+})
 await check('no key, a main session or the one on screen is no new conversation, and the next attempt asks again', async () => {
   for (const key of [null, '', 'global', 'agent:planner:main', 'agent:planner:', 'agent:planner:dashboard:', 'agent::dashboard:x', 'agent:planner:dashboard:here']) {
     let asked = 0
@@ -347,10 +355,21 @@ await check('a topic of somebody else with the same title is not taken for the o
   assert.equal((await submit()).created.id, 'D-003')
   assert.equal(topics[2].goal, 'Mine.')
 })
-await check('while a new topic is not read yet nobody knows whose it is', async () => {
+await check('a new topic that is not read yet is named, and taken for the own one once that can be told', async () => {
   const { topics } = server((method, nth) => method === 'POST' && nth === 1 && (topics.push({ id: 'D-002', title: 'mine', goal: '', interpreted: false }), { before: true }))
-  assert.deepEqual(await submit({ title: 'Mine', goal: '' }), { unknown: true })
-  forgetForm('library')
+  assert.equal((await submit({ title: 'Mine', goal: '' })).unread.id, 'D-002')
+  Object.assign(topics[1], { title: 'Mine', interpreted: true })
+  assert.equal((await submit()).created.id, 'D-002', 'it was the own one')
+  assert.equal(topics.length, 2)
+})
+await check('a new topic that stays unreadable is named once, and then no longer in the way', async () => {
+  const { topics, seen } = server((method, nth) => method === 'POST' && nth === 1 && (topics.push({ id: 'D-002', title: 'broken', goal: '', interpreted: false }), { before: true }))
+  assert.equal((await submit({ title: 'Mine', goal: '' })).unread.id, 'D-002')
+  assert.equal(seen.POST, 1)
+  topics.push({ id: 'D-003', title: 'broken too', goal: '', interpreted: false })
+  assert.equal((await submit()).unread.id, 'D-003', 'each of them')
+  assert.equal(seen.POST, 1)
+  assert.equal((await submit()).created.id, 'D-004')
 })
 await check('a title without a letter or digit is refused before anything is sent', async () => {
   const { seen } = server()

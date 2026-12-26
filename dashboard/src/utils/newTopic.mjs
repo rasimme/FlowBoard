@@ -2,7 +2,7 @@
 // is kept per project until the topic is there, and a request whose answer got lost
 // is looked for before another one is sent, so that no topic is created twice.
 import { parseTopic, slug } from '../../design-format.mjs';
-import { draftOf, keepDraft } from '../state/drafts.mjs';
+import { draftOf, keepDraft, onOtherDrafts } from '../state/drafts.mjs';
 import { apiFetch } from './apiFetch.js';
 
 const ANSWER_WITHIN_MS = 35000; // longer than the Gateway waits for FlowBoard
@@ -10,6 +10,9 @@ const LOOK_WITHIN_MS = 10000;
 const DRAFT = 'new-topic';
 
 const forms = new Map();
+onOtherDrafts(() => {
+  for (const [project, form] of forms) if (!form.waiting && !form.onAnswer) forms.delete(project);
+});
 
 /**
  * `{ title, goal }` as typed, `lost` a request without an answer so far, `waiting`
@@ -59,16 +62,19 @@ export function plainGoal(given) {
 
 /**
  * The topic a lost request created: `{ topic, own }`, or null if there is none so
- * far. Another goal means that somebody else took the title meanwhile.
+ * far. Another goal means that somebody else took the title meanwhile. `unread` is a
+ * new topic FlowBoard cannot read, so nobody can tell; it is named once (`seen`), or
+ * a broken file would stand in the way for good.
  */
-async function find(project, { title, goal, before }) {
+async function find(project, { title, goal, before, seen = [] }) {
   const res = await apiFetch(`/api/projects/${project}/design`, { timeoutMs: LOOK_WITHIN_MS });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const fresh = (await res.json()).topics.filter(({ id }) => !before.includes(id));
   const same = fresh.filter(topic => topic.title === title);
   const own = same.find(topic => flat(topic.goal) === flat(goal));
   if (own) return { topic: own, own: true };
-  if (fresh.some(({ interpreted }) => interpreted === false)) throw new Error('a new topic is not read yet');
+  const unread = fresh.find(({ id, interpreted }) => interpreted === false && !seen.includes(id));
+  if (unread) return { topic: unread, unread: true };
   return same.length ? { topic: same[0], own: false } : null;
 }
 
@@ -77,16 +83,21 @@ async function send(project, form, before) {
   const sent = { title: plainTitle(form.title), goal: plainGoal(form.goal), before };
   if (!slug(sent.title)) return { refused: 'A title needs a letter or a digit: links to the topic and its file name are made from it' };
   const lost = value => changeForm(project, { lost: value });
+  const unread = ({ topic }) => {
+    lost({ ...form.lost, seen: [...(form.lost.seen || []), topic.id] });
+    return { unread: topic };
+  };
   if (form.lost) {
     const { title, goal } = form.lost;
     let found;
     try { found = await find(project, form.lost); } catch { return { unknown: true }; }
+    if (found?.unread) return unread(found);
     if (found) {
       lost(null);
       return found.own && title === sent.title && goal === sent.goal ? { created: found.topic } : { earlier: found.topic, own: found.own };
     }
   }
-  lost(sent); // until there is an answer, also if the page ends before
+  lost({ ...sent, seen: form.lost?.seen }); // until there is an answer, also if the page ends before
   let res = null;
   let body = null;
   try {
@@ -103,7 +114,8 @@ async function send(project, form, before) {
     return { refused: body.error };
   }
   let found;
-  try { found = await find(project, sent); } catch { return { unknown: true }; }
+  try { found = await find(project, form.lost); } catch { return { unknown: true }; }
+  if (found?.unread) return unread(found);
   if (!found) return { unknown: true, asked: true };
   lost(null);
   return found.own ? { created: found.topic } : { earlier: found.topic, own: false };
@@ -115,6 +127,8 @@ async function send(project, form, before) {
  *   created  the topic, also if only its answer had got lost
  *   earlier  there is one with this title now: from a lost request with another text
  *            than the form has (`own`), or from somebody else
+ *   unread   there is a new topic FlowBoard cannot read, which can be the lost one; the
+ *            next attempt creates another one if that is still so
  *   refused  why nothing was created
  *   unknown  nobody knows yet; `asked` if FlowBoard was asked and does not have it so far
  */

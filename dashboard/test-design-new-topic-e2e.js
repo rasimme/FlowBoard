@@ -39,6 +39,7 @@ const DISCUSS = '.design-topic-head .design-actions button';
 const TEXT = `${DIALOG} textarea`;
 const LOANS = '# Loans\n\nVolunteers see at any time which tool is out.\n\n## Why\n\nCards get lost.\n\n## Open questions\n\n### Who may extend a loan?\n\n### May a loan start early?\n';
 const PANEL = '[data-detail-panel]';
+const EDITOR = `${PANEL} textarea[placeholder="Describe what this task is about"]`;
 const COMMENT = `${PANEL} textarea[placeholder="Write a comment..."]`;
 let server = ''; // what the dashboard under test calls its own address
 const textAbout = (project, version, questions = ['Who may extend a loan?', 'May a loan start early?']) => `Design topic D-002 "Loans" of the FlowBoard project ${project}
@@ -420,7 +421,7 @@ async function copying(d, view, seeded, h) {
 }
 
 /** Conversations of a host. */
-async function talking(d, view, seeded, h) {
+async function talking(d, view, seeded, h, host) {
   const { page } = d;
   const { version } = (await seeded.api('GET', `/projects/${seeded.name}/design/D-002`)).body;
   const chat = () => page.evaluate(() => { const { created, opened, toasts } = window.hostChat; return { created, opened, toasts }; });
@@ -454,6 +455,138 @@ async function talking(d, view, seeded, h) {
   await step(`${view}: the back button leads back to the topic, and another conversation can start`, async () => {
     await back();
     await d.has(DISCUSS, 'Discuss with agent');
+    await h.noDialog();
+  });
+  /**
+   * Discuss with a chat that takes its time. While the page is being left the browser
+   * answers no question about it, so `act(tools)` runs in the page; what it returns is
+   * in the storage of the tab as `during`. `answer()` lets the chat answer, and resolves
+   * once that is on its way.
+   */
+  const slowChat = async (act, ...args) => {
+    const { promise: until, resolve: release } = Promise.withResolvers();
+    const { promise: gone, resolve: sent } = Promise.withResolvers();
+    const { promise: done, resolve: noted } = Promise.withResolvers();
+    host.slow = { until, sent, noted };
+    const answer = () => { host.slow = null; release(); return gone; };
+    await page.evaluate((discussButton, code, given) => {
+      const tools = {
+        until: async (is) => { while (!is()) await new Promise(resolve => setTimeout(resolve, 10)); },
+        dialog: () => document.querySelector('[role="dialog"]')?.textContent || '',
+        press: name => [...document.querySelectorAll('[role="dialog"] button')].find(node => node.textContent === name).click(),
+      };
+      const run = (0, eval)(`(${code})`);
+      document.querySelector(discussButton).click();
+      (async () => {
+        // Not before the browser wants the chat: then there is something to stop.
+        while (!await fetch('/asked').then(res => res.json())) await tools.until(() => true);
+        const result = await run(tools, ...given);
+        sessionStorage.setItem('during', JSON.stringify(result ?? null));
+        await fetch('/noted');
+      })();
+    }, DISCUSS, String(act), args);
+    let timer;
+    const late = new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error(`the page did not get as far as ${act}`)), WAIT.timeout); });
+    try {
+      await Promise.race([done, late]);
+    } catch (error) {
+      answer();
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+    return answer;
+  };
+  const typing = async (text) => {
+    await h.comment();
+    await d.click(`${PANEL} [title="Click to edit"]`, 'One step.');
+    await page.waitForSelector(EDITOR, WAIT);
+    await page.type(EDITOR, text);
+    return page.$eval(EDITOR, node => node.value);
+  };
+  await step(`${view}: while the chat takes its time nothing can be typed that would be lost, then it opens`, async () => {
+    for (const wanted of ['Opening the conversation', 'takes long to open']) {
+      await h.page();
+      if (wanted === 'takes long to open') await page.evaluate(() => { window.hurry = 6000; });
+      const answer = await slowChat(async ({ until, dialog }, text) => {
+        await until(() => dialog().includes(text) && document.activeElement?.closest('[role="dialog"]'));
+        // With each key: where the keyboard is afterwards.
+        const keys = [];
+        document.addEventListener('keyup', ({ key }) => {
+          keys.push([key, Boolean(document.activeElement?.closest('[role="dialog"]')), dialog().includes(text)]);
+          sessionStorage.setItem('keys', JSON.stringify(keys));
+        });
+        const task = document.querySelector('[data-topic-task] button');
+        const { left, top, width, height } = task.getBoundingClientRect();
+        return task.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+      }, wanted);
+      if (wanted === 'Opening the conversation') await page.keyboard.press('Escape'); // later it closes
+      for (const back of [false, false, true, true, true]) {
+        if (back) await page.keyboard.down('Shift');
+        await page.keyboard.press('Tab');
+        if (back) await page.keyboard.up('Shift');
+      }
+      await answer();
+      await page.waitForSelector('body[data-ready]', WAIT);
+      assert.equal(await page.$eval('textarea', node => node.value), textAbout(seeded.name, version));
+      const [taskInReach, keys] = await page.evaluate(() => ['during', 'keys'].map(name => JSON.parse(sessionStorage.getItem(name))));
+      assert.equal(taskInReach, false, 'no task can be opened');
+      assert.ok(keys.length >= 8, `${keys.length} keys arrived`);
+      assert.deepEqual(keys.filter(([, inside, same]) => !inside || !same), [], 'the keyboard stays in the dialog, and the dialog stays');
+    }
+  });
+  await step(`${view}: whoever stays instead can type, and is not taken away when the chat answers after all`, async () => {
+    for (const long of [false, true]) {
+      await h.page();
+      if (long) await page.evaluate(() => { window.hurry = 6000; });
+      const answer = await slowChat(async ({ until, dialog, press }, later) => {
+        await until(() => dialog().includes(later ? 'takes long to open' : 'Opening the conversation'));
+        if (!later) press('Stay here');
+        if (!later) await until(() => dialog().includes('did not open from here'));
+        press('Close');
+        await until(() => !dialog());
+      }, long);
+      const typed = await typing('Mine. ');
+      await answer();
+      await stillHere();
+      assert.equal(await page.$eval(EDITOR, node => node.value), typed);
+      await d.click(`${PANEL} button`, 'Cancel');
+    }
+  });
+  await step(`${view}: whoever goes back while the chat loads is there, without a dialog, and stays there`, async () => {
+    await d.open({ project: seeded.name, topic: 'D-001' });
+    await d.title('Members');
+    await d.go({ project: seeded.name, topic: 'D-002' });
+    await d.title('Loans');
+    await page.waitForSelector(DISCUSS, WAIT);
+    const answer = await slowChat(async ({ until, dialog }) => {
+      await until(() => dialog().includes('Opening the conversation'));
+      history.back();
+      await until(() => document.querySelector('.design-topic h1')?.textContent === 'Members' && !dialog());
+    });
+    await answer();
+    await stillHere();
+    await d.title('Members');
+    await h.noDialog();
+  });
+  await step(`${view}: a comment that was sent on another load of the page is not there again when the browser brings this one back`, async () => {
+    await h.page();
+    await h.comment('Sent elsewhere');
+    await d.closePanel();
+    await h.mark();
+    const address = page.url();
+    await d.click(DISCUSS);
+    await page.waitForSelector('body[data-ready]', WAIT);
+    await page.goto(address, { waitUntil: 'domcontentloaded' });
+    await d.title('Loans');
+    assert.equal(await h.comment(), 'Sent elsewhere');
+    await page.focus(COMMENT);
+    await page.keyboard.press('Enter');
+    await d.toast('Comment sent');
+    await page.goBack({ waitUntil: 'domcontentloaded' });
+    await back();
+    assert.equal(await page.evaluate(() => window.sameLoad), true, 'the browser kept the page');
+    assert.equal(await h.comment(), '');
   });
   await step(`${view}: a comment and a new topic that were typed before are still there afterwards, until they are sent or cancelled`, async () => {
     await h.form();
@@ -487,7 +620,6 @@ async function talking(d, view, seeded, h) {
     assert.deepEqual(await h.drafts(), []);
   });
   await step(`${view}: while a task is open nothing is left: the dialog has the text and the way to the conversation`, async () => {
-    const field = `${PANEL} textarea:not([placeholder="Write a comment..."])`;
     await h.page();
     await holdChat();
     await d.click(DISCUSS);
@@ -506,22 +638,34 @@ async function talking(d, view, seeded, h) {
     await d.click(DISCUSS, 'Discuss with agent');
     await answered();
     await h.comment();
-    await d.click(`${PANEL} [title="Click to edit"]`, 'One step.');
-    await page.waitForSelector(field, WAIT);
-    await page.type(field, 'Two steps. ');
+    const typed = await typing('Two steps. ');
     await page.waitForFunction(() => window.appState.openTask?.unsaved, WAIT);
-    const typed = await page.$eval(field, node => node.value);
     await page.evaluate(key => window.answerChat(key), KEY);
     await d.has('.design-discuss', 'has text that is not saved');
     assert.equal(await page.$$eval(`${DIALOG} button`, nodes => nodes.find(node => node.textContent === 'Open the conversation').disabled), true);
     await page.keyboard.press('Escape');
     await h.noDialog();
-    assert.equal(await page.$eval(field, node => node.value), typed);
+    assert.equal(await page.$eval(EDITOR, node => node.value), typed);
     await stillHere();
     const asked = new Promise((resolve) => { page.once('dialog', dialog => resolve(dialog.type())); });
     await page.reload({ waitUntil: 'domcontentloaded' });
     assert.equal(await Promise.race([asked, d.title('Loans').then(() => 'left without a question')]), 'beforeunload');
     await page.evaluate(() => sessionStorage.clear());
+    // Once it is discarded or saved nothing is asked any more.
+    const questions = [];
+    const note = dialog => questions.push(dialog.type());
+    page.on('dialog', note);
+    for (const how of ['Cancel', 'Save']) {
+      await typing('');
+      await page.type(EDITOR, how === 'Save' ? ' ' : 'Three. ');
+      await page.waitForFunction(() => window.appState.openTask?.unsaved, WAIT);
+      await d.click(`${PANEL} button`, how);
+      await page.waitForFunction(() => !window.appState.openTask?.unsaved, WAIT);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await d.title('Loans');
+    }
+    page.off('dialog', note);
+    assert.deepEqual(questions, []);
   });
   await step(`${view}: a dialog that was opened meanwhile is not taken away either`, async () => {
     await h.page();
@@ -589,7 +733,7 @@ async function talking(d, view, seeded, h) {
       const asked = page.waitForResponse(response => new URL(response.url()).pathname.startsWith('/chat/'), WAIT);
       await d.click(DISCUSS, 'Discuss with agent');
       await asked;
-      await d.has('.design-discuss', 'was started, but it did not open from here');
+      await d.has('.design-discuss', 'was started, but it takes long to open');
       assert.doesNotMatch(await d.text(DIALOG), /empty/);
       assert.equal(refused, i);
       assert.equal(await h.text(), textAbout(seeded.name, version + 1));
@@ -615,13 +759,18 @@ async function talking(d, view, seeded, h) {
     const gone = page.waitForResponse(response => new URL(response.url()).pathname.startsWith('/chat/'), WAIT);
     await d.click(DISCUSS);
     await gone;
-    await d.has(DISCUSS, 'Opening…');
+    await d.has(DIALOG, 'Opening the conversation');
+    await h.readable(DIALOG);
+    await d.phone(true);
+    await d.fits(DIALOG);
+    await d.phone(false);
     await left();
+    await h.noDialog();
     await d.has(DISCUSS, 'Discuss with agent');
     assert.equal(await page.evaluate(() => [...window.timers.values()].includes(6000)), false, 'nothing says later that it did not open');
     await page.evaluate(() => { window.hurry = 6000; });
     await d.click(DISCUSS);
-    await d.has('.design-discuss', 'did not open from here');
+    await d.has('.design-discuss', 'takes long to open');
     await left();
     await h.noDialog();
     d.answer = null;
@@ -725,7 +874,7 @@ async function main() {
           await page.bringToFront();
           const h = helpers(d, { ...where, seeded });
           await creating(d, view, seeded, h);
-          await (where.prefix ? talking : copying)(d, view, seeded, h);
+          await (where.prefix ? talking : copying)(d, view, seeded, h, host);
           await page.close();
         }
       } finally {

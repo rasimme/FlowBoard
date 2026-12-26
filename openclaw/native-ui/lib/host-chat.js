@@ -28,8 +28,10 @@ function readKey(key) {
  * @param {object} host the ControlUiHost
  * @param {{ presented?: boolean }} context the page is mounted with
  * @param {(address: string) => void} goTo leaves the page
+ * @param {() => void} stop ends that while the page is still here. It also ends what
+ *   the page loads over HTTP just then, but not the connection to the Gateway.
  */
-export function createHostChat(host, context, goTo = (address) => window.location.assign(address)) {
+export function createHostChat(host, context, goTo = (address) => window.location.assign(address), stop = () => window.stop()) {
   let presented = context?.presented !== false;
   const starting = new Map(); // agent and subject -> { created, latest }, until OpenClaw answers
 
@@ -69,6 +71,7 @@ export function createHostChat(host, context, goTo = (address) => window.locatio
       goTo(`${base}/${path}?draft=${encodeURIComponent(text)}`);
       return true;
     },
+    stay: () => stop(),
     show: ({ sessionKey, agentId }) => host.sessions.open({ sessionKey, agentId }),
     /** Say something although this page may be gone. False on a host that cannot. */
     tell(message) {

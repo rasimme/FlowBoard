@@ -15,7 +15,11 @@
  *
  * It has conversations like the Control UI (T-543-14): `hostChat` holds what the
  * page asked for and can answer in another way. The address of one leads to a
- * page with an input field that takes `?draft=` over and removes it.
+ * page with an input field that takes `?draft=` over and removes it. While the server
+ * has `slow` (`{ until, sent, noted }`), that page is sent once `until` resolves; then it
+ * calls `sent`. Meanwhile the browser answers no question of a test about the page that is
+ * being left. A script in it hears with `fetch('/asked')` that the browser wants the chat,
+ * and says with `fetch('/noted')` that it is done.
  */
 
 const assert = require('node:assert/strict');
@@ -119,7 +123,7 @@ field.focus();
 url.searchParams.delete('draft');
 history.replaceState({}, '', url);
 document.body.dataset.ready = 'true';`;
-  return listen((req, res) => {
+  const server = await listen((req, res) => {
     const send = (type, body) => {
       // Like the Control UI, the page may load images from any https address,
       // here http too: only the page itself keeps them out.
@@ -140,13 +144,27 @@ document.body.dataset.ready = 'true';`;
     }
     if (req.url === '/index.js') return send('text/javascript', fs.readFileSync(path.join(dir, 'index.js')));
     if (req.url === '/index.css') return send('text/css', fs.readFileSync(path.join(dir, 'index.css')));
+    if (req.url === '/asked') return send('application/json', String(Boolean(server.slow?.asked)));
+    if (req.url === '/noted') {
+      server.slow?.noted?.();
+      return send('text/plain', '');
+    }
     if (req.url === '/chat.js') return send('text/javascript', chat);
-    if (/^(?:\/[\w-]+)?\/chat\//.test(req.url)) return send('text/html', '<!doctype html><meta charset="utf-8"><title>Chat</title><textarea aria-label="Message"></textarea><script type="module" src="/chat.js"></script>');
+    if (/^(?:\/[\w-]+)?\/chat\//.test(req.url)) {
+      const { until, sent } = server.slow || {};
+      if (server.slow) server.slow.asked = true;
+      Promise.resolve(until).then(() => {
+        send('text/html', '<!doctype html><meta charset="utf-8"><title>Chat</title><textarea aria-label="Message"></textarea><script type="module" src="/chat.js"></script>');
+        sent?.();
+      });
+      return;
+    }
     if (req.url === '/host.js') return send('text/javascript', script);
     if (req.url.startsWith('/?') || req.url === '/') return send('text/html', html(new URL(req.url, 'http://host').searchParams.get('theme')));
     res.writeHead(404);
     res.end();
   });
+  return server;
 }
 
 module.exports = { bundleDir, close, listen, pageHost };

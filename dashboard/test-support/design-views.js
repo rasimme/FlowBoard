@@ -41,6 +41,14 @@ const instrument = page => page.evaluateOnNewDocument(() => {
 /** One view of FlowBoard. `base` is where it is, `prefix` how it names parameters, `theme` that of a host. */
 function driver(page, { base, prefix, asked, theme }) {
   page.on('dialog', dialog => dialog.accept().catch(() => {})); // text that is not saved, see DetailPanel
+  // "Waiting failed" alone does not say for what.
+  for (const name of ['waitForFunction', 'waitForSelector']) {
+    const wait = page[name].bind(page);
+    page[name] = (what, options, ...args) => wait(what, options, ...args).catch((error) => {
+      const wanted = [String(what).replace(/\s+/g, ' ').slice(0, 200), ...args.map(arg => JSON.stringify(arg))].join(', ');
+      throw new Error(`${error.message}, waiting for ${wanted}`, { cause: error });
+    });
+  }
   const has = (selector, text = '') => page.waitForFunction((target, wanted) => [...document.querySelectorAll(target)]
     .some(node => node.textContent.includes(wanted)), WAIT, selector, text);
   const click = async (selector, text = '') => {

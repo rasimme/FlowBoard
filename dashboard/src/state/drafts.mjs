@@ -12,6 +12,7 @@ const AT_MOST = 30;
 const MAX_STORED = 1000 * 1000;
 
 let drafts = null; // "kind of" -> value, the newest last
+const listeners = new Set();
 
 function all() {
   if (drafts) return drafts;
@@ -21,6 +22,21 @@ function all() {
   } catch { /* nothing there, or nothing of ours */ }
   return drafts;
 }
+
+/** Hears when the drafts are others because of what happened elsewhere. */
+export function onOtherDrafts(listener) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+// The browser brought this page back as it was. The same tab can have sent or
+// changed a draft since then, on another load of FlowBoard.
+globalThis.window?.addEventListener?.('pageshow', ({ persisted }) => {
+  if (!persisted) return;
+  try { sessionStorage.getItem(STORED_AS); } catch { return; } // what is known here is all there is
+  drafts = null;
+  listeners.forEach(listener => listener());
+});
 
 export const draftOf = (kind, of) => all().get(`${kind} ${of}`) ?? null;
 

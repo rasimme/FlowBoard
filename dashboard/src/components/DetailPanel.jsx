@@ -22,7 +22,7 @@ import { isActivelyClaimed, ownerLabel } from '../utils/formatting.js';
 import { buildRoutableAgentRows } from '../utils/activeAgents.js';
 import { getTasks, replaceTasks } from '../state/appStateBridge.mjs';
 import { getState } from '../state/appStore.mjs';
-import { draftOf, keepDraft } from '../state/drafts.mjs';
+import { draftOf, keepDraft, onOtherDrafts } from '../state/drafts.mjs';
 import { staysOpen } from '../state/pageHistory.mjs';
 import { applyTaskResponse, patchTask } from '../state/taskState.mjs';
 import { apiJson as apiFetch } from '../utils/apiFetch.js';
@@ -306,6 +306,7 @@ export default function DetailPanel() {
 
   // T-543-13: a comment that is not sent stays with its task, also after the page was left (T-543-14).
   const draftKey = `${opened?.project}/${opened?.id}`;
+  useEffect(() => onOtherDrafts(() => redraw(count => count + 1)), []);
   const typedComment = () => String(draftOf('comment', draftKey) ?? '');
   const comment = typedComment();
   const setComment = (change) => {
