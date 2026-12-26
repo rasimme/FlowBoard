@@ -236,7 +236,7 @@ async function answers() {
   });
   await check('tasks somebody works on are named with the difference their agent gets', () => {
     const { running } = read([], [task('T-1', { status: 'in-progress', claimedAt: 'x', agent: 'worker', design: { topic: 'D-001', version: 2 } }), task('T-2', { status: 'in-progress', claimedAt: 'x', agent: 'worker' }), task('T-3', { status: 'in-progress', subtaskIds: ['T-3-1'], design: { topic: 'D-001', version: 2 } }), task('T-4', { design: { topic: 'D-001', version: 2 } })]);
-    assert.deepEqual(running, [{ id: 'T-1', title: 'Task T-1', status: 'in-progress', agent: 'worker', version: 2, message: 'T-1 is in progress already. It stays on version 2; worker gets the difference with the assignment.' }]);
+    assert.deepEqual(running, [{ id: 'T-1', title: 'Task T-1', status: 'in-progress', agent: 'worker', version: 2, message: 'T-1 is in progress already. It stays on version 2; the next claim delivers the difference, also if worker holds the task and claims it again.' }]);
   });
 }
 

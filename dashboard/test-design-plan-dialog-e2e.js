@@ -237,7 +237,7 @@ async function choosing(d, view, s, h) {
   });
   await step(`${view}: a task in progress is named and cannot be chosen; what was left out is said`, async () => {
     const text = await d.text('.design-plan-running');
-    assert.ok(text.includes('Print cards') && text.includes(`${s.cards.id} is in progress already. It stays on version ${s.version - 1}; worker gets the difference`), text);
+    assert.ok(text.includes('Print cards') && text.includes(`${s.cards.id} is in progress already. It stays on version ${s.version - 1}; the next claim delivers the difference, also if worker holds the task and claims it again.`), text);
     assert.equal(await page.$('.design-plan-running input'), null);
     await d.has(`${DIALOG} .is-notices`, `A change of ${s.cards.id} was left out`);
   });

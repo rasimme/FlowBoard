@@ -260,7 +260,7 @@ A plan belongs to its project and topic. It is kept in memory: up to 10 per proj
         "changes": ["title", "description", "version"]
       }
     ],
-    "running": [{ "id": "T-013", "title": "Cards", "status": "in-progress", "agent": "worker", "version": 3, "message": "T-013 is in progress already. It stays on version 3; worker gets the difference with the assignment." }],
+    "running": [{ "id": "T-013", "title": "Cards", "status": "in-progress", "agent": "worker", "version": 3, "message": "T-013 is in progress already. It stays on version 3; the next claim delivers the difference, also if worker holds the task and claims it again." }],
     "notices": [{ "kind": "left-out", "message": "A change of T-011 was left out: it is finished (done)." }]
   },
   "result": null
@@ -278,7 +278,7 @@ A plan belongs to its project and topic. It is kept in memory: up to 10 per proj
 - `place` is the part of the topic the row follows from; `kind` is `goal`, `section`, `element`, or `null` if the topic has no such part.
 - `parent` is the main task of a new one: `{ task, title }` for an existing task, `{ row, title }` for another new row, or `null`.
 - `notices` of a row are for whoever chooses, such as that a task has a spec, which is not changed, or that sections below the old "Done when" go with it.
-- `running` are tasks somebody works on with an older version. They are never changed.
+- `running` are tasks somebody works on with an older version. They are never changed, and nobody is told by itself: `claim` delivers the difference, also to the agent that holds the task and claims it again.
 - `notices` of the proposal: `request` if the agent got something shortened or not at all, `left-out` for each entry of its answer that was not used, with the reason.
 
 Left out are entries without title, description, acceptance or place, or with more than 128 characters of title, 4,000 of description, 10 statements or 400 characters in one; everything after the 30th; a new task with the title of an existing one; a change of a task that does not belong to this topic, is not in `backlog` or `open`, or is claimed; a main task that is a subtask itself, claimed, in `review`, `done` or `archived`, in the trash, or [shares its id](#deviations). Anything else in the answer is ignored: status, agent, priority and project cannot come from it.
