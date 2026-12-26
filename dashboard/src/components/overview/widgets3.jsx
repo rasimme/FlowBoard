@@ -357,7 +357,7 @@ export function GhIssuesWidget({ widget, editing }) {
 /* ---------- agent-questions: open questions from agents (T-307) ---------- */
 export function AgentQuestionsWidget({ widget, editing }) {
   const { state } = useAppState();
-  const { switchTab } = useDashboard();
+  const { showTopic, switchTab } = useDashboard();
   const { goToTask } = useNavigation();
   const project = state?.viewedProject;
   const [questions, setQuestions] = useState(null);
@@ -433,11 +433,17 @@ export function AgentQuestionsWidget({ widget, editing }) {
                   </button>
                 </div>
               ) : (
-                !editing && (
-                  <button type="button" className="lk-addtoggle" onClick={() => { setAnswering(q.id); setReply(''); }}>
-                    Answer
-                  </button>
-                )
+                !editing && (q.design?.project === project
+                  // T-543-17: a deviation has two answers, and words alone are neither.
+                  ? (
+                    <button type="button" className="lk-addtoggle" onClick={() => showTopic(project, q.design.topic)}>
+                      Settle in Design
+                    </button>
+                  ) : (
+                    <button type="button" className="lk-addtoggle" onClick={() => { setAnswering(q.id); setReply(''); }}>
+                      Answer
+                    </button>
+                  ))
               )}
             </div>
           ))}

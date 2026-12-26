@@ -10,12 +10,13 @@ import { countOf, sortTopics, stateLabel } from '../../utils/designTopics.mjs';
 import KeepPlace from './KeepPlace.jsx';
 import StateMark from './StateMark.jsx';
 import TaskMarks from './TaskMarks.jsx';
+import Waiting from './Waiting.jsx';
 
 // A card shows a few lines; the rest of a long goal is on the page.
 const GOAL_ON_CARD = 600;
 
 function TopicCard({ topic, counts, onOpen }) {
-  const { id, title, goal, state, interpreted, openQuestions } = topic;
+  const { id, title, goal, state, interpreted, openQuestions, deviations = [] } = topic;
   const questions = openQuestions.length;
   return (
     <li className={`design-card is-${state}`} data-topic={id}>
@@ -31,6 +32,7 @@ function TopicCard({ topic, counts, onOpen }) {
       )}
       <div className="design-card-foot">
         {counts?.total > 0 ? <TaskMarks counts={counts} /> : <span>{counts ? 'Only archived tasks' : 'No tasks yet'}</span>}
+        {deviations.length > 0 && <span>{countOf(deviations.length, 'deviation')}</span>}
         <span>
           {!interpreted && 'Not interpreted; open it to see why'}
           {interpreted && (questions ? countOf(questions, 'open question') : 'No open questions')}
@@ -73,7 +75,7 @@ function WithoutTopic({ count, onOpen }) {
   );
 }
 
-export default function TopicList({ project, list, returnTo, onOpenTopic, onNewTopic, onOpenFiles, onOpenWithoutTopic }) {
+export default function TopicList({ project, list, returnTo, onOpenTopic, onNewTopic, onOpenFiles, onOpenTask, onOpenWithoutTopic }) {
   const { data, error, loading, reload } = list;
   const scrollRef = useRef(null);
   const topics = useMemo(() => sortTopics(data?.topics || []), [data]);
@@ -102,12 +104,15 @@ export default function TopicList({ project, list, returnTo, onOpenTopic, onNewT
     <ScrollArea className="design-scroll" innerClassName="design-scroll-inner" ref={scrollRef}>
       <KeepPlace page={scrollRef} content={[topics, error]} />
       {error && <Alert variant="warn" title="This list may be out of date" action={retry} className="mb-3">{error.message}</Alert>}
-      {topics.length ? (
+      {topics.length || data.deviations?.length ? (
         <div className="design-overview">
           <ul className={`design-cards${topics.length < 5 ? ' is-few' : ''}`} aria-label="Topics">
             {topics.map(topic => <TopicCard key={topic.id} topic={topic} counts={counts.get(topic.id)} onOpen={onOpenTopic} />)}
           </ul>
-          <aside className="design-aside"><WithoutTopic count={without} onOpen={onOpenWithoutTopic} /></aside>
+          <aside className="design-aside">
+            <Waiting project={project} data={data} onChanged={reload} onOpenTopic={onOpenTopic} onOpenTask={onOpenTask} />
+            <WithoutTopic count={without} onOpen={onOpenWithoutTopic} />
+          </aside>
         </div>
       ) : <NoTopics onNewTopic={onNewTopic} onOpenFiles={onOpenFiles} />}
     </ScrollArea>

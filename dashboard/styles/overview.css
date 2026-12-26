@@ -1167,5 +1167,5 @@
 .aq-task:hover { color: var(--accent); }
 .aq-author { font-family: "JetBrains Mono", monospace; font-size: 10px; color: var(--accent-2); }
 .aq-when { font-family: "JetBrains Mono", monospace; font-size: 9.5px; color: var(--muted); margin-left: auto; }
-.aq-msg { font-size: 12px; color: var(--text); line-height: 1.45; }
+.aq-msg { font-size: 12px; color: var(--text); line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere; }
 .aq-count { color: var(--accent-2); }
