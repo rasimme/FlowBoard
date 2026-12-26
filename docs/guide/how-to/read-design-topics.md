@@ -104,9 +104,9 @@ The proposal lists new tasks and changes to tasks nobody has started. Each row s
 
 - Clear the box of what you do not want. A new subtask goes with its new main task, because it cannot exist without it. The button says what happens, such as **Create 2, update 1**.
 - **Request changes** takes your words and brings a new proposal. If the agent fails, your text is back and the proposal before it still counts.
-- A proposal often takes less than a minute. **Close** leaves the agent at work, and the button on the page shows how far it is: **Planning…**, then **Show proposal**. **Cancel** ends the agent and throws proposal and text away.
+- A proposal often takes less than a minute. **Close** leaves the agent at work, and the button on the page shows how far it is: **Planning…**, then **Show proposal**. **Cancel** ends the agent and throws proposal and text away. If FlowBoard cannot be reached then, a message says that the agent may still be at work; it ends by itself, and no task is created.
 - What you typed and chose stays when you close the dialog, open something else or reload the page, as long as the browser tab is open. A proposal ends when FlowBoard is restarted, and after 24 hours.
-- If topic or tasks changed after the proposal was made, FlowBoard writes nothing and names every place. **Make a new proposal** goes on from how they are now.
+- If topic or tasks changed after the proposal was made, FlowBoard writes nothing and names every place. **Make a new proposal** goes on from how they are now; until there is one, the old proposal cannot be confirmed.
 - If the connection is lost while you confirm, FlowBoard says that nobody knows yet. Try again: nothing is created twice. **Cancel** first finds out what happened.
 
 If no agent can be asked, for example without OpenClaw or with a version that cannot run one without tools, the dialog says why and has a text to copy for your agent. The agent then shows you its proposal in the chat and creates tasks after you agree. Which agent is asked, and how long it may take, is [set for Specify](../../reference/env-vars.md).
