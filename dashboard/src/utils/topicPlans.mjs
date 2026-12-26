@@ -105,6 +105,10 @@ async function ask({ project, topicId }, method, path = '', body, timeoutMs = AN
 }
 const askFor = (subject, planId) => ask(subject, 'GET', `/${planId}`, undefined, LOOK_WITHIN_MS);
 
+// FlowBoard itself refused, so this request did nothing. Any other failure can come from
+// in between, such as the Gateway, after FlowBoard has done what it was asked for.
+const isRefused = ({ status, code, message }) => Boolean(status && message) && (status < 500 || code === 'VERSIONS_UNAVAILABLE');
+
 // FlowBoard has looked for a confirmed plan before it says this, so nothing was created.
 const GONE = new Set(['PLAN_LOST', 'PLAN_NOT_FOUND']);
 
@@ -166,13 +170,14 @@ export async function startPlan(subject) {
   if (busy || open) return;
   const isMine = begin(subject);
   change(subject, { ...NOTHING, note, busy: 'start', since: Date.now() });
-  const { ok, code, message, answer } = await ask(subject, 'POST');
+  const reply = await ask(subject, 'POST');
+  const { ok, code, message, answer } = reply;
   if (!isMine()) { // cancelled before it had a name
     if (answer?.planId) ask(subject, 'DELETE', `/${answer.planId}`);
     return;
   }
   if (ok && answer?.planId) change(subject, { busy: null, planId: answer.planId, plan: { state: 'working', proposal: null } });
-  else change(subject, { busy: null, problem: { type: 'not-started', code, message } });
+  else change(subject, { busy: null, problem: { type: isRefused(reply) ? 'not-started' : 'no-name', code, message } });
 }
 
 /** Ask for another proposal, with what was typed or with `standing` words. */
@@ -182,7 +187,8 @@ export async function revisePlan(subject, standing = null) {
   if (busy || open || !planId || !text) return;
   const isMine = begin(subject);
   change(subject, { busy: 'revise', problem: null, since: Date.now() });
-  const { ok, status, code, message } = await ask(subject, 'POST', `/${planId}/revise`, { note: text });
+  const reply = await ask(subject, 'POST', `/${planId}/revise`, { note: text });
+  const { ok, code, message } = reply;
   if (!isMine()) return;
   if (ok) {
     change(subject, { busy: null, sent: standing === null, plan: { ...plan, state: 'working', failure: null } });
@@ -192,7 +198,7 @@ export async function revisePlan(subject, standing = null) {
     take(subject, { code, message });
     return;
   }
-  if (status && message && code !== 'PLAN_NOT_READY' && code !== 'PLAN_CONFIRMED') {
+  if (isRefused(reply) && code !== 'PLAN_NOT_READY' && code !== 'PLAN_CONFIRMED') {
     change(subject, { busy: null, problem: { type: 'not-revised', message } });
     return;
   }
@@ -215,7 +221,8 @@ export async function confirmPlan(subject) {
   if (busy || !planId || !rows.length) return;
   const isMine = begin(subject);
   change(subject, { busy: 'confirm', open: { rows }, problem: null });
-  const { ok, status, code, message, answer } = await ask(subject, 'POST', `/${planId}/confirm`, { rows });
+  const reply = await ask(subject, 'POST', `/${planId}/confirm`, { rows });
+  const { ok, code, message, answer } = reply;
   if (!isMine()) return;
   const say = (problem, more = {}) => {
     change(subject, { ...more, busy: null, problem });
@@ -233,7 +240,7 @@ export async function confirmPlan(subject) {
   else if (code === 'PLAN_CHANGED' || code === 'PLAN_NOT_READY') {
     say({ type: 'other' }, { open: null });
     await lookAtPlan(subject);
-  } else if (status && message && (code === 'ROW_NEEDS_PARENT' || (!open && (status < 500 || code === 'VERSIONS_UNAVAILABLE')))) {
+  } else if (isRefused(reply) && (code === 'ROW_NEEDS_PARENT' || !open)) {
     say({ type: 'refused', message }, { open: null });
   } else {
     // No answer, one from in between, or a refusal that says nothing about the attempt before.

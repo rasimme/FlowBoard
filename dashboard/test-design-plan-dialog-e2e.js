@@ -452,13 +452,15 @@ async function changing(d, view, s, h) {
     await (await held).drop();
     await d.has(ALERT, 'Your request did not reach the agent');
     assert.equal(await h.note(), 'Bigger.');
-    s.agent([entry('big', { title: 'Big' })]);
-    held = h.hold('POST', REVISE);
-    await d.click(`${DIALOG} button[type="submit"]`);
-    await (await held).lose();
-    await d.has(`${ROW} label`, 'Big');
-    await d.has(ALERT, 'This is not the proposal you had before');
-    assert.equal(await h.note(), 'Bigger.');
+    for (const how of ['lose', 'between']) {
+      s.agent([entry(how)]);
+      held = h.hold('POST', REVISE);
+      await d.click(`${DIALOG} button[type="submit"]`);
+      await (await held)[how]();
+      await d.has(`${ROW} label`, `Task ${how}`);
+      await d.has(ALERT, 'This is not the proposal you had before');
+      assert.equal(await h.note(), 'Bigger.');
+    }
     await h.press('Cancel');
     await h.noDialog();
     assert.deepEqual(await h.drafts(), [], 'only Cancel throws them away');
@@ -507,10 +509,13 @@ async function failing(d, view, s, h) {
     await h.press('Try again');
     (await held).refuse(429, { code: 'PLANS_BUSY', error: '3 plans of this project are being made already. Wait for one or cancel it' });
     await d.has(ALERT, 'Other plans are being made3 plans of this project are being made already. Wait for one or cancel it.');
-    held = h.hold('POST', START);
-    await h.press('Try again');
-    await (await held).drop();
-    await d.has(ALERT, 'FlowBoard did not answer. No task was created.');
+    for (const how of ['drop', 'between']) { // nobody knows whether an agent was asked
+      held = h.hold('POST', START);
+      await h.press('Try again');
+      await (await held)[how]();
+      await d.has(ALERT, 'An agent may be at work all the same');
+      assert.doesNotMatch(await d.text(ALERT), /No agent was asked/);
+    }
     await h.readable();
     await h.press('Close');
     await h.button('Plan tasks');

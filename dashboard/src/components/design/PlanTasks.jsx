@@ -36,7 +36,8 @@ function problemWords({ type, code, message, asked }, typed) {
   const text = message ? `${message.replace(/\.$/, '')}.` : '';
   const kept = typed ? ' Your text is still here.' : '';
   switch (type) {
-    case 'not-started': return [code === 'PLANS_BUSY' ? 'Other plans are being made' : 'No agent was asked', `${text || 'FlowBoard did not answer. No task was created.'}${kept}`];
+    case 'not-started': return [code === 'PLANS_BUSY' ? 'Other plans are being made' : 'No agent was asked', `${text}${kept}`];
+    case 'no-name': return ['FlowBoard did not answer', `An agent may be at work all the same, but its proposal cannot be shown here. Try again. Tasks are only created when you confirm.${kept}`];
     case 'not-revised': return ['Your request did not reach the agent', `${text || 'FlowBoard did not take it so far.'} The proposal below still counts.${kept}`];
     case 'not-known': return ['Nobody knows whether the agent has your request', `FlowBoard did not answer. Send it again.${kept}`];
     case 'other': return ['This is not the proposal you had before', `A new one was asked for meanwhile, by you before the connection was lost or in another window. Nothing was created from the one before.${typed ? ' Look whether this one follows your text, which is still here.' : ''}`];
@@ -279,7 +280,7 @@ function PlanDialog({ subject, stamp, onClose }) {
   else if (problem?.type === 'unfinished') actions = <>{closeButton}<Button onClick={() => (open ? confirmPlan(subject) : lookAtPlan(subject))} disabled={isSending}>Try again</Button></>;
   else if (unsettled) actions = <>{cancelButton}<Button onClick={() => confirmPlan(subject)} disabled={isSending}>Try again</Button></>;
   else if (phase === 'failed') actions = <>{closeButton}<Button {...outline} onClick={() => startPlan(subject)}>Try again</Button><Button onClick={agentText.copy} disabled={!agentText.text}>Copy text</Button></>;
-  else if (phase === 'stopped') actions = <>{closeButton}<Button onClick={() => startPlan(subject)}>{problem.type === 'not-started' ? 'Try again' : 'Plan again'}</Button></>;
+  else if (phase === 'stopped') actions = <>{closeButton}<Button onClick={() => startPlan(subject)}>{['not-started', 'no-name'].includes(problem.type) ? 'Try again' : 'Plan again'}</Button></>;
   else {
     actions = (
       <>
