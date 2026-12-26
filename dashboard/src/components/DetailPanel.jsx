@@ -487,11 +487,11 @@ export default function DetailPanel() {
   // closes the panel.
   useEffect(() => {
     if (!isOpen) return;
-    // T-543-13: the Escape that closes a dialog of the design section, or any over the
-    // panel, must not close the panel too, so who it belongs to is settled before
-    // anybody acts on it.
+    // T-543-13: the Escape that closes a dialog of the design section, or the one of
+    // DiscussTopic, must not close the panel too, so who it belongs to is settled
+    // before anybody acts on it.
     let forDialog = false;
-    const settle = () => { forDialog = Boolean(designDialogOpen.current || getPortalRoot().querySelector('[aria-modal="true"]')); };
+    const settle = () => { forDialog = Boolean(designDialogOpen.current || getPortalRoot().querySelector('.design-discuss')); };
     const handler = (e) => {
       if (e.key !== 'Escape' || isEditingTitle || forDialog) return;
       if (headerPopover.type || routePopover.open) {
