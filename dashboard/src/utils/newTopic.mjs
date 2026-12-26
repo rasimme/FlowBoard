@@ -3,7 +3,7 @@
 // is looked for before another one is sent, so that no topic is created twice.
 import { parseTopic, slug } from '../../design-format.mjs';
 import { draftOf, keepDraft, onOtherDrafts } from '../state/drafts.mjs';
-import { apiFetch } from './apiFetch.js';
+import { requestJson } from './requestJson.mjs';
 
 const ANSWER_WITHIN_MS = 35000; // longer than the Gateway waits for FlowBoard
 const LOOK_WITHIN_MS = 10000;
@@ -67,9 +67,9 @@ export function plainGoal(given) {
  * a broken file would stand in the way for good.
  */
 async function find(project, { title, goal, before, seen = [] }) {
-  const res = await apiFetch(`/api/projects/${project}/design`, { timeoutMs: LOOK_WITHIN_MS });
+  const { res, body } = await requestJson(`/api/projects/${project}/design`, { timeoutMs: LOOK_WITHIN_MS });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const fresh = (await res.json()).topics.filter(({ id }) => !before.includes(id));
+  const fresh = body.topics.filter(({ id }) => !before.includes(id));
   const same = fresh.filter(topic => topic.title === title);
   const own = same.find(topic => flat(topic.goal) === flat(goal));
   if (own) return { topic: own, own: true };
@@ -101,10 +101,9 @@ async function send(project, form, before) {
   let res = null;
   let body = null;
   try {
-    res = await apiFetch(`/api/projects/${project}/design`, {
+    ({ res, body } = await requestJson(`/api/projects/${project}/design`, {
       method: 'POST', timeoutMs: ANSWER_WITHIN_MS, body: { title: sent.title, ...(sent.goal && { goal: sent.goal }) },
-    });
-    body = await res.json();
+    }));
   } catch { /* no answer, or half of one */ }
   if (res?.ok && body?.id) return { created: { id: body.id, title: body.title } };
   // An answer of FlowBoard itself: nothing was created. One from in between says nothing.

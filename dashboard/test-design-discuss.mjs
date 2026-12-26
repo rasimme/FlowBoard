@@ -7,6 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { mock } from 'node:test'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import { parseTopic } from './design-format.mjs'
 import { createHostChat } from '../openclaw/native-ui/lib/host-chat.js'
@@ -350,6 +351,39 @@ await check('an answer from in between is no refusal of FlowBoard', async () => 
   const { seen } = server(method => method === 'POST' && { answer: json(503, { error: 'locked', code: 'VERSIONS_UNAVAILABLE' }) })
   assert.equal((await submit({ title: 'Locked' })).refused, 'locked')
   assert.equal(seen.GET, 0)
+})
+await check('an answer that stops half way counts as lost, also when FlowBoard is asked', async () => {
+  // The head and half of the text, then nothing until somebody ends the request.
+  const half = (status, signal) => new Response(new ReadableStream({
+    start(stream) {
+      stream.enqueue(new TextEncoder().encode('{"id":'))
+      signal.addEventListener('abort', () => stream.error(signal.reason))
+    },
+  }), { status })
+  const timers = mock.timers
+  timers.enable({ apis: ['setTimeout'] })
+  try {
+    for (const [stops, expected] of [[['POST'], { created: { id: 'D-002', title: 'Half', goal: '' } }], [['POST', 'GET'], { unknown: true }]]) {
+      const topics = [{ id: 'D-001', title: 'Loans', goal: '' }]
+      setApiTransport(async (path, { method = 'GET', body, signal }) => {
+        if (method === 'POST') topics.push({ id: 'D-002', title: JSON.parse(body).title, goal: '' })
+        return stops.includes(method) ? half(200, signal) : json(200, { topics })
+      })
+      let answer
+      const over = submit({ title: 'Half', goal: '' }).then((given) => { answer = given })
+      for (let i = 0; i < 5 && !answer; i++) {
+        await new Promise(resolve => setImmediate(resolve))
+        timers.tick(36000) // longer than FlowBoard waits
+        await new Promise(resolve => setImmediate(resolve))
+      }
+      assert.ok(answer, 'it does not wait for the rest without end')
+      await over
+      assert.deepEqual(answer, expected)
+      forgetForm('library')
+    }
+  } finally {
+    timers.reset()
+  }
 })
 await check('a lost topic is offered if the text was changed since, and a second one needs another click', async () => {
   let away = true
