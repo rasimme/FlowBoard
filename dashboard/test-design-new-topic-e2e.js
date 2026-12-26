@@ -115,6 +115,7 @@ function helpers(d, { prefix, seeded }) {
     isNew: async () => assert.equal(await page.evaluate(() => window.sameLoad), undefined, 'the page was loaded anew'),
     /** The panel of the task that refers to D-002, and a comment typed there. */
     comment: async (text) => {
+      await page.waitForFunction(() => window.openTaskDetail, WAIT); // the panel is there a little later than the topic
       await page.evaluate(id => window.openTaskDetail(id, { focus: true }), seeded.task);
       await page.waitForSelector(COMMENT, WAIT);
       if (text) await page.type(COMMENT, text);
@@ -553,21 +554,24 @@ async function talking(d, view, seeded, h, host) {
       await d.click(`${PANEL} button`, 'Cancel');
     }
   });
-  await step(`${view}: whoever goes back while the chat loads is there, without a dialog, and stays there`, async () => {
-    await d.open({ project: seeded.name, topic: 'D-001' });
-    await d.title('Members');
-    await d.go({ project: seeded.name, topic: 'D-002' });
-    await d.title('Loans');
-    await page.waitForSelector(DISCUSS, WAIT);
-    const answer = await slowChat(async ({ until, dialog }) => {
-      await until(() => dialog().includes('Opening the conversation'));
-      history.back();
-      await until(() => document.querySelector('.design-topic h1')?.textContent === 'Members' && !dialog());
-    });
-    await answer();
-    await stillHere();
-    await d.title('Members');
-    await h.noDialog();
+  await step(`${view}: whoever goes back or on while the chat loads is there, without a dialog, and stays there`, async () => {
+    for (const back of [true, false]) {
+      await d.open({ project: seeded.name, topic: 'D-001' });
+      await d.title('Members');
+      await d.go({ project: seeded.name, topic: 'D-002' });
+      await d.title('Loans');
+      await page.waitForSelector(DISCUSS, WAIT);
+      const answer = await slowChat(async ({ until, dialog }, goBack, project) => {
+        await until(() => dialog().includes('Opening the conversation'));
+        if (goBack) history.back();
+        else window.hostPage.open({ project, topic: 'D-001' });
+        await until(() => document.querySelector('.design-topic h1')?.textContent === 'Members' && !dialog());
+      }, back, seeded.name);
+      await answer();
+      await stillHere();
+      await d.title('Members');
+      await h.noDialog();
+    }
   });
   await step(`${view}: a comment that was sent on another load of the page is not there again when the browser brings this one back`, async () => {
     await h.page();
