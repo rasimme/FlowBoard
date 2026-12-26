@@ -1473,7 +1473,10 @@ function _purgeTaskForCreationRollback(project, task) {
     }).immediate();
   }
 
-  const parentId = task.parentId || null;
+  _forgetTask(project, flowboardId, ulid, task.parentId);
+}
+
+function _forgetTask(project, flowboardId, ulid, parentId) {
   const parent = parentId ? _cache.get(`${project}:${parentId}`) : null;
   if (parent?.subtaskIds) {
     parent.subtaskIds = parent.subtaskIds.filter(id => id !== flowboardId);
@@ -1484,6 +1487,28 @@ function _purgeTaskForCreationRollback(project, task) {
   // Unlike a user-requested hard delete, this ID was never a durable task and
   // must not be retained as an anti-reuse tombstone.
   _fbToUlid.delete(`${project}:${flowboardId}`);
+}
+
+/**
+ * T-543-15: a transaction that created or changed these tasks was taken back. What is
+ * kept in memory follows the database again.
+ */
+function rereadTasks(project, flowboardIds) {
+  for (const id of flowboardIds) {
+    const ulid = _fbToUlid.get(`${project}:${id}`);
+    const stored = ulid && _taskService.getTaskById(ulid);
+    if (stored) {
+      _indexReference(stored);
+      _resyncCachedTask(ulid);
+    } else if (ulid) _forgetTask(project, id, ulid, _cache.get(`${project}:${id}`)?.parentId);
+  }
+}
+
+/** T-543-15: put the events `first` to `last` into the tasks; see design-plan-store.js. */
+function applyEvents(first, last) {
+  for (const event of _eventStore.getEvents({ afterId: first - 1, limit: last - first + 1 })) {
+    if (event.rowid <= last) _projectionEngine.applyEvent(event);
+  }
 }
 
 /**
@@ -5799,6 +5824,8 @@ module.exports = {
   // Batch creation uses this only to undo tasks from a request that failed
   // after an earlier item had already been persisted.
   purgeTaskForCreationRollback: _purgeTaskForCreationRollback,
+  rereadTasks,
+  applyEvents,
   createTaskForMigration,
   withMigrationHooksSuppressed,
   createTask,

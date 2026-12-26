@@ -4,7 +4,8 @@
 // Faults: FLOWBOARD_TEST_FAULT_FILE names where the next failure happens, a
 // failure in the middle of an operation after the database already changed.
 // One shot.
-//   moveWithSubtasks | setParent — the call completes, then throws
+//   moveWithSubtasks | setParent | createTask — the call completes, then throws
+//   commit:<n>                   — the n-th COMMIT from now does not happen
 //   metadata:<n>                 — the n-th task metadata write from now fails
 //   question                     — the next question to the user is not saved
 //   answer                       — the next answer to a question is not saved
@@ -52,7 +53,7 @@ const crash = () => {
   process.kill(process.pid, 'SIGKILL');
 };
 
-for (const method of ['moveWithSubtasks', 'setParent']) {
+for (const method of ['moveWithSubtasks', 'setParent', 'createTask']) {
   const original = TaskService.prototype[method];
   TaskService.prototype[method] = function faultable(...args) {
     const result = original.apply(this, args);
@@ -62,6 +63,21 @@ for (const method of ['moveWithSubtasks', 'setParent']) {
       throw new Error(`injected fault after ${method}`);
     }
     return result;
+  };
+}
+
+if (flag) {
+  let commits = 0;
+  const { exec } = Database.prototype;
+  Database.prototype.exec = function faultableExec(sql) {
+    const [, crashing, count] = (sql === 'COMMIT' && /^(crash:)?commit:(\d+)$/.exec(armed())) || [];
+    if (count && ++commits === Number(count)) {
+      commits = 0;
+      if (crashing) crash();
+      fs.rmSync(flag);
+      throw Object.assign(new Error('injected fault in a commit'), { code: 'SQLITE_IOERR' });
+    }
+    return exec.call(this, sql);
   };
 }
 
