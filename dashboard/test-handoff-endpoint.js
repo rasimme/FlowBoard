@@ -13,6 +13,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
+const { reservePort } = require('./test-support/server-harness.js');
 
 let pass = 0, fail = 0;
 const failures = [];
@@ -22,7 +23,7 @@ const section = (t) => console.log(`\n## ${t}\n`);
 const TEST_PROJECT = 'test-endpoint-handoff';
 const TEST_ROOT = path.join(__dirname, 'test-workspace-endpoint');
 const HZL_DB_PATH = path.join(TEST_ROOT, '.hzl', 'flowboard-test-endpoint.db');
-const PORT = 18791;
+let port = 0; // a free one, chosen in run()
 
 if (fs.existsSync(HZL_DB_PATH)) { try { fs.unlinkSync(HZL_DB_PATH); } catch {} }
 fs.mkdirSync(path.join(TEST_ROOT, 'projects'), { recursive: true });
@@ -30,16 +31,17 @@ fs.mkdirSync(path.join(TEST_ROOT, 'projects'), { recursive: true });
 function makeRequest(method, p, body = null) {
   return new Promise((resolve, reject) => {
     const data = body ? JSON.stringify(body) : null;
-    const req = http.request({ hostname: '127.0.0.1', port: PORT, path: p, method,
+    const req = http.request({ hostname: '127.0.0.1', port, path: p, method,
       headers: data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {} },
       (res) => { let raw = ''; res.on('data', c => raw += c); res.on('end', () => resolve({ statusCode: res.statusCode, headers: res.headers, body: raw })); });
     req.on('error', reject); if (data) req.write(data); req.end();
   });
 }
 
-async function waitForServer() {
-  const deadline = Date.now() + 8000;
+async function waitForServer(server) {
+  const deadline = Date.now() + 60000;
   while (Date.now() < deadline) {
+    if (server.exitCode !== null) throw new Error(`the server ended with ${server.exitCode}`);
     try { const r = await makeRequest('GET', '/api/projects'); if (r.statusCode === 200) return; } catch {}
     await new Promise(r => setTimeout(r, 200));
   }
@@ -47,13 +49,14 @@ async function waitForServer() {
 }
 
 async function run() {
-  const server = spawn('node', ['server.js'], {
+  port = await reservePort();
+  const server = spawn(process.execPath, ['server.js'], {
     cwd: __dirname,
-    env: { ...process.env, HZL_DB_PATH, FLOWBOARD_PORT: PORT, OPENCLAW_WORKSPACE: TEST_ROOT,
+    env: { ...process.env, HZL_DB_PATH, FLOWBOARD_PORT: String(port), OPENCLAW_WORKSPACE: TEST_ROOT,
       FLOWBOARD_PROJECTS_DIR: path.join(TEST_ROOT, 'projects'), NODE_ENV: 'test' },
     stdio: 'pipe',
   });
-  await waitForServer();
+  await waitForServer(server);
 
   try {
     section('Test Handoff Endpoint (real server route)');

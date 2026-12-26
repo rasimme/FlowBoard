@@ -8,9 +8,9 @@ const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const { createCredentialFixtures } = require('./test-support/credential-fixtures.js');
+const { reservePort } = require('./test-support/server-harness.js');
 
 const ROOT = __dirname;
-const DASHBOARD_PORT = 18791;
 const CREDENTIALS = createCredentialFixtures('canvas-promote-integration');
 const TOKEN = CREDENTIALS.hooksToken;
 const PROJECT = 'canvas-promote-test';
@@ -121,13 +121,14 @@ async function run() {
 
   const gateway = createFakeGateway();
   const gatewayPort = await gateway.listen();
-  const base = `http://127.0.0.1:${DASHBOARD_PORT}`;
+  const port = await reservePort();
+  const base = `http://127.0.0.1:${port}`;
 
   const child = spawn(process.execPath, ['server.js'], {
     cwd: ROOT,
     env: {
       ...process.env,
-      FLOWBOARD_PORT: String(DASHBOARD_PORT),
+      FLOWBOARD_PORT: String(port),
       FLOWBOARD_HOST: '127.0.0.1',
       OPENCLAW_WORKSPACE: workspace,
       FLOWBOARD_PROJECTS_DIR: projectsDir,
