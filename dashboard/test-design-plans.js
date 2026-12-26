@@ -538,11 +538,13 @@ async function interrupted() {
       const before = [await state(), stored()];
       const undo = await prepare();
       const { status, body } = await confirm(proposed);
+      const after = [await state(), stored()];
+      // Other events can be written again, also while the reason is still there.
+      const { status: next } = await app.api('PUT', `/projects/p/tasks/${bystander.id}`, { description: `After ${what}` });
       undo?.();
-      assert.deepEqual([status, body.code], [503, 'PLAN_NOT_SAVED'], what);
+      assert.deepEqual([status, body.code, next], [503, 'PLAN_NOT_SAVED', 200], what);
       assert.match(body.error, /Nothing was created or changed\./);
-      assert.deepEqual([await state(), stored()], before, what);
-      await edit(bystander.id, { description: `After ${what}` }); // events can be written again
+      assert.deepEqual(after, before, what);
     };
     await check('a step that fails, in the middle or at the end, leaves tasks and database as they were', async () => {
       for (const fault of ['metadata:1', 'createTask', 'commit:1']) await refused(fault, () => { fs.writeFileSync(faultFile, fault); });
