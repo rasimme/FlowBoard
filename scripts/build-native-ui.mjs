@@ -12,7 +12,8 @@
  * a host element. Tokens the host theme also defines are not redeclared, so
  * the dashboard follows the host's light/dark/custom theme; FlowBoard-only
  * tokens (status, note hues, charts) keep their own values. The page paints no
- * background of its own, so the host's page background shows through.
+ * background of its own, so the host's page background shows through. Only the
+ * project list has one in narrow windows, where dashboard.css lays it over the page.
  *
  * Usage: node scripts/build-native-ui.mjs
  */
@@ -97,7 +98,8 @@ async function buildCss() {
   return `${scoped}
 ${SCOPE}{position:relative;height:100%;min-height:0;overflow:hidden;color:var(--text);background:transparent}
 ${INSIDE} .app{height:100%}
-${INSIDE} .sidebar,${INSIDE} .tab-bar{background:transparent}
+${INSIDE} .tab-bar{background:transparent}
+@media not all and (max-width:900px){${INSIDE} .sidebar{background:transparent}}
 ${SCOPE}.fb-native-view{height:100%;overflow:auto;font-size:13px}
 ${INSIDE}.fb-native-view>.ov-widget{height:100%;box-sizing:border-box}
 ${INSIDE} .fb-view-scroll{overflow:auto;display:flex;flex-direction:column;gap:10px}
