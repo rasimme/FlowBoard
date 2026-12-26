@@ -22,6 +22,7 @@ import { isActivelyClaimed, ownerLabel } from '../utils/formatting.js';
 import { buildRoutableAgentRows } from '../utils/activeAgents.js';
 import { getTasks, replaceTasks } from '../state/appStateBridge.mjs';
 import { getState } from '../state/appStore.mjs';
+import { draftOf, keepDraft, onOtherDrafts } from '../state/drafts.mjs';
 import { staysOpen } from '../state/pageHistory.mjs';
 import { applyTaskResponse, patchTask } from '../state/taskState.mjs';
 import { apiJson as apiFetch } from '../utils/apiFetch.js';
@@ -32,7 +33,7 @@ import {
   buildStuckIndicatorActionRequest,
   normalizeTaskWorkState,
 } from '../utils/workState.js';
-import { getOverlayRoot } from '../utils/portalRoot.js';
+import { getOverlayRoot, getPortalRoot } from '../utils/portalRoot.js';
 import { shellQuery } from '../utils/shell.js';
 
 const TaskDesign = lazy(() => import('./design/TaskDesign.jsx'));
@@ -195,7 +196,7 @@ export default function DetailPanel() {
   const [task, setTask] = useState(null);
   const [feed, setFeed] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [comments, setComments] = useState({}); // project/task -> what is typed there and not sent
+  const [, redraw] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [hzlAvailable, setHzlAvailable] = useState(true);
   const [syntheticItems, setSyntheticItems] = useState([]);
@@ -303,10 +304,15 @@ export default function DetailPanel() {
     };
   }, []);
 
-  // T-543-13: a comment that is not sent stays with its task.
+  // T-543-13: a comment that is not sent stays with its task, also after the page was left (T-543-14).
   const draftKey = `${opened?.project}/${opened?.id}`;
-  const comment = comments[draftKey] || '';
-  const setComment = change => setComments(all => ({ ...all, [draftKey]: typeof change === 'function' ? change(all[draftKey] || '') : change }));
+  useEffect(() => onOtherDrafts(() => redraw(count => count + 1)), []);
+  const typedComment = () => String(draftOf('comment', draftKey) ?? '');
+  const comment = typedComment();
+  const setComment = (change) => {
+    keepDraft('comment', draftKey, typeof change === 'function' ? change(typedComment()) : change);
+    redraw(count => count + 1);
+  };
 
   // T-543-13: whoever goes back does not lose what they typed here, see PageLinks.
   const unsaved = Boolean(task) && ((isEditingTitle && editTitle !== (task.title || ''))
@@ -314,6 +320,11 @@ export default function DetailPanel() {
   useEffect(() => {
     const { openTask: shown } = getState();
     if (shown && Boolean(shown.unsaved) !== unsaved) dispatch({ openTask: { ...shown, unsaved } });
+    if (!unsaved) return undefined;
+    // The browser asks before the whole page is left.
+    const ask = event => event.preventDefault();
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
   }, [unsaved]);
 
   // T-543-13: the back button leads to where no task was open.
@@ -477,10 +488,11 @@ export default function DetailPanel() {
   // closes the panel.
   useEffect(() => {
     if (!isOpen) return;
-    // T-543-13: the Escape that closes a dialog of the design section must not close
-    // the panel too, so who it belongs to is settled before anybody acts on it.
+    // T-543-13: the Escape that closes a dialog of the design section, or the one of
+    // DiscussTopic, must not close the panel too, so who it belongs to is settled
+    // before anybody acts on it.
     let forDialog = false;
-    const settle = () => { forDialog = Boolean(designDialogOpen.current); };
+    const settle = () => { forDialog = Boolean(designDialogOpen.current || getPortalRoot().querySelector('.design-discuss')); };
     const handler = (e) => {
       if (e.key !== 'Escape' || isEditingTitle || forDialog) return;
       if (headerPopover.type || routePopover.open) {

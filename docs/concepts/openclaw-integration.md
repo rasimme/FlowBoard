@@ -109,6 +109,35 @@ holds in progress or in review, and writes comments and approvals through the AP
 through `host.navigation.openPage` with `project` / `task` parameters. Claims are per agent, not per
 session, so the panel cannot tell two sessions of one agent apart.
 
+### Conversations about a design topic (T-543-14)
+
+**Discuss with agent** on the page of a [design topic](design-topics.md) starts a conversation with a
+prepared text. The page creates it with `host.sessions.create({ agentId })`, with the selected agent of
+the Control UI or else the default one, and then goes to
+`<basePath>/chat/<agent>/<rest of the session key>?draft=<text>`. The plugin SDK has no call that hands
+over a draft; `?draft=` on a session path is what OpenClaw documents (*Control UI URLs*), in every version
+with native pages since 2026.9.2. The Control UI reads it when it loads, so FlowBoard leaves the page by a
+normal navigation and does not imitate the host's router.
+
+- Nothing is sent. The text is in the input field, and the human completes and sends it.
+- The main session is never used: a key that names one, or the session that is on screen, counts as a failure.
+- The text is in an address, so it can end up in the logs of the Gateway or of a proxy. It is at most
+  2,000 characters, at most 6,000 when encoded (Node refuses requests with more than 16 KB of headers), and has only
+  titles, no content of the topic.
+- Without `operator.write`, a connection or `host.sessions`, FlowBoard creates nothing and shows the text
+  to copy. The same happens if the host creates no session or the chat does not open.
+- FlowBoard does not delete sessions. One that was not opened is named, and can be opened from the dialog
+  with `host.sessions.open`. The next attempt starts a new one: somebody can have been in the first one in
+  the meantime, and the host does not say for sure that nobody was.
+- Somebody who went to another topic, project or page meanwhile stays there. While a task, a dialog or a
+  text field is in use the page is not left either; over a task the dialog offers text and conversation.
+- From then until the chat answers a dialog covers the page, so that nothing is typed there that would be
+  lost. Whoever chooses to stay, closes it after 6 seconds or goes back calls the navigation off with
+  `window.stop()`. That also ends other HTTP requests of the Control UI page that are under way at that
+  moment, but not its WebSocket, which carries everything FlowBoard asks for.
+- Comments and a new topic that were typed and not sent outlast the page in the `sessionStorage` of the tab,
+  not in `host.recoveryStorage`: that one does not exist in the older supported hosts or standalone.
+
 ### Checkpoint discipline hooks (T-521)
 
 Two typed host hooks (`openclaw/task-discipline.js`) nudge task hygiene without

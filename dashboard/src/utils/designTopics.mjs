@@ -79,6 +79,33 @@ export function pageSections({ sections = [], elements = [], assumptions = [] })
   return page.filter(section => section.text || section.elements.length || section.assumptions.length);
 }
 
+// What belongs in a section, for the page only: nothing of it is ever in a file.
+const EXPLANATIONS = {
+  Why: 'Why this is needed, and what goes wrong without it.',
+  Screens: 'What it looks like, with an image for each screen.',
+  Behavior: 'What it does, one statement per line.',
+  Parts: 'What it consists of, and how the parts belong together.',
+  'What goes away': 'What exists today and is no longer needed then.',
+  Limits: 'What it does not do, and what must not happen.',
+  Decisions: 'What people decided, with the date and the reason.',
+  Assumptions: 'What agents assumed to keep going, until somebody decides it.',
+  'Open questions': 'What only a person can answer.',
+};
+
+/**
+ * T-543-14: the sections of a page, and for a draft an `explanation` in the place
+ * of each one that is not written yet. An earlier text or one FlowBoard could not
+ * read has none, and neither has a topic that tasks refer to.
+ */
+export function withExplanations(sections, { state, file, interpreted, currentVersion }) {
+  if (state !== 'draft' || !file || !interpreted || currentVersion !== undefined) return sections;
+  const written = title => sections.find(section => section.title === title);
+  return [
+    ...SECTION_ORDER.map(title => written(title) || { title, explanation: EXPLANATIONS[title] }),
+    ...sections.filter(({ title }) => !SECTION_ORDER.includes(title)),
+  ];
+}
+
 /**
  * Where a link in the text of the topic `topicId` leads:
  * `web`, `element` (`topic`, `element` or null for the whole topic), `file`

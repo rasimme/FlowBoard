@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import Button from '../components/Button.jsx';
 import { useAppState } from '../context/AppStateContext.jsx';
 import { useDashboard } from '../context/DashboardContext.jsx';
 import { useNavigation } from '../context/NavigationContext.jsx';
@@ -8,6 +9,7 @@ import '../../styles/design.css';
 const CanvasView = lazy(() => import('./CanvasView.jsx'));
 const TopicList = lazy(() => import('../components/design/TopicList.jsx'));
 const MarkLegend = lazy(() => import('../components/design/TaskMarks.jsx').then(({ MarkLegend: legend }) => ({ default: legend })));
+const NewTopicDialog = lazy(() => import('../components/design/NewTopicDialog.jsx'));
 const TopicPage = lazy(() => import('../components/design/TopicPage.jsx'));
 
 const waiting = <div className="design-status">Loading…</div>;
@@ -64,6 +66,18 @@ export default function DesignView() {
   const openTopic = useCallback((topic, element = null) => { showTopic(project, topic, element); }, [project, showTopic]);
   const elementShown = useCallback(element => openDesign({ topic: topicId, element }), [topicId, openDesign]);
   const elementMissing = useCallback(() => openDesign({ topic: topicId, corrected: true }), [topicId, openDesign]);
+  // The project a new topic is for (T-543-14). Once something else is on screen the
+  // dialog is gone, and does not come back by itself.
+  const [newIn, setNewIn] = useState(null);
+  const listShown = view === 'topics' && !topicId;
+  useEffect(() => {
+    if (newIn && (newIn !== project || !listShown)) setNewIn(null);
+  }, [newIn, project, listShown]);
+  const onNewTopic = () => setNewIn(project);
+  const created = (id) => {
+    list.reload(); // the next look for changes can take a while
+    if (id) openDesign({ topic: id });
+  };
   const openFile = useCallback(file => openSpec(file, null, { backTab: 'ideas' }), [openSpec]);
 
   if (view === 'topics' && topicId) {
@@ -106,18 +120,28 @@ export default function DesignView() {
             {tab('topics', 'Topics')}
             {tab('ideas', view === 'topics' && ideas ? <>Ideas <span className="design-switch-count">{ideas}</span></> : 'Ideas')}
           </div>
-          {view === 'topics' && topics?.length > 0 && <Suspense fallback={null}><MarkLegend /></Suspense>}
+          {view === 'topics' && topics?.length > 0 && (
+            <>
+              <Suspense fallback={null}><MarkLegend /></Suspense>
+              <Button className="design-outline design-bar-action" variant="secondary" onClick={onNewTopic}>New topic</Button>
+            </>
+          )}
         </div>
       )}
       <div className="design-body">
         <Suspense fallback={waiting}>
           {view === 'ideas' && <CanvasView />}
           {view === 'topics' && (
-            <TopicList project={project} list={list} returnTo={lastTopic} onOpenTopic={openTopic} onOpenFiles={() => switchTab('files')} onOpenWithoutTopic={openTasksWithoutTopic} />
+            <TopicList project={project} list={list} returnTo={lastTopic} onOpenTopic={openTopic} onNewTopic={onNewTopic} onOpenFiles={() => switchTab('files')} onOpenWithoutTopic={openTasksWithoutTopic} />
           )}
           {!view && waiting}
         </Suspense>
       </div>
+      {listShown && newIn && newIn === project && (
+        <Suspense fallback={null}>
+          <NewTopicDialog key={project} project={project} known={(topics || []).map(({ id }) => id)} onCreated={created} onClose={() => setNewIn(null)} />
+        </Suspense>
+      )}
     </div>
   );
 }

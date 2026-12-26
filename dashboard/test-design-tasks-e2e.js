@@ -168,8 +168,10 @@ function views(d) {
       await page.waitForFunction((selector, name) => document.querySelector(selector)?.textContent.includes(name), WAIT, PANEL, id);
     },
     section: async (id) => { await v.task(id); await page.waitForSelector(DESIGN, WAIT); },
-    // The server has said which version is the current one.
-    settled: () => page.waitForFunction(selector => /current one|, now version/.test(document.querySelector(selector)?.textContent), WAIT, DESIGN),
+    // The server has said which version is the current one, and the panel stands still:
+    // while it slides in, a click with the mouse can miss a short link.
+    settled: () => page.waitForFunction((selector, panel) => /current one|, now version/.test(document.querySelector(selector)?.textContent)
+      && !document.querySelector(panel).getAnimations().length, WAIT, DESIGN, PANEL),
     says: text => d.has(DESIGN, text),
     design: () => page.$eval(DESIGN, node => node.textContent.replace(/\s+/g, ' ')),
     changes: async () => { await d.click(`${DESIGN} button`, 'Show changes'); await page.waitForSelector('.design-change', WAIT); },

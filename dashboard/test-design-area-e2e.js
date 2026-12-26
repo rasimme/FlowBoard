@@ -237,7 +237,7 @@ async function walk(page, view, outside) {
     assert.match((await d.texts('[data-topic="D-003"]'))[0], /Draft.*Not interpreted/);
   });
   await step(`${view}: buttons of later parts are not there yet`, async () => {
-    const words = /New topic|Discuss|Plan tasks|Needs you|Show on map/;
+    const words = /Plan tasks|Needs you|Show on map/;
     assert.doesNotMatch(await page.$eval('.design-view', node => node.textContent), words);
     await d.topic('D-002');
     assert.doesNotMatch(await page.$eval('.design-view', node => node.textContent), words);
@@ -352,11 +352,11 @@ async function walk(page, view, outside) {
     await d.has('.design-plain', 'A long line of text.');
     await d.has('.is-notices', 'not interpreted');
   });
-  await step(`${view}: a topic with only a title has no empty sections`, async () => {
+  await step(`${view}: a topic with only a title shows no empty sections as written ones`, async () => {
     await d.list();
     await d.topic('D-004');
     await d.has('.design-sheet', 'Nothing but the title is written yet.');
-    assert.equal(await page.$('.design-section'), null);
+    assert.equal(await page.$('.design-section:not(.is-not-written)'), null); // see T-543-14
   });
   await step(`${view}: with the keyboard alone from the list to a topic and back`, async () => {
     await d.list();

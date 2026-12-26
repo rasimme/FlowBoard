@@ -15,6 +15,10 @@ Two smaller views come with it: a **"Needs me" widget** for session dashboards
 and a **task panel** for a session's side panel (see
 [below](#dashboard-widget-and-session-panel)).
 
+On the page of a design topic, **Discuss with agent** opens a
+[new conversation](how-to/read-design-topics.md#discuss-a-topic-with-an-agent)
+with a prepared text. This needs an OpenClaw sign-in that may write.
+
 This is an opt-in lab feature of OpenClaw. The standalone dashboard is
 unchanged and remains the complete product; the `agent:bootstrap` hook works on
 every supported OpenClaw version regardless of what this page does.

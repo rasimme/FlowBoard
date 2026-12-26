@@ -17,14 +17,15 @@ function keep(url, text) {
 }
 const known = url => answers.get(url)?.data || null;
 
-async function read(url, signal) {
+/** One answer of the design API as it is now: `{ data }` or `{ error }`. */
+export async function readDesign(url, { signal, timeoutMs } = {}) {
   let res;
   let text;
   try {
-    res = await apiFetch(url, { signal });
+    res = await apiFetch(url, { signal, timeoutMs });
     text = await res.text();
   } catch (error) {
-    if (signal.aborted) throw error;
+    if (signal?.aborted) throw error;
     return { error: { message: 'FlowBoard cannot be reached.' } };
   }
   let body = null;
@@ -70,7 +71,7 @@ export function useDesignData(url, { unfinished, stamp } = {}) {
       again = false;
       readFor.current = latest.current;
       let answer;
-      try { answer = await read(url, signal); } catch { return; }
+      try { answer = await readDesign(url, { signal }); } catch { return; }
       if (signal.aborted) return;
       busy = false;
       if (answer.data) keep(url, answer.text);

@@ -21,7 +21,7 @@ The state comes from tasks, never from the file. Finished tasks alone do not mak
 
 ## The page
 
-The page has a fixed order, whatever the order in the file: Why, Screens, Behavior, Parts, What goes away, Limits, Decisions, Assumptions, Open questions, then sections FlowBoard does not know. What is not written is left out.
+The page has a fixed order, whatever the order in the file: Why, Screens, Behavior, Parts, What goes away, Limits, Decisions, Assumptions, Open questions, then sections FlowBoard does not know. What is not written is left out, except on the page of a [draft](#start-a-topic).
 
 - **Decisions** were made by people. **Assumptions** were made by agents to keep going, and nobody has decided them yet.
 - Underlined names lead to that part, also in another topic.
@@ -66,7 +66,21 @@ If the file of a topic was deleted, its page offers the last version FlowBoard k
 
 ## Start a topic
 
-Ask your agent for a design topic. Or write a Markdown file yourself, name it `D-001-name.md` with the next free number, and upload it to `context/` on the Files page.
+Select **New topic** in the list, enter a title and, best, a goal of one or two sentences. FlowBoard picks the number, writes the file and opens the page as a draft. Until a task refers to the topic, the page says for each section that is not written yet what belongs there. These explanations are on the page only, never in the file.
+
+If the connection is lost, what you typed stays, and FlowBoard says that nobody knows yet whether the topic was created. Try again: it first looks whether the topic is there. In rare cases, if the first attempt arrives very late, there can still be two; delete one of the files then.
+
+You can also ask your agent for a design topic. Or write a Markdown file yourself, name it `D-001-name.md` with the next free number, and upload it to `context/` on the Files page.
+
+## Discuss a topic with an agent
+
+**Discuss with agent** on the page of a topic prepares a message: the project, the topic with its file and current version, the titles of its open questions, and the addresses where the agent reads the topic and the rules for design topics. What you want to discuss you write yourself, at the end.
+
+- Inside OpenClaw a new conversation opens with this text in the input field, with the agent selected there or else the default one. It is never the main session, and nothing is sent until you send it.
+- In the standalone dashboard, or if OpenClaw cannot open a conversation, FlowBoard shows the text to copy and says why. If a conversation was created before that, it says so and offers to open it.
+- While a task is open over the page, FlowBoard does not leave it: you get the text and the way to the conversation. A comment or a new topic you typed and did not send is still there when you come back, as long as the browser tab is open.
+
+The text has at most 2,000 characters. If there are more open questions than fit, it says how many are missing. FlowBoard has no chat of its own and does not read the conversation.
 
 ## See also
 
