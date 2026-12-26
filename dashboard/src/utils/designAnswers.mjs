@@ -3,7 +3,8 @@
 // shown in two places, and whoever goes elsewhere meanwhile finds it again.
 //
 // The server enters nothing twice for the same request (design-answers.js). So as
-// long as nobody knows whether one arrived, the very same one is sent again.
+// long as nobody knows whether one arrived, it is kept in `open`, and the very same one
+// is sent again. It goes once FlowBoard says something about the entry itself.
 import { getCurrentProject, refreshTasks } from '../state/appStateBridge.mjs';
 import { draftOf, draftsOf, keepDraft, onOtherDrafts } from '../state/drafts.mjs';
 import { apiFetch } from './apiFetch.js';
@@ -11,7 +12,7 @@ import { showToast } from './toast.js';
 
 const ANSWER_WITHIN_MS = 35000; // longer than the Gateway waits for FlowBoard
 const DRAFT = 'answer';
-const NOTHING = Object.freeze({ kind: null, text: '', sent: null, waiting: false, problem: null });
+const NOTHING = Object.freeze({ kind: null, text: '', open: [], sending: null, savedBefore: false, problem: null });
 
 const forms = new Map(); // id -> what is above, never changed but replaced
 const listeners = new Set();
@@ -37,11 +38,16 @@ export function showAnswer(id) {
   return () => shown.set(id, shown.get(id) - 1);
 }
 
-/** `{ kind, text, sent, waiting, problem }`: which answer is open, and what about it. */
+/**
+ * Which answer to a point is chosen, and what about it: `sending` is the kind that is on
+ * its way, `open` the requests nobody knows the outcome of, `savedBefore` says that an
+ * earlier answer was saved, but not the text that is here now.
+ */
 export function answerOf(id) {
   if (!forms.has(id)) {
-    const { kind, text, sent } = draftOf(DRAFT, id) || {};
-    forms.set(id, kind ? { ...NOTHING, kind, text: String(text ?? ''), sent: sent || null } : NOTHING);
+    const { kind, text, open = [], savedBefore = false } = draftOf(DRAFT, id) || {};
+    // What was open when the page ended still is.
+    forms.set(id, kind ? { ...NOTHING, kind, text: String(text ?? ''), open, savedBefore, problem: open.length ? { type: 'unknown' } : null } : NOTHING);
   }
   return forms.get(id);
 }
@@ -50,13 +56,13 @@ function change(id, patch, about) {
   const next = { ...answerOf(id), ...patch };
   forms.set(id, next);
   const known = draftOf(DRAFT, id);
-  keepDraft(DRAFT, id, next.kind && (next.text || next.sent)
-    ? { kind: next.kind, text: next.text, sent: next.sent, about: about ?? known?.about ?? null } : null);
+  keepDraft(DRAFT, id, next.kind && (next.text || next.open.length)
+    ? { kind: next.kind, text: next.text, open: next.open, savedBefore: next.savedBefore, about: about ?? known?.about ?? null } : null);
   listeners.forEach(listener => listener());
 }
 
 onOtherDrafts(() => {
-  for (const [id, form] of forms) if (!form.waiting) forms.delete(id);
+  for (const [id, form] of forms) if (!form.sending) forms.delete(id);
   listeners.forEach(listener => listener());
 });
 
@@ -67,6 +73,8 @@ export const openAnswer = (project, point, kind) => change(answerId(project, poi
 export const typeAnswer = (project, point, text) => change(answerId(project, point), { text }, aboutOf(point));
 /** Close the field. With a text only if it is meant to go. */
 export const dropAnswer = id => change(id, NOTHING);
+/** Give up on the requests nobody knows the outcome of. What was typed stays. */
+export const startOver = id => change(id, { open: [], problem: null });
 
 const WITH_TEXT = new Set(['reopen', 'decide', 'answer']);
 
@@ -75,17 +83,29 @@ const GONE = new Set(['POINT_SETTLED', 'POINT_NOT_FOUND', 'TOPIC_NOT_FOUND']);
 // can come from in between, such as the Gateway, after the answer was saved.
 const NOT_WRITTEN = new Set(['TOPIC_WRITE_FAILED', 'VERSIONS_UNAVAILABLE', 'TASK_NOT_REOPENED']);
 
-/** What an answer that is no success means for the form. */
-function problemOf(status, body, kind) {
+// Refusals that come after FlowBoard has looked for the entry and found none.
+const LOOKED = new Set(['TOPIC_REVISION_CONFLICT', 'TOPIC_REVISION_REQUIRED', 'TOPIC_NOT_TEXT', 'TOPIC_TOO_LARGE', 'TOPIC_NOT_WRITABLE',
+  'ENTRY_NOT_POSSIBLE', 'TOPIC_WRITE_FAILED', 'TASK_NOT_REOPENED', 'TASK_NOT_REOPENABLE', 'POINT_ENTERED']);
+// Without the question on the task FlowBoard does not look in the topic any more.
+const saysNoEntry = (kind, code) => LOOKED.has(code) || (code === 'POINT_SETTLED' && kind === 'reopen')
+  || (code === 'POINT_NOT_FOUND' && kind !== 'accept' && kind !== 'reopen');
+
+/**
+ * What an answer that is no success means: `{ problem, over }`. `over` says that this
+ * request has entered nothing; `again` that its outcome was open before.
+ */
+function problemOf(status, body, kind, again) {
   const code = body?.code || '';
   const message = body?.error || '';
-  if (GONE.has(code)) return { problem: { type: 'gone', message }, sent: null };
-  if (code === 'TOPIC_REVISION_CONFLICT') return { problem: { type: 'changed' }, sent: null };
   // The server knows the request, and the next one has to be the same.
   if (code === 'ANSWER_NOT_SAVED') return { problem: { type: 'unfinished', message: kind === 'accept' ? 'The design has the decision, but the task does not know it yet. Try again: nothing is entered twice.' : message } };
   // An answer from in between, or none at all: nobody knows.
   if (!status || (status >= 500 && !NOT_WRITTEN.has(code)) || !message) return { problem: { type: 'unknown' } };
-  return { problem: { type: 'refused', message }, sent: null };
+  // This attempt was refused. That says nothing about the one before.
+  if (again && !saysNoEntry(kind, code)) return { problem: { type: 'unknown', message } };
+  if (GONE.has(code)) return { over: true, problem: { type: 'gone', message } };
+  if (code === 'TOPIC_REVISION_CONFLICT') return { over: true, problem: { type: 'changed' } };
+  return { over: true, problem: { type: 'refused', message } };
 }
 
 /** What to say about a success, also to somebody who is elsewhere by now. */
@@ -99,53 +119,77 @@ function told(project, { about }, { kind, task, reopened, decision }) {
   return `Added to the decisions of “${about.topic}”${where}.`;
 }
 
-/**
- * Settle a point: `kind` as in the API. The text comes from the form. Nothing is sent
- * while another request about the same point is on its way. `again` sends the last
- * request once more, to learn what became of it.
- */
-export async function sendAnswer(project, point, kind, { again = false } = {}) {
+const NOT_SAVED = 'Your answer was not saved';
+const SAID = { unknown: 'Nobody knows whether your answer was saved', first: 'Your last answer was not saved, and nobody knows whether an earlier one was', unfinished: 'Your answer is not finished yet' };
+
+/** Send one request and say what became of it: true if the point is settled. */
+async function send(project, point, request) {
   const id = answerId(project, point);
-  const form = answerOf(id);
-  if (form.waiting) return;
-  const text = WITH_TEXT.has(kind) ? form.text.trim() : undefined;
-  if (text === '' && !again) return;
-  const { sent } = form;
-  const request = sent && (again || (sent.kind === kind && sent.text === text)) ? sent
-    : { kind, target: point.target, text, expectedRevision: point.revision ?? undefined };
   const about = aboutOf(point);
+  const before = answerOf(id);
+  const again = before.open.includes(request);
+  const others = before.open.filter(other => other !== request);
   // Until there is an answer, also if the page ends before.
-  change(id, { ...(WITH_TEXT.has(kind) || !form.text ? { kind } : {}), sent: request, waiting: true, problem: null }, about);
+  change(id, { ...(WITH_TEXT.has(request.kind) || !before.text ? { kind: request.kind } : {}), open: [...others, request], sending: request.kind, problem: null }, about);
   let res = null;
   let body = null;
   try {
     res = await apiFetch(`/api/projects/${project}/design/${encodeURIComponent(point.topic)}/answers`, { method: 'POST', timeoutMs: ANSWER_WITHIN_MS, body: request });
     body = await res.json();
   } catch { /* no answer, or half of one */ }
+  const refresh = () => settled.forEach(listener => listener(project, point.topic, point.key));
   if (res?.ok && body?.ok) {
-    change(id, NOTHING);
+    // An earlier answer that is found saved is not the text that was typed since.
+    const { text } = before;
+    const typedSince = again && WITH_TEXT.has(request.kind) && text.trim() && text.trim() !== request.text;
+    change(id, typedSince ? { ...NOTHING, kind: request.kind, text, savedBefore: true } : NOTHING);
     showToast(told(project, { about }, body), body.kind !== 'reopen' && !body.decision ? 'warn' : 'success');
     if (getCurrentProject() === project) refreshTasks(project);
-  } else {
-    const { problem, ...rest } = problemOf(res?.ok ? 0 : res?.status, body, kind);
-    change(id, { waiting: false, problem, ...rest });
-    const where = getCurrentProject() === project ? `“${about.topic}”` : `“${about.topic}” in ${project}`;
-    if (problem.type === 'gone' && !answerOf(id).text) showToast(`This was settled already in ${where}: ${about.point}`, 'info');
-    // Whoever went elsewhere sees no form that says it.
-    else if (!shown.get(id)) showToast(`${problem.type === 'unknown' ? 'Nobody knows whether your answer was saved' : 'Your answer was not saved'}, for ${where}: ${about.point}`, 'warn');
-    if (problem.type === 'refused' || problem.type === 'unknown' || problem.type === 'unfinished') return;
+    refresh();
+    return true;
   }
-  settled.forEach(listener => listener(project, point.topic, point.key));
+  const { problem: said, over = false } = problemOf(res?.ok ? 0 : res?.status, body, request.kind, again);
+  // It is over for this one only, as long as another one is open.
+  const problem = over && others.length ? { type: 'first', message: said.message || 'The topic has changed meanwhile' } : said;
+  change(id, { sending: null, problem, ...(over ? { open: others } : {}) });
+  const where = getCurrentProject() === project ? `“${about.topic}”` : `“${about.topic}” in ${project}`;
+  if (problem.type === 'gone' && !answerOf(id).text) showToast(`This was settled already in ${where}: ${about.point}`, 'info');
+  // Whoever went elsewhere sees no form that says it.
+  else if (!shown.get(id)) showToast(`${SAID[problem.type] || NOT_SAVED}, for ${where}: ${about.point}`, 'warn');
+  if (said.type === 'changed' || GONE.has(body?.code)) refresh();
+  return false;
+}
+
+/**
+ * Settle a point: `kind` as in the API. The text comes from the form. Nothing is sent
+ * while another request about the same point is on its way.
+ */
+export async function sendAnswer(project, point, kind) {
+  const { text: typed, open, sending } = answerOf(answerId(project, point));
+  const text = WITH_TEXT.has(kind) ? typed.trim() : undefined;
+  if (sending || text === '') return;
+  await send(project, point, open.find(request => request.kind === kind && request.text === text)
+    || { kind, target: point.target, text, expectedRevision: point.revision ?? undefined });
+}
+
+/** Learn what became of the requests nobody knows the outcome of. */
+export async function askAgain(project, point) {
+  const { open, sending } = answerOf(answerId(project, point));
+  if (sending) return;
+  for (const request of open) {
+    // Stops where asking does not help now.
+    if (await send(project, point, request) || answerOf(answerId(project, point)).open.includes(request)) return;
+  }
 }
 
 /**
  * Answers somebody typed, or whose fate nobody knows, for points that are not there
- * any more: `[{ id, about, kind, text, sent }]`. `isThere(topic, key)` is null where
+ * any more: `[{ id, about, kind, text, open, savedBefore }]`. `isThere(topic, key)` is null where
  * that is not known.
  */
 export function leftAnswers(project, isThere) {
   return draftsOf(DRAFT).flatMap(({ of: id, value }) => {
-    if (!id.startsWith(`${project}/`) || answerOf(id).waiting) return [];
+    if (!id.startsWith(`${project}/`) || answerOf(id).sending) return [];
     const [topic, key] = [id.slice(project.length + 1).split('/', 1)[0], id.slice(project.length + 1).replace(/^[^/]*\//, '')];
     return isThere(topic, key) === false ? [{ id, topic, key, ...value }] : [];
   });

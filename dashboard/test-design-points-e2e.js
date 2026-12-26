@@ -138,13 +138,18 @@ function helpers(d, s) {
     // The point with this key, on the page.
     point: key => `[data-point="${key}"]`,
     posts: 0,
-    /** The next answer that is sent waits: `{ go, lose, drop }`. */
-    hold: () => new Promise((resolve) => {
+    /** The next answer that is sent waits: `{ go, lose, drop, … }`. `unseen`: from now on the page does not look for changes. */
+    hold: ({ unseen = false } = {}) => new Promise((resolve) => {
+      const looks = request => unseen && d.isSnapshot(request);
       d.answer = (request, url) => {
-        if (!url.endsWith('/answers') || !isPost(request)) return false;
-        d.answer = null;
+        if (!url.endsWith('/answers') || !isPost(request)) return looks(request);
+        d.answer = unseen ? looks : null;
         const send = async () => s.ok('POST', url.replace('/api', ''), JSON.parse(d.prefix ? JSON.parse(request.postData()).params.body : request.postData()));
-        resolve({ go: () => request.continue(), drop: () => request.abort(), lose: async () => { await send(); await request.abort(); },
+        resolve({
+          go: () => request.continue(),
+          // Refused before anybody looks at it.
+          refuse: (status, code) => d.reply(request, status, { error: 'Not now.', code }),
+          drop: () => request.abort(), lose: async () => { await send(); await request.abort(); },
           // It is saved, but the Gateway in between says something else.
           between: async (code) => { await send(); d.reply(request, 502, { ok: false, code, error: 'FlowBoard dashboard timed out' }); } });
         return true;
@@ -338,6 +343,7 @@ async function limits(d, view, s, h) {
     await page.type(`${PANEL} textarea`, 'As it was.');
     await d.click(`${PANEL} button[type="submit"]`);
     await h.gone(PANEL);
+    await page.waitForFunction(() => document.activeElement?.matches('.design-gone') && document.activeElement.textContent.includes('D-001 is not there'), WAIT);
     assert.equal((await s.task(id)).status, 'in-progress');
   });
   await step(`${view}: only deviations are left, no topic: the area opens with them, not with the ideas`, async () => {
@@ -511,6 +517,89 @@ async function failing(d, view, s, h) {
       assert.deepEqual([s.read('D-002-loans').match(/it is decided/g).length, (await s.topic('D-002')).assumptions.length], [1, 1]);
     });
   }
+  for (const [status, code, reload] of [[429, 'RATE_LIMIT_EXCEEDED', false], [503, 'VERSIONS_UNAVAILABLE', true]]) {
+    await step(`${view}: nobody knows the outcome, and the next attempt is refused with ${code}${reload ? ', after a reload' : ''}: it stays open, and the same assumption beside it too`, async () => {
+      await s.fresh(page);
+      s.write('D-002-loans', '# Loans\n\n## Assumptions\n\n- Nobody pays.\n- Nobody pays.\n');
+      await h.topic();
+      const confirm = async (end) => {
+        const held = h.hold();
+        await d.click('[data-assumption] button', 'Confirm');
+        await end(await held);
+      };
+      const alert = '[data-assumption] [role="alert"]';
+      await confirm(held => held.between('GATEWAY_UPSTREAM_UNAVAILABLE'));
+      await d.has(alert, 'FlowBoard did not answer.');
+      if (reload) {
+        await h.topic();
+        await d.has(alert, 'Nobody knows yet');
+      } else await d.look();
+      await page.waitForFunction(() => document.querySelectorAll('[data-assumption]').length === 1, WAIT);
+      await confirm(held => held.refuse(status, code));
+      await d.has(alert, 'Not now.');
+      assert.match(await d.text(alert), /^Nobody knows yet whether this was saved/);
+      assert.doesNotMatch(await d.text('.design-topic'), /Nothing was saved/);
+      if (reload) await h.topic();
+      await h.readable('.design-view');
+      await confirm(held => held.go());
+      await d.toast('Added to the decisions of “Loans”.');
+      await h.gone(alert);
+      const counts = async () => [s.read('D-002-loans').match(/it is decided/g).length, (await s.topic('D-002')).assumptions.length];
+      assert.deepEqual(await counts(), [1, 1]);
+      // Nobody is held up: whoever starts over sends a request of its own.
+      await confirm(held => held.between('GATEWAY_UPSTREAM_UNAVAILABLE'));
+      await d.has(`${alert}, ${LEFT}`, 'Nobody knows');
+      await d.look();
+      await d.click(`${LEFT} button`, 'Discard');
+      await h.gone(LEFT);
+      assert.deepEqual(await counts(), [2, 0]);
+    });
+  }
+  await step(`${view}: whoever does not want to wait for the outcome starts over`, async () => {
+    await s.fresh(page);
+    await h.topic();
+    const point = h.point('question:may-a-loan-start-early');
+    await d.click(`${point} button`, 'Answer');
+    await page.type(`${point} textarea`, 'No.');
+    for (const end of [held => held.drop(), held => held.refuse(429, 'RATE_LIMIT_EXCEEDED')]) {
+      const held = h.hold();
+      await d.click(`${point} button[type="submit"]`);
+      await end(await held);
+      await d.has(`${point} [role="alert"]`, 'Nobody knows yet');
+    }
+    await d.click(`${point} [role="alert"] button`, 'Start over');
+    await h.gone(`${point} [role="alert"]`);
+    assert.equal(await h.value(`${point} textarea`), 'No.');
+    // A request that was never open is refused for sure.
+    const held = h.hold();
+    await d.click(`${point} button[type="submit"]`);
+    (await held).refuse(429, 'RATE_LIMIT_EXCEEDED');
+    await d.has(`${point} [role="alert"]`, 'Nothing was saved');
+    await d.click(`${point} button[type="submit"]`);
+    await h.gone(point);
+  });
+  await step(`${view}: the text is changed while the outcome is open: nobody claims that the first answer was not saved`, async () => {
+    await s.fresh(page);
+    await h.topic();
+    const point = h.point('question:may-a-loan-start-early');
+    await d.click(`${point} button`, 'Answer');
+    await page.type(`${point} textarea`, 'First.');
+    const held = h.hold({ unseen: true });
+    await d.click(`${point} button[type="submit"]`);
+    await (await held).between('GATEWAY_UPSTREAM_UNAVAILABLE');
+    await d.has(`${point} [role="alert"]`, 'Nobody knows');
+    await page.type(`${point} textarea`, ' And more.');
+    await d.click(`${point} button[type="submit"]`);
+    await d.has(LEFT, 'This was not saved, and nobody knows whether your earlier answer was');
+    d.answer = null;
+    assert.doesNotMatch(await d.text(LEFT), /Your answer was not saved/);
+    await d.click(`${LEFT} button`, 'Ask again');
+    await d.has(LEFT, 'Your earlier answer was saved, this text was not');
+    assert.match(await d.text(LEFT), /First\. And more\./);
+    await d.click(`${LEFT} button`, 'Discard');
+    await h.gone(LEFT);
+    assert.deepEqual(s.read('D-002-loans').match(/user\. .*/g), ['user. First.']);
+  });
   await step(`${view}: a typed answer is saved, but the Gateway says otherwise: asking again finds it`, async () => {
     await s.fresh(page);
     await h.topic();
