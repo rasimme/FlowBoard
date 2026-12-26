@@ -21,7 +21,9 @@ import { createBacklogTask } from '../utils/taskCreation.js';
 import { getTasks, replaceTasks, notify } from '../state/appStateBridge.mjs';
 import { patchTask, applyTaskResponse } from '../state/taskState.mjs';
 import { pendingReviewTasks, boardTopLevelTasks, describeStructureReasons } from '../utils/exceptionReview.mjs';
+import { openWithoutTopic } from '../utils/designTasks.mjs';
 import { getOverlayRoot } from '../utils/portalRoot.js';
+import WithoutTopicBar from '../components/design/WithoutTopicBar.jsx';
 
 // CSS-var pair for the active-claim contour pulse. The card's border-color
 // animates between the soft ring token and the full ring token. Returning null
@@ -1152,6 +1154,8 @@ export default function TasksView() {
   const viewedProject = state?.viewedProject;
   const staleThresholdMinutes = state?.staleThresholdMinutes;
   const allTasks = state?.tasks || [];
+  // T-543-13: only the open tasks without a design topic, see openTasksWithoutTopic.
+  const withoutTopic = state?.taskFilter?.only === 'no-topic' && state.taskFilter.project === viewedProject;
 
   const [sortMode, setSortMode] = useState(getInitialSortMode);
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
@@ -1423,7 +1427,8 @@ export default function TasksView() {
     const statusChanged = oldStatus !== newStatus;
     // Manual ranks are only written/honoured in 'custom' sort. In newest/oldest a
     // drop is a pure status change (cross-column); intra-column drops are a no-op.
-    const manual = sortMode === 'custom';
+    // A place among some of the tasks (T-543-13) says nothing about the whole column.
+    const manual = sortMode === 'custom' && !withoutTopic;
 
     // T-130: in custom mode, rebuild the target column's order with the dragged
     // card inserted at the drop position, then assign sparse ranks (10, 20, 30…).
@@ -1513,7 +1518,7 @@ export default function TasksView() {
       if (window.showToast) window.showToast('Failed to move task', 'error');
       window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred('error');
     });
-  }, [viewedProject, sortMode]);
+  }, [viewedProject, sortMode, withoutTopic]);
 
   // T-367-4: Pointer-Events drag (mouse + touch) initiated from a card's drag
   // handle. Reuses the exact same drop pipeline as the desktop HTML5 drag
@@ -1696,11 +1701,11 @@ export default function TasksView() {
 
   const { grouped, archivedTopLevel, trashedTopLevel } = useMemo(() => {
     const reviewFilterActive = showPendingExceptions || showPendingStructure;
-    const sourceTasks = pendingReviewTasks(allTasks, {
+    const sourceTasks = pendingReviewTasks(withoutTopic ? openWithoutTopic(allTasks) : allTasks, {
       exceptionReview: showPendingExceptions,
       structureReview: showPendingStructure,
     });
-    const topLevel = boardTopLevelTasks(sourceTasks, reviewFilterActive);
+    const topLevel = boardTopLevelTasks(sourceTasks, reviewFilterActive || withoutTopic);
     const groups = {};
     STATUS_KEYS.forEach(s => { groups[s] = []; });
     const archived = [];
@@ -1727,7 +1732,7 @@ export default function TasksView() {
     // Sort trashed newest-first by trashedAt so recently deleted items surface first
     trashed.sort((a, b) => new Date(b.trashedAt).getTime() - new Date(a.trashedAt).getTime());
     return { grouped: groups, archivedTopLevel: archived, trashedTopLevel: trashed };
-  }, [allTasks, sortMode, showPendingExceptions, showPendingStructure]);
+  }, [allTasks, sortMode, showPendingExceptions, showPendingStructure, withoutTopic]);
 
   if (!viewedProject) {
     return (
@@ -1748,7 +1753,8 @@ export default function TasksView() {
       {/* T-370: announces keyboard-reorder steps to screen readers */}
       <div role="status" aria-live="polite" className="sr-only">{liveMsg}</div>
       <ActiveAgentsBar />
-      <div className="flex items-center justify-end pb-2 gap-2 shrink-0">
+      <div className={`flex items-center justify-end pb-2 gap-2 shrink-0${withoutTopic ? ' flex-wrap' : ''}`}>
+        {withoutTopic && <WithoutTopicBar count={openWithoutTopic(allTasks).length} />}
         <button
           type="button"
           className={`btn btn-ghost btn-sm${showPendingExceptions ? ' active' : ''}`}
@@ -1863,7 +1869,7 @@ export default function TasksView() {
             onHandlePointerDown={startPointerDrag}
             onCardKeyDown={handleCardKeyDown}
             wasDraggedRef={wasDraggedRef}
-            dropIndex={sortMode === 'custom' && dropHint?.status === status ? dropHint.index : null}
+            dropIndex={sortMode === 'custom' && !withoutTopic && dropHint?.status === status ? dropHint.index : null}
             lastCreatedId={lastCreatedId}
             addingSubtaskParentId={addingSubtaskParentId}
             onAddSubtask={handleAddSubtask}

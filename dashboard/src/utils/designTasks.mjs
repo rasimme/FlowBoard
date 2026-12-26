@@ -1,0 +1,118 @@
+// T-543-13: how tasks and design topics refer to each other, in words and
+// numbers. Pure, without a browser. Which topic a task has, the version it holds
+// on to and the result of its check come from the server as they are (`design`
+// and `designCheck` of a task); nothing of it is ever read from a topic's file.
+import { countOf, dateOf } from './designTopics.mjs';
+
+export const TASK_STATUS = {
+  backlog: 'Backlog',
+  open: 'Open',
+  'in-progress': 'In progress',
+  review: 'In review',
+  done: 'Done',
+  archived: 'Archived',
+};
+
+/**
+ * `done`, `active` or `open`, and `archived` for a task that was put away in
+ * whatever status: nothing says whether it was ever done.
+ */
+export function progressOf({ status }) {
+  if (status === 'done' || status === 'archived') return status;
+  return status === 'in-progress' || status === 'review' ? 'active' : 'open';
+}
+
+const STATUS_ORDER = ['in-progress', 'review', 'open', 'backlog', 'done', 'archived'];
+
+const byNumber = new Intl.Collator('en', { numeric: true });
+
+/** The tasks of a topic, also those that inherit it: what is going on first. */
+export function tasksOfTopic(tasks, topic) {
+  return tasks.filter(task => task.design?.topic === topic && !task.trashedAt)
+    .sort((a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) || byNumber.compare(a.id, b.id));
+}
+
+const isUnfinished = task => ['active', 'open'].includes(progressOf(task));
+
+/** Is the task still to be done, and has it an earlier version of its topic than `current`? */
+export const isBehind = (task, current) => isUnfinished(task) && isEarlier(task.design, current);
+
+/** Topic → `{ done, active, open, total }` without archived tasks, for a list of many topics. */
+export function countsByTopic(tasks) {
+  const topics = new Map();
+  for (const task of tasks) {
+    const topic = task.design?.topic;
+    if (!topic || task.trashedAt) continue;
+    if (!topics.has(topic)) topics.set(topic, { done: 0, active: 0, open: 0, total: 0 });
+    const counts = topics.get(topic);
+    if (progressOf(task) === 'archived') continue; // a topic with nothing else has a total of 0
+    counts[progressOf(task)] += 1;
+    counts.total += 1;
+  }
+  return topics;
+}
+
+/** Up to this many tasks each one is a mark of its own. */
+export const MARKED_ONE_BY_ONE = 12;
+
+/** What the marks beside a topic mean, `{ text, spoken }`; `spoken` is complete. */
+export function countSentence({ done, active, open, total }) {
+  const parts = [`${done} done`, `${active} in progress`, `${open} open`].join(', ');
+  const all = countOf(total, 'task');
+  if (total > MARKED_ONE_BY_ONE) return { text: `${all}: ${parts}`, spoken: '' };
+  return { text: done === total ? all : `${done} of ${all}`, spoken: `: ${parts}` };
+}
+
+/** Open tasks that refer to no topic. That is normal; they are only counted. */
+export const openWithoutTopic = tasks => tasks.filter(task => !task.design && !task.trashedAt && isUnfinished(task));
+
+/** Was the task planned with, or does it hold on to, an earlier version than `current`? */
+export const isEarlier = ({ version } = {}, current) => Boolean(version && current && version < current);
+
+/**
+ * The version a topic has now, if `latest` can be it. A task can know a newer one
+ * first; then the topic is still to be read again, and its version is not known.
+ */
+export const currentVersion = (latest, ...known) => (latest && !known.some(version => version > latest) ? latest : null);
+
+/**
+ * Which version a task has and which one the topic has now. `current` is null
+ * while that is not known. `changed` says that the two are different ones.
+ */
+export function versionSentence({ version, pinned }, current) {
+  const has = version && (pinned ? `Held at version ${version}` : `Planned for version ${version}`);
+  if (!has) return { text: current ? `Planned without a version, now version ${current}` : 'Planned without a version', changed: false };
+  if (!current) return { text: has, changed: false };
+  if (version === current) return { text: `${has}, the current one`, changed: false };
+  return { text: `${has}, now version ${current}`, changed: true };
+}
+
+/**
+ * What the agent reported on the topic when it completed the task, or null.
+ * `tone` is `ok` only for a result that matches the version the topic has now.
+ */
+export function checkSentence(check, current) {
+  if (!check) return null;
+  const { result, version, scope, agent, at } = check;
+  const by = [agent && `Reported by ${agent}`, dateOf(at)].filter(Boolean).join(', ');
+  if (result === 'unchecked') return { tone: 'none', text: 'The result was not compared with the design', by };
+  const what = scope === 'topic' ? 'The whole topic was checked: the result' : 'The result';
+  const says = result === 'matches' ? 'matches' : 'deviates from';
+  if (!version) return { tone: result === 'matches' ? 'none' : 'warn', text: `${what} ${says} the design, but the report names no version and counts for none`, by };
+  const older = isEarlier({ version }, current);
+  return {
+    tone: result !== 'matches' ? 'warn' : version === current ? 'ok' : 'none',
+    text: `${what} ${says} version ${version}${older ? `. It was not compared with version ${current}` : ''}`,
+    by,
+  };
+}
+
+/**
+ * The version a topic can be compared with on its page: the one that was checked
+ * last, if the text is another one by now. A report that nothing was compared is
+ * no check.
+ */
+export function lastChecked({ lastCheck, state, version, currentVersion = version }) {
+  if (!lastCheck || lastCheck.result === 'unchecked' || state === 'checked') return null;
+  return isEarlier(lastCheck, currentVersion) ? lastCheck.version : null;
+}

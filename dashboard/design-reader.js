@@ -601,7 +601,11 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
       for (const { row, name } of sides) {
         texts.push(await interpret(row, { notices: noticeList(), name }));
       }
-      const { changes, notices } = diffTopics(texts[0], texts[1]);
+      const { changes, notices } = diffTopics(texts[0], texts[1], { images: true });
+      // As in `references` of an element: a path that leads out stays as it is written.
+      for (const { images: shown } of changes) {
+        for (const image of [...(shown?.before || []), ...(shown?.after || [])]) image.path = contextPath(image.path) ?? image.path;
+      }
       const warnings = sides.filter((_, i) => !texts[i].parsed && changes.length)
         .map(({ row }) => `Version ${row.version} could not be interpreted, so the change is shown for the whole topic.`);
       return { topic: id, from: sides[0].row.version, to: sides[1].row.version, currentVersion: last, changes, warnings: [...warnings, ...notices] };

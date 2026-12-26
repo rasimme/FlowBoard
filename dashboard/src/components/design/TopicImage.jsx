@@ -6,7 +6,7 @@ import { useDesignImage } from '../../hooks/useDesignImage.js';
 import { isPending } from '../../utils/designTopics.mjs';
 
 // Images can have several megabytes: one is fetched when it comes near.
-function useNear() {
+export function useNear() {
   const ref = useRef(null);
   const [near, setNear] = useState(false);
   useEffect(() => {

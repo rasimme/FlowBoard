@@ -113,6 +113,10 @@ What changed from version `from` to version `to`. `to` may be left out and is th
 - `kind` is `title`, `goal`, `section`, `element`, `outside` (a YAML header, link definitions before the first section) or `topic`. `change` is `added`, `changed` or `removed`.
 - `before` and `after` are the texts without their heading, as in `sections` and `elements`; `null` where there is none. White space alone is no change.
 - A renamed heading is one change with `renamedFrom`, if the text or most of the words are the same. An element that is now in another section has `movedFrom`, the title of the old one (`null` if it was in none).
+- An element that refers to other images than before has `images: { before, after }`, each
+  `[{ name, path }]`, `path` as in `references` (T-543-13). The field is absent if they are
+  the same. Ask for an image with [`assets`](#get-apiprojectsnamedesigntopicidassets): if it
+  is `replaced`, the file is no longer the image the earlier version showed.
 - Changes are in the order of the new text; what was removed stands where it was.
 - One change of kind `topic` with both whole texts is given if a version cannot be interpreted or reaches the [limit](../design-topics.md#limits) of elements, or if only the order or the writing of a heading is different. `warnings` says why.
 

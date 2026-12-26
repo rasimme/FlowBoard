@@ -38,6 +38,10 @@ export default function useTaskActions() {
     return mutations.updateTaskPriority(proj(), taskId, priority)
   }, [])
 
+  const updateDesign = useCallback(async (taskId, design) => {
+    return mutations.updateTaskDesign(proj(), taskId, design)
+  }, [])
+
   const updateWorkState = useCallback(async (taskId, workState, details) => {
     return mutations.updateTaskWorkState(proj(), taskId, workState, details)
   }, [])
@@ -60,6 +64,7 @@ export default function useTaskActions() {
     routeTask,
     updateStatus,
     updatePriority,
+    updateDesign,
     updateWorkState,
     updateWorkStatePayload,
     runTransientIndicatorAction,

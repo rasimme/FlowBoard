@@ -103,6 +103,7 @@ export function DashboardProvider({ children }) {
   // timer again when the first one comes.
   const designViewsRef = useRef(0);
   const reschedulePollRef = useRef(null);
+  const pollNowRef = useRef(null);
   // T-450-4: the ETag from the last snapshot this tab received, sent back as
   // If-None-Match on the *next* poll only (never on 'initial'/'retry', which
   // must always get an unconditional full body). Warms up from the first
@@ -585,7 +586,10 @@ export function DashboardProvider({ children }) {
         return null;
       }
     })().finally(() => {
-      if (projectSwitchRef.current === pending) projectSwitchRef.current = null;
+      if (projectSwitchRef.current !== pending) return;
+      projectSwitchRef.current = null;
+      // T-543-13: whether the project has design topics is only in the snapshot.
+      if (window.appState?.viewedProject === name) pollNowRef.current?.();
     });
     return pending.promise;
   }, [dispatch, fetchCoordinatedTasks, invalidateSnapshotRequest, markConnectionFailure, markConnectionSuccess, resetPollInterval]);
@@ -622,8 +626,18 @@ export function DashboardProvider({ children }) {
 
   const switchTab = useCallback((tab) => {
     if (!tab) return;
-    dispatch({ currentTab: tab });
+    dispatch({ currentTab: tab, taskFilter: null });
   }, [dispatch]);
+
+  // T-543-13: the board with only the open tasks that refer to no design topic. It
+  // shows all tasks again once somebody leaves it.
+  const openTasksWithoutTopic = useCallback(() => {
+    dispatch({ currentTab: 'tasks', taskFilter: { project: window.appState?.viewedProject || null, only: 'no-topic' } });
+  }, [dispatch]);
+  const { taskFilter, currentTab, viewedProject: filteredProject } = state || {};
+  useEffect(() => {
+    if (taskFilter && (currentTab !== 'tasks' || taskFilter.project !== filteredProject)) dispatch({ taskFilter: null });
+  }, [taskFilter, currentTab, filteredProject, dispatch]);
 
   const toggleSidebar = useCallback(() => {
     shellQuery('#app')?.classList.toggle('sidebar-collapsed');
@@ -741,6 +755,7 @@ export function DashboardProvider({ children }) {
     const live = getLiveUpdates();
     let running = false;
     let rerun = false;
+    let switched = false; // another project: its first look says nothing about the pace
 
     const scheduleNext = () => {
       if (cancelled || document.hidden) return;
@@ -768,9 +783,15 @@ export function DashboardProvider({ children }) {
       } finally {
         running = false;
       }
+      if (switched) resetPollInterval();
+      switched = false;
       scheduleNext();
     };
 
+    pollNowRef.current = () => {
+      switched = true;
+      runTick();
+    };
     const unsubscribeLive = live?.subscribe(() => { runTick(); });
 
     const onVisibilityChange = () => {
@@ -793,6 +814,7 @@ export function DashboardProvider({ children }) {
     return () => {
       cancelled = true;
       reschedulePollRef.current = null;
+      pollNowRef.current = null;
       unsubscribeLive?.();
       document.removeEventListener('visibilitychange', onVisibilityChange);
       if (timeoutId) clearTimeout(timeoutId);
@@ -834,6 +856,7 @@ export function DashboardProvider({ children }) {
     refreshTasks,
     retryConnection,
     openDesign,
+    openTasksWithoutTopic,
     showIn,
     showTopic,
     watchDesign,
@@ -841,7 +864,7 @@ export function DashboardProvider({ children }) {
     applyTelegramTheme: applyTelegramThemeImpl,
     haptic,
     hapticNotification,
-  }), [state, viewProject, activateProject, deactivateProject, switchTab, toggleSidebar, refreshProjectsOnly, refreshTasks, retryConnection, openDesign, showIn, showTopic, watchDesign, openSpec]);
+  }), [state, viewProject, activateProject, deactivateProject, switchTab, toggleSidebar, refreshProjectsOnly, refreshTasks, retryConnection, openDesign, openTasksWithoutTopic, showIn, showTopic, watchDesign, openSpec]);
 
   return (
     <DashboardContext.Provider value={value}>
