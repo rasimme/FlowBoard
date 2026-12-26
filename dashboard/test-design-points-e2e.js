@@ -15,6 +15,7 @@ const path = require('node:path');
 const { withDashboard, reporter } = require('./test-support/browser-harness.js');
 const { contrasts, driver, instrument, WAIT, WIDE } = require('./test-support/design-views.js');
 const { bundleDir, close, pageHost } = require('./test-support/native-page.js');
+const { stallingProxy } = require('./test-support/stalling-proxy.js');
 
 process.exitCode = 1; // until the end is reached: a promise that never settles ends the process
 
@@ -436,6 +437,24 @@ async function failing(d, view, s, h) {
     await h.topic();
     assert.equal(await page.$(field), null);
   });
+  if (s.proxy) {
+    await step(`${view}: an answer that stops half way is a lost answer: nobody knows, and trying again enters nothing twice`, async () => {
+      await s.fresh(page);
+      await h.topic();
+      const point = h.point('question:may-a-loan-start-early');
+      await d.click(`${point} button`, 'Answer');
+      await page.type(`${point} textarea`, 'One day early.');
+      const stalled = s.proxy.stall(/\/answers$/);
+      await d.click(`${point} button[type="submit"]`);
+      await stalled;
+      await d.frames();
+      await page.evaluate(() => window.expire());
+      await d.has(`${point} [role="alert"]`, 'Nobody knows yet whether this was saved');
+      await d.click(`${point} button[type="submit"]`);
+      await h.gone(point);
+      assert.equal(s.read('D-002-loans').split('One day early.').length, 2);
+    });
+  }
   await step(`${view}: the topic changed meanwhile: nothing is saved, the text stays, and the next attempt counts`, async () => {
     await s.fresh(page);
     await h.topic();
@@ -848,7 +867,8 @@ async function main() {
   try {
     const result = await withDashboard(async ({ api, page: first, base }) => {
       const errors = [];
-      const views = [{ view: 'dashboard', base, prefix: '', name: 'library' }];
+      const proxy = await stallingProxy(base);
+      const views = [{ view: 'dashboard', base: proxy.base, prefix: '', name: 'library' }];
       const dir = bundleDir();
       const host = dir ? await pageHost(dir, base) : null;
       const at = host && `http://127.0.0.1:${host.address().port}`;
@@ -859,6 +879,7 @@ async function main() {
       try {
         for (const { view, name, ...where } of views) {
           const s = await seed(api, projects, name);
+          s.proxy = where.prefix ? null : proxy;
           const page = await first.browser().newPage();
           await page.setViewport(WIDE);
           await instrument(page);
@@ -875,6 +896,7 @@ async function main() {
         }
       } finally {
         if (host) await close(host);
+        await proxy.close();
       }
       r.ok(errors.length === 0, `no script error on any page ${errors.join(' | ')}`);
     }, { env: { FLOWBOARD_PROJECTS_DIR: projects } });

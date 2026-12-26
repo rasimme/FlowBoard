@@ -6,7 +6,7 @@
  * Control UI page, which needs `npm run build:plugin` in the repository root. The agent
  * is a stand-in for the OpenClaw CLI (test-support/openclaw-fake.js).
  *
- * Run: npx vite build && node test-design-plan-dialog-e2e.js [words of a step]
+ * Run: npx vite build && node test-design-plan-dialog-e2e.js [pattern of steps]
  */
 
 const assert = require('node:assert/strict');
@@ -17,6 +17,7 @@ const { withDashboard, reporter } = require('./test-support/browser-harness.js')
 const { contrasts, driver, instrument, WAIT, WIDE } = require('./test-support/design-views.js');
 const { bundleDir, close, pageHost } = require('./test-support/native-page.js');
 const { installFakeOpenClaw } = require('./test-support/openclaw-fake.js');
+const { stallingProxy } = require('./test-support/stalling-proxy.js');
 
 process.exitCode = 1; // until the end is reached: a promise that never settles ends the process
 
@@ -24,12 +25,20 @@ const r = reporter('Planning tasks from a design topic (T-543-18)');
 const only = process.argv[2] || '';
 
 async function step(message, fn) {
-  if (only && !message.includes(only)) return;
+  if (only && !new RegExp(only).test(message)) return;
   try {
     await fn();
     r.ok(true, message);
   } catch (error) {
     r.ok(false, `${message}: ${error.message}`);
+  }
+}
+
+/** Asks FlowBoard again and again until `test` is true, and fails if that takes too long. */
+async function until(what, test) {
+  for (const end = Date.now() + WAIT.timeout; !await test();) {
+    if (Date.now() > end) throw new Error(`${what}: not within ${WAIT.timeout} ms`);
+    await new Promise(resolve => setTimeout(resolve, 50));
   }
 }
 
@@ -65,13 +74,14 @@ async function seed(api, projects, name, fake) {
     assert.ok(answer.status < 300, `${method} ${url}: ${answer.status} ${JSON.stringify(answer.body)}`);
     return answer.body;
   };
-  const s = { name, other: `${name}-other`, ok, fake, tasks: `/projects/${name}/tasks` };
+  const s = { name, other: `${name}-other`, ok, api, fake, tasks: `/projects/${name}/tasks` };
   for (const project of [s.name, s.other]) {
     await ok('POST', '/projects', { name: project });
     const context = path.join(projects, project, 'context');
     fs.mkdirSync(context, { recursive: true });
     fs.writeFileSync(path.join(context, 'D-001-members.md'), '# Members\n\nEverybody has a card.\n');
     fs.writeFileSync(path.join(context, 'D-002-loans.md'), LOANS);
+    fs.writeFileSync(path.join(context, 'D-003-unbroken.md'), `# Unbroken${'x'.repeat(132)}\n\nA title without a space.\n`);
     await ok('GET', `/projects/${project}/design`);
   }
   s.write = text => fs.writeFileSync(path.join(projects, name, 'context', 'D-002-loans.md'), text);
@@ -106,6 +116,7 @@ function helpers(d, s) {
   const { page } = d;
   const sent = request => (d.prefix ? JSON.parse(request.postData() || '{}').params || {} : { method: request.method(), body: request.postData() });
   const h = {
+    methodOf: request => sent(request).method || 'GET',
     topic: async (id = 'D-002', title = 'Loans', project = s.name) => {
       await d.open({ project, topic: id });
       await d.title(title);
@@ -137,28 +148,48 @@ function helpers(d, s) {
       await page.keyboard.type(text);
     },
     drafts: () => page.evaluate(() => JSON.parse(sessionStorage.getItem('flowboard:drafts') || '[]')),
+    /** The name of the plan, once FlowBoard has given it one. */
+    planId: async () => (await page.waitForFunction(() => JSON.parse(sessionStorage.getItem('flowboard:drafts') || '[]')[0]?.[1].planId, WAIT)).jsonValue(),
     titles: async () => (await s.all()).map(({ title }) => title).sort(),
     /**
      * The next request of this kind waits: `{ rows, go, refuse, drop, lose, between }`.
-     * `part` is the end of its path, `method` as the server sees it.
+     * `part` is the end of its path, `method` as the server sees it. It fails if none
+     * comes, and does not end the run if nobody listens to that.
      */
-    hold: (method, part) => new Promise((resolve) => {
-      d.answer = (request, url) => {
-        const { method: used = 'GET', body } = sent(request);
-        if (!part.test(url) || used !== method) return false;
-        d.answer = null;
-        const arrive = () => s.ok(method, url.replace('/api', ''), body && JSON.parse(body));
-        resolve({
-          body: body && JSON.parse(body),
-          go: () => request.continue(),
-          drop: () => request.abort(),
-          refuse: (status, answer) => d.reply(request, status, answer),
-          lose: async () => { await arrive(); await request.abort(); },
-          between: async () => { await arrive(); d.reply(request, 502, { ok: false, code: 'GATEWAY_TIMEOUT', error: 'FlowBoard dashboard timed out' }); },
-        });
-        return true;
-      };
-    }),
+    hold: (method, part) => {
+      const held = new Promise((resolve, reject) => {
+        const late = setTimeout(() => reject(new Error(`no ${method} ${part} within ${WAIT.timeout} ms`)), WAIT.timeout);
+        d.answer = (request, url) => {
+          const { method: used = 'GET', body } = sent(request);
+          if (!part.test(url) || used !== method) return false;
+          clearTimeout(late);
+          d.answer = null;
+          const arrive = () => s.ok(method, url.replace('/api', ''), body && JSON.parse(body));
+          resolve({
+            body: body && JSON.parse(body),
+            go: () => request.continue(),
+            drop: () => request.abort(),
+            refuse: (status, answer) => d.reply(request, status, answer),
+            lose: async () => { await arrive(); await request.abort(); },
+            between: async () => { await arrive(); d.reply(request, 502, { ok: false, code: 'GATEWAY_TIMEOUT', error: 'FlowBoard dashboard timed out' }); },
+          });
+          return true;
+        };
+      });
+      held.catch(() => {});
+      return held;
+    },
+    inDialog: () => page.waitForFunction(selector => Boolean(document.activeElement.closest(selector)), WAIT, DIALOG),
+    focusOn: text => page.waitForFunction(wanted => document.activeElement?.textContent === wanted, WAIT, text),
+    /** The key is pressed on this button of the dialog, so it has the focus as with a person. */
+    enter: async (text) => {
+      await page.waitForFunction((selector, wanted) => {
+        const button = [...document.querySelectorAll(selector)].find(node => node.textContent === wanted && !node.disabled);
+        button?.focus();
+        return Boolean(button);
+      }, WAIT, `${DIALOG} button`, text);
+      await page.keyboard.press('Enter');
+    },
     readable: async (selector = DIALOG) => {
       await page.waitForFunction(target => document.querySelector(target).getAnimations({ subtree: true }).every(({ effect }) => effect.getTiming().iterations === Infinity), WAIT, selector);
       const accent = /^(Create|Update|Try again|Plan again|Plan tasks|Show proposal|Copy text|Make a new|Send request|Continue)/; // the shared accent button
@@ -250,7 +281,7 @@ async function choosing(d, view, s, h) {
     await page.focus(BUTTON);
     await page.keyboard.press('Enter');
     await h.phase('2 of 2 selected');
-    const until = async (test, key = 'Tab') => {
+    const tabTo = async (test, key = 'Tab') => {
       for (let i = 0; i < 25; i++) {
         if (await page.evaluate(test)) return;
         await page.keyboard.press(key);
@@ -258,15 +289,43 @@ async function choosing(d, view, s, h) {
       }
       throw new Error(`not reached: ${test}`);
     };
-    await until(() => document.activeElement.matches('[data-plan-row="1.2"] input'));
+    await tabTo(() => document.activeElement.matches('[data-plan-row="1.2"] input'));
     assert.notEqual(await page.evaluate(() => getComputedStyle(document.activeElement.closest('label')).outlineStyle), 'none', 'one sees where one is');
     await page.keyboard.press('Space');
     await h.phase('1 of 2 selected');
-    await until(() => document.activeElement.textContent === 'Create 1 task');
+    await tabTo(() => document.activeElement.textContent === 'Create 1 task');
     await page.keyboard.press('Enter');
     await h.noDialog();
     await page.waitForFunction(selector => document.activeElement === document.querySelector(selector), WAIT, BUTTON);
     assert.ok((await h.titles()).includes('Task a') && !(await h.titles()).includes('Task b'));
+  });
+  await step(`${view}: a row further down is chosen by click and reached by Tab, and the list stays where it is`, async () => {
+    await s.fresh(page);
+    await h.propose(Array.from({ length: 20 }, (_, i) => entry(`n${i + 1}`)));
+    const isInPlace = async (row) => {
+      await d.frames();
+      const [moved, inSight] = await page.evaluate((selector, id) => {
+        const list = document.querySelector('.design-plan');
+        const outside = [];
+        for (let node = list.parentElement; node; node = node.parentElement) if (node.scrollTop) outside.push(`${node.className} ${node.scrollTop}`);
+        const [at, area] = [document.querySelector(`[data-plan-row="${id}"] label`), list].map(node => node.getBoundingClientRect());
+        return [outside, document.querySelector(selector).contains(document.activeElement) && at.top >= area.top - 1 && at.bottom <= area.bottom + 1];
+      }, DIALOG, row);
+      assert.deepEqual([moved, inSight], [[], true], row);
+    };
+    for (const row of ['1.6', '1.20', '1.12']) {
+      await (await page.$(`[data-plan-row="${row}"] label`)).click();
+      await isInPlace(row);
+    }
+    await h.footerIs('Cancel', 'Request changes', 'Create 17 tasks');
+    await page.focus('[data-plan-row="1.1"] input');
+    await isInPlace('1.1');
+    for (let i = 2; i <= 20; i++) {
+      await page.keyboard.press('Tab');
+      assert.ok(await page.evaluate(id => document.activeElement.matches(`[data-plan-row="${id}"] input`), `1.${i}`), `1.${i}`);
+      await isInPlace(`1.${i}`);
+    }
+    await h.press('Cancel');
   });
   await step(`${view}: if nothing is missing the dialog says so and has nothing to confirm`, async () => {
     await s.fresh(page);
@@ -317,16 +376,13 @@ async function waiting(d, view, s, h) {
     assert.equal(await page.$(`${DIALOG} :is(progress, [role="progressbar"])`), null);
     await h.footerIs('Cancel', 'Close');
     await h.readable();
-    const [[, { planId }]] = await h.drafts();
+    const planId = await h.planId();
     await h.press('Cancel');
     await h.noDialog();
     await h.button('Plan tasks');
     release();
-    for (;;) { // the request to end it goes beside the page
-      const { status } = await fetch(`${s.base}/api/projects/${s.name}/design/D-002/plans/${planId}`);
-      if (status === 404) break;
-      await d.frames();
-    }
+    // The request to end it goes beside the page.
+    await until('the plan is gone', async () => (await s.api('GET', `/projects/${s.name}/design/D-002/plans/${planId}`)).status === 404);
     assert.ok(!(await h.titles()).includes('Task late'));
     assert.deepEqual(await h.drafts(), []);
   });
@@ -342,6 +398,62 @@ async function waiting(d, view, s, h) {
     go();
     (await ended).go();
     await h.button('Plan tasks');
+  });
+  await step(`${view}: if ending the agent gets no answer, it is tried again, and then said that it may be at work`, async () => {
+    for (const answered of [true, false]) {
+      s.agent([entry('x')], { held: true });
+      await h.topic();
+      await d.click(BUTTON, 'Plan tasks');
+      await h.phase('The agent is making a proposal.');
+      const planId = await h.planId();
+      let tries = 0;
+      d.answer = (request, url) => {
+        if (!PLAN.test(url) || h.methodOf(request) !== 'DELETE') return false;
+        tries += 1;
+        if (answered && tries === 3) return false;
+        request.abort();
+        return true;
+      };
+      await page.evaluate(() => { window.hurry = [2000, 5000]; });
+      await h.press('Cancel');
+      await h.button('Plan tasks');
+      const plan = `/projects/${s.name}/design/D-002/plans/${planId}`;
+      if (answered) {
+        await until('the plan is gone', async () => (await s.api('GET', plan)).status === 404);
+        assert.equal(await page.$('.toast'), null);
+      } else {
+        await d.toast('the agent for “Loans” may still be at work. No task is created without your confirmation.');
+        assert.equal((await s.api('GET', plan)).body.state, 'working');
+        await s.ok('DELETE', plan);
+      }
+      assert.equal(tries, 3);
+      d.answer = null;
+    }
+  });
+  await step(`${view}: whoever has closed the dialog is told that no agent was asked, and that a confirmation needs them`, async () => {
+    s.agent([entry('x')]);
+    await h.topic();
+    let held = h.hold('POST', START);
+    await d.click(BUTTON, 'Plan tasks');
+    let { refuse } = await held;
+    await page.keyboard.press('Escape');
+    await h.noDialog();
+    refuse(429, { code: 'PLANS_BUSY', error: '3 plans of this project are being made already. Wait for one or cancel it' });
+    await d.toast('There is no proposal for “Loans”: 3 plans of this project are being made already. Wait for one or cancel it.');
+    await d.toastsGone();
+    await d.click(BUTTON, 'Continue planning');
+    await h.press('Try again');
+    await h.phase('1 of 1 selected');
+    held = h.hold('POST', CONFIRM);
+    await h.press('Create 1 task');
+    ({ refuse } = await held);
+    await page.keyboard.press('Escape');
+    await h.noDialog();
+    refuse(503, { code: 'PLAN_NOT_SAVED', error: 'It is not known whether the tasks were written' });
+    await d.toast('The plan for “Loans” needs you: open the topic and go on.');
+    await d.click(BUTTON, 'Continue planning');
+    await h.press('Cancel');
+    await h.noDialog();
   });
   await step(`${view}: closed, the agent goes on, the button says so, and the page tells when the proposal is there`, async () => {
     const release = s.agent([entry('back')], { held: true });
@@ -445,6 +557,50 @@ async function changing(d, view, s, h) {
     await d.click(`${DIALOG} .design-point-field button`, 'Clear');
     await h.footerIs('Cancel', 'Request changes', 'Create 1 task');
   });
+  await step(`${view}: the field stays while its text is typed anew`, async () => {
+    await h.ask('First');
+    await page.keyboard.press('Escape');
+    await h.noDialog();
+    await d.click(BUTTON, 'Show proposal');
+    await page.waitForSelector(NOTE, WAIT);
+    await page.focus(NOTE);
+    await page.keyboard.press('End');
+    for (let i = 0; i < 'First'.length; i++) await page.keyboard.press('Backspace');
+    await page.keyboard.type('Second');
+    assert.equal(await h.note(), 'Second');
+    await d.click(`${DIALOG} .design-point-field button`, 'Clear');
+  });
+  await step(`${view}: Clear and Back leave the keyboard in the dialog, on Request changes`, async () => {
+    await h.ask('Third');
+    await h.enter('Clear');
+    await h.focusOn('Request changes');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(selector => document.activeElement?.matches(selector), WAIT, NOTE);
+    await h.enter('Back');
+    await h.focusOn('Request changes');
+    assert.equal(await page.$(NOTE), null);
+  });
+  await step(`${view}: an answer about the plan that comes after a new request does not bring the old proposal back`, async () => {
+    const planId = await h.planId();
+    const old = await s.ok('GET', `/projects/${s.name}/design/D-002/plans/${planId}`);
+    await page.keyboard.press('Escape');
+    await h.noDialog();
+    const held = h.hold('GET', PLAN);
+    await d.click(BUTTON, 'Show proposal'); // looks whether it is still there
+    const { refuse } = await held;
+    const release = s.agent([entry('newer', { title: 'Due' })], { held: true });
+    await h.ask('Newer.');
+    await h.enter('Send request');
+    await h.phase('The agent is making a proposal.');
+    await page.waitForFunction(() => JSON.parse(sessionStorage.getItem('flowboard:drafts'))[0][1].sent, WAIT); // it has arrived
+    refuse(200, old);
+    await d.frames();
+    assert.match(await d.text(`${DIALOG} .sr-only[role="status"]`), /is making a proposal/);
+    await h.inDialog();
+    release();
+    await h.phase('1 of 1 selected');
+    assert.equal(await page.$(NOTE), null);
+  });
   await step(`${view}: a request whose answer is lost keeps the words, whether it arrived or not`, async () => {
     await h.ask('Bigger.');
     let held = h.hold('POST', REVISE);
@@ -532,8 +688,9 @@ async function failing(d, view, s, h) {
     await page.setViewport({ ...WIDE, height: 420 });
     await page.$eval('.design-plan', node => { node.scrollTop = node.scrollHeight; });
     assert.ok(await page.$eval('.design-plan', node => node.scrollTop) > 0);
-    await h.press('Create 1, update 1');
+    await h.enter('Create 1, update 1');
     await d.has(ALERT, 'Something has changed since the proposal was made');
+    await h.inDialog(); // the button that had the focus is gone
     await page.waitForFunction(() => document.querySelector('.design-plan').scrollTop === 0, WAIT); // where it is said
     await page.setViewport(WIDE);
     const text = await d.text(ALERT);
@@ -542,8 +699,32 @@ async function failing(d, view, s, h) {
     await h.footerIs('Cancel', 'Request changes', 'Make a new proposal');
     assert.ok((await h.rows()).every(([, , , off]) => off));
     await h.readable();
+    // Whatever fails on the way to a new proposal, this one stays out of date.
+    const stays = async (said) => {
+      await d.has(ALERT, said);
+      await d.has(ALERT, 'Something has changed since the proposal was made');
+      await d.has(ALERT, `${s.lend.id} was changed meanwhile (title)`);
+      await h.footerIs('Cancel', 'Request changes', 'Make a new proposal');
+      assert.doesNotMatch(await d.text(DIALOG), /still counts|Send it again|the one before|before you confirm/);
+      await h.inDialog();
+    };
+    let held = h.hold('POST', REVISE);
+    await h.enter('Make a new proposal');
+    (await held).refuse(429, { error: 'Too many requests' });
+    await stays('Your request did not reach the agentToo many requests.');
+    held = h.hold('POST', REVISE);
+    await h.enter('Make a new proposal');
+    await (await held).drop();
+    await stays('Your request did not reach the agentFlowBoard did not take it so far.');
+    d.answer = (request, url) => /\/plans\//.test(url) && (request.abort(), true);
+    await h.enter('Make a new proposal');
+    await stays('Nobody knows whether the agent has your request');
+    d.answer = null;
+    s.agent([], { reply: 'no JSON' });
+    await h.enter('Make a new proposal');
+    await stays('The answer of the agent cannot be used');
     s.agent([entry('again')]);
-    await h.press('Make a new proposal');
+    await h.enter('Make a new proposal');
     await d.has(`${ROW} label`, 'Task again');
     assert.equal(await page.$(ALERT), null);
     await h.press('Create 1 task');
@@ -553,11 +734,11 @@ async function failing(d, view, s, h) {
   await step(`${view}: a proposal made again elsewhere is shown instead of being confirmed`, async () => {
     await s.fresh(page);
     await h.propose([entry('first')]);
-    const [[, { planId }]] = await h.drafts();
+    const planId = await h.planId();
     const plan = `/projects/${s.name}/design/D-002/plans/${planId}`;
     s.agent([entry('second')]);
     await s.ok('POST', `${plan}/revise`, { note: 'Other.' });
-    while ((await s.ok('GET', plan)).state === 'working');
+    await until('the proposal is there', async () => (await s.ok('GET', plan)).state !== 'working');
     await h.press('Create 1 task');
     await d.has(`${ROW} label`, 'Task second');
     await d.has(ALERT, 'This is not the proposal you had before');
@@ -647,6 +828,70 @@ async function losing(d, view, s, h) {
     await h.noDialog();
     assert.equal(await made('Task a'), 1);
   });
+  await step(`${view}: a refusal before FlowBoard has looked is no word about the plan, also at the first attempt`, async () => {
+    await s.fresh(page);
+    for (const isMade of [true, false]) {
+      await h.propose([entry('twin')]);
+      const planId = await h.planId();
+      const held = h.hold('POST', CONFIRM);
+      await h.press('Create 1 task');
+      const { refuse } = await held;
+      if (isMade) await s.ok('POST', `/projects/${s.name}/design/D-002/plans/${planId}/confirm`, { rows: ['1.1'] }); // in a copy of this tab
+      refuse(429, { error: 'Too many requests' });
+      if (isMade) {
+        await h.noDialog();
+        await d.toast('Created ');
+        assert.equal(await made('Task twin'), 1);
+        await s.fresh(page);
+      } else {
+        await d.has(ALERT, 'Nobody knows yet whether the tasks were createdToo many requests. FlowBoard still has the plan as not confirmed. Try again');
+        assert.doesNotMatch(await d.text(DIALOG), denies);
+        await h.press('Try again');
+        await h.noDialog();
+        assert.equal(await made('Task twin'), 1);
+      }
+    }
+  });
+  await step(`${view}: nothing says that no task exists while it is saved or not known`, async () => {
+    await s.fresh(page);
+    await h.propose([entry('a')]);
+    await d.has(DIALOG, 'Nothing is created before you confirm.');
+    let held = h.hold('POST', CONFIRM);
+    await h.press('Create 1 task');
+    let { drop } = await held;
+    await d.has(FOOTER, 'Saving…');
+    assert.doesNotMatch(await d.text(DIALOG), /before you confirm/);
+    await drop();
+    await d.has(ALERT, 'Nobody knows yet');
+    held = h.hold('POST', CONFIRM);
+    await h.press('Try again');
+    const { go } = await held;
+    await h.phase('Saving.');
+    assert.doesNotMatch(await d.text(DIALOG), /before you confirm/);
+    go();
+    await h.noDialog();
+  });
+  if (s.proxy) {
+    await step(`${view}: an answer that stops half way is a lost answer, and does not stop the looks for the plan`, async () => {
+      await s.fresh(page);
+      s.agent([entry('half')]);
+      await h.topic();
+      let stalled = s.proxy.stall(PLAN);
+      await d.click(BUTTON, 'Plan tasks');
+      await stalled;
+      await d.frames();
+      await page.evaluate(() => window.expire());
+      await h.phase('1 of 1 selected');
+      stalled = s.proxy.stall(CONFIRM);
+      await h.press('Create 1 task');
+      await stalled;
+      await d.frames();
+      await page.evaluate(() => window.expire());
+      await h.noDialog();
+      await d.toast('Created ');
+      assert.equal(await made('Task half'), 1);
+    });
+  }
   await step(`${view}: Cancel after a lost confirmation finds out first what it did`, async () => {
     await s.fresh(page);
     await h.propose([entry('kept')]);
@@ -669,7 +914,7 @@ async function losing(d, view, s, h) {
     const held = h.hold('POST', CONFIRM);
     await h.press('Create 1 task');
     await (await held).drop();
-    await d.has(ALERT, 'FlowBoard has not created them so far');
+    await d.has(ALERT, 'FlowBoard still has the plan as not confirmed.');
     await h.press('Cancel');
     await h.noDialog();
     await d.toast('Cancelled: nothing was created for “Loans”.');
@@ -737,6 +982,13 @@ async function narrow(d, view, s, h) {
       assert.ok(top >= 0 && bottom <= 0, `${top} ${bottom}`);
       await h.press('Cancel');
       await d.fits('.design-topic-head');
+      s.agent([entry('x')]);
+      await h.topic('D-003', 'Unbroken');
+      await d.click(BUTTON, 'Plan tasks');
+      await h.phase('1 of 1 selected');
+      const [left, right] = await page.$eval(`${DIALOG} [aria-label="Close"]`, node => [node.getBoundingClientRect().left, node.getBoundingClientRect().right]);
+      assert.ok(left > 0 && right <= 375, `the X is at ${left} to ${right}`);
+      await h.press('Cancel');
     } finally {
       await d.phone(false);
     }
@@ -751,7 +1003,8 @@ async function main() {
   try {
     const result = await withDashboard(async ({ api, page: first, base, restart }) => {
       const errors = [];
-      const views = [{ view: 'dashboard', base, prefix: '', name: 'library' }];
+      const proxy = await stallingProxy(base);
+      const views = [{ view: 'dashboard', base: proxy.base, prefix: '', name: 'library' }];
       const dir = bundleDir();
       const host = dir ? await pageHost(dir, base) : null;
       const at = host && `http://127.0.0.1:${host.address().port}`;
@@ -762,7 +1015,7 @@ async function main() {
       const server = (await api('GET', '/info')).body.api_base;
       try {
         for (const { view, name, ...where } of views) {
-          const s = Object.assign(await seed(api, projects, name, fake), { base, server, restart });
+          const s = Object.assign(await seed(api, projects, name, fake), { server, restart, proxy: where.prefix ? null : proxy });
           const page = await first.browser().newPage();
           await page.setViewport(WIDE);
           await instrument(page);
@@ -779,6 +1032,7 @@ async function main() {
         }
       } finally {
         if (host) await close(host);
+        await proxy.close();
       }
       r.ok(errors.length === 0, `no script error on any page ${errors.join(' | ')}`);
     }, { env: {
