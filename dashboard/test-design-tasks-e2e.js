@@ -866,6 +866,7 @@ async function meanwhile(v, view, { name, ids, P, api, create, take, complete, t
       assert.deepEqual(await slow(), []);
     }
     await page.evaluate(() => { window.hurry = null; });
+    assert.ok(await page.evaluate(() => window.deadlines) > 0, 'the deadlines of requests are told from the looks');
   });
   await step(`${view}: a choice that succeeds closes only its own dialog`, async () => {
     const about = await topic('Shared');
@@ -977,6 +978,56 @@ async function meanwhile(v, view, { name, ids, P, api, create, take, complete, t
     await v.title(`Loans of`);
     await v.noPanel();
     assert.equal((await api('GET', `${P}/tasks/${ids.first}`)).body.task.title, `First of ${name}`);
+  });
+  await step(`${view}: the ways out of the design section keep a panel with text that is not saved, and say so`, async () => {
+    const mark = async (selector, text) => { // for a click with the mouse, which takes the keyboard along
+      await page.evaluate((target, wanted) => {
+        document.querySelectorAll('[data-way]').forEach(node => node.removeAttribute('data-way'));
+        [...document.querySelectorAll(target)].find(node => node.textContent.trim() === wanted).setAttribute('data-way', '');
+      }, selector, text);
+      return '[data-way]';
+    };
+    const ways = [
+      [ids.first, '.design-task-open', `Loans of ${name}`],
+      [ids.first, '.design-task .design-link', 'Loan'],
+      [ids.held, '.design-task .design-link', 'Open the whole topic'],
+      [ids.sub, '[data-inherited-from] button', ids.parent],
+    ];
+    for (const [id, selector, text] of ways) {
+      await v.open({ project: name });
+      await v.section(id);
+      await v.settled();
+      const steps = await page.evaluate(() => history.length);
+      const stays = async (field, typed) => {
+        await v.toast(`${id} stays open: it has text that is not saved.`);
+        await v.frames();
+        assert.equal(await page.$eval(field, node => node.value), typed, text);
+        assert.equal(await page.$('.design-topic'), null);
+        assert.equal(await page.evaluate(() => history.length), steps);
+        assert.equal(await page.evaluate(() => window.appState.openTask.id), id);
+        await v.toastsGone();
+      };
+      await v.click(`${PANEL} [title="Click to edit"]`, 'Text.');
+      await page.waitForFunction(wanted => document.activeElement?.matches(wanted), WAIT, editor);
+      await page.keyboard.type('Typed. ');
+      const typed = await page.$eval(editor, node => node.value);
+      await page.click(await mark(`${PANEL} ${selector}`, text));
+      await stays(editor, typed);
+      await v.click(`${PANEL} button`, 'Cancel');
+      // A title is saved when the mouse takes the keyboard away; without that it stays too.
+      await page.click(`${PANEL} h2`);
+      await page.waitForFunction(panel => document.activeElement?.matches(`${panel} textarea`), WAIT, PANEL);
+      await page.keyboard.type('Half a ti');
+      await v.click(await mark(`${PANEL} ${selector}`, text));
+      await stays(`${PANEL} textarea`, 'Half a ti');
+      await v.section(id); // opened anew
+      await v.settled();
+      // Nothing typed, nothing in the way.
+      await v.click(await mark(`${PANEL} ${selector}`, text));
+      if (selector.startsWith('[data-inherited')) await v.panel('Parent');
+      else await page.waitForSelector('.design-topic', WAIT);
+      assert.equal(await page.$('.toast'), null);
+    }
   });
   await step(`${view}: going back to where no task was open closes the panel`, async () => {
     await v.open({ project: name, topic: 'D-002' });

@@ -33,6 +33,9 @@ export function addressOf(state) {
   return buildPageParams({ project: state.viewedProject, ...(topic ? { topic: topic.topic, element: topic.element } : {}) });
 }
 
+/** Said when the panel stays open although somebody wanted to go on. */
+export const staysOpen = id => `${id} stays open: it has text that is not saved.`;
+
 /** The task in the panel over what an app state shows, or null. */
 export const taskOnScreen = ({ viewedProject, openTask }) => (openTask && openTask.project === viewedProject ? openTask.id : null);
 

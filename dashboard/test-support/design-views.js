@@ -12,12 +12,21 @@ const WAIT = { timeout: 30000 };
 const WIDE = { width: 1400, height: 900 };
 const PHONE = { width: 375, height: 760 };
 
-/** Timers of the page, and the visibility it believes in. */
+/**
+ * Timers of the page, and the visibility it believes in. The deadline of a request
+ * can have the same length as the time between two looks for changes. It is no such
+ * look and is never hurried, so it is only counted, known by what it says.
+ */
 const instrument = page => page.evaluateOnNewDocument(() => {
   window.timers = new Map();
   window.hurry = null; // timers of this many milliseconds, or of these, run at once
   const { setTimeout: set, clearTimeout: clear } = window;
+  window.deadlines = 0;
   window.setTimeout = (fn, ms, ...rest) => {
+    if (String(fn).includes('request timed out')) {
+      window.deadlines += 1;
+      return set(fn, ms, ...rest);
+    }
     const id = set(() => { window.timers.delete(id); fn(...rest); }, [window.hurry].flat().includes(ms) ? 5 : ms);
     window.timers.set(id, ms);
     return id;
