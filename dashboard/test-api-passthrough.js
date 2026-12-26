@@ -147,6 +147,15 @@ async function allowListTests() {
     const largest = Math.ceil(5 * 1024 * 1024 / 3) * 4 + 1024;
     assert.ok(largest < p.MAX_REQUEST_BODY && largest < p.MAX_RESPONSE_BODY);
   });
+  await check('a new topic and the text about one need nothing else (T-543-14)', () => {
+    const project = '/api/projects/demo/design';
+    assert.equal(verdict({ method: 'POST', path: project, body: '{"title":"Loans","goal":"G"}' }, true).ok, true);
+    for (const path of [project, `${project}/D-002`]) assert.equal(verdict({ path }, false).ok, true, path);
+    // Conversations belong to the host and never go through FlowBoard.
+    for (const path of ['/api/chat', '/api/sessions', `${project}/D-002/discuss`]) {
+      assert.equal(verdict({ method: 'POST', path }, true).code, 'GATEWAY_PATH_NOT_ALLOWED', path);
+    }
+  });
   await check('everything the design area asks for is let through (T-543-10)', () => {
     const project = '/api/projects/demo';
     for (const request of [`${project}/design`, `${project}/design/D-002`, `${project}/design/D-002?version=3`,

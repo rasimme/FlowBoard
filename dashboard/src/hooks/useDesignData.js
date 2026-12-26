@@ -18,11 +18,11 @@ function keep(url, text) {
 const known = url => answers.get(url)?.data || null;
 
 /** One answer of the design API as it is now: `{ data }` or `{ error }`. */
-export async function readDesign(url, signal) {
+export async function readDesign(url, { signal, timeoutMs } = {}) {
   let res;
   let text;
   try {
-    res = await apiFetch(url, { signal });
+    res = await apiFetch(url, { signal, timeoutMs });
     text = await res.text();
   } catch (error) {
     if (signal?.aborted) throw error;
@@ -71,7 +71,7 @@ export function useDesignData(url, { unfinished, stamp } = {}) {
       again = false;
       readFor.current = latest.current;
       let answer;
-      try { answer = await readDesign(url, signal); } catch { return; }
+      try { answer = await readDesign(url, { signal }); } catch { return; }
       if (signal.aborted) return;
       busy = false;
       if (answer.data) keep(url, answer.text);

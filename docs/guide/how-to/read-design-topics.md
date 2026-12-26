@@ -66,7 +66,20 @@ If the file of a topic was deleted, its page offers the last version FlowBoard k
 
 ## Start a topic
 
-Ask your agent for a design topic. Or write a Markdown file yourself, name it `D-001-name.md` with the next free number, and upload it to `context/` on the Files page.
+Select **New topic** in the list, enter a title and, best, a goal of one or two sentences. FlowBoard picks the number, writes the file and opens the page as a draft. Until a task refers to the topic, the page says for each section that is not written yet what belongs there. These explanations are on the page only, never in the file.
+
+If the connection is lost, what you typed stays. Try again: FlowBoard first looks whether the topic was created after all, so there will not be two.
+
+You can also ask your agent for a design topic. Or write a Markdown file yourself, name it `D-001-name.md` with the next free number, and upload it to `context/` on the Files page.
+
+## Discuss a topic with an agent
+
+**Discuss with agent** on the page of a topic prepares a message: the project, the topic with its file and current version, the titles of its open questions, and where the agent finds the rules for design topics. What you want to discuss you write yourself, at the end.
+
+- Inside OpenClaw a new conversation opens with this text in the input field, with the agent selected there or else the default one. It is never the main session, and nothing is sent until you send it.
+- In the standalone dashboard, or if OpenClaw cannot open a conversation, FlowBoard shows the text to copy and says why. If an empty conversation was created before that, it says so and offers to open it.
+
+The text has at most 2,000 characters. If there are more open questions than fit, it says how many are missing. FlowBoard has no chat of its own and does not read the conversation.
 
 ## See also
 

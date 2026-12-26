@@ -132,6 +132,7 @@
 .design-columns:has(> .design-side) { grid-template-columns: minmax(0, 1fr) 316px; }
 .design-section { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 8px 24px; padding: 18px 0; border-top: 1px solid var(--border); }
 .design-section > h2 { font-size: 14px; font-weight: 600; color: var(--text-strong); overflow-wrap: anywhere; }
+.design-sheet > .design-hint { padding-bottom: 14px; }
 .design-section.is-not-written > h2 { font-weight: 500; color: var(--muted); }
 .design-section.is-not-written > p { max-width: 72ch; color: var(--muted); }
 .design-section-body { display: grid; gap: 14px; justify-items: start; min-width: 0; }

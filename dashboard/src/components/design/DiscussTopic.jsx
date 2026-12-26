@@ -19,6 +19,7 @@ const WHY = {
   slow: 'OpenClaw has not answered yet.',
   unopened: 'The conversation was started but did not open. It is still empty.',
 };
+const READ_WITHIN_MS = 10000;
 const SLOW_AFTER_MS = 20000;
 const UNOPENED_AFTER_MS = 6000;
 
@@ -65,7 +66,7 @@ function DiscussDialog({ project, topicId, stamp, why, conversation, onClose }) 
             </p>
             {text === null
               ? <p className="design-status" role="status">Preparing the text…</p>
-              : <Textarea ref={textRef} className="design-discuss-text" readOnly rows={14} value={text} aria-label="Text for your agent" />}
+              : <Textarea ref={textRef} className="design-discuss-text" readOnly rows={19} value={text} aria-label="Text for your agent" />}
           </>
         )}
         <p className="design-hint" role="status">
@@ -123,18 +124,18 @@ export default function DiscussTopic({ project, topicId, stamp }) {
     const waited = () => attempt.current === mine;
     attempt.current = mine;
     setOpening(true);
-    mine.timer = setTimeout(() => {
-      late.current = mine;
-      end({ why: 'slow' });
-    }, SLOW_AFTER_MS);
 
     // The page can be out of date, so the text is made from a new answer.
-    const { data: topic } = await readDesign(addressOf(project, topicId));
+    const { data: topic } = await readDesign(addressOf(project, topicId), { timeoutMs: READ_WITHIN_MS });
     if (!waited()) return;
     if (!topic || !staysIn(project)) {
       end(!topic && {}); // the dialog reads the topic too, and says what is wrong
       return;
     }
+    mine.timer = setTimeout(() => {
+      late.current = mine;
+      end({ why: 'slow' });
+    }, SLOW_AFTER_MS);
     let conversation;
     try {
       conversation = await chat.start(`${project}/${topicId}`);
