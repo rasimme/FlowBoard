@@ -30,10 +30,10 @@ Topics are never required. Work without a topic is normal: do not ask for one, a
 - What the user settles in FlowBoard only adds the decision. **Before you work with a topic, look for decisions the other sections do not follow yet. Adjust those sections, never the decision.**
 - What you had to assume goes under Assumptions with date and your `agentId`, never under Decisions. What only the user can answer goes under Open questions.
 - No status, progress or task lists. Keep headings: links point to them.
-- Write with `PUT /api/projects/:name/design/<id>` and `{ content, expectedRevision }`: the whole text, and the `revision` you read. On `409` read it again and redo your edit. `warnings` name format mistakes.
+- Write with `PUT /api/projects/:name/design/<id>` and `{ content, expectedRevision }`: the whole text and the `revision` you read. On `409` read it again and redo your edit. `warnings` name format mistakes.
 - Every change makes a new version, also an edit of the file. `editorial: true` makes none: only for corrections of language that leave the meaning as it is.
 - An assumption the user expressly confirms as it is: `POST /api/projects/:name/design/<id>/answers` with `{ kind: "confirm", target: <its id>, expectedRevision }` makes none.
-- New image: `POST /api/projects/:name/design/<id>/assets` with `{ filename, contentBase64 }` (PNG, JPEG or WebP, up to 5 MB), then refer to its `path`. It never replaces a file, a new state needs a new name: on `409` take the `suggestion`.
+- New image: `POST /api/projects/:name/design/<id>/assets` with `{ filename, contentBase64 }` (PNG, JPEG or WebP, up to 5 MB), then refer to `path`. It never replaces a file, a new state needs a new name: on `409` take the `suggestion`.
 - New topic: `POST /api/projects/:name/design` with `{ title, goal }`, or `{ title, content }` for a whole text.
 
 ## Check
