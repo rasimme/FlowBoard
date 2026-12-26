@@ -857,8 +857,8 @@ async function meanwhile(v, view, { name, ids, P, api, create, take, complete, t
     await v.section(ids.first);
     await v.settled();
     // Unchanged answers make the time between two looks longer, elsewhere up to 30 seconds.
-    await page.evaluate(() => { window.hurry = [5000, 10000]; });
     await v.look();
+    await page.evaluate(() => { window.hurry = [5000, 10000]; });
     const slow = () => page.evaluate(() => [...window.timers.values()].filter(ms => ms === 20000 || ms === 30000));
     for (let i = 0; i < 6; i++) {
       await page.waitForResponse(response => v.isSnapshot(response.request()), WAIT);
