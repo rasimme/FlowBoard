@@ -487,9 +487,12 @@ async function once() {
     await check('the database itself refuses the answer: every later event can be written all the same', async () => {
       const { id, question } = await deviate();
       const request = { kind: 'accept', target: question, expectedRevision: (await topic()).revision };
-      const first = await refusing(app.dbPath, "CREATE TRIGGER refuse BEFORE INSERT ON events WHEN json_extract(NEW.data, '$.kind') = 'answer' BEGIN SELECT RAISE(ABORT, 'refused'); END", 'DROP TRIGGER refuse', () => send(request));
+      const first = await refusing(app.dbPath, "CREATE TRIGGER refuse BEFORE INSERT ON events WHEN json_extract(NEW.data, '$.kind') = 'answer' BEGIN SELECT RAISE(ABORT, 'refused'); END", 'DROP TRIGGER refuse', async () => {
+        const answer = await send(request);
+        await act(id, 'comment', { message: 'Goes on.' }); // as long as the reason for the refusal is there
+        return answer;
+      });
       assert.deepEqual([first.status, first.body.code], [503, 'ANSWER_NOT_SAVED']);
-      await act(id, 'comment', { message: 'Goes on.' });
       assert.equal((await send(request)).status, 200);
       assert.deepEqual([entered(text()), (await answers(id)).length], [1, 1]);
     });
@@ -755,8 +758,8 @@ async function forms() {
     const fits = (text, more) => onlyThat(parsed, parseTopic(text), { ...wanted, ...more });
     assert.equal(fits(right), true);
     const changes = {
-      'the title': ['# T\n', '# U\n'], 'the goal': ['Goal.', 'Aim.'], 'what is outside': ['#x', '#y'], 'a section': ['One.', 'Two.'], 'an element': ['Text.', 'Other.'],
-      'another assumption': ['- Second', '- Third'], 'the kind of the entry': ['### New\n\nBody.', ''], 'a relation in the entry': ['Body.', '- shows: [Part](#part)'], 'a reference in the entry': ['Body.', '- file: [a](a.pdf)'],
+      'the title': ['# T\n', '# t\n'], 'the goal': ['Goal.', 'Aim.'], 'what is outside': ['#x', '#y'], 'a section': ['One.', 'Two.'], 'an element': ['Text.', 'Other.'],
+      'another assumption': ['- Second', '- Third'], 'an entry that is missing': ['### New\n\nBody.', ''], 'a relation in the entry': ['Body.', '- shows: [Part](#part)'], 'a reference in the entry': ['Body.', '- file: [a](a.pdf)'],
       'a notice': ['Body.', '![i](j.png)'],
     };
     for (const [what, [from, to]] of Object.entries(changes)) {
@@ -764,6 +767,12 @@ async function forms() {
       assert.notEqual(text, right, what);
       assert.equal(fits(text), false, what);
     }
+    const elsewhere = right.replace('\n### New\n\nBody.\n', '').replace('#### Steps\n', '#### Steps\n\n### New\n\nBody.\n');
+    assert.equal(fits(elsewhere), false, 'an entry in another section');
+    // More notices than are kept: the entry can only be seen to add one by their number.
+    const [few, more] = ['Body.', '![i](j.png)'].map(body => parseTopic(`# T\n\n## Behavior\n\n${'![i](j.png)\n\n'.repeat(210)}## Decisions\n\n### New\n\n${body}\n`));
+    const none = parseTopic(`# T\n\n## Behavior\n\n${'![i](j.png)\n\n'.repeat(210)}## Decisions\n`);
+    assert.deepEqual([few, more].map(after => onlyThat(none, after, { id: 'new', taken: null, relations: 0 })), [true, false], 'a notice that is not kept');
     // The text of every part is the same here, but a heading in one has another id now.
     const [open, settled] = ['### Foo\n\n', ''].map(gone => parseTopic(`# T\n\n## Decisions\n${gone ? '' : '\n### New\n\nBody.\n'}\n## Open questions\n\n${gone}### Bar\n\n#### Foo\n`));
     assert.equal(onlyThat(open, settled, { id: 'new', taken: 'foo', relations: 0 }), false, 'an id');
