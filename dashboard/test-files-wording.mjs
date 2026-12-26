@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { setApiTransport } from './src/utils/apiFetch.js'
-import { saveWording, topicOfFile } from './src/utils/topicWording.mjs'
+import { ownTextIn, saveWording, topicOfFile } from './src/utils/topicWording.mjs'
 
 process.exitCode = 1 // until the end is reached
 
@@ -95,7 +95,7 @@ await check('an answer that cannot be read does not say that nothing was saved, 
         if (arrives) go()
         return reply()
       })
-      await assert.rejects(save(), ({ message, unknown }) => unknown === true && UNKNOWN.test(message) && !/not saved/i.test(message), name)
+      await assert.rejects(save(), ({ message, unknown, certain }) => unknown === true && !certain && UNKNOWN.test(message) && !/not saved/i.test(message), name)
       assert.equal(state.text, arrives ? content : base, name)
       // As the message says: saving again ends it, and nothing is written twice.
       assert.deepEqual(await save(), { path, content, version: `v:${content}` }, name)
@@ -107,14 +107,43 @@ await check('what FlowBoard refuses, or could not do, was not saved, and it says
   const refusals = [[413, { code: 'TOPIC_TOO_LARGE', error: 'The topic is too large' }], [500, { code: 'TOPIC_WRITE_FAILED', error: 'The topic could not be written' }], [503, { code: 'VERSIONS_UNAVAILABLE', error: 'The versions cannot be reached' }]]
   for (const [status, body] of refusals) {
     board(base, (method, url, go) => (isPut(method, url) ? answer(status, body) : go()))
-    await assert.rejects(save(), { message: `Not saved: ${body.error}` })
+    await assert.rejects(save(), { message: `Not saved: ${body.error}`, certain: true })
   }
   board(base, (_method, url, go) => (url.includes('/design/') ? answer(503, { error: 'Not now' }) : go()))
-  await assert.rejects(save(), { message: 'Not saved: Not now' }, 'nothing was sent')
+  await assert.rejects(save(), { message: 'Not saved: Not now', certain: false }, 'nothing was sent, but that says nothing about an earlier attempt')
   board(base, (_method, url, go) => (url.includes('/design/') ? answer(200, '<html>') : go()))
-  await assert.rejects(save(), { message: 'Not saved: the topic cannot be read' })
+  await assert.rejects(save(), { message: 'Not saved: the topic cannot be read', certain: false })
   board('Theirs.', (_method, url, go) => (url.includes('/files/') ? answer(200, '<html>') : go()))
-  await assert.rejects(save(), { message: 'Not saved: the file cannot be read' })
+  await assert.rejects(save(), { message: 'Not saved: the file cannot be read', certain: false })
+  board(base, () => { throw new TypeError('Failed to fetch') })
+  await assert.rejects(save(), { message: 'Not saved: the file cannot be read', certain: false }, 'without a connection')
+})
+await check('an earlier text that was sent and may have arrived is as good as the one it was made from; any other is not (T-543-20)', async () => {
+  const [sent, more] = [['First try.', 'Second try.'], 'Second try. And more.']
+  for (const there of [base, ...sent, more]) {
+    const state = board(there)
+    assert.deepEqual(await save({ content: more, sent }), { path, content: more, version: `v:${more}` }, there)
+    assert.equal(state.text, more)
+  }
+  const theirs = board('Theirs.')
+  assert.deepEqual(await save({ content: more, sent }), { refused: { path, version: 'v:Theirs.', deleted: false, refused: true } })
+  assert.deepEqual([theirs.text, theirs.puts], ['Theirs.', []])
+  // The first try arrives between the look and the second: it is no one else's.
+  const late = board(base, (method, url, go) => { if (isPut(method, url) && !late.puts.length) late.text = sent[0]; return go() })
+  await assert.rejects(save({ content: more, sent }), { unknown: true })
+  assert.equal(late.text, sent[0])
+  assert.equal((await save({ content: more, sent })).content, more)
+})
+await check('the same for a save that is a new version: the version of the own text, and of no other', async () => {
+  const own = () => ownTextIn({ project: 'p', path, sent: ['Mine.'] })
+  board('Mine.')
+  assert.equal((await own()).version, 'v:Mine.')
+  for (const text of ['Theirs.', null]) {
+    board(text)
+    assert.equal(await own(), null)
+  }
+  board('Mine.', () => answer(502, '<html>'))
+  await assert.rejects(own(), { certain: false })
 })
 await check('leaving the file ends it without a word', async () => {
   const controller = new AbortController()

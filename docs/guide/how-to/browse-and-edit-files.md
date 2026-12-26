@@ -28,7 +28,7 @@ A change of a [design topic](read-design-topics.md) is a new version: a topic th
 
 It replaces only the version you started from, too.
 
-If FlowBoard's answer cannot be read, for example because a proxy in between fails, the editor says that it is not known whether your text was saved. Your text stays. Save again: if it was saved already, FlowBoard notices that and writes nothing twice.
+If FlowBoard's answer cannot be read, for example because a proxy in between fails, the editor says that it is not known whether your text was saved. Your text stays, and you can go on typing. Save again: if the text was saved already, FlowBoard recognizes it as yours and writes nothing twice. The message stays until FlowBoard has given a clear answer.
 
 ### If somebody else changed the file
 
