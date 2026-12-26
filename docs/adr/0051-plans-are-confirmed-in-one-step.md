@@ -49,8 +49,9 @@ prevents. Tasks lie in two databases, the events and what is read from them.
 
 ## Consequences
 - A plan needs to be made again after a restart. Its id says that this is the reason.
-- Any change of the topic counts, also a correction with `editorial: true`; white
-  space does not. The text of a version can be another one without a new number, and
+- Any change of the topic counts, also a correction with `editorial: true` and an
+  assumption that is confirmed (T-543-20): an agent may have planned around it. White
+  space does not count. The text of a version can be another one without a new number, and
   nobody can tell afterwards whether that was only language.
 - Two plans for one topic do not both create tasks: after the first one the second
   names the tasks that are new.

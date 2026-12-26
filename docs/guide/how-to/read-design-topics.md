@@ -31,11 +31,12 @@ Select an entry to answer it there. The page of a topic has the same answers: de
 | What | Answers |
 |---|---|
 | An agent built something different | **Update design**: what was built counts. It becomes a decision, with the task, its report and the part it is about. **Keep design, reopen task**: the task goes back to work, also if it was done already. Whoever takes it next gets your reason. |
-| An assumption | **Confirm**: it becomes a decision. **Decide differently**: your decision takes its place. |
+| An assumption | **Confirm**: it becomes a decision as it stands. **Decide differently**: your decision takes its place. |
 | An open question | **Answer**: question and answer become a decision. |
 
 Every decision is dated and stands under Decisions in the file. FlowBoard changes nothing else there: the next agent that works with the topic adjusts the rest of the text to it, and so can you.
 
+- **Confirm** changes nothing of what is wanted, so the version stays: a checked topic stays checked, and no task reports a change. Every other answer that is entered makes a new version. A proposal of [**Plan tasks**](#plan-tasks) that was made before has to be made again after each of them, also after **Confirm**.
 - A task in the trash, or one that was archived together with its parent, cannot be reopened; **Update design** is left. If the file of the topic is gone, only **Keep design** is left. Emptying the trash removes the deviations of its tasks.
 - If somebody works on the task again already, it stays with them and gets your reason.
 - If the topic changed while you were answering, FlowBoard saves nothing, shows the new text and keeps what you typed. If the question itself is gone by then, your text is shown under **Needs you** and on the page until you discard it.

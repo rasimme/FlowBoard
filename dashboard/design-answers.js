@@ -28,10 +28,11 @@ const LIMITS = Object.freeze({
 });
 
 // Whose words go along, and whether the request is about a question on a task.
+// `editorial`: what is wanted stays the same, so the topic keeps its version (T-543-20).
 const KINDS = Object.freeze({
   accept: { onTask: true, text: false },
   reopen: { onTask: true, text: true },
-  confirm: { onTask: false, text: false },
+  confirm: { onTask: false, text: false, editorial: true },
   decide: { onTask: false, text: true },
   answer: { onTask: false, text: true },
 });
@@ -179,7 +180,7 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
     const bytes = Buffer.from(content, 'utf8');
     stillWanted();
     note(project, topicId, request, { decision: id, before: state.revision, after: crypto.createHash('sha256').update(bytes).digest('hex') });
-    const saved = await writer.updateTopic(project, topicId, { content, expectedRevision });
+    const saved = await writer.updateTopic(project, topicId, { content, expectedRevision, editorial: Boolean(KINDS[answer.kind].editorial) });
     noteWritten(project, topicId, request, saved.version);
     const { parsed: now } = await reader.read({ bytes, revision: saved.revision }, found.topic.fileName, Date.now() + limit.readMs);
     return { decision: decisionIn(now, id) || { id, title: null }, version: saved.version, revision: saved.revision, warnings: saved.warnings, repeated: false };

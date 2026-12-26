@@ -82,7 +82,7 @@ Both come from the tasks and are never written in the file (T-543-7).
 | `changed` | The last check is `matches` and is about an earlier version. |
 | `building` | Everything else, also while the current version is not known. |
 
-Finished tasks alone never make a topic `checked`. A version with the same text as the checked one counts as the same: a crash can leave one version too many. A checked version is not replaced by edits of the file. Its text can still change in two ways, and the topic stays `checked`: white space, and a change saved with `editorial: true`. FlowBoard does not look whether that really is only a correction of language.
+Finished tasks alone never make a topic `checked`. A version with the same text as the checked one counts as the same: a crash can leave one version too many. A checked version is not replaced by edits of the file. Its text can still change in three ways, and the topic stays `checked`: white space, an assumption that is [confirmed](#post-apiprojectsnamedesigntopicidanswers), and a change saved with `editorial: true`. FlowBoard does not look whether that really is only a correction of language.
 
 ## GET /api/projects/:name/design/:topicId
 
@@ -186,11 +186,13 @@ Settle one point that waits for the user (T-543-17): `{ kind, target, text?, exp
 |---|---|---|---|
 | `accept` | `id` of a deviation | – | What was built counts: a decision with date, task, the report of the agent and the part it is about. The task stays as it is. |
 | `reopen` | `id` of a deviation | the reason | The topic stays. A task in `review`, `done` or `archived` goes back to `in-progress`; one that is being worked on stays with whoever holds it. The next [assignment](tasks.md#assignment) has topic and reason in `sentBack`. |
-| `confirm` | `id` of an assumption | – | The assumption becomes a decision in its own words. |
+| `confirm` | `id` of an assumption | – | The assumption becomes a decision in its own words. The topic keeps its version. |
 | `decide` | `id` of an assumption | the decision | The decision takes its place. |
 | `answer` | `id` of an open question | the answer | The question becomes a decision under the same heading, so links to it still work. What was written below it stays there. |
 
 - `expectedRevision` is the `revision` of the text the answer is about, as for [`PUT`](#put-apiprojectsnamedesigntopicid). `reopen` changes no file and needs none.
+- `accept`, `decide` and `answer` make a new version. `confirm` does not (T-543-20): what is wanted stays the same, so a checked topic stays `checked`, and no task reports a change. The text of the current version is replaced, as with `editorial: true`. If somebody else changed the file meanwhile, the request is refused with `409`, and their text is a version of its own.
+- `version` in the answer is the one the decision was entered in, also when a request is sent again later.
 - `text` has up to 10,000 characters and is plain text, like the report of the agent: Markdown in it is escaped where it would act.
 - A decision goes to the end of Decisions, dated in UTC like every date FlowBoard writes. Nothing else in the file changes, and no notice is new. An empty section stays; the rest of the text is for the next agent to adjust.
 - **Sending a request again is safe**, also after a crash, with an old `expectedRevision`, or at the same time: nothing is entered twice, and the answer has `repeated: true`. What was missing is done, such as the answer on the task. If the decision was changed or removed since, `decision` is `null` and `warnings` says so: nobody can tell one that was taken out from one with another heading.
@@ -338,7 +340,7 @@ Every refusal but the last one means that nothing was written; `PLAN_NOT_SAVED` 
 |---|---|
 | `task` | `row`, `task` and `fields`: what is different, such as `title`, `status`, `agent`, `design`. Empty if the task is gone or cannot be the main task any more. |
 | `new-task` | `task`: it was added to the topic since, so the same work could be planned twice. Only if new tasks were chosen. |
-| `topic` | `from`, `to` (`null` if the file is gone) and `parts`: `[{ kind, change, id, title, section }]` as in [`changes`](#get-apiprojectsnamedesigntopicidchanges), up to 20. Also after a correction with `editorial: true`; white space does not count. |
+| `topic` | `from`, `to` (`null` if the file is gone) and `parts`: `[{ kind, change, id, title, section }]` as in [`changes`](#get-apiprojectsnamedesigntopicidchanges), up to 20. Also after a correction with `editorial: true` or a confirmed assumption, where `from` and `to` are the same version; white space does not count. |
 
 ## DELETE /api/projects/:name/design/:topicId/plans/:planId
 

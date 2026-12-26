@@ -31,7 +31,7 @@ Topics are never required. Work without a topic is normal: do not ask for one, a
 - What you had to assume goes under Assumptions with date and your `agentId`, never under Decisions. What only the user can answer goes under Open questions.
 - No status, progress or task lists. Keep headings: links point to them.
 - Write with `PUT /api/projects/:name/design/<id>` and `{ content, expectedRevision }`: the whole text, and the `revision` you read. On `409` read it again and redo your edit. `warnings` name format mistakes.
-- Every change makes a new version, also an edit of the file. `editorial: true` makes none: only for corrections of language that leave the meaning as it is.
+- Every change makes a new version, also an edit of the file. `editorial: true` makes none: only for corrections of language that leave the meaning as it is, and for an assumption the user confirmed.
 - New image: `POST /api/projects/:name/design/<id>/assets` with `{ filename, contentBase64 }` (PNG, JPEG or WebP, up to 5 MB), then refer to the `path` in the answer. It never replaces a file: on `409` take the `suggestion`.
 - New topic: `POST /api/projects/:name/design` with `{ title, goal }`, or `{ title, content }` for a whole text. FlowBoard picks number and file name.
 
