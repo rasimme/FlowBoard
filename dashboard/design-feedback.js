@@ -281,7 +281,8 @@ function createDesignFeedback({ versions, reader, projectFound, tasks, limits = 
       if (!task) return null;
       if (value === undefined || value === null) {
         return task.design
-          ? { warnings: [`design is missing, so the result counts as unchecked: whoever completes a task that refers to a topic, here ${oneLine(task.design.topic)}, says with design: { result, version, scope?, note? } whether the result matches it.`] }
+          ? { warnings: [`design is missing, so the result counts as unchecked: whoever completes a task that refers to a topic, here ${oneLine(task.design.topic)}, says with design: { result, version, scope?, note? } whether the result matches it. `
+            + `To add it while the task is in review: PUT /api/projects/${encodeURIComponent(project)}/tasks/${task.id} with { "status": "in-progress" }, ${task.subtaskIds?.length ? '' : 'claim the task again, '}then complete it with design.`] }
           : null;
       }
       try {

@@ -133,6 +133,33 @@ async function completing() {
       assert.equal(plain.task.designCheck, null);
       assert.ok(!('warnings' in plain));
     });
+    await check('the answer without a result says how to add it, and that way works, for a subtask too (T-543-20)', async () => {
+      const { id: parent } = await create('Two steps', {});
+      for (const more of [undefined, { parentId: parent, design: { topic: 'D-001' } }]) {
+        const { id, version, warnings: [warning] } = await finish(undefined, 'Added later', more);
+        assert.equal((await app.api('POST', `${tasks}/${id}/complete`, { agent: AGENT, design: { result: 'matches', version, note: 'test 8' } })).status, 400, 'not by completing it twice');
+        const [, method, url, body] = /while the task is in review: ([A-Z]+) \/api(\S+) with (\{[^}]*\}), claim the task again, then complete it with design\.$/.exec(warning);
+        assert.equal((await ok(method, url, JSON.parse(body))).task.status, 'in-progress');
+        const { task: held } = await act(id, 'claim');
+        assert.equal(held.design.version, version, 'for the version it was held at');
+        const again = await complete(id, { result: 'matches', version, note: 'test 8' });
+        assert.deepEqual([again.task.status, again.task.designCheck.result, again.task.designCheck.version, again.warnings], ['review', 'matches', version, []]);
+        assert.equal((await app.open(id)).length, 0);
+      }
+      assert.equal((await task(parent)).status, 'review');
+    });
+    await check('for a task with subtasks that way has no claim, which would be refused, and works word for word (T-543-20)', async () => {
+      const { id } = await create('Main task');
+      const { design: { version } } = (await act(id, 'claim')).task;
+      await create('Step', { parentId: id });
+      const { warnings: [warning] } = await complete(id);
+      const [, method, url, body] = /while the task is in review: ([A-Z]+) \/api(\S+) with (\{[^}]*\}), then complete it with design\.$/.exec(warning) || assert.fail(warning);
+      assert.equal((await ok(method, url, JSON.parse(body))).task.status, 'in-progress');
+      const claim = await app.api('POST', `${tasks}/${id}/claim`, { agent: AGENT });
+      assert.deepEqual([claim.status, claim.body.task], [409, undefined], 'why the hint leaves it out');
+      const { task: done, warnings } = await complete(id, { result: 'matches', version, note: 'test 9' });
+      assert.deepEqual([done.status, done.designCheck.result, done.designCheck.version, warnings], ['review', 'matches', version, []]);
+    });
     await check('no wrong form keeps the task from being completed; the answer says what was not used', async () => {
       const forms = [
         ['matches', /must be \{ result/], [[], /must be \{ result/], [7, /must be \{ result/], [true, /must be \{ result/], [{}, /design\.result must be one of/],

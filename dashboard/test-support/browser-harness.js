@@ -236,7 +236,17 @@ async function withDashboard(fn, opts = {}) {
   }
 }
 
+/** Open the project list of a narrow window: it lies over the page there and is closed at first (T-543-20). */
+async function openProjectList(page) {
+  await page.click('button[title="Toggle sidebar"], button[title="Toggle project list"]');
+  await page.waitForFunction(() => {
+    const list = document.querySelector('#sidebar');
+    return getComputedStyle(list).visibility === 'visible' && list.getAnimations().length === 0;
+  }, { timeout: 15000 });
+}
+
 module.exports = {
+  openProjectList,
   withDashboard,
   reporter,
   browserAvailable,

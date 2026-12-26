@@ -16,7 +16,8 @@ import {
   getFileVersion,
 } from '../utils/fileRuntime.mjs';
 import { createFileTargetRuntime } from '../utils/fileTargetRuntime.mjs';
-import { saveWording, topicOfFile } from '../utils/topicWording.mjs';
+import NoProject from '../components/NoProject.jsx';
+import { ownTextIn, saveWording, topicOfFile } from '../utils/topicWording.mjs';
 import { hasTopics, imagesOfTopics, imageVersion, isImageName, linkedImage, withImageTotals, withTopicImages } from '../utils/designImages.mjs';
 
 const MarkdownEditor = lazy(() => import('../components/MarkdownEditor.jsx'));
@@ -180,7 +181,9 @@ function FilePreview({
   // T-543-10: the text in the editor and the file it was made from, always set
   // together. `fileData` can be a newer file by the time somebody types.
   // `wording`: it only corrects the language of a design topic (T-543-16).
-  const [draft, setDraft] = useState(null); // { text, base, wording }
+  // `unknown`: what to say while nobody knows whether it was saved, `sent`: the texts
+  // that is about. Found in the file, one of them is as good as `base` (T-543-20).
+  const [draft, setDraft] = useState(null); // { text, base, wording, unknown, sent }
   const editing = draft !== null;
   const draftRef = useRef(null);
   draftRef.current = draft; // what counts at once, before the next render
@@ -261,10 +264,11 @@ function FilePreview({
     const operationTarget = { project: projectName, path: filePath };
     if (isCurrentFileTarget && !isCurrentFileTarget(operationTarget)) return;
     setSaving(true);
+    setDraft(before => before && { ...before, unknown: null });
     try {
       // To replace the text of somebody else is more than wording.
       const wordingOf = draft.wording && over === undefined ? draft.base.content : undefined;
-      const saved = await onSaveFile?.(operationTarget, draft.text, over === undefined ? draft.base.version : over, { wordingOf });
+      const saved = await onSaveFile?.(operationTarget, draft.text, over === undefined ? draft.base.version : over, { wordingOf, sent: over === undefined ? draft.sent : undefined });
       if (!saved || (isCurrentFileTarget && !isCurrentFileTarget(operationTarget))) return;
       if (saved.refused) {
         haptic.error();
@@ -282,7 +286,11 @@ function FilePreview({
       if (isCurrentFileTarget && !isCurrentFileTarget(operationTarget)) return;
       console.warn('[file-save]', err);
       haptic.error();
-      if (window.showToast) window.showToast(err.message || 'Save failed', 'error');
+      // It has to be read, so it stays, also if the next attempt fails, until FlowBoard
+      // has said what became of the text.
+      const unknown = err.unknown ? err.message : !err.certain && draft.unknown;
+      if (unknown) setDraft(before => before && { ...before, unknown, sent: [...(before.sent || []), draft.text] });
+      else if (window.showToast) window.showToast(err.message || 'Save failed', 'error');
     } finally {
       if (!isCurrentFileTarget || isCurrentFileTarget(operationTarget)) setSaving(false);
     }
@@ -394,7 +402,8 @@ function FilePreview({
           )}
         </div>
       </div>
-      {conflict && editing && (
+      {editing && draft.unknown && <div className="file-conflict-banner" role="alert"><span>{draft.unknown}</span></div>}
+      {conflict && editing && !draft.unknown && (
         <div className="file-conflict-banner" role="alert">
           <span>
             {conflict.refused && <strong>Not saved. </strong>}
@@ -897,7 +906,7 @@ export default function FilesView() {
     }
   }, [captureTarget, clearLastOpenedFile, fileTargetRuntime, imagesOf, sayMissing, setLastOpenedFile, viewedProject, showHidden]);
 
-  const runFileMutation = useCallback(async ({ operationTarget, method, content, expectedVersion, wordingOf, parseJson = false }) => {
+  const runFileMutation = useCallback(async ({ operationTarget, method, content, expectedVersion, wordingOf, sent, parseJson = false }) => {
     if (!operationTarget?.project || !operationTarget.path
       || operationTarget.project !== viewedProject
       || selectedFileRef.current !== operationTarget.path) return null;
@@ -911,8 +920,13 @@ export default function FilesView() {
       && selectedFileRef.current === operationTarget.path;
     try {
       if (wordingOf !== undefined) {
-        const saved = await saveWording({ ...operationTarget, content, base: wordingOf, signal: active.controller.signal });
+        const saved = await saveWording({ ...operationTarget, content, base: wordingOf, sent, signal: active.controller.signal });
         return isCurrentMutation() ? saved : null;
+      }
+      if (sent) {
+        const own = await ownTextIn({ ...operationTarget, sent, signal: active.controller.signal });
+        if (!isCurrentMutation()) return null;
+        if (own) expectedVersion = own.version;
       }
       const res = await apiFetch(`/api/projects/${operationTarget.project}/files/${operationTarget.path}`, {
         method,
@@ -927,7 +941,7 @@ export default function FilesView() {
         if (answer?.code === 'FILE_VERSION_CONFLICT') {
           return { refused: { path: operationTarget.path, version: answer.version, deleted: answer.version === null, refused: true } };
         }
-        throw new Error(answer?.error ? `Not saved: ${answer.error}` : 'Save failed');
+        throw Object.assign(new Error(answer?.error ? `Not saved: ${answer.error}` : 'Save failed'), { certain: Boolean(answer?.error) && res.status < 500 });
       }
       if (!res.ok) throw new Error('Delete failed');
       if (!parseJson) return true;
@@ -938,8 +952,8 @@ export default function FilesView() {
     }
   }, [captureTarget, fileTargetRuntime, showHidden, viewedProject]);
 
-  const saveFile = useCallback((operationTarget, content, expectedVersion, { wordingOf } = {}) => (
-    runFileMutation({ operationTarget, method: 'PUT', content, expectedVersion, wordingOf, parseJson: true })
+  const saveFile = useCallback((operationTarget, content, expectedVersion, { wordingOf, sent } = {}) => (
+    runFileMutation({ operationTarget, method: 'PUT', content, expectedVersion, wordingOf, sent, parseJson: true })
   ), [runFileMutation]);
 
   const deleteFile = useCallback((operationTarget) => (
@@ -1205,9 +1219,7 @@ export default function FilesView() {
 
   if (!viewedProject) {
     return (
-      <div className="file-preview-empty" data-react-files>
-        Select a project to view files
-      </div>
+      <NoProject className="file-preview-empty" data-react-files>Select a project to view files</NoProject>
     );
   }
 

@@ -20,6 +20,7 @@ import { NOTE_WIDTH, MAX_PORTS_PER_SIDE, COLOR_STROKE } from '../utils/canvasCon
 import { apiFetch } from '../utils/apiFetch.js';
 import { useNavigation } from '../context/NavigationContext.jsx';
 import NoteCard from '../components/canvas/NoteCard.jsx';
+import NoProject from '../components/NoProject.jsx';
 import NoteSidebar from '../components/canvas/NoteSidebar.jsx';
 import ConnectionLayer from '../components/canvas/ConnectionLayer.jsx';
 import CanvasToolbar from '../components/canvas/CanvasToolbar.jsx';
@@ -1197,9 +1198,7 @@ export default function CanvasView() {
 
   if (!viewedProject) {
     return (
-      <div className="flex items-center justify-center h-full text-muted text-sm" data-react-canvas>
-        Select a project
-      </div>
+      <NoProject data-react-canvas>Select a project</NoProject>
     );
   }
 

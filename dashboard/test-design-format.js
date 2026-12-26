@@ -165,12 +165,13 @@ async function served({ api }) {
   ok(says(part(rule, 'Change'), /before you work/i, /decisions/i, /do not follow yet/) && says(part(rule, 'Change'), /adjust/i, /never the decision/) && says(part(rule, 'Change'), /in FlowBoard/, /only adds the decision/) && says(read('docs/project-mode/agent-bridge.md'), /sentBack/, /rejected/, /reason/),
     'whoever comes next adjusts the text to what the user decided in FlowBoard, and learns why a task came back (T-543-17)');
   ok(says(part(rule, 'Change'), /editorial/, /only/i, /meaning/i) && !/files\/context/.test(rule), 'it says what editorial is for, and sends nobody to the file API');
+  ok(says(part(rule, 'Change'), /assumption the user expressly confirms/, /kind: "confirm"/) && !/editorial[^\n]*assumption/.test(rule), 'a confirmed assumption is entered by FlowBoard, never with editorial (T-543-20)');
   ok(says(part(rule, 'Check'), /does not stop you/i, /complet/i), 'a deviation does not block the task');
   ok(says(part(rule, 'Check'), /checkpoint/, /256 characters/, /comment/), 'the short result goes in the checkpoint, the details in a comment');
   ok(says(rule, /never|not/i, /required|prerequisite/i) && says(rule, /without a topic/i), 'it says that work without a topic is normal');
   const manifest = JSON.parse(read('docs/reference/api-manifest.json')).endpoints.map(e => `${e.method} ${e.path}`);
   const named = [...rule.matchAll(/`(GET|POST|PUT|DELETE) (\/api\/projects\/:name\/design[^`]*)`/g)].map(m => `${m[1]} ${m[2].replace('<id>', ':topicId').split('?')[0]}`);
-  ok(new Set(named).size === 7 && named.every(endpoint => manifest.includes(endpoint)), `it names the design endpoints that exist (${named.join(', ')})`);
+  ok(new Set(named).size === 8 && named.every(endpoint => manifest.includes(endpoint)), `it names the design endpoints that exist (${named.join(', ')})`);
   const refer = part(rule, 'Refer to it from a task');
   ok(/`design: \{ topic: "D-001" \}`/.test(refer) && says(refer, /not the spec link/) && says(refer, /not stored/, /saved anyway/) && says(refer, /inheritedFrom/),
     'it says how a task refers to a topic, and that a mistake there blocks nothing');

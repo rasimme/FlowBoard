@@ -240,7 +240,10 @@ Whoever completes a task with a design topic says whether the result matches it
 `"design": { "result", "version", "scope"?, "note"? }`.
 
 - `result` is `matches`, `deviates` or `unchecked`. Without `design` it is `unchecked`,
-  and `warnings` names the missing field if the task has a topic.
+  and `warnings` names the missing field if the task has a topic, and how to add it
+  while the task is in `review`: `PUT` it to `in-progress`, claim it again, then
+  complete it with `design`. A task with subtasks cannot be claimed again and needs no
+  claim: `PUT`, then `complete`. A second `complete` alone is refused.
 - `version` is the version the result was compared with.
 - `scope` is `task` (default), or `topic` for the check of the whole topic. That is a
   task of its own that refers to the topic; see `lastCheck` and `state` of a

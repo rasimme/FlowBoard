@@ -13,6 +13,7 @@ The dashboard is also reached as a [Telegram Mini App](auth-model.md) and from p
 - **Input gating** keys off `@media (hover: none)` so touch devices get touch-appropriate affordances (larger targets, no hover-only controls).
 - **Drag-and-drop** is unified on **Pointer Events**: a press-and-hold grip starts a drag, and dragging near a viewport edge **auto-scrolls** the board or column so distant targets are reachable. The same code path serves mouse and touch.
 - **Detail as a sheet:** on narrow screens the task detail and similar panels become full-screen sheets with an explicit back control, rather than cramped side panels.
+- **Project list:** up to 900 pixels it lies over the page and is closed until somebody opens it; beside the page it is open until somebody closes it (T-543-20). These are two classes of `.app`, `sidebar-open` and `sidebar-collapsed`, so CSS alone decides what is there in the first frame, and neither width changes the other. `toggleProjectList` in `dashboard/src/utils/shell.js` switches the one that counts.
 - **Files master-detail:** the Files page shows the list first; tapping opens a full-screen preview with "← Files" to return. The breakpoint reacts to rotation/resize via `matchMedia`.
 - **Canvas gestures:** one finger pans/drags, two fingers pinch-zoom, double-tap creates a note, long-press edits.
 - **Safe area:** `viewport-fit=cover` plus `env(safe-area-inset-*)` keep content clear of notches and home indicators.

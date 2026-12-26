@@ -566,6 +566,23 @@ async function confirming() {
         if (how === 'gone') fs.writeFileSync(app.file, text);
       }
     });
+    await check('an assumption is confirmed while the plan is open: the version stays, and the plan has to be made anew (T-543-20)', async () => {
+      const topic = () => ok('GET', '/projects/p/design/D-001');
+      const text = fs.readFileSync(app.file, 'utf8');
+      fs.writeFileSync(app.file, `${text}\n## Assumptions\n\n- Nobody pays.\n`);
+      app.answers(entry({ title: 'Before the confirmation' }));
+      const proposed = await plan();
+      const { version, revision, assumptions: [{ id }] } = await topic();
+      const answer = await ok('POST', '/projects/p/design/D-001/answers', { kind: 'confirm', target: id, expectedRevision: revision });
+      assert.deepEqual([answer.version, (await topic()).version], [version, version]);
+      const before = await tasks();
+      const { status, body } = await confirm(proposed);
+      assert.deepEqual([status, body.code, body.conflicts.map(({ kind, from, to }) => [kind, from, to])], [409, 'PLAN_OUTDATED', [['topic', version, version]]]);
+      assert.deepEqual(body.conflicts[0].parts.map(({ change, title }) => [change, title]), [['added', 'Decisions'], ['added', 'Nobody pays'], ['changed', 'Assumptions']]);
+      assert.deepEqual(await tasks(), before);
+      assert.equal((await confirm(await plan())).status, 200, 'the next one can be confirmed');
+      fs.writeFileSync(app.file, text);
+    });
     await check('what the project marks in a new task is marked, and a change that fixes it takes the mark away', async () => {
       await ok('PUT', '/projects/p/task-discipline', { discipline: 'development' });
       const bare = await add({ title: 'Fix it', description: '' });

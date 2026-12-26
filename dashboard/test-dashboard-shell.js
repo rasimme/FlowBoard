@@ -472,9 +472,12 @@ async function run() {
 
     // --- Flow 17 (T-367-1): overview widgets don't overflow at mobile width ---
     await page.setViewport({ width: 375, height: 720 });
-    // At 375px the project list overlays the tab bar; close it first, as a user
-    // would. Older Puppeteer clicked the covering project item by coordinates.
-    await setSidebar(page, false);
+    // Here the project list would lie over the tab bar, so it is closed until
+    // somebody opens it (T-543-20). It slides away first.
+    ok(await waitFor(() => page.evaluate(() => {
+      const list = document.querySelector('.sidebar');
+      return list.getAnimations().length === 0 && list.getBoundingClientRect().right <= 0;
+    }), 'project list out of the way', 4000).catch(() => false), 'a window that gets narrow is not covered by the project list (T-543-20)');
     await page.click('#tabBar .tab[data-tab="overview"]');
     const hasWidgets = await waitFor(() => page.$('.ov-cell'), 'overview renders widgets', 4000).catch(() => null);
     if (!hasWidgets) { ok(true, 'overview has no widgets in test env — overflow check skipped'); }
@@ -499,7 +502,6 @@ async function run() {
     // Re-select the seeded project (an earlier flow may have left a different one
     // viewed) so the Files tree actually has our note.md.
     await page.evaluate((name) => {
-      document.querySelector('.app')?.classList.remove('sidebar-collapsed');
       const hit = Array.from(document.querySelectorAll('.project-item')).find(el => el.textContent && el.textContent.includes(name));
       if (hit) hit.click();
     }, PROJECT);

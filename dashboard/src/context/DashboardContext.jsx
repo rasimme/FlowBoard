@@ -22,7 +22,7 @@ import {
   subscribeAuthState,
 } from '../state/authState.mjs';
 import { getLastMutationAt } from '../state/taskMutations.mjs';
-import { shellQuery } from '../utils/shell.js';
+import { closeListWhenWider, shellQuery, toggleProjectList } from '../utils/shell.js';
 import { getLiveUpdates } from '../utils/liveUpdates.js';
 import { leaveScroll, restoreScroll } from '../hooks/useScrollMemory.js';
 import { topicOnScreen } from '../state/pageHistory.mjs';
@@ -640,7 +640,7 @@ export function DashboardProvider({ children }) {
   }, [taskFilter, currentTab, filteredProject, dispatch]);
 
   const toggleSidebar = useCallback(() => {
-    shellQuery('#app')?.classList.toggle('sidebar-collapsed');
+    toggleProjectList();
     haptic('light');
   }, []);
 
@@ -709,12 +709,14 @@ export function DashboardProvider({ children }) {
     const backdrop = shellQuery('.sidebar-backdrop');
     const onBackdropClick = () => toggleSidebar();
     backdrop?.addEventListener('click', onBackdropClick);
+    const stopWatching = closeListWhenWider();
 
     const installed = bridge.installRefreshBridge(refreshTasks);
 
     return () => {
       uninstallToast();
       backdrop?.removeEventListener('click', onBackdropClick);
+      stopWatching();
       bridge.uninstallRefreshBridge(installed);
     };
   }, [toggleSidebar, refreshTasks]);

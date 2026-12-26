@@ -2,7 +2,7 @@
 
 ## Purpose
 
-A design topic says what should be true in the end, tasks say what to do next for it. Each topic is one Markdown file, `context/D-<number>-<name>.md`. Its id is `D-` and the number, such as `D-001`.
+A design topic says what should be true in the end, tasks say what to do next for it. Each topic is one Markdown file, `context/D-<number>-<name>.md`. Its id is `D-` and the number: `D-001`.
 
 Topics are never required. Work without a topic is normal: do not ask for one, and create one only if the user wants it. Which file takes what: `files`.
 
@@ -32,8 +32,9 @@ Topics are never required. Work without a topic is normal: do not ask for one, a
 - No status, progress or task lists. Keep headings: links point to them.
 - Write with `PUT /api/projects/:name/design/<id>` and `{ content, expectedRevision }`: the whole text, and the `revision` you read. On `409` read it again and redo your edit. `warnings` name format mistakes.
 - Every change makes a new version, also an edit of the file. `editorial: true` makes none: only for corrections of language that leave the meaning as it is.
-- New image: `POST /api/projects/:name/design/<id>/assets` with `{ filename, contentBase64 }` (PNG, JPEG or WebP, up to 5 MB), then refer to the `path` in the answer. It never replaces a file: on `409` take the `suggestion`.
-- New topic: `POST /api/projects/:name/design` with `{ title, goal }`, or `{ title, content }` for a whole text. FlowBoard picks number and file name.
+- An assumption the user expressly confirms as it is: `POST /api/projects/:name/design/<id>/answers` with `{ kind: "confirm", target: <its id>, expectedRevision }` makes none.
+- New image: `POST /api/projects/:name/design/<id>/assets` with `{ filename, contentBase64 }` (PNG, JPEG or WebP, up to 5 MB), then refer to its `path`. It never replaces a file, a new state needs a new name: on `409` take the `suggestion`.
+- New topic: `POST /api/projects/:name/design` with `{ title, goal }`, or `{ title, content }` for a whole text.
 
 ## Check
 
@@ -64,7 +65,7 @@ One or two sentences: the goal.
 
 What the image decides.
 
-- file: [loan-list.png](design-assets/D-002/loan-list.png)
+- file: [list.png](design-assets/D-002/list.png)
 - shows: [Loan](#loan)
 
 ## Parts
@@ -75,7 +76,7 @@ What the image decides.
 
 ## Decisions
 
-### Fourteen days for every tool
+### Fourteen days
 
 2026-03-02, library team. The reason.
 
@@ -88,4 +89,4 @@ What the image decides.
 ### Who may extend a loan?
 ```
 
-Section names are fixed and English, all are optional, leave out empty ones. Every third-level heading is an element and occurs once. `- label: [Name](#element)` relates it to another element, `D-001#element` to one in another topic: one link per list item, nothing after it. Refer to images the same way, not with `![…](…)`. File paths are relative to `context/`. A new state of an image gets a new file name. Full description: `docs/reference/design-topics.md` of FlowBoard.
+Section names are fixed and English, all are optional, leave out empty ones. Every third-level heading is an element and occurs once. `- label: [Name](#element)` relates it to another element, `D-001#element` to one in another topic: one link per list item, nothing after it. Images the same way, not with `![…](…)`. File paths are relative to `context/`. More: `docs/reference/design-topics.md` of FlowBoard.

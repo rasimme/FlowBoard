@@ -928,6 +928,8 @@
       font-size: 10.5px; opacity: 0.8;
     }
 
+    .no-project { gap: 12px; }
+    .no-project .no-project-open { display: none; } /* shown where the list is closed at first */
     .sidebar-empty { color: var(--muted); font-size: 12px; padding: 12px; text-align: center; }
 
     .sidebar-actions {
@@ -2158,13 +2160,19 @@
         z-index: 200;
         transform: translateX(-100%);
         opacity: 1;
+        visibility: hidden;
         pointer-events: none;
-        transition: transform 0.25s ease, box-shadow 0.25s ease;
+        transition: transform 0.25s ease, box-shadow 0.25s ease, visibility 0s 0.25s;
         box-shadow: none;
       }
-      .app:not(.sidebar-collapsed) .sidebar {
+      /* T-543-20: closed until somebody opens it, see toggleProjectList in shell.js.
+         `sidebar-collapsed` is about wide windows only. */
+      .app.sidebar-open .sidebar {
         transform: translateX(0);
+        opacity: 1;
+        visibility: visible;
         pointer-events: auto;
+        transition: transform 0.25s ease, box-shadow 0.25s ease, visibility 0s;
         box-shadow: 4px 0 20px rgba(0,0,0,0.3);
       }
       .sidebar-backdrop {
@@ -2173,9 +2181,11 @@
         background: rgba(0,0,0,0.4);
         z-index: 199;
       }
-      .app:not(.sidebar-collapsed) .sidebar-backdrop {
+      .app.sidebar-open .sidebar-backdrop {
         display: block;
       }
+      .no-project { flex-direction: column; }
+      .no-project .no-project-open { display: inline-flex; }
 
       /* Span full width — sidebar is out of grid flow (position:fixed) */
       .content, .cscroll-wrap.content-wrapper { grid-column: 1 / -1; }

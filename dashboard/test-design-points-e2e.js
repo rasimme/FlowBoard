@@ -300,6 +300,29 @@ async function answering(d, view, s, h) {
     await h.gone(h.point(first));
     await page.waitForFunction(() => document.activeElement?.dataset.section === 'Assumptions', WAIT);
   });
+  await step(`${view}: a checked topic stays checked, with its version, when an assumption is confirmed; decided differently it has changed (T-543-20)`, async () => {
+    await s.fresh(page);
+    s.write('D-001-members', `${MEMBERS}- Cards are blue.\n`);
+    const now = await s.topic('D-001');
+    const { task } = await s.ok('POST', s.tasks, { title: 'Check it all', description: 'One step.', status: 'open', design: { topic: 'D-001' } });
+    await s.ok('POST', `${s.tasks}/${task.id}/claim`, { agent: 'worker' });
+    await s.ok('POST', `${s.tasks}/${task.id}/complete`, { agent: 'worker', design: { result: 'matches', version: now.version, scope: 'topic', note: 'test 1' } });
+    await h.topic('D-001', now.title);
+    const meta = () => page.$$eval('.design-topic-head .design-meta > span', nodes => nodes.map(node => node.textContent));
+    const before = await meta();
+    assert.match(before.join(), new RegExp(`Checked.*Version ${now.version}\\b`));
+    const [first, second] = await page.$$eval('[data-assumption] [data-point]', nodes => nodes.map(node => node.dataset.point));
+    await d.click(`${h.point(first)} button`, 'Confirm');
+    await h.gone(h.point(first));
+    await d.has('[data-section="Decisions"]', 'This was an assumption, now it is decided');
+    assert.deepEqual(await meta(), before);
+    await d.click(`${h.point(second)} button`, 'Decide differently');
+    await page.waitForSelector(`${h.point(second)} textarea`, WAIT);
+    await page.type(`${h.point(second)} textarea`, 'Cards are red.');
+    await d.click(`${h.point(second)} button[type="submit"]`, 'Save decision');
+    await h.gone(h.point(second));
+    await d.has('.design-topic-head .design-meta', `Version ${now.version} checked, version ${now.version + 1} open`);
+  });
 }
 
 async function limits(d, view, s, h) {

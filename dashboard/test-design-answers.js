@@ -176,7 +176,7 @@ async function settling() {
         '### A member can have several loans', `${today()}, user. This was an assumption, now it is decided:`,
         '2026-03-10, planner: A member can have several loans. Nobody counts them.',
       ]);
-      assert.deepEqual([answer.decision, answer.version], [{ id: 'a-member-can-have-several-loans', title: 'A member can have several loans' }, 3]);
+      assert.deepEqual([answer.decision, answer.version], [{ id: 'a-member-can-have-several-loans', title: 'A member can have several loans' }, 2]);
     });
     await check('decide: the answer takes the place of the assumption', async () => {
       const before = text();
@@ -698,6 +698,152 @@ async function overtaken() {
   });
 }
 
+/** T-543-20: confirming an assumption changes nothing of what is wanted. */
+async function confirming() {
+  console.log('# 3c. a confirmed assumption makes no version');
+  const checkedAt = version => new Map([['D-001', { hasTask: true, lastCheck: { version, result: 'matches', task: 'T-1', agent: AGENT, at: '2026-03-12T10:00:00.000Z' } }]]);
+  await withProject(async (app) => {
+    const { ok, act, tasks, topic, settle, send, text, deviate } = app;
+    const create = async title => (await ok('POST', tasks, { title, description: 'One step.', status: 'open', design: { topic: 'D-001' } })).task.id;
+    const standing = async () => { const { version, versionAt, state } = await topic(); return { version, versionAt, state }; };
+    const [check1, running] = [await create('Check it all'), await create('Lend a tool')];
+    await act(check1, 'claim');
+    await act(running, 'claim');
+    await act(check1, 'complete', { design: { result: 'matches', version: 1, scope: 'topic', note: 'test 1' } });
+    const before = await standing();
+    const requests = [];
+    await check('one after the other: the topic stays checked, with its version and date, and no task hears of a change', async () => {
+      assert.deepEqual([before.version, before.state], [1, 'checked']);
+      for (let left = 2; left > 0; left--) {
+        const { revision, assumptions } = await topic();
+        assert.equal(assumptions.length, left);
+        const request = { kind: 'confirm', target: assumptions[0].id, expectedRevision: revision };
+        const { status, body } = await send(request);
+        assert.deepEqual([status, body.version, body.repeated], [200, 1, undefined], JSON.stringify(body));
+        assert.equal(body.revision, (await topic()).revision);
+        requests.push({ request, decision: body.decision });
+        assert.deepEqual(await standing(), before);
+      }
+      const { assignment } = await act(running, 'claim');
+      assert.deepEqual([assignment.design.version, assignment.design.currentVersion, assignment.design.changes ?? null], [1, 1, null]);
+      assert.equal(assignment.design.content, text(), 'and whoever reads it again has the decisions');
+      assert.equal((await topic('D-001?version=1')).content, text());
+      assert.deepEqual((await ok('GET', '/projects/p/design/D-001/changes?from=1')).changes, []);
+      assert.deepEqual((await act(running, 'complete', { design: { result: 'matches', version: 1, note: 'test 2' } })).warnings, []);
+    });
+    await check('export and import: the copy has the same version and text, and confirms without a new one too', async () => {
+      app.write(text().replace('## Assumptions\n', '## Assumptions\n\n- One card for each member.\n- Cards are blue.\n'));
+      await settle({ kind: 'confirm', target: (await topic()).assumptions[0].id });
+      const { version, content } = await topic();
+      assert.match(content, /### One card for each member/);
+      const bundle = await ok('GET', '/projects/p/export');
+      const response = await fetch(`${app.base}/api/projects/import?targetName=copy`, { method: 'POST', headers: { 'Content-Type': 'application/vnd.flowboard.project+json' }, body: JSON.stringify(bundle) });
+      assert.equal(response.status, 201, JSON.stringify(await response.json()).slice(0, 500));
+      const copy = await ok('GET', '/projects/copy/design/D-001');
+      assert.deepEqual([copy.version, copy.content], [version, content]);
+      const { body } = await app.api('POST', '/projects/copy/design/D-001/answers', { kind: 'confirm', target: copy.assumptions[0].id, expectedRevision: copy.revision });
+      assert.deepEqual([body.ok, body.version, (await ok('GET', '/projects/copy/design/D-001')).version], [true, version, version]);
+    });
+    await check('sent again after a lost answer, also when the topic has gone on since: the version it was entered in', async () => {
+      const { version } = await settle({ kind: 'answer', target: 'may-a-loan-start-early', text: 'No.' });
+      assert.ok(version > 1);
+      const whole = text();
+      for (const { request, decision } of requests) {
+        for (const ask of [true, false]) {
+          const { status, body } = await send({ ...request, ask });
+          assert.deepEqual([status, body.repeated, body.version, body.decision], [200, true, 1, decision]);
+        }
+      }
+      assert.equal(text(), whole, 'nothing is entered twice');
+    });
+    await check('decided differently, answered, or accepted as built: a new version each time, and no longer checked', async () => {
+      const { question } = await deviate();
+      const page = await topic();
+      const answers = [{ kind: 'decide', target: page.assumptions[0].id, text: 'Cards are red.' }, { kind: 'answer', target: 'who-may-extend-a-loan', text: 'A volunteer.' }, { kind: 'accept', target: question }];
+      let { version } = page;
+      for (const answer of answers) {
+        const now = await create(`Check before ${answer.kind}`);
+        await act(now, 'claim');
+        await act(now, 'complete', { design: { result: 'matches', version, scope: 'topic', note: 'test 3' } });
+        assert.equal((await topic()).state, 'checked');
+        assert.equal((await settle(answer)).version, version += 1, answer.kind);
+        assert.deepEqual([(await topic()).version, (await topic()).state], [version, 'changed'], answer.kind);
+      }
+    });
+  });
+
+  await withDesignApp(async ({ api, context, write, db, writer, versions, stored }) => {
+    const file = path.join(context, 'D-001-loans.md');
+    const text = () => fs.readFileSync(file, 'utf8');
+    const page = async () => (await api('GET', '/D-001')).body;
+    const request = async () => { const { revision, assumptions: [{ id }] } = await page(); return { kind: 'confirm', target: id, expectedRevision: revision }; };
+    const confirm = body => api('POST', '/D-001/answers', body);
+    const noteIsMissing = body => db.prepare('UPDATE design_answers SET written = 0, version = NULL WHERE before = ?').run(body.expectedRevision);
+    write('D-001-loans.md', LOANS);
+    assert.deepEqual([(await page()).version, (await page()).state], [1, 'checked']);
+
+    await check('it stops after the file and before the note about it: nothing is entered twice, and the version is right', async () => {
+      const body = await request();
+      const first = await confirm(body);
+      assert.deepEqual([first.status, first.body.version], [200, 1]);
+      noteIsMissing(body);
+      const whole = text();
+      for (const ask of [true, false]) {
+        const again = await confirm({ ...body, ask });
+        assert.deepEqual([again.status, again.body.repeated, again.body.version, again.body.decision], [200, true, 1, first.body.decision]);
+      }
+      assert.deepEqual([text(), (await page()).state], [whole, 'checked']);
+    });
+    await check('it stops after the version and before the file: sent again it is entered once, and the topic is checked as before', async () => {
+      const [before, body] = [text(), await request()];
+      const { save } = versions;
+      versions.save = (project, topic, change) => save(project, topic, { ...change, write: () => {} }); // committed, and no file
+      await confirm(body);
+      versions.save = save;
+      noteIsMissing(body);
+      assert.equal(text(), before);
+      write('D-001-loans.md', before); // a server that starts anew knows nothing of the file
+      assert.equal((await page()).version, 2, 'the text of the file is one version too many');
+      const again = await confirm(body);
+      assert.deepEqual([again.status, again.body.repeated, again.body.version], [200, undefined, 2]);
+      assert.equal(text().match(/now it is decided/g).length, 2);
+      assert.deepEqual([(await page()).assumptions, (await page()).state], [[], 'checked']);
+    });
+    await check('somebody changes what the file says, whenever that is: refused, and their text is a new version, never this one', async () => {
+      const theirs = name => write('D-001-loans.md', text().replace(/^- A loan takes.*$/m, `- A loan takes ${name} days.`));
+      const { save } = versions;
+      const { updateTopic } = writer;
+      const moments = {
+        'before it is sent': change => { change(); },
+        'while the decision is worked out': (change) => { writer.updateTopic = (...args) => { change(); return updateTopic(...args); }; },
+        'right before the file is replaced': (change) => {
+          versions.save = (project, topic, all) => save(project, topic, { ...all, write: (...args) => { change(); return all.write(...args); } });
+        },
+      };
+      for (const [name, at] of Object.entries(moments)) {
+        // Saved through the API, so that no edit of the file can go into its version.
+        const { revision, content } = await page();
+        await api('PUT', '/D-001', { content: content.replace('## Assumptions\n', `## Assumptions\n\n- Asked ${name}.\n`), expectedRevision: revision });
+        const { version } = await page();
+        const body = await request();
+        at(() => theirs(name));
+        const answer = await confirm(body);
+        Object.assign(versions, { save });
+        Object.assign(writer, { updateTopic });
+        assert.deepEqual([answer.status, answer.body.code, answer.body.version], [409, 'TOPIC_REVISION_CONFLICT', version + 1], name);
+        assert.match(text(), new RegExp(`takes ${name} days`));
+        const now = await page();
+        assert.deepEqual([now.version, now.state, now.content], [version + 1, 'changed', text()], name);
+        assert.ok(!stored('D-001').find(row => row.version === version).text.includes(`takes ${name} days`), name);
+        // Read again and confirmed: their version stays one, with the decision in it.
+        const next = await confirm(await request());
+        assert.deepEqual([next.status, next.body.version, (await page()).state], [200, version + 1, 'changed'], name);
+        assert.match(text(), new RegExp(`takes ${name} days`));
+      }
+    });
+  }, { taskStandings: () => checkedAt(1), answerTasks: { deviation: () => null, answerTo: () => null } });
+}
+
 async function forms() {
   console.log('# 4. files and texts as they come');
   await withDesignApp(async ({ api, context, write }) => {
@@ -838,7 +984,7 @@ async function forms() {
 
 (async () => {
   const only = process.argv[2];
-  for (const part of [settling, reopening, once, overtaken, forms]) if (!only || part.name === only) await part();
+  for (const part of [settling, reopening, once, overtaken, confirming, forms]) if (!only || part.name === only) await part();
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exitCode = failed ? 1 : 0;
 })();

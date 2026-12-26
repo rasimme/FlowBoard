@@ -339,6 +339,101 @@ async function main() {
         await saved();
         assert.match(onDisk(), /mine/);
       });
+      await step('an answer that cannot be read: it says that nobody knows, the text stays, and saving again ends it (T-543-20)', async () => {
+        for (const arrives of [true, false]) {
+          const words = arrives ? 'Arrived.' : 'Lost.';
+          await edited(arrives ? 'First of all.' : 'Second of all.', words);
+          const { version } = await topic();
+          await page.click(wording);
+          const writing = hold('PUT', '/design/D-001');
+          await save();
+          const request = await writing;
+          if (arrives) assert.equal((await api('PUT', '/projects/p/design/D-001', JSON.parse(request.postData()))).status, 200);
+          request.respond({ status: 502, contentType: 'text/html', body: '<h1>Bad gateway</h1>' });
+          await banner('It is not known whether your text was saved');
+          await banner('Save again');
+          await has('.cm-content', words);
+          assert.equal(await page.$$eval('.toast, .file-conflict-banner', nodes => nodes.some(node => /not saved/i.test(node.textContent))), false);
+          assert.equal(onDisk().includes(words), arrives);
+          assert.equal(await page.$eval(wording, node => node.checked), true);
+          await save();
+          await saved();
+          assert.equal(await page.$('.file-conflict-banner'), null);
+          const now = await topic();
+          assert.deepEqual([now.version, now.content, now.content.split(words).length], [version, onDisk(), 2], 'once, and no new version');
+        }
+      });
+      // Saves with “Only wording”; the text arrives or not, and the answer cannot be read.
+      const unread = { status: 502, contentType: 'text/html', body: '<h1>Bad gateway</h1>' };
+      const unknown = async (from, words, arrives = true) => {
+        await edited(from, words);
+        const { version } = await topic();
+        await page.click(wording);
+        const writing = hold('PUT', '/design/D-001');
+        await save();
+        const request = await writing;
+        if (arrives) assert.equal((await api('PUT', '/projects/p/design/D-001', JSON.parse(request.postData()))).status, 200);
+        request.respond(unread);
+        await banner('It is not known whether your text was saved');
+        return version;
+      };
+      const banners = () => page.$$eval('.file-conflict-banner', nodes => nodes.map(node => node.textContent));
+      await step('the next attempt fails too, before anything is sent: it is still not known, and never “Not saved” (T-543-20)', async () => {
+        const version = await unknown('Third of all.', 'Arrived again.');
+        await page.evaluate(() => { window.said = []; new MutationObserver(all => all.forEach(({ addedNodes }) => addedNodes.forEach(node => window.said.push(node.textContent)))).observe(document.querySelector('#toastContainer'), { childList: true }); });
+        for (const ticked of [true, false]) {
+          if (!ticked) await page.click(wording);
+          const reading = hold('GET', ticked ? '/design/D-001' : '/D-001-loans.md');
+          await save();
+          const request = await reading;
+          await page.waitForFunction(() => !document.querySelector('.file-conflict-banner'), WAIT); // it is being tried
+          request.respond(unread);
+          if (ticked) (await hold('GET', '/D-001-loans.md')).respond(unread);
+          await banner('It is not known whether your text was saved');
+          await has('.cm-content', 'Arrived again.');
+          assert.deepEqual([(await banners()).length, await page.evaluate(() => window.said)], [1, []]);
+        }
+        await page.click(wording);
+        await save();
+        await saved();
+        assert.deepEqual([(await topic()).version, (await topic()).content], [version, onDisk()]);
+        assert.match(onDisk(), /Arrived again\./);
+      });
+      await step('who goes on typing meanwhile saves over the own text, with the tick or without (T-543-20)', async () => {
+        for (const ticked of [true, false]) {
+          const version = await unknown(ticked ? 'Fourth of all.' : 'Fifth of all.', 'Mine.');
+          await type(' And more.');
+          if (!ticked) await page.click(wording);
+          await save();
+          await saved();
+          assert.equal(await page.$('.file-conflict-banner'), null);
+          assert.match(onDisk(), /Mine\. And more\.\s*$/);
+          assert.equal((await topic()).version, ticked ? version : version + 1);
+        }
+      });
+      await step('but never over a text of somebody else (T-543-20)', async () => {
+        for (const ticked of [true, false]) {
+          await unknown(ticked ? 'Sixth of all.' : 'Seventh of all.', 'Mine.');
+          await type(' And more.');
+          if (!ticked) await page.click(wording);
+          fs.writeFileSync(file, theirs);
+          await save();
+          await refusedWording();
+          assert.equal((await banners()).length, 1);
+          await click('.file-conflict-banner button', 'load the file');
+          await has('.md-content', 'Their decision.');
+        }
+      });
+      await step('the file view notices that the file is another one while the outcome is not known: one message, not two (T-543-20)', async () => {
+        await unknown('Eighth of all.', 'Noticed.');
+        await page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/files') && response.ok(), POLL);
+        await settled();
+        await settled();
+        assert.deepEqual((await banners()).map(text => text.slice(0, 15)), ['It is not known']);
+        await save();
+        await saved();
+        assert.equal(await page.$('.file-conflict-banner'), null);
+      });
       await step('while a text is being saved it cannot be changed or thrown away', async () => {
         const writing = hold('PUT', '/D-001-loans.md');
         await edit('sent');
