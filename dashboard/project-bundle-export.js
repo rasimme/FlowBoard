@@ -435,12 +435,12 @@ function historyIdentity(event, sequence) {
  * The history without the results of design checks (T-543-7): comments and
  * questions with `design`, and the answers FlowBoard gives to such a question
  * itself. What a person answered stays, as a comment, because its question is
- * not there any more.
+ * not there any more, also if it was settled as a point of the topic (T-543-17).
  */
 function withoutCheckResults(events) {
-  const results = new Set(events.filter(event => event?.design).map(event => event._eventRowId));
+  const results = new Set(events.filter(event => event?.design && event.kind !== 'answer').map(event => event._eventRowId));
   return events
-    .filter(event => !event?.design && !(results.has(event?.questionEventRowId) && event.authorLabel === 'system'))
+    .filter(event => (!event?.design || event.kind === 'answer') && !(results.has(event?.questionEventRowId) && event.authorLabel === 'system'))
     .map(event => (results.has(event?.questionEventRowId) ? { ...event, kind: 'comment', questionEventRowId: null } : event));
 }
 

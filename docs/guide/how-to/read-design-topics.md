@@ -4,7 +4,7 @@ A [design topic](../../concepts/design-topics.md) says what one part of a projec
 
 ## The list
 
-**Topics** shows a card for each topic with its goal, how many questions are open, and its state:
+**Topics** shows a card for each topic with its goal, how many deviations and questions are open, and its state:
 
 | State | Meaning |
 |---|---|
@@ -18,6 +18,30 @@ Marks beside it say how the work stands: one for each task that refers to the to
 **Without a topic** is the number of open tasks that refer to none. That is fine for small fixes, and there is nothing to do about it. Select it to see these tasks on the board; **Back to Design** leads back.
 
 The state comes from tasks, never from the file. Finished tasks alone do not make a topic checked. Topics that changed since the last check come first.
+
+## Settle what waits for you
+
+Beside the cards, on a phone above them, stands what waits for you in all topics:
+
+- **Needs you**: results that deviate from the design, the newest first, and open questions.
+- **Assumed by agents**: what agents assumed to keep going, until you confirm it or decide differently.
+
+Select an entry to answer it there. The page of a topic has the same answers: deviations in a box beside the text, questions and assumptions where they stand.
+
+| What | Answers |
+|---|---|
+| An agent built something different | **Update design**: what was built counts. It becomes a decision, with the task, its report and the part it is about. **Keep design, reopen task**: the task goes back to work, also if it was done already. Whoever takes it next gets your reason. |
+| An assumption | **Confirm**: it becomes a decision. **Decide differently**: your decision takes its place. |
+| An open question | **Answer**: question and answer become a decision. |
+
+Every decision is dated and stands under Decisions in the file. FlowBoard changes nothing else there: the next agent that works with the topic adjusts the rest of the text to it, and so can you.
+
+- A task in the trash, or one that was archived together with its parent, cannot be reopened; **Update design** is left. If the file of the topic is gone, only **Keep design** is left. Emptying the trash removes the deviations of its tasks.
+- If somebody works on the task again already, it stays with them and gets your reason.
+- If the topic changed while you were answering, FlowBoard saves nothing, shows the new text and keeps what you typed. If the question itself is gone by then, your text is shown under **Needs you** and on the page until you discard it.
+- If the connection is lost, try again: nothing is entered twice.
+
+The widget **Agent Questions** on the overview shows deviations too, and leads to the topic to settle them.
 
 ## The page
 

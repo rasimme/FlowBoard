@@ -147,6 +147,13 @@ async function allowListTests() {
     const largest = Math.ceil(5 * 1024 * 1024 / 3) * 4 + 1024;
     assert.ok(largest < p.MAX_REQUEST_BODY && largest < p.MAX_RESPONSE_BODY);
   });
+  await check('what waits on a topic can be settled, and answers cannot be read or changed (T-543-17)', () => {
+    const answers = '/api/projects/demo/design/D-002/answers';
+    assert.equal(verdict({ method: 'POST', path: answers, body: '{"kind":"confirm"}' }, true).ok, true);
+    for (const method of ['PUT', 'DELETE']) assert.equal(verdict({ method, path: answers }, true).code, 'GATEWAY_PATH_NOT_ALLOWED', method);
+    assert.equal(verdict({ path: answers }, false).code, 'GATEWAY_PATH_NOT_ALLOWED');
+    assert.equal(verdict({ method: 'POST', path: `${answers}/1` }, true).code, 'GATEWAY_PATH_NOT_ALLOWED');
+  });
   await check('a new topic and the text about one need nothing else (T-543-14)', () => {
     const project = '/api/projects/demo/design';
     assert.equal(verdict({ method: 'POST', path: project, body: '{"title":"Loans","goal":"G"}' }, true).ok, true);

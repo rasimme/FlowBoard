@@ -1,0 +1,66 @@
+/**
+ * T-543-17: what waits for the user, from the answers of the design API, without a
+ * browser. See test-design-points-e2e.js for the list, the page and the answers.
+ *
+ * Run: node test-design-points.mjs
+ */
+import assert from 'node:assert/strict'
+import { ageOf, limitOf, pointsOf, reportedBy, topicsOf, waitingIn } from './src/utils/designPoints.mjs'
+
+process.exitCode = 1 // until the end is reached
+
+let passed = 0
+const check = (name, fn) => {
+  fn()
+  passed += 1
+  console.log(`  ok - ${name}`)
+}
+
+const deviation = (id, topic, more = {}, task = {}) => ({
+  id, topic, version: 2, scope: 'task', element: null, agent: 'worker', at: '2026-03-10T10:00:00.000Z', note: 'Other.',
+  task: { id: 'T-7', title: 'Lend a tool', status: 'review', sharesId: false, ...task }, finished: true, keptClosed: null, ...more,
+})
+const topic = (id, title, more = {}) => ({ id, title, revision: `r-${id}`, openQuestions: [], assumptions: [], deviations: [], ...more })
+
+check('needs are deviations, the newest first whatever their topic, then the questions; assumptions stand apart', () => {
+  const { needs, assumed } = waitingIn({
+    topics: [
+      topic('D-001', 'Members', { openQuestions: [{ id: 'who', text: 'Who?' }], deviations: [deviation(4, 'D-001')], assumptions: [{ id: 'assumption-1', text: 'One.' }] }),
+      topic('D-002', 'Loans', { openQuestions: [{ id: 'when', text: 'When?' }, { id: 'x', text: '' }], deviations: [deviation(9, 'D-002')] }),
+    ],
+    deviations: [deviation(6, 'D-007')],
+  })
+  assert.deepEqual(needs.map(({ topic: of, key }) => [of, key]), [['D-002', 'deviation:9'], ['D-007', 'deviation:6'], ['D-001', 'deviation:4'], ['D-001', 'question:who'], ['D-002', 'question:when'], ['D-002', 'question:x']])
+  assert.deepEqual(needs.map(({ about }) => about), ['T-7 built something different', 'T-7 built something different', 'T-7 built something different', 'Who?', 'When?', 'Untitled'])
+  assert.deepEqual(assumed.map(({ target, revision, topicTitle }) => [target, revision, topicTitle]), [['assumption-1', 'r-D-001', 'Members']])
+  assert.deepEqual(topicsOf([...needs, ...assumed]), ['Loans', 'D-007', 'Members'])
+  assert.deepEqual(waitingIn(undefined), { needs: [], assumed: [] })
+})
+check('which answers there are follows from the topic and the task', () => {
+  const answers = (more, of = topic('D-001', 'Members')) => {
+    const [point] = waitingIn(of ? { topics: [{ ...of, deviations: [deviation(1, 'D-001', more)] }] } : { deviations: [deviation(1, 'D-001', more)] }).needs
+    return [point.accept, point.reopen, point.working, limitOf(point)]
+  }
+  assert.deepEqual(answers({}), [true, true, false, null])
+  assert.deepEqual(answers({ finished: false }), [true, true, true, null])
+  assert.deepEqual(answers({ keptClosed: 'trash' }), [true, false, false, 'T-7 is in the trash, so it cannot go back to work.'])
+  assert.deepEqual(answers({ keptClosed: 'archive' }), [true, false, false, 'T-7 is archived together with its parent task, so it cannot go back to work.'])
+  assert.deepEqual(answers({}, null), [false, true, false, 'The file of D-001 is gone, so there is no design to update.'])
+  assert.match(answers({ keptClosed: 'trash' }, null)[3], /^Neither answer is possible: T-7 is in the trash, and the file of D-001 is gone\./)
+})
+check('a task whose id is shared is named by its title', () => {
+  const [point] = pointsOf(topic('D-001', 'Members', { deviations: [deviation(1, 'D-001', { keptClosed: 'trash' }, { id: 'T-7.dup_0123456789abcdef', sharesId: true })] })).deviations
+  assert.equal(point.about, '“Lend a tool” built something different')
+  assert.ok(!/dup_|T-7/.test(point.about + limitOf(point)))
+})
+check('age in days of the calendar, a date once that says more', () => {
+  const now = new Date(2026, 2, 10, 0, 30).getTime()
+  const at = (...when) => new Date(2026, ...when).toISOString()
+  assert.deepEqual([at(2, 10, 0, 10), at(2, 9, 23, 50), at(2, 6, 12), at(0, 5, 12), at(2, 10, 9)].map(when => ageOf(when, now)), ['today', 'yesterday', '4 days ago', '5 Jan 2026', 'today'])
+  assert.equal(ageOf(null, now), '')
+  assert.equal(reportedBy(deviation(1, 'D-001', { at: at(2, 9, 12) }), now), 'Reported by worker yesterday. Compared with version 2')
+  assert.equal(reportedBy(deviation(1, 'D-001', { at: at(2, 9, 12), scope: 'topic', agent: null, version: null }), now), 'Reported yesterday. The whole topic was compared')
+})
+
+console.log(`\n${passed} passed`)
+process.exitCode = 0

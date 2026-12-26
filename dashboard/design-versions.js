@@ -316,8 +316,9 @@ function createDesignVersions({ getDb, taskReferences = NO_TASK_REFERENCES, now 
  */
 function setAsideVersions(db, project) {
   const aside = `${project}#${new Date().toISOString()}`;
-  // design_images: the checksums of images belong to the versions (T-543-6).
-  for (const table of ['design_versions', 'design_images']) {
+  // design_images: the checksums of images belong to the versions (T-543-6), and
+  // design_answers says which of them came from settling a point (T-543-17).
+  for (const table of ['design_versions', 'design_images', 'design_answers']) {
     try {
       db.prepare(`UPDATE ${table} SET project = ? WHERE project = ?`).run(aside, project);
     } catch (error) {

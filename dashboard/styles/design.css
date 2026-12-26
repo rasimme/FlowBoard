@@ -4,12 +4,12 @@
 /* Text beside other text is read here, not only glanced at: the shared --muted is
    too faint for that. Not for the canvas, which looks as before. */
 .design-bar, .design-status, .design-crumbs, .design-scroll, .design-image-large, .design-image-hint,
-.design-task, .design-changes, .design-picker, .design-new, .design-discuss {
+.design-task, .design-changes, .design-picker, .design-new, .design-discuss, .design-points {
   --muted: color-mix(in srgb, var(--text) 78%, var(--bg));
 }
 
-:is(.design-view, .design-task, .design-changes, .design-picker, .design-new, .design-discuss) [role="alert"] > div { color: var(--text); }
-:is(.design-view, .design-task, .design-changes, .design-picker, .design-new, .design-discuss) [role="alert"] > div > div { opacity: 1; }
+:is(.design-view, .design-task, .design-changes, .design-picker, .design-new, .design-discuss, .design-points) [role="alert"] > div { color: var(--text); }
+:is(.design-view, .design-task, .design-changes, .design-picker, .design-new, .design-discuss, .design-points) [role="alert"] > div > div { opacity: 1; }
 
 .design-view { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .design-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
@@ -48,7 +48,7 @@
 .design-link:disabled { cursor: default; opacity: .6; }
 .design-link svg { vertical-align: -1px; }
 .design-switch-option:focus-visible, .design-link:focus-visible, .design-crumbs button:focus-visible, .design-image-open:focus-visible,
-.design-tasks button:focus-visible, .design-choices button:focus-visible, .design-diff-fold:focus-visible, .design-changes:focus-visible {
+.design-tasks button:focus-visible, .design-choices button:focus-visible, .design-diff-fold:focus-visible, .design-changes:focus-visible, .design-waiting:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px;
 }
 
@@ -80,6 +80,37 @@
 .design-aside-part h2 { padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--border); font-size: 13px; font-weight: 600; color: var(--text-strong); }
 .design-aside-part .design-link { color: var(--text); }
 .design-aside-part .design-hint { margin-top: 2px; }
+.design-aside { display: grid; gap: 28px; }
+.design-aside h2:focus { outline: none; }
+
+/* --- What waits for the user (T-543-17) --- */
+.design-waiting-list { list-style: none; }
+.design-waiting-list > li + li { border-top: 1px solid var(--border); }
+.design-waiting-list > li:first-child > .design-waiting { padding-top: 2px; }
+.design-waiting { display: grid; gap: 2px; width: 100%; padding: 10px 0; border-radius: 3px; cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+.design-waiting-title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; color: var(--text); }
+.design-waiting .design-hint { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; margin-top: 0; }
+.design-waiting:hover .design-waiting-title { color: var(--text-strong); text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; }
+.design-waiting-list + .design-link { margin-top: 6px; }
+.design-panel.is-deviation { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; border-color: var(--warn-border); background: var(--warn-subtle); overflow-wrap: anywhere; }
+.design-panel.is-deviation h2 { margin-bottom: 0; }
+.design-note { max-height: 320px; overflow: auto; white-space: pre-line; overflow-wrap: anywhere; }
+.design-note:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.design-point-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 6px; }
+.design-answers { display: grid; gap: 4px; list-style: none; font-size: 12.5px; color: var(--muted); }
+.design-answers strong { font-weight: 500; color: var(--text); }
+.design-point-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.design-point-field > label { font-size: 12.5px; font-weight: 500; color: var(--text-strong); }
+.design-left { display: grid; gap: 8px; margin-bottom: 12px; overflow-wrap: anywhere; }
+.design-left :is(h2, h3) { font-size: 13px; font-weight: 600; color: var(--text-strong); }
+.design-left .design-actions, .design-point-field .design-actions { margin-top: 2px; }
+.design-points.design-points { height: auto; }
+.design-points-inner.design-points-inner { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; height: auto; max-height: calc(100dvh - 230px); padding: 3px 14px 3px 3px; line-height: 1.5; overflow-wrap: anywhere; }
+.design-point-list { display: grid; list-style: none; }
+.design-point-list > li { display: grid; gap: 4px; padding: 14px 0; border-top: 1px solid var(--border); }
+.design-point-list .md-content > :last-child { margin-bottom: 0; }
+.design-point-list .design-link { justify-self: start; font-size: 12.5px; }
+
 .design-cards { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; max-width: 1500px; list-style: none; }
 .design-card {
   position: relative; grid-column: span 2; display: flex; flex-direction: column; min-width: 0; min-height: 168px;
@@ -278,6 +309,8 @@
 
 @container (max-width: 940px) {
   .design-overview { grid-template-columns: minmax(0, 1fr); }
+  /* What needs somebody comes before the cards. */
+  .design-aside { order: -1; }
   .design-columns:has(> .design-side) { grid-template-columns: minmax(0, 1fr); }
   /* What needs a look comes before the long text. */
   .design-side { order: -1; }
@@ -303,4 +336,5 @@
   .design-switch-option { padding: 10px 16px; }
   .design-crumbs button { padding: 10px 4px; }
   .design-task .design-link, .design-meta .design-link, .design-aside .design-link { padding: 8px 0; }
+  .design-point-form .design-actions button, .design-left .design-actions button { min-height: 40px; }
 }

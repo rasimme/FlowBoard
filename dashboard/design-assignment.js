@@ -87,6 +87,8 @@ function inOneStep(databases, ms, work) {
  * @param {object} deps.tasks
  * @param {(project: string, id: string) => object|null} deps.tasks.get the public task
  * @param {(project: string, id: string, updates: object) => void} deps.tasks.update
+ * @param {(project: string, id: string) => object|null} [deps.tasks.sentBack] why the
+ *   user sent the task back that deviated from a topic, see hzl-service.js
  * @param {() => object[]} deps.tasks.databases the connections `update` writes with
  * @param {string} deps.apiBase
  * @param {object} [deps.limits] overrides for tests
@@ -208,6 +210,17 @@ function createDesignAssignment({ reader, versions, projectFound, tasks, apiBase
     return screens;
   }
 
+  // T-543-17: the reason is what the next work is about, whatever topic the task has now.
+  function sentBackWith(project, taskId) {
+    try {
+      const sentBack = tasks.sentBack?.(project, taskId);
+      return sentBack ? { sentBack } : {};
+    } catch (error) {
+      console.warn('[design] reason not read:', error.message);
+      return {};
+    }
+  }
+
   /** What was taken, in the form of the assignment. */
   async function describe(project, taken, deadline) {
     const { reference, looked, text, textVersion, changed } = taken;
@@ -299,6 +312,7 @@ function createDesignAssignment({ reader, versions, projectFound, tasks, apiBase
       const task = tasks.get(project, taskId);
       const parent = task?.parentId ? tasks.get(project, task.parentId) : null;
       const own = task?.design ? takeOne(project, task, hold, wait) : null;
+      const sentBack = task ? sentBackWith(project, taskId) : null;
       const other = parent?.design && parent.design.topic !== task.design?.topic ? takeOne(project, parent, false, wait) : null;
       return {
         reference: own?.reference ?? null,
@@ -307,6 +321,7 @@ function createDesignAssignment({ reader, versions, projectFound, tasks, apiBase
           return {
             ...assignment,
             design,
+            ...sentBack,
             parent: assignment.parent && ofParent ? { ...assignment.parent, design: ofParent } : assignment.parent,
           };
         },

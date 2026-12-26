@@ -6,7 +6,8 @@ const os = require('os');
 const { parseQuery, rankTasks } = require('./smart-search');
 const { DEFAULT_DASHBOARD_PORT } = require('./flowboard-url.cjs');
 const { buildAssignment, closeOpenFence, delimitParentBlock, doubtfulSpecNote, oversizedSpecNote } = require('./task-assignment.js');
-const { completionField, completionNotes, topicSection } = require('./design-handoff.js');
+const { completionField, completionNotes, sentBackSection, topicSection } = require('./design-handoff.js');
+const { createDeviations } = require('./design-deviations.js');
 const designFeedback = require('./design-feedback.js');
 const {
   DEFAULT_WORK_STATE,
@@ -3253,6 +3254,30 @@ function approveTask(project, flowboardId, opts = {}) {
   return updated;
 }
 
+function _backToWork(project, cached, { blocked = false } = {}) {
+  const nextUpdates = { status: 'in-progress' };
+  if (blocked) nextUpdates.workState = 'blocked';
+  else if (cached.workState !== 'working') {
+    // A pause, wait or block was about the work before the review. Left in
+    // place it would hide the rework from workflows/start and from reminders (T-546).
+    nextUpdates.workState = 'working';
+    nextUpdates.workStateDetails = {};
+  }
+  return updateTask(project, cached.id, nextUpdates);
+}
+
+/**
+ * T-543-17: a finished task goes back to work as a rejected one does, also if it was
+ * approved or archived: the user has decided it, on a deviation from the design. One
+ * that is being worked on stays as it is, with whoever holds it. The reason is the
+ * answer the caller writes with it.
+ */
+function reopenTask(project, flowboardId) {
+  const cached = _cache.get(`${project}:${flowboardId}`);
+  if (!cached) throw new Error(`Task not found: ${flowboardId}`);
+  return designFeedback.FINISHED.has(cached.status) ? _backToWork(project, cached) : _publicTask(cached);
+}
+
 /**
  * T-186: Reject a task in review — sends it back to actionable work.
  * Default target: in-progress. With target='blocked', the task lands in
@@ -3279,15 +3304,7 @@ function rejectTask(project, flowboardId, opts = {}) {
   }
 
   const wantBlocked = (target === 'blocked');
-  const nextUpdates = { status: 'in-progress' };
-  if (wantBlocked) nextUpdates.workState = 'blocked';
-  else if (cached.workState !== 'working') {
-    // A pause, wait or block was about the work before the review. Left in
-    // place it would hide the rework from workflows/start and from reminders (T-546).
-    nextUpdates.workState = 'working';
-    nextUpdates.workStateDetails = {};
-  }
-  const updated = updateTask(project, flowboardId, nextUpdates);
+  const updated = _backToWork(project, cached, { blocked: wantBlocked });
 
   const arrow = wantBlocked ? 'review -> in-progress (blocked)' : 'review -> in-progress';
   const msg = `Rejected by ${actor || 'unknown'} (${arrow}) — Reason: ${cleanReason}`;
@@ -3797,6 +3814,45 @@ function getOpenDeviations(project, flowboardId) {
         AND ${field('kind')} = 'answer' AND CAST(${field('questionId')} AS INTEGER) = question.id)
     ORDER BY id`).all(_fbToUlid.get(`${project}:${flowboardId}`) ?? null)
     .map(row => ({ id: Number(row.id), design: safeJson(row.data).design }));
+}
+
+// T-543-17: the open ones of a whole project, see design-deviations.js.
+const designDeviations = createDeviations({
+  getDb: () => _eventsDb,
+  taskAt(ulid) {
+    const key = _ulidToFb.get(ulid);
+    const task = key && _cache.get(key);
+    if (!task) return null;
+    const { id, title, status, trashedAt, parentId, _project: project } = task;
+    return { project, id, title, status, trashedAt, parentStatus: (parentId && _cache.get(`${project}:${parentId}`)?.status) || null };
+  },
+});
+
+/**
+ * T-543-17: who answered a question and how, `{ message, design }`, or null. `design`
+ * is there if it was answered as a point of a design topic (design-answers.js).
+ */
+function getAnswer(questionId) {
+  const row = _eventsDb.prepare(`SELECT data FROM events WHERE type = 'comment_added' AND id > ?
+    AND json_extract(data, '$.kind') = 'answer' AND CAST(json_extract(data, '$.questionId') AS INTEGER) = ? LIMIT 1`).all(questionId, questionId)[0];
+  const data = row && safeJson(row.data);
+  return data ? { message: String(data.text || ''), design: data.design || null } : null;
+}
+
+/**
+ * T-543-17: why the user sent a task back that deviated from the design, `{ topic, reason,
+ * at }`, or null: only until the task is completed again. The task can refer to another
+ * topic by now, or to none. `project` is there if it has moved since.
+ */
+function getSentBack(project, flowboardId) {
+  const row = _eventsDb.prepare(`SELECT id, timestamp, data FROM events WHERE task_id = ? AND +type = 'comment_added'
+    AND json_extract(data, '$.kind') = 'answer' AND json_extract(data, '$.design.answer') = 'reopen'
+    AND NOT EXISTS (SELECT 1 FROM events AS later WHERE later.task_id = events.task_id AND later.id > events.id
+      AND later.type = 'status_changed' AND json_extract(later.data, '$.to') = 'done')
+    ORDER BY id DESC LIMIT 1`).all(_fbToUlid.get(`${project}:${flowboardId}`) ?? null)[0];
+  if (!row) return null;
+  const { project: from, topic, reason } = safeJson(row.data).design;
+  return { topic, ...(from === project ? {} : { project: from }), reason, at: row.timestamp };
 }
 
 /**
@@ -4932,6 +4988,7 @@ function buildHandoffMarkdown(project, flowboardId, options = {}) {
 
   if (assignment.spec) pushSpec(lines, '## Spec', assignment.spec);
 
+  if (assignment.sentBack) lines.push(...sentBackSection(assignment.sentBack));
   if (assignment.design) lines.push(...topicSection(assignment.design, 'Design Topic'));
 
   // Delimited, so headings inside the parent's texts cannot pass for this
@@ -5723,6 +5780,10 @@ module.exports = {
   getProjectActivityDaily,
   getOpenQuestions,
   getOpenDeviations,
+  designDeviations,
+  getAnswer,
+  getSentBack,
+  reopenTask,
   getUnaskedDeviations,
   isCommentSaved,
   renewEventWrites,

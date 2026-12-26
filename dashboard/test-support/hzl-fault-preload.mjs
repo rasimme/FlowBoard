@@ -7,6 +7,7 @@
 //   moveWithSubtasks | setParent — the call completes, then throws
 //   metadata:<n>                 — the n-th task metadata write from now fails
 //   question                     — the next question to the user is not saved
+//   answer                       — the next answer to a question is not saved
 //   write:<needle>               — the next file write whose text contains
 //                                  <needle> happens, then throws, so the file
 //                                  is already there when the failure hits
@@ -77,10 +78,11 @@ EventStore.prototype.append = function faultableAppend(input) {
       throw new Error('injected fault in a metadata write');
     }
   }
-  if (input.data?.kind === 'question' && /^(crash:)?question$/.test(armed())) {
+  for (const kind of ['question', 'answer']) {
+    if (input.data?.kind !== kind || ![kind, `crash:${kind}`].includes(armed())) continue;
     if (armed().startsWith('crash:')) crash();
     fs.rmSync(flag);
-    throw new Error('injected fault in a question');
+    throw new Error(`injected fault in ${kind === 'answer' ? 'an answer' : 'a question'}`);
   }
   return append.call(this, input);
 };

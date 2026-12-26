@@ -630,6 +630,8 @@ The assignment can be re-read at any time, always in its current version, with `
 
 `parent` is `null` for a top-level task, `spec` is `null` without a spec link. A linked spec that cannot be read has `content: null` and `missing: true`; nothing is blocked by either. A spec over 10,000 characters is shortened: `content` ends with a note naming the URL of the whole file, and the object adds `truncated: true`, `totalChars` and `fullTextUrl`. A spec whose link is in doubt because the task id is or was shared (see *Specs of a shared id*) has `mayBelongToAnotherTask: true`, and its `content` starts with a note saying so; so does `spec` in the JSON handoff.
 
+`sentBack: { topic, reason, at }` is only there while the task is open again because the user kept the design after a [deviation](design.md#post-apiprojectsnamedesigntopicidanswers) (T-543-17), whatever topic the task refers to by now, or none. `project` is added if the task has moved to another one since. It is gone once the task is completed again.
+
 `design` is the [design topic](design.md) the task refers to, `null` without one. Another topic of the parent is in `parent.design`; the field is absent there if the parent has none or the same one.
 
 ```json

@@ -12,6 +12,8 @@ const MarkLegend = lazy(() => import('../components/design/TaskMarks.jsx').then(
 const NewTopicDialog = lazy(() => import('../components/design/NewTopicDialog.jsx'));
 const TopicPage = lazy(() => import('../components/design/TopicPage.jsx'));
 
+const openTask = id => window.openTaskDetail?.(id, { focus: true });
+
 const waiting = <div className="design-status">Loading…</div>;
 
 // Topics that were not read within the time of one list come with the next one.
@@ -42,8 +44,10 @@ export default function DesignView() {
 
   const [first, setFirst] = useState({ project: null, view: null });
   // An empty list from before may be out of date, a topic it has is there.
-  const known = topics?.length || !list.loading;
-  const firstView = first.project === project ? first.view : (known ? (topics?.length ? 'topics' : 'ideas') : null);
+  // Deviations wait also if their topics have no file any more (T-543-17).
+  const some = topics?.length || list.data?.deviations?.length;
+  const known = some || !list.loading;
+  const firstView = first.project === project ? first.view : (known ? (some ? 'topics' : 'ideas') : null);
   useEffect(() => {
     if (project && firstView && first.project !== project) setFirst({ project, view: firstView });
   }, [project, firstView, first.project]);
@@ -132,7 +136,7 @@ export default function DesignView() {
         <Suspense fallback={waiting}>
           {view === 'ideas' && <CanvasView />}
           {view === 'topics' && (
-            <TopicList project={project} list={list} returnTo={lastTopic} onOpenTopic={openTopic} onNewTopic={onNewTopic} onOpenFiles={() => switchTab('files')} onOpenWithoutTopic={openTasksWithoutTopic} />
+            <TopicList project={project} list={list} returnTo={lastTopic} onOpenTopic={openTopic} onNewTopic={onNewTopic} onOpenFiles={() => switchTab('files')} onOpenTask={openTask} onOpenWithoutTopic={openTasksWithoutTopic} />
           )}
           {!view && waiting}
         </Suspense>

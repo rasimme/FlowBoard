@@ -125,6 +125,15 @@ async function addStandings(topics, known, sameText) {
 // `design` in the body of a completion
 // ---------------------------------------------------------------------------
 
+const REPORTS = 'The agent reports:';
+
+/** The note in a question that `messageOf` below wrote, as the agent sent it. */
+function noteIn(message) {
+  const at = message.indexOf(`\n\n${REPORTS}\n`);
+  if (at === -1) return '';
+  return message.slice(at + REPORTS.length + 3).split('\n').map(line => line.replace(/^> ?/, '')).join('\n').trim();
+}
+
 /**
  * @param {object} deps
  * @param {object} deps.versions from createDesignVersions
@@ -251,7 +260,7 @@ function createDesignFeedback({ versions, reader, projectFound, tasks, limits = 
     }[result];
     if (changed) first += `\n\n${changed}`;
     if (lost) return `${first}\n\nFlowBoard was stopped before the note of the agent was saved.`;
-    return note ? [first, '', 'The agent reports:', ...quoted(note.replace(NO_TEXT, '\uFFFD')).map(defuseMarker)].join('\n') : first;
+    return note ? [first, '', REPORTS, ...quoted(note.replace(NO_TEXT, '\uFFFD')).map(defuseMarker)].join('\n') : first;
   }
 
   // Does this result say that the deviation somebody was asked about is gone, or
@@ -364,6 +373,6 @@ function createDesignFeedback({ versions, reader, projectFound, tasks, limits = 
 }
 
 module.exports = {
-  BODY_LIMIT, FINISHED, LIMITS, addStandings, createDesignFeedback, currentCheck, standings, topicState, visibleCheck,
+  BODY_LIMIT, FINISHED, LIMITS, addStandings, createDesignFeedback, currentCheck, noteIn, standings, topicState, visibleCheck,
   hasOwnParser: req => req.method === 'POST' && COMPLETE.test(req.path),
 };

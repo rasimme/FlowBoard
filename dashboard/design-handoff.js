@@ -81,4 +81,11 @@ function topicSection(design, heading) {
   return lines;
 }
 
-module.exports = { completionField, completionNotes, oneLine, quoted, topicSection };
+/** Why the user sent the task back (T-543-17), whichever topic it refers to now. */
+const sentBackSection = ({ topic, project, reason }) => [
+  '## Sent Back by the User',
+  `An earlier result of this task deviated from design topic ${code(topic)}${project ? ` of project ${code(project)}` : ''}. The topic stays as it is, for this reason:`,
+  ...quoted(reason).map(defuseMarker), '',
+];
+
+module.exports = { completionField, completionNotes, oneLine, quoted, sentBackSection, topicSection };

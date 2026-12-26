@@ -99,7 +99,7 @@ export const ALLOW_RULES = Object.freeze([
   ['POST', `${P}/(?:restore|export|tasks|files/context|overview/ops)`],
   ['POST', `${P}/specs/${SEG}`],
   ['POST', `${P}/design`],
-  ['POST', `${P}/design/${SEG}/assets`],
+  ['POST', `${P}/design/${SEG}/(?:answers|assets)`],
   ['PUT', `${P}/design/${SEG}`],
   ['PUT', `${P}/(?:overview|github|task-discipline)`],
   ['PUT', `${P}/files/.+`],

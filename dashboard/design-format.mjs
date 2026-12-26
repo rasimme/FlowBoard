@@ -420,6 +420,22 @@ export function parseTopic(text) {
     parent.hasImage ||= fact.hasImage
   }
 
+  // T-543-17: where in `text` the points are that can be settled, and where a
+  // section starts and ends, in UTF-16 units. For whoever changes the text.
+  const skipped = text.length - body.length
+  const points = Object.create(null)
+  const spans = Object.create(null)
+  for (const [index, node] of blocks.entries()) {
+    const { section: within, element: inside } = places[index]
+    if (within?.known) {
+      spans[within.title] ||= { from: startOf(node) + skipped }
+      spans[within.title].to = endOf(node) + skipped
+    }
+    if (inside?.kind !== 'question') continue
+    points[inside.id] ||= [startOf(node) + skipped]
+    points[inside.id][1] = endOf(node) + skipped
+  }
+
   const links = []
   const assumptions = []
   const assumptionIds = new Map()
@@ -449,7 +465,10 @@ export function parseTopic(text) {
     const base = `assumption-${checksum(source.normalize('NFC').replace(/\s+/g, ' '))}`
     const count = assumptionIds.get(base) || 0
     assumptionIds.set(base, count + 1)
-    if (keep(assumptions, { id: count ? `${base}-${count}` : base, text: source })) part.listed.push([startOf(item), endOf(item)])
+    const id = count ? `${base}-${count}` : base
+    if (!keep(assumptions, { id, text: source })) return
+    part.listed.push([startOf(item), endOf(item)])
+    points[id] = [startOf(item) + skipped, endOf(item) + skipped]
   }
 
   // `label: [name](target)` or `code: `a`, `b``, as the only thing in the item.
@@ -562,6 +581,7 @@ export function parseTopic(text) {
     openQuestions,
     assumptions,
     links,
+    places: { points, spans },
     notices: notices.export(),
   }
 }

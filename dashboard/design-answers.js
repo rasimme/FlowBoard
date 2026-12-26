@@ -1,0 +1,324 @@
+'use strict';
+
+/**
+ * T-543-17: what waits for the user on a design topic is settled with one request:
+ * a deviation is accepted or its task sent back, an assumption is confirmed or
+ * decided otherwise, a question is answered.
+ *
+ * The file is written first, then the answer on the task. Both cannot be written in
+ * one step, so a table says which request entered what. Sent again, a request finds
+ * its decision there and only does what is missing. The requests on one topic wait
+ * for each other; everything else that changes the file is noticed by its revision.
+ *
+ * Sending a task back changes no file. The task is opened first and the answer with
+ * the reason written after it, without anything in between. Should only the second
+ * fail, the question stays open, so nobody loses sight of it.
+ */
+
+const crypto = require('node:crypto');
+const { inOneStep } = require('./design-assignment.js');
+const { refusal } = require('./design-files.js');
+const { nameReference } = require('./design-references.js');
+const { TOO_LARGE, TOPIC_MAX_BYTES } = require('./design-writer.js');
+
+const TEXT_MAX = 10000;
+const LIMITS = Object.freeze({
+  readMs: 10 * 1000,   // for interpreting the topic as it is and as it will be
+  writeWaitMs: 1000,   // for a locked database: the whole server waits with it
+});
+
+// Whose words go along, and whether the request is about a question on a task.
+const KINDS = Object.freeze({
+  accept: { onTask: true, text: false },
+  reopen: { onTask: true, text: true },
+  confirm: { onTask: false, text: false },
+  decide: { onTask: false, text: true },
+  answer: { onTask: false, text: true },
+});
+
+// before, after: the revisions of the file. written: the file was written for sure;
+// version: the one it got. Both are noted after the file, so they can be missing.
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS design_answers (
+  project    TEXT NOT NULL,
+  topic      TEXT NOT NULL,
+  request    TEXT NOT NULL,
+  decision   TEXT NOT NULL,
+  before     TEXT NOT NULL,
+  after      TEXT NOT NULL,
+  written    INTEGER NOT NULL DEFAULT 0,
+  version    INTEGER,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (project, topic, request)
+)`;
+
+const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+const invalid = (code, message) => refusal(400, code, message);
+
+/**
+ * @param {object} deps
+ * @param {object} deps.reader from createDesignReader
+ * @param {object} deps.versions from createDesignVersions
+ * @param {object} deps.writer from createDesignWriter
+ * @param {object} deps.tasks see hzl-service.js
+ * @param {(project: string, id: number) => object|null} deps.tasks.deviation
+ * @param {(id: number) => object|null} deps.tasks.answerTo
+ * @param {(project: string, id: string) => object} deps.tasks.get
+ * @param {(project: string, id: string) => object} deps.tasks.reopen
+ * @param {(project: string, id: string, comment: object) => object} deps.tasks.comment
+ * @param {(id: number) => boolean} deps.tasks.isSaved
+ * @param {() => void} deps.tasks.renewWrites
+ * @param {() => object[]} deps.tasks.databases
+ * @param {(project: string, parentId: string) => object|null} deps.tasks.parentOf what
+ *   an answer says about the parent of a task that changed
+ * @param {() => number} [deps.now] for tests
+ * @param {object} [deps.limits] overrides for tests
+ */
+function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, limits = {} }) {
+  const limit = { ...LIMITS, ...limits };
+  const { withDb, inTransaction, rows } = versions.database;
+  const entries = () => import('./design-entries.mjs');
+
+  // --- One after the other --------------------------------------------------
+  const turns = new Map();
+  function inTurn(key, work) {
+    const mine = (turns.get(key) || Promise.resolve()).then(work);
+    const over = mine.catch(() => {}).then(() => { if (turns.get(key) === over) turns.delete(key); });
+    turns.set(key, over);
+    return mine;
+  }
+
+  // --- What was entered already ---------------------------------------------
+  const noted = (project, topic, request) => withDb(true, db => rows(db,
+    'SELECT * FROM design_answers WHERE project = ? AND topic = ? AND request = ?', project, topic, request)[0] || null);
+  const note = (project, topic, request, { decision, before, after }) => withDb(true, db => inTransaction(db, () => {
+    db.exec(SCHEMA);
+    db.prepare(`INSERT OR REPLACE INTO design_answers (project, topic, request, decision, before, after, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`).run(project, topic, request, decision, before, after, new Date(now()).toISOString());
+  }));
+  function noteWritten(project, topic, request, version) {
+    try {
+      withDb(true, db => inTransaction(db, () => db.prepare('UPDATE design_answers SET written = 1, version = ? WHERE project = ? AND topic = ? AND request = ?')
+        .run(version, project, topic, request)));
+    } catch { /* logged; the text of the file says it too */ }
+  }
+
+  const decisionIn = (parsed, id) => parsed?.elements.find(element => element.id === id && element.kind === 'decision') || null;
+
+  // Is the decision of this row in the file, or was it? One that somebody took out
+  // again by going back to the text before does not count.
+  function isEntered(row, state, parsed) {
+    if (!row || state.revision === row.before) return false;
+    return state.revision === row.after || Boolean(row.written) || Boolean(decisionIn(parsed, row.decision));
+  }
+
+  // What a repeated request may claim: nobody can tell a decision that was taken out
+  // from one that has another heading now, so neither is called entered.
+  function asItIs(parsed, id) {
+    const decision = decisionIn(parsed, id);
+    return decision ? { decision, warnings: [] } : { decision: null, warnings: ['The decision was entered before, but it was changed or removed since: the topic has none under that heading. Look at its decisions.'] };
+  }
+
+  // --- The topic --------------------------------------------------------------
+  async function read(project, topicId) {
+    await reader.ready();
+    const { topic, state, version } = reader.lookNow(project, topicId, { patient: true });
+    if (!topic) await reader.locate(project, topicId); // says what is wrong
+    if (!topic || state.why) throw refusal(409, 'TOPIC_NOT_READABLE', `${state?.why || 'The file cannot be read.'} It can only be changed on disk`);
+    const deadline = Date.now() + limit.readMs;
+    const { content, parsed, notices } = await reader.read(state, topic.fileName, deadline);
+    return { topic, state, version, content, parsed, notices, deadline };
+  }
+
+  /** The text with the decision, checked: `{ content, id }`. */
+  async function compose({ topic, state, content, parsed, notices, deadline }, answer) {
+    const { entryFor, textsWith, onlyThat } = await entries();
+    if (!parsed) {
+      throw refusal(409, 'TOPIC_NOT_INTERPRETED', `FlowBoard cannot enter a decision in a text it does not interpret. ${notices.at(-1) || ''}`.trim());
+    }
+    const mark = state.bytes.subarray(0, 3).equals(BOM) ? '\uFEFF' : '';
+    if (!Buffer.from(mark + content, 'utf8').equals(state.bytes)) {
+      throw refusal(409, 'TOPIC_NOT_TEXT', 'The file is not valid UTF-8, so FlowBoard cannot change it without changing the rest. Correct it first');
+    }
+    if (state.bytes.length > TOPIC_MAX_BYTES) throw refusal(413, TOO_LARGE.code, TOO_LARGE.message);
+    const entry = entryFor(parsed, content, { ...answer, date: new Date(now()).toISOString().slice(0, 10) }, /\r\n|\n|\r/.exec(content)?.[0]);
+    if (!entry) throw refusal(404, 'POINT_NOT_FOUND', 'This point is not in the topic any more; read it again');
+    for (const text of textsWith(parsed, content, entry)) {
+      const bytes = Buffer.from(text.content, 'utf8');
+      if (bytes.length + mark.length * 3 > TOPIC_MAX_BYTES) throw refusal(413, TOO_LARGE.code, TOO_LARGE.message);
+      const revision = crypto.createHash('sha256').update(bytes).digest('hex');
+      const { parsed: after } = await reader.read({ bytes, revision }, topic.fileName, deadline);
+      if (after && onlyThat(parsed, after, { ...entry, id: text.id })) return { content: mark + text.content, id: text.id };
+    }
+    throw refusal(409, 'ENTRY_NOT_POSSIBLE', 'The decision cannot be entered without changing other parts of this text. Nothing was changed; write it in the file yourself');
+  }
+
+  /**
+   * Enter the decision, unless this request has done so: `{ decision, version,
+   * revision, warnings, repeated }`. `stillWanted` is asked right before the file is
+   * written and throws if something else came first.
+   */
+  async function enter(project, topicId, request, answer, expectedRevision, stillWanted = () => {}) {
+    const found = await read(project, topicId);
+    const { state, version, parsed } = found;
+    const row = noted(project, topicId, request);
+    if (isEntered(row, state, parsed)) {
+      return { ...asItIs(parsed, row.decision), version: row.version || version, revision: state.revision, repeated: true };
+    }
+    if (typeof expectedRevision !== 'string' || !expectedRevision) {
+      throw refusal(400, 'TOPIC_REVISION_REQUIRED', 'expectedRevision is required: the revision of the text the answer is about', { revision: state.revision, version });
+    }
+    if (expectedRevision !== state.revision) {
+      throw refusal(409, 'TOPIC_REVISION_CONFLICT', 'The topic has changed since that revision; read it again', { revision: state.revision, version });
+    }
+    const { content, id } = await compose(found, answer);
+    const bytes = Buffer.from(content, 'utf8');
+    stillWanted();
+    note(project, topicId, request, { decision: id, before: state.revision, after: crypto.createHash('sha256').update(bytes).digest('hex') });
+    const saved = await writer.updateTopic(project, topicId, { content, expectedRevision });
+    noteWritten(project, topicId, request, saved.version);
+    const { parsed: now } = await reader.read({ bytes, revision: saved.revision }, found.topic.fileName, Date.now() + limit.readMs);
+    return { decision: decisionIn(now, id) || { id, title: null }, version: saved.version, revision: saved.revision, warnings: saved.warnings, repeated: false };
+  }
+
+  const said = ({ decision, version, revision, warnings, repeated }) => ({
+    decision: decision && { id: decision.id, title: decision.title }, version, revision, warnings, ...(repeated ? { repeated } : {}),
+  });
+
+  // --- The task ---------------------------------------------------------------
+  const requestOf = question => `question:${question}`;
+
+  /** The question on a task, or the answer it has if that was this very request. */
+  function questionFor(project, topicId, { kind, target, text }) {
+    const deviation = tasks.deviation(project, target);
+    if (deviation?.topic === topicId) return { deviation };
+    const answered = deviation ? null : tasks.answerTo(target);
+    const { design } = answered || {};
+    if (design?.project === project && design.topic === topicId && design.answer === kind && (kind !== 'reopen' || design.reason === text)) return { design };
+    if (answered) throw refusal(409, 'POINT_SETTLED', 'This deviation has been answered in another way meanwhile');
+    throw refusal(404, 'POINT_NOT_FOUND', 'There is no such open deviation from this topic');
+  }
+
+  function answerOnTask(project, { id: questionId, task }, message, design) {
+    let written = null;
+    try {
+      inOneStep(tasks.databases(), limit.writeWaitMs, () => {
+        written = tasks.comment(project, task.id, { kind: 'answer', questionId, author: 'human', message, design }).id;
+      });
+    } catch (error) {
+      console.warn('[design] answer not saved:', error.message);
+      try { tasks.renewWrites(); } catch (again) { console.warn('[design] event writes not renewed:', again.message); }
+      // Of the two databases the first counts: what is in there is saved.
+      let saved = false;
+      try { saved = written !== null && tasks.isSaved(written); } catch { /* then it is not known */ }
+      if (!saved) throw error;
+    }
+  }
+
+  async function accept(project, topicId, { target, expectedRevision }) {
+    const { deviation, design } = questionFor(project, topicId, { kind: 'accept', target });
+    if (!deviation) {
+      const { parsed, state } = await read(project, topicId);
+      return said({ ...asItIs(parsed, design.decision?.id), version: design.version, revision: state.revision, repeated: true });
+    }
+    const { task, version, element, scope, note: report } = deviation;
+    const entered = await enter(project, topicId, requestOf(target), {
+      kind: 'accept',
+      deviation: { task: task.sharesId ? null : task.id, title: task.title, version, element: scope === 'task' ? element : null, note: report },
+    }, expectedRevision, () => questionFor(project, topicId, { kind: 'accept', target }));
+    const answer = said(entered);
+
+    // It took a moment: the task may be gone, or its question answered.
+    const still = tasks.deviation(project, target);
+    if (!still) {
+      return { ...answer, warnings: [...answer.warnings, 'The decision is in the topic. The question on the task had been settled or deleted meanwhile, so nothing was added there.'] };
+    }
+    const { decision } = answer;
+    try {
+      const where = nameReference({ topic: topicId, version: answer.version });
+      answerOnTask(project, still, decision
+        ? `What this task built counts: the design has it as a decision now (${where}${decision.title ? `, “${decision.title}”` : ''}).`
+        : `What this task built counts. The decision was entered in the design (${where}), but it was changed or removed there since.`,
+        { project, topic: topicId, answer: 'accept', decision, version: answer.version });
+    } catch {
+      throw refusal(503, 'ANSWER_NOT_SAVED', 'The decision is in the topic, but the answer was not saved on the task. Send the request again: nothing is entered twice',
+        { decision, version: answer.version, revision: answer.revision });
+    }
+    return { ...answer, task: tasks.get(project, still.task.id) };
+  }
+
+  async function reopen(project, topicId, { target, text }) {
+    const settled = () => questionFor(project, topicId, { kind: 'reopen', target, text });
+    if (!settled().deviation) return { repeated: true, warnings: [] };
+    const row = noted(project, topicId, requestOf(target));
+    if (row) {
+      // An acceptance that did not get as far as the task.
+      const { state, parsed } = await read(project, topicId);
+      if (isEntered(row, state, parsed) && decisionIn(parsed, row.decision)) {
+        throw refusal(409, 'POINT_ENTERED', 'The topic says already that what was built counts. Accept it to finish that, or take the decision out of the topic first');
+      }
+    }
+    const { deviation } = settled();
+    if (!deviation) return { repeated: true, warnings: [] };
+    const { task, finished, keptClosed, version } = deviation;
+    if (keptClosed) {
+      throw refusal(409, 'TASK_NOT_REOPENABLE', keptClosed === 'trash'
+        ? `${task.id} is in the trash. Restore it first, or accept what it built`
+        : `${task.id} is archived together with its parent task. Restore that first, or accept what it built`);
+    }
+    const about = nameReference({ topic: topicId, version });
+    const message = `The design stays as it is (${about}).${finished ? ` This task goes back to work (${task.status} -> in-progress).` : ''}\n\nReason: ${text}`;
+    if (finished) {
+      try {
+        tasks.reopen(project, task.id);
+      } catch (error) {
+        console.warn('[design] task not reopened:', error.message);
+        throw refusal(503, 'TASK_NOT_REOPENED', `${task.id} could not be reopened, and nothing was answered. Send the request again`);
+      }
+    }
+    try {
+      answerOnTask(project, deviation, message, { project, topic: topicId, version, answer: 'reopen', reason: text });
+    } catch {
+      throw refusal(503, 'ANSWER_NOT_SAVED', `${finished ? `${task.id} is open again, but the` : 'The'} reason was not saved. Send the request again, or nobody will see it`);
+    }
+    const after = tasks.get(project, task.id);
+    const parentUpdated = finished && after?.parentId ? tasks.parentOf(project, after.parentId) : null;
+    return { reopened: finished, task: after, ...(parentUpdated ? { parentUpdated } : {}), warnings: [] };
+  }
+
+  // --- Requests ---------------------------------------------------------------
+  async function understand(body) {
+    const { kind, target, text, expectedRevision } = body && typeof body === 'object' ? body : {};
+    if (!Object.hasOwn(KINDS, kind ?? '')) throw invalid('ANSWER_INVALID', `kind must be one of ${Object.keys(KINDS).join(', ')}`);
+    const { onTask, text: needsText } = KINDS[kind];
+    if (onTask ? !(Number.isSafeInteger(target) && target > 0) : typeof target !== 'string' || !target) {
+      throw invalid('ANSWER_INVALID', onTask ? 'target must be the id of a deviation, a number' : 'target must be the id of a question or an assumption');
+    }
+    if (!needsText) {
+      if (text !== undefined && text !== null && text !== '') throw invalid('ANSWER_INVALID', `${kind} takes no text; it would be lost`);
+      return { kind, target, expectedRevision };
+    }
+    const { saysSomething } = await entries();
+    if (!saysSomething(text)) throw invalid('ANSWER_TEXT_REQUIRED', `text is required: ${kind === 'reopen' ? 'the reason, for whoever works on the task next' : 'what was decided'}`);
+    if (text.length > TEXT_MAX) throw invalid('ANSWER_TOO_LONG', `text is longer than ${TEXT_MAX} characters`);
+    return { kind, target, text: text.trim(), expectedRevision };
+  }
+
+  return {
+    async answer(project, topicIdAsWritten, body) {
+      const wanted = await understand(body);
+      const { kind, target, text, expectedRevision } = wanted;
+      const topicId = await reader.topicId(topicIdAsWritten);
+      if (!topicId) throw refusal(404, 'TOPIC_NOT_FOUND', 'Topic not found');
+      return inTurn(`${project}/${topicId}`, async () => {
+        const done = { ok: true, id: topicId, kind };
+        if (kind === 'accept') return { ...done, ...await accept(project, topicId, wanted) };
+        if (kind === 'reopen') return { ...done, ...await reopen(project, topicId, wanted) };
+        const request = crypto.createHash('sha256').update(JSON.stringify([kind, target, text ?? null, expectedRevision ?? null])).digest('hex');
+        return { ...done, ...said(await enter(project, topicId, request, { kind, target, text }, expectedRevision)) };
+      });
+    },
+  };
+}
+
+module.exports = { KINDS, TEXT_MAX, createDesignAnswers };

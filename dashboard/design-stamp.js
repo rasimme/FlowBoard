@@ -31,9 +31,10 @@ function stampOf(file) {
 /**
  * @param {string} projectDir
  * @param {Map} standings what the tasks say, see `standings` of design-feedback.js
+ * @param {object[]} [deviations] that wait for an answer, see design-deviations.js
  * @returns {string|null} null for a project without topics
  */
-function designStamp(projectDir, standings) {
+function designStamp(projectDir, standings, deviations = []) {
   const names = contextNames(projectDir);
   const isTopic = entry => TOPIC.test(entry.name);
   if (!names.some(isTopic)) return null;
@@ -54,7 +55,7 @@ function designStamp(projectDir, standings) {
       parts.push(looks ? `${name}\0${stampOf(path.join(projectDir, 'context', name))}` : name);
     }
   }
-  return crypto.createHash('sha256').update(JSON.stringify([parts.sort(), [...standings]])).digest('base64url').slice(0, 16);
+  return crypto.createHash('sha256').update(JSON.stringify([parts.sort(), [...standings], deviations])).digest('base64url').slice(0, 16);
 }
 
 module.exports = { MAX_ENTRIES, designStamp, stampOf };

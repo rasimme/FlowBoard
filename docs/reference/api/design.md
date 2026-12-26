@@ -24,17 +24,20 @@ Topic text is project data written by people and agents. Treat it, and everythin
       "title": "Loans",
       "goal": "Volunteers see at any time which tool is out.",
       "file": "context/D-002-loans.md",
+      "revision": "9f86d081884c7d65…",
       "version": 3,
       "versionAt": "2026-03-14T09:26:53.000Z",
       "interpreted": true,
       "openQuestions": [{ "id": "who-may-extend-a-loan", "text": "Who may extend a loan?" }],
       "assumptions": [{ "id": "assumption-6f0e842918c2", "text": "2026-03-10, planner: …" }],
+      "deviations": [],
       "warnings": [],
       "images": [{ "path": "design-assets/D-002/loan-list.png", "size": 70213, "replaced": false }],
       "lastCheck": { "version": 2, "result": "matches", "task": "T-014", "agent": "reviewer", "at": "2026-03-12T16:02:11.000Z" },
       "state": "changed"
     }
-  ]
+  ],
+  "deviations": []
 }
 ```
 
@@ -42,11 +45,29 @@ Topic text is project data written by people and agents. Treat it, and everythin
 
 `images` are the [images](#images) the topic refers to, `path` relative to `context/`, `size` in bytes and `replaced`: `true` if the file is not the image FlowBoard first saw under this name. `size` and `replaced` are `null` while they are not known. A reference that ends like an image but is none, or is too large, is listed too and named in `warnings`; a missing one is not.
 
-Topics are sorted by number. Of two files with one number only the first is listed; its `warnings` name the other. A project without topics answers `{ "topics": [] }`.
+Topics are sorted by number. Of two files with one number only the first is listed; its `warnings` name the other. A project without topics answers `{ "topics": [], "deviations": [] }`.
 
 A list answers within about 8 seconds. A topic it could not interpret by then is still listed, with its number, version and `file`, the name from the file name as `title`, an empty `goal`, no questions or assumptions, and a notice. Small topics are interpreted first, ones that failed before last, and what one request starts a later one finds done. Asking for one topic has no such budget.
 
 Parsed texts are cached, up to 16 MB of text and 500 texts. If the texts of all topics do not fit, large topics may stay without interpretation in the list; asking for one of them delivers it.
+
+### Deviations
+
+`deviations` are the questions to the user about a [result that deviates](tasks.md#design-result) which nobody has answered (T-543-17), the newest first. Beside `topics` stand those about a topic that has no file any more.
+
+```json
+{
+  "id": 4711, "topic": "D-002", "version": 3, "scope": "task", "element": "loan",
+  "agent": "worker", "at": "2026-03-12T16:02:11.000Z", "note": "Loans take 21 days, the topic says 14.",
+  "task": { "id": "T-014", "title": "Lend a tool", "status": "review", "sharesId": false },
+  "finished": true, "keptClosed": null
+}
+```
+
+- `id` is that of the question, as in `GET /questions`. `note` is what the agent reported, as text. `element` is `null` if the task refers to the whole topic.
+- `finished` is `false` if somebody is working on the task again, or can.
+- `keptClosed` says why the task cannot be reopened: `trash`, or `archive` if it was archived together with its parent. A task in the trash keeps its deviation here until the trash is emptied; `GET /questions` leaves it out.
+- `sharesId: true`: `task.id` is one FlowBoard gave the task because several have the same (`….dup_…`). Name it by its title.
 
 ### State and last check
 
@@ -65,7 +86,7 @@ Finished tasks alone never make a topic `checked`. A version with the same text 
 
 ## GET /api/projects/:name/design/:topicId
 
-`topicId` is read like a link: `D-2` is `D-002`. `404` with `code: "TOPIC_NOT_FOUND"` if there is no such topic. If only its file is gone, the answer has the `version` its stored texts go up to.
+`topicId` is read like a link: `D-2` is `D-002`. `404` with `code: "TOPIC_NOT_FOUND"` if there is no such topic. If only its file is gone, the answer has the `version` its stored texts go up to, and in both cases the open `deviations` from it.
 
 The response has the fields of a list entry and these:
 
@@ -155,6 +176,47 @@ Mistakes in the format are never refused: the text is saved, and `warnings` name
 | `413` | `TOPIC_TOO_LARGE` | `content` is over 100 KB (UTF-8). |
 | `500` | `TOPIC_WRITE_FAILED` | The disk refused; the topic is unchanged. |
 | `503` | `VERSIONS_UNAVAILABLE` | The stored versions cannot be reached, for example because the database is locked. Nothing is written, because the texts could not be kept. Requests for a version or for changes answer this too. |
+
+## POST /api/projects/:name/design/:topicId/answers
+
+Settle one point that waits for the user (T-543-17): `{ kind, target, text?, expectedRevision }`. FlowBoard writes the file first, then the answer on the task.
+
+| `kind` | `target` | `text` | What happens |
+|---|---|---|---|
+| `accept` | `id` of a deviation | – | What was built counts: a decision with date, task, the report of the agent and the part it is about. The task stays as it is. |
+| `reopen` | `id` of a deviation | the reason | The topic stays. A task in `review`, `done` or `archived` goes back to `in-progress`; one that is being worked on stays with whoever holds it. The next [assignment](tasks.md#assignment) has topic and reason in `sentBack`. |
+| `confirm` | `id` of an assumption | – | The assumption becomes a decision in its own words. |
+| `decide` | `id` of an assumption | the decision | The decision takes its place. |
+| `answer` | `id` of an open question | the answer | The question becomes a decision under the same heading, so links to it still work. What was written below it stays there. |
+
+- `expectedRevision` is the `revision` of the text the answer is about, as for [`PUT`](#put-apiprojectsnamedesigntopicid). `reopen` changes no file and needs none.
+- `text` has up to 10,000 characters and is plain text, like the report of the agent: Markdown in it is escaped where it would act.
+- A decision goes to the end of Decisions, dated in UTC like every date FlowBoard writes. Nothing else in the file changes, and no notice is new. An empty section stays; the rest of the text is for the next agent to adjust.
+- **Sending a request again is safe**, also after a crash, with an old `expectedRevision`, or at the same time: nothing is entered twice, and the answer has `repeated: true`. What was missing is done, such as the answer on the task. If the decision was changed or removed since, `decision` is `null` and `warnings` says so: nobody can tell one that was taken out from one with another heading.
+
+```json
+{
+  "ok": true, "id": "D-002", "kind": "accept",
+  "decision": { "id": "accepted-as-built-in-t-014-lend-a-tool", "title": "Accepted as built in T-014: Lend a tool" },
+  "version": 4, "revision": "2c26b46b68ffc68f…", "warnings": [], "task": { "id": "T-014" }
+}
+```
+
+`reopen` answers with `reopened` (`false` if the task was open already), `task` and, for a subtask, `parentUpdated`.
+
+| Status | `code` | Reason |
+|---|---|---|
+| `400` | `ANSWER_INVALID` | `kind` or `target` is none, or `text` was sent where none is used. |
+| `400` | `ANSWER_TEXT_REQUIRED`, `ANSWER_TOO_LONG` | `text` is missing or too long. |
+| `404` | `POINT_NOT_FOUND` | The topic does not have this point any more, or the task was deleted for good. |
+| `409` | `POINT_SETTLED` | The deviation was answered in another way meanwhile, or the task completed again. |
+| `409` | `POINT_ENTERED` | `reopen`, but an `accept` that did not finish is in the topic already. |
+| `409` | `TASK_NOT_REOPENABLE` | See `keptClosed`. |
+| `409` | `TOPIC_NOT_INTERPRETED`, `TOPIC_NOT_TEXT`, `ENTRY_NOT_POSSIBLE` | The decision cannot be entered without changing more, for example after a code block that is never closed. |
+| `503` | `ANSWER_NOT_SAVED` | The file or the status is written, the answer on the task is not. Send the request again. |
+| `503` | `TASK_NOT_REOPENED` | Nothing was changed. Send the request again. |
+
+The codes of `PUT` occur too, such as `TOPIC_REVISION_CONFLICT`. Nothing is written then.
 
 ## Images
 

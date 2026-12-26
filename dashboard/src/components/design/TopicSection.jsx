@@ -3,13 +3,22 @@ import Button from '../Button.jsx';
 import MarkdownPreview from '../MarkdownPreview.jsx';
 import { countOf, fileAction, MAX_RENDERED, projectPath, readLink, readTarget, withoutListed } from '../../utils/designTopics.mjs';
 import CopyPath from './CopyPath.jsx';
+import { PointForm } from './Points.jsx';
 import { TopicImage } from './TopicImage.jsx';
 
 /**
- * What the parts of a page share: `{ project, topic, follow, showImage, openFile }`.
+ * What the parts of a page share: `{ project, topic, points, follow, showImage,
+ * openFile }`. `points` are those that can be settled, by key, see designPoints.mjs.
  * `follow(link)` goes where a link leads, see readLink.
  */
 export const TopicContext = createContext(null);
+
+/** The answers to a question or an assumption, where it can be settled (T-543-17). */
+function Settle({ of }) {
+  const { project, points } = useContext(TopicContext);
+  const point = points.get(of);
+  return point ? <PointForm project={project} point={point} /> : null;
+}
 
 /** Text of a topic. It is untrusted: no HTML, no scripts, nothing loaded. */
 export const TopicText = memo(function TopicText({ text }) {
@@ -91,6 +100,7 @@ function Element({ element }) {
       <TopicText text={withoutListed(text, listed)} />
       <Relations relations={relations} />
       <References references={references.filter(reference => !isImage(reference))} />
+      {kind === 'question' && <Settle of={`question:${id}`} />}
     </article>
   );
 }
@@ -119,7 +129,7 @@ export default function TopicSection({ section, all, onShowAll }) {
         {title === 'Assumptions' && <p className="design-hint">Agents assumed this to keep going. Nobody has decided it yet.</p>}
         {assumptions.length > 0 && (
           <ul className="design-assumptions">
-            {shown(assumptions).map(assumption => <li key={assumption.id} data-assumption={assumption.id}><TopicText text={assumption.text} /></li>)}
+            {shown(assumptions).map(assumption => <li key={assumption.id} data-assumption={assumption.id}><TopicText text={assumption.text} /><Settle of={`assumption:${assumption.id}`} /></li>)}
           </ul>
         )}
         <TopicText text={text} />

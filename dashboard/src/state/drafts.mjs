@@ -1,6 +1,6 @@
 /**
- * What somebody typed and has not sent (T-543-14): comments and the form of a new
- * topic. It is in the storage of the tab, so that it is still there after the page
+ * What somebody typed and has not sent (T-543-14): comments, the form of a new topic
+ * and answers to what waits on one (T-543-17). It is in the storage of the tab, so that it is still there after the page
  * was left for a conversation, whether or not the browser kept the page. Every
  * change is written at once: nothing says reliably when a page ends.
  *
@@ -39,6 +39,12 @@ globalThis.window?.addEventListener?.('pageshow', ({ persisted }) => {
 });
 
 export const draftOf = (kind, of) => all().get(`${kind} ${of}`) ?? null;
+
+/** All of a kind: `[{ of, value }]`, the newest last. */
+export function draftsOf(kind) {
+  const start = `${kind} `;
+  return [...all()].filter(([id]) => id.startsWith(start)).map(([id, value]) => ({ of: id.slice(start.length), value }));
+}
 
 /** Keep `value`, or forget the draft if that is empty. */
 export function keepDraft(kind, of, value) {
