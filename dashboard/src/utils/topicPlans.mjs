@@ -306,7 +306,8 @@ export async function leavePlan(subject, { withNote = false } = {}) {
   else change(subject, { problem: { type: 'unknown', asked: false } });
 }
 
-export const typeNote = (subject, note) => change(subject, { note });
+/** What is typed now is not what the agent has, so its answer does not settle it. */
+export const typeNote = (subject, note) => change(subject, { note, sent: false });
 
 export function chooseRow(subject, row, isChosen) {
   const { dropped } = planOf(subject);
