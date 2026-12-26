@@ -77,7 +77,7 @@ Every section is optional. The names are fixed and English, whatever language th
 | Assumptions | One list item per assumption an agent made to keep going: date, who, a colon, the assumption. |
 | Open questions | One element per question that waits for a person. |
 
-- An answered question moves to Decisions. So does an assumption once a person confirms it.
+- An answered question moves to Decisions. So does an assumption once a person confirms it. FlowBoard [does both](api/design.md#post-apiprojectsnamedesigntopicidanswers) when somebody settles them in the dashboard, and leaves the rest of the text to the next agent.
 - Dates are written `YYYY-MM-DD`. An entry without date or name still counts.
 - Assumptions are the one section made of list items. Each top-level item is one assumption, with everything nested in it. Assumptions have no heading and nothing can link to them.
 - Only headings under Open questions count as questions. A sentence such as "None at the moment." is plain text.

@@ -16,6 +16,7 @@ const NOTHING = Object.freeze({ kind: null, text: '', sent: null, waiting: false
 const forms = new Map(); // id -> what is above, never changed but replaced
 const listeners = new Set();
 const settled = new Set();
+const shown = new Map(); // id -> how many forms show it now
 
 export const answerId = (project, { topic, key }) => `${project}/${topic}/${key}`;
 
@@ -28,6 +29,12 @@ export function onAnswers(listener) {
 export function onSettled(listener) {
   settled.add(listener);
   return () => settled.delete(listener);
+}
+
+/** A form shows this point from now on, until the function it gets is called. */
+export function showAnswer(id) {
+  shown.set(id, (shown.get(id) || 0) + 1);
+  return () => shown.set(id, shown.get(id) - 1);
 }
 
 /** `{ kind, text, sent, waiting, problem }`: which answer is open, and what about it. */
@@ -118,7 +125,10 @@ export async function sendAnswer(project, point, kind, { again = false } = {}) {
   } else {
     const { problem, ...rest } = problemOf(res?.ok ? 0 : res?.status, body, kind);
     change(id, { waiting: false, problem, ...rest });
-    if (problem.type === 'gone' && !answerOf(id).text) showToast(`This was settled already: ${about.point}`, 'info');
+    const where = getCurrentProject() === project ? `“${about.topic}”` : `“${about.topic}” in ${project}`;
+    if (problem.type === 'gone' && !answerOf(id).text) showToast(`This was settled already in ${where}: ${about.point}`, 'info');
+    // Whoever went elsewhere sees no form that says it.
+    else if (!shown.get(id)) showToast(`${problem.type === 'unknown' ? 'Nobody knows whether your answer was saved' : 'Your answer was not saved'}, for ${where}: ${about.point}`, 'warn');
     if (problem.type === 'refused' || problem.type === 'unknown' || problem.type === 'unfinished') return;
   }
   settled.forEach(listener => listener(project, point.topic, point.key));

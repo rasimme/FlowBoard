@@ -486,6 +486,28 @@ async function failing(d, view, s, h) {
     await h.topic();
     assert.equal(await page.$(LEFT), null);
   });
+  await step(`${view}: a refusal that comes late is told too, and the text waits where it was typed`, async () => {
+    await s.fresh(page);
+    await h.list();
+    await d.click(ROW, 'May a loan start early?');
+    await page.waitForSelector(FIELD, WAIT);
+    await page.type(FIELD, 'Much later.');
+    const held = h.hold();
+    await d.click(`${DIALOG} button[type="submit"]`);
+    const { go } = await held;
+    await page.keyboard.press('Escape');
+    await h.noDialog();
+    await d.project(s.quiet);
+    s.write('D-002-loans', LOANS.replace('One tool, one member.', 'Changed.'));
+    go();
+    await d.toast(`Your answer was not saved, for “Loans” in ${s.name}: May a loan start early?`);
+    assert.equal(await page.evaluate(() => window.appState.viewedProject), s.quiet);
+    await h.list();
+    await d.click(ROW, 'May a loan start early?');
+    await page.waitForSelector(FIELD, WAIT);
+    assert.equal(await h.value(FIELD), 'Much later.');
+    assert.ok(!s.read('D-002-loans').includes('Much later.'));
+  });
 }
 
 async function main() {

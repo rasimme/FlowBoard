@@ -5,7 +5,7 @@ import MarkdownPreview from '../MarkdownPreview.jsx';
 import Modal from '../Modal.jsx';
 import ScrollArea from '../ScrollArea.jsx';
 import Textarea from '../Textarea.jsx';
-import { answerId, answerOf, dropAnswer, leftAnswers, onAnswers, onSettled, openAnswer, sendAnswer, typeAnswer } from '../../utils/designAnswers.mjs';
+import { answerId, answerOf, dropAnswer, leftAnswers, onAnswers, onSettled, openAnswer, sendAnswer, showAnswer, typeAnswer } from '../../utils/designAnswers.mjs';
 import { limitOf, reportedBy } from '../../utils/designPoints.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
 import { copyText } from '../../utils/clipboard.js';
@@ -56,6 +56,7 @@ export function PointForm({ project, point, open = null, gone = false }) {
   const fieldRef = useRef(null);
   const actionsRef = useRef(null);
   const [wasOpened, setWasOpened] = useState(false);
+  useEffect(() => showAnswer(id), [id]);
   useEffect(() => { if (wasOpened) fieldRef.current?.focus(); }, [wasOpened, kind]);
 
   const choose = (next) => {
