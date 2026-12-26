@@ -5723,6 +5723,14 @@ app.post('/api/projects/:name/tasks/:id/comment', (req, res) => {
     if (kind === 'answer' && (questionId === null || questionId === undefined || !Number.isInteger(Number(questionId)))) {
       return res.status(400).json({ error: 'answers need the questionId they resolve' });
     }
+    // T-543-16: a deviation from a design topic is settled by a decision. Words alone
+    // would take it off the list, and neither the topic nor the next agent would know.
+    const deviation = kind === 'answer' ? hzlService.designDeviations.find(req.params.name, Number(questionId)) : null;
+    if (deviation) {
+      const comment = hzlService.addComment(req.params.name, req.params.id, { message, author: resolved.author });
+      const { id, topic } = deviation;
+      return res.json({ ok: true, comment, warnings: [`The question stays open, and this was saved as a comment: it is about a deviation from the design topic ${topic}, which the user settles with a decision, under Design in the dashboard or with POST /api/projects/${encodeURIComponent(req.params.name)}/design/${topic}/answers and target ${id}.`] });
+    }
     const comment = hzlService.addComment(req.params.name, req.params.id, { message, author: resolved.author, kind, questionId });
     res.json({ ok: true, comment });
   } catch (err) {

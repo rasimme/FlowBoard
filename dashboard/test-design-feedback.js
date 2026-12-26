@@ -121,14 +121,17 @@ async function completing() {
       assert.match(note.message, /matches the design \(D-001, version 1\)\.\n\nThe agent reports:\n> Screenshot 4$/);
       assert.equal((await app.open(id)).length, 0);
     });
-    await check('without a result it is unchecked, and the answer has no new fields', async () => {
+    await check('without a result it is unchecked, and the answer names the missing field; without a topic it is as before', async () => {
       const { id } = await create('Silent');
       assert.equal((await act(id, 'claim')).task.designCheck, null, 'nothing before it is completed');
       const answer = await complete(id);
-      assert.deepEqual(Object.keys(answer), ['ok', 'task']);
+      assert.deepEqual([Object.keys(answer), answer.task.status, answer.warnings.length], [['ok', 'task', 'warnings'], 'review', 1]);
+      assert.match(answer.warnings[0], /^design is missing, .* unchecked: .* here D-001, .*design: \{ result, version, scope\?, note\? \}/);
+      assert.deepEqual((await comments(id)), [], 'nothing is written for it');
       assert.deepEqual(answer.task.designCheck, { topic: 'D-001', version: null, result: 'unchecked', scope: 'task', agent: null, at: null });
       const plain = await finish(undefined, 'Plain', {});
       assert.equal(plain.task.designCheck, null);
+      assert.ok(!('warnings' in plain));
     });
     await check('no wrong form keeps the task from being completed; the answer says what was not used', async () => {
       const forms = [
@@ -257,6 +260,8 @@ async function deviations() {
   await withProject(async app => {
     const { act, complete, create, finish, open, comments, reopen, ok, tasks, questions } = app;
     const deviates = { result: 'deviates', version: 1, note: 'Loans have no date.' };
+    // The user decides, and the task goes back to work.
+    const send = target => ok('POST', '/projects/p/design/D-001/answers', { kind: 'reopen', target, text: 'As in the design.' });
 
     await check('it asks the user on the way every other question goes, and keeps nobody from approving', async () => {
       const { id, question, warnings } = await finish(deviates, 'Work', { design: { topic: 'D-001', element: 'loan' } });
@@ -266,8 +271,25 @@ async function deviations() {
       assert.deepEqual(asked.design, { project: 'p', topic: 'D-001', version: 1, element: 'loan', result: 'deviates', scope: 'task', at: (await app.task(id)).designCheck.at });
       assert.equal((await act(id, 'approve', { actor: 'user' })).task.status, 'done');
       assert.equal((await open(id)).length, 1, 'approving does not answer it');
-      await act(id, 'comment', { message: 'Keep it.', kind: 'answer', questionId: asked.id });
+      await send(asked.id);
       assert.equal((await open(id)).length, 0);
+    });
+    await check('words alone do not settle it: the answer is kept as a comment, and the question stays open', async () => {
+      const { id, question } = await finish(deviates);
+      // As the questions widget of 5.4.3 sends it, and as an agent does.
+      for (const who of [{ author: 'human' }, { agent: AGENT }]) {
+        const { comment, warnings, ok: isOk } = await ok('POST', `${tasks}/${id}/comment`, { ...who, message: 'Keep it.', kind: 'answer', questionId: question.id });
+        assert.deepEqual([isOk, comment.message, comment.kind, warnings.length], [true, 'Keep it.', undefined, 1]);
+        assert.match(warnings[0], new RegExp(`^The question stays open, .* saved as a comment: .* D-001, .*/projects/p/design/D-001/answers and target ${question.id}\\.$`));
+      }
+      assert.deepEqual([(await open(id)).map(q => q.id), (await app.topic()).deviations.some(d => d.id === question.id)], [[question.id], true]);
+      assert.equal((await comments(id)).filter(c => c.message === 'Keep it.').length, 2);
+      // Any other question is answered as before.
+      const { comment: other } = await act(id, 'comment', { message: 'Which color?', kind: 'question' });
+      const answered = await ok('POST', `${tasks}/${id}/comment`, { author: 'human', message: 'Red.', kind: 'answer', questionId: other.id });
+      assert.deepEqual([Object.keys(answered), answered.comment.kind, (await open(id)).map(q => q.id)], [['ok', 'comment'], 'answer', [question.id]]);
+      await send(question.id);
+      assert.deepEqual(await open(id), []);
     });
     await check('reported again after reopening: the old one is answered as outdated, one is open', async () => {
       const { id, question: first } = await finish(deviates);
@@ -319,14 +341,14 @@ async function deviations() {
       await complete(id, deviates);
       assert.deepEqual((await open(id)).map(q => q.design.topic), ['D-002'], 'a new deviation takes the place of any');
     });
-    await check('only its own deviations: other questions stay, an answered one is not answered again, wherever the answer lies', async () => {
+    await check('only its own deviations: other questions stay, an answered one is not answered again', async () => {
       const { id, question } = await finish(deviates);
       const elsewhere = await finish(deviates);
       await act(id, 'comment', { message: 'Which color?', kind: 'question' });
-      await ok('POST', `${tasks}/${elsewhere.id}/comment`, { author: 'human', message: 'Fine.', kind: 'answer', questionId: question.id });
-      await reopen(id);
+      await send(question.id);
+      await act(id, 'claim');
       await complete(id, deviates);
-      assert.ok(!(await comments(id)).some(c => c.kind === 'answer'));
+      assert.deepEqual((await comments(id)).filter(c => c.kind === 'answer').map(c => c.author), ['human']);
       assert.deepEqual((await open(id)).map(q => Boolean(q.design)), [true, false]);
       assert.equal((await open(elsewhere.id)).length, 1);
     });
@@ -530,7 +552,7 @@ async function interrupted() {
         assert.equal((await app.comments(id)).filter(c => c.kind === 'answer' && c.questionId === first.id).length, 1);
         assert.equal((await settled(app, sent)).length, 1);
         assert.deepEqual((await app.open(manual)).map(q => q.message), ['Posted by hand']);
-        await app.act(id, 'comment', { kind: 'answer', questionId: asked.id, message: 'Fine.' });
+        await app.ok('POST', '/projects/p/design/D-001/answers', { kind: 'reopen', target: asked.id, text: 'As in the design.' });
       });
       await next(async app => {
         await new Promise(resolve => setTimeout(resolve, 300));
@@ -820,6 +842,7 @@ async function moving() {
       const expected = { checked: await topic(), task: await task(id), open: await open(deviating.id), id };
       const older = await finish(whole);
       const switched = await finish(whole);
+      const again = await finish(whole);
       copy = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-feedback-copy-'));
       const db = new Database(app.dbPath);
       db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
@@ -834,13 +857,29 @@ async function moving() {
       reopened.exec(`UPDATE tasks_current SET status = 'in_progress', metadata = json_set(metadata, '$.flowboard.status', 'in-progress') WHERE json_extract(metadata, '$.flowboard.id') = '${older.id}'`);
       reopened.exec(`UPDATE tasks_current SET metadata = json_set(metadata, '$.flowboard.design.topic', 'D-002') WHERE json_extract(metadata, '$.flowboard.id') = '${switched.id}'`);
       reopened.close();
-      moving.expected = { ...expected, deviating: deviating.id, older: older.id, switched: switched.id };
+      // It opened a third one and completed it again. The result went along unread.
+      const events = new Database(path.join(copy, path.basename(app.dbPath)));
+      for (const status of ['in-progress', 'review']) {
+        await new Promise(resolve => setTimeout(resolve, 5));
+        events.prepare(`INSERT INTO events (event_id, task_id, type, data, timestamp)
+          SELECT ?, task_id, type, json_set(data, '$.new_value.flowboard.status', ?), ? FROM events
+          WHERE type = 'task_updated' AND json_extract(data, '$.new_value.flowboard.id') = '${again.id}' ORDER BY id DESC LIMIT 1`)
+          .run(`again-${status}`, status, new Date().toISOString());
+      }
+      events.close();
+      moving.expected = { ...expected, again: again.id, deviating: deviating.id, older: older.id, switched: switched.id };
     });
     await withProject(async app => {
       await check('a task an earlier version opened again has no result any more, and the check before it counts', async () => {
         const { older, id } = moving.expected;
         const { designCheck, status } = await app.task(older);
         assert.deepEqual([status, designCheck, (await app.topic()).lastCheck.task], ['in-progress', null, id]);
+      });
+      await check('nor has one that an earlier version opened and completed again: the result is not of that completion', async () => {
+        const { again, id } = moving.expected;
+        const { designCheck, status } = await app.task(again);
+        assert.deepEqual([status, designCheck.result, designCheck.version, (await app.topic()).lastCheck.task], ['review', 'unchecked', null, id]);
+        assert.equal((await app.act(again, 'approve', { actor: 'user' })).task.designCheck.result, 'unchecked', 'also after it was approved');
       });
       await check('nor does it come to count again, with the status or with the topic', async () => {
         const { older, switched, id } = moving.expected;

@@ -277,8 +277,13 @@ function createDesignFeedback({ versions, reader, projectFound, tasks, limits = 
      */
     read(project, taskId, body, agent) {
       const value = body?.design;
-      const task = value === undefined || value === null ? null : tasks.get(project, taskId);
+      const task = tasks.get(project, taskId);
       if (!task) return null;
+      if (value === undefined || value === null) {
+        return task.design
+          ? { warnings: [`design is missing, so the result counts as unchecked: whoever completes a task that refers to a topic, here ${oneLine(task.design.topic)}, says with design: { result, version, scope?, note? } whether the result matches it.`] }
+          : null;
+      }
       try {
         return understand(project, task, value, agent);
       } catch (error) {

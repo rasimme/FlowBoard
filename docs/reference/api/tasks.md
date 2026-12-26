@@ -239,7 +239,8 @@ Whoever completes a task with a design topic says whether the result matches it
 [`complete`](#post-apiprojectsnametasksidcomplete):
 `"design": { "result", "version", "scope"?, "note"? }`.
 
-- `result` is `matches`, `deviates` or `unchecked`. Without `design` it is `unchecked`.
+- `result` is `matches`, `deviates` or `unchecked`. Without `design` it is `unchecked`,
+  and `warnings` names the missing field if the task has a topic.
 - `version` is the version the result was compared with.
 - `scope` is `task` (default), or `topic` for the check of the whole topic. That is a
   task of its own that refers to the topic; see `lastCheck` and `state` of a
@@ -300,8 +301,8 @@ result, scope, element?, at }`, which tells them from others. None of this is in
 project bundle: not `designCheck`, nor these comments and questions in its history.
 What a person answered stays, as a comment. So no topic is `checked` after an import,
 and no deviation is asked again. An earlier FlowBoard version ignores results:
-one it leaves on a task it opened, or gave another topic, does not count here, but it
-does if that version also completed the task again.
+one it leaves on a task it opened, or gave another topic, does not count here, also if
+that version completed the task again. Such a task is `unchecked`.
 
 ## Specs
 
@@ -501,6 +502,11 @@ Add a comment. Author may differ from current claimant — comments are not leas
 
 **Body:** `{"author": "<id>", "message": "<text>"}`
 **Response 200:** `{"ok": true, "comment": {<entry>}}`
+
+`kind: "question"` asks the user, `kind: "answer"` with `questionId` answers. An answer
+does not settle an open [deviation from a design topic](#design-result): it is saved as
+a plain comment, the question stays open, and the response says so in `warnings`. Such a
+question is settled with a [decision](design.md#post-apiprojectsnamedesigntopicidanswers).
 
 ### `GET /api/projects/:name/tasks/:id/comments`
 

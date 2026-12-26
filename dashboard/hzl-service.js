@@ -287,6 +287,17 @@ function _listedParentId(hzlTask, project, storedParentId) {
   return key?.startsWith(`${project}:`) ? key.slice(project.length + 1) : storedParentId;
 }
 
+// T-543-16: an earlier FlowBoard version keeps the result when it opens a task, and
+// does not know it when the task is completed again. So a result counts only if the
+// task was not open since: the events say that, whoever wrote them. They are asked for
+// the status of FlowBoard, because HZL has the same one for work and for review.
+function _checkOfLastCompletion(ulid, check) {
+  if (!check?.at) return check;
+  const opened = _eventsDb.prepare(`SELECT 1 FROM events WHERE task_id = ? AND +type = 'task_updated' AND timestamp > ?
+    AND json_extract(data, '$.new_value.flowboard.status') IN ('backlog', 'open', 'in-progress') LIMIT 1`).all(ulid, check.at);
+  return opened.length ? null : check;
+}
+
 // --- Convert a raw HZL task to FlowBoard format ---
 function _toFbTask(hzlTask, project) {
   const fb = hzlTask.metadata?.flowboard || {};
@@ -310,7 +321,7 @@ function _toFbTask(hzlTask, project) {
     // T-543-4: the task's own reference; _publicTask adds an inherited one.
     design: designReferences.ownReference(fb.design),
     // T-543-7: the result on the topic the task was completed with.
-    designCheck: designFeedback.currentCheck({ ...fb, status: fb.status || HZL_TO_FB[hzlTask.status] }),
+    designCheck: _checkOfLastCompletion(hzlTask.task_id, designFeedback.currentCheck({ ...fb, status: fb.status || HZL_TO_FB[hzlTask.status] })),
     created: fb.created || null,
     // T-379: when the task entered its current status (recency sort). Falls back
     // to created for legacy tasks predating the field.
