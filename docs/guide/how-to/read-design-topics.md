@@ -96,6 +96,21 @@ If the connection is lost, what you typed stays, and FlowBoard says that nobody 
 
 You can also ask your agent for a design topic. Or write a Markdown file yourself, name it `D-001-name.md` with the next free number, and upload it to `context/` on the Files page.
 
+## Plan tasks
+
+**Plan tasks** on the page of a topic has an agent compare the topic with its tasks and propose what is missing. It needs OpenClaw, and the agent works without tools: it can only answer. Nothing is created or changed before you confirm.
+
+The proposal lists new tasks and changes to tasks nobody has started. Each row says what the task is about, when it is done, which part of the topic it follows from and where it belongs. A change shows the title and description before and after. Tasks in progress are named below and stay as they are. Notices say what the agent did not get in full, and what of its answer FlowBoard left out.
+
+- Clear the box of what you do not want. A new subtask goes with its new main task, because it cannot exist without it. The button says what happens, such as **Create 2, update 1**.
+- **Request changes** takes your words and brings a new proposal. If the agent fails, your text is back and the proposal before it still counts.
+- A proposal often takes less than a minute. **Close** leaves the agent at work, and the button on the page shows how far it is: **Planning…**, then **Show proposal**. **Cancel** ends the agent and throws proposal and text away.
+- What you typed and chose stays when you close the dialog, open something else or reload the page, as long as the browser tab is open. A proposal ends when FlowBoard is restarted, and after 24 hours.
+- If topic or tasks changed after the proposal was made, FlowBoard writes nothing and names every place. **Make a new proposal** goes on from how they are now.
+- If the connection is lost while you confirm, FlowBoard says that nobody knows yet. Try again: nothing is created twice. **Cancel** first finds out what happened.
+
+If no agent can be asked, for example without OpenClaw or with a version that cannot run one without tools, the dialog says why and has a text to copy for your agent. The agent then shows you its proposal in the chat and creates tasks after you agree. Which agent is asked, and how long it may take, is [set for Specify](../../reference/env-vars.md).
+
 ## Discuss a topic with an agent
 
 **Discuss with agent** on the page of a topic prepares a message: the project, the topic with its file and current version, the titles of its open questions, and the addresses where the agent reads the topic and the rules for design topics. What you want to discuss you write yourself, at the end.
