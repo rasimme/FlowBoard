@@ -655,15 +655,18 @@ export function DashboardProvider({ children }) {
     });
   }, [dispatch]);
 
+  /** T-543-14: is this project on screen, and no other one on its way? For answers that come late. */
+  const staysIn = useCallback(project => window.appState?.viewedProject === project && !projectSwitchRef.current, []);
+
   // T-543-11: show something of a project, `patch` of the app state, in one step.
   // False if the project cannot be shown.
   const showIn = useCallback(async (project, patch) => {
-    if (window.appState?.viewedProject === project && !projectSwitchRef.current) {
+    if (staysIn(project)) {
       dispatch(patch);
       return true;
     }
     return (await viewProject(project, patch)) !== null;
-  }, [dispatch, viewProject]);
+  }, [dispatch, staysIn, viewProject]);
 
   // Open a topic from anywhere: at an element, or at the top.
   const showTopic = useCallback((project, topic, element = null) => {
@@ -859,12 +862,13 @@ export function DashboardProvider({ children }) {
     openTasksWithoutTopic,
     showIn,
     showTopic,
+    staysIn,
     watchDesign,
     openSpec,
     applyTelegramTheme: applyTelegramThemeImpl,
     haptic,
     hapticNotification,
-  }), [state, viewProject, activateProject, deactivateProject, switchTab, toggleSidebar, refreshProjectsOnly, refreshTasks, retryConnection, openDesign, openTasksWithoutTopic, showIn, showTopic, watchDesign, openSpec]);
+  }), [state, viewProject, activateProject, deactivateProject, switchTab, toggleSidebar, refreshProjectsOnly, refreshTasks, retryConnection, openDesign, openTasksWithoutTopic, showIn, showTopic, staysIn, watchDesign, openSpec]);
 
   return (
     <DashboardContext.Provider value={value}>

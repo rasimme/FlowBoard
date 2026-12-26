@@ -1,0 +1,183 @@
+import { useEffect, useRef, useState } from 'react';
+import Alert from '../Alert.jsx';
+import Button from '../Button.jsx';
+import Modal from '../Modal.jsx';
+import Textarea from '../Textarea.jsx';
+import { useDashboard } from '../../context/DashboardContext.jsx';
+import { readDesign, useDesignData } from '../../hooks/useDesignData.js';
+import { getAgentChat } from '../../utils/agentChat.js';
+import { copyText } from '../../utils/clipboard.js';
+import { showToast } from '../../utils/toast.js';
+import { discussionText } from '../../utils/topicDiscussion.mjs';
+
+const WHY = {
+  standalone: 'FlowBoard can start a conversation only inside OpenClaw.',
+  unsupported: 'This version of OpenClaw does not let FlowBoard start a conversation.',
+  disconnected: 'OpenClaw is not connected at the moment, so no conversation was started.',
+  'read-only': 'Your access to OpenClaw only allows reading, so no conversation was started.',
+  failed: 'OpenClaw did not confirm a new conversation. If its list has an empty one now, it is from here.',
+  slow: 'OpenClaw has not answered yet.',
+  unopened: 'The conversation was started but did not open. It is still empty.',
+};
+const SLOW_AFTER_MS = 20000;
+const UNOPENED_AFTER_MS = 6000;
+
+const addressOf = (project, topicId) => `/api/projects/${project}/design/${encodeURIComponent(topicId)}`;
+
+/** The text to copy. It is made from the topic as it is now, whatever the page shows. */
+function DiscussDialog({ project, topicId, stamp, why, conversation, onClose }) {
+  const { data, error, loading, reload } = useDesignData(addressOf(project, topicId), { stamp });
+  const [copied, setCopied] = useState(null);
+  const textRef = useRef(null);
+  const text = data && !error && !loading ? discussionText(project, data) : null;
+  useEffect(() => setCopied(null), [text]);
+
+  const copy = async () => {
+    const done = await copyText(text);
+    if (!done) textRef.current?.select();
+    setCopied(done);
+  };
+  return (
+    <Modal
+      open
+      size="lg"
+      title="Discuss with agent"
+      onClose={onClose}
+      actions={(
+        <>
+          <Button className="design-outline" variant="secondary" onClick={onClose}>Close</Button>
+          {conversation && <Button className="design-outline" variant="secondary" onClick={() => getAgentChat()?.show(conversation)}>Open the conversation</Button>}
+          <Button onClick={copy} disabled={!text}>Copy text</Button>
+        </>
+      )}
+    >
+      <div className="design-discuss">
+        {why && <p>{WHY[why]}</p>}
+        {error ? (
+          <Alert variant="error" title="The text cannot be prepared" action={<Button className="design-outline" variant="secondary" size="sm" onClick={reload} disabled={loading}>Try again</Button>}>
+            {error.code === 'TOPIC_NOT_FOUND' ? `${topicId} is not there any more.` : error.message}
+          </Alert>
+        ) : (
+          <>
+            <p>
+              {conversation ? 'Copy this text, open the conversation, paste it' : 'Copy this text into a conversation with your agent'}
+              {' '}and add at the end what you want to discuss.
+            </p>
+            {text === null
+              ? <p className="design-status" role="status">Preparing the text…</p>
+              : <Textarea ref={textRef} className="design-discuss-text" readOnly rows={14} value={text} aria-label="Text for your agent" />}
+          </>
+        )}
+        <p className="design-hint" role="status">
+          {copied && 'Copied.'}
+          {copied === false && 'Not copied: the browser refused. The text is selected, copy it yourself.'}
+        </p>
+      </div>
+    </Modal>
+  );
+}
+
+/**
+ * Starts a conversation about a topic (T-543-14): a new one with the text in its
+ * input field where the host has conversations, a text to copy everywhere else.
+ * Nothing is sent. Somebody who has gone elsewhere meanwhile stays there.
+ */
+export default function DiscussTopic({ project, topicId, stamp }) {
+  const { staysIn } = useDashboard();
+  const [opening, setOpening] = useState(false);
+  const [dialog, setDialog] = useState(null); // { why, conversation }
+  const attempt = useRef(null); // the one that may still open a conversation
+  const late = useRef(null); // the one the dialog has stopped waiting for
+
+  /** The attempt is over; `shown` is what the dialog says about it. */
+  const end = (shown) => {
+    clearTimeout(attempt.current?.timer);
+    attempt.current = null;
+    setOpening(false);
+    if (shown) setDialog({ conversation: null, ...shown });
+  };
+  useEffect(() => {
+    // The page is left. A browser can bring it back later as it was.
+    const left = () => {
+      if (!attempt.current?.opened) return;
+      end();
+      getAgentChat()?.left();
+    };
+    window.addEventListener('pagehide', left);
+    return () => {
+      window.removeEventListener('pagehide', left);
+      end();
+      late.current = null;
+    };
+  }, []);
+
+  const discuss = async () => {
+    if (attempt.current) return;
+    const chat = getAgentChat();
+    const refusal = chat ? chat.refusal() : 'standalone';
+    if (refusal) {
+      end({ why: refusal });
+      return;
+    }
+    const mine = { opened: false };
+    const waited = () => attempt.current === mine;
+    attempt.current = mine;
+    setOpening(true);
+    mine.timer = setTimeout(() => {
+      late.current = mine;
+      end({ why: 'slow' });
+    }, SLOW_AFTER_MS);
+
+    // The page can be out of date, so the text is made from a new answer.
+    const { data: topic } = await readDesign(addressOf(project, topicId));
+    if (!waited()) return;
+    if (!topic || !staysIn(project)) {
+      end(!topic && {}); // the dialog reads the topic too, and says what is wrong
+      return;
+    }
+    let conversation;
+    try {
+      conversation = await chat.start(`${project}/${topicId}`);
+    } catch {
+      if (waited() || late.current === mine) end({ why: 'failed' });
+      return;
+    }
+    if (late.current === mine) {
+      setDialog({ why: 'unopened', conversation });
+      return;
+    }
+    let left = false;
+    try {
+      left = waited() && staysIn(project) && chat.open(conversation, discussionText(project, topic));
+    } catch {
+      end({ why: 'unopened', conversation });
+      return;
+    }
+    if (left) {
+      clearTimeout(mine.timer);
+      mine.opened = true;
+      mine.timer = setTimeout(() => end({ why: 'unopened', conversation }), UNOPENED_AFTER_MS);
+      return;
+    }
+    if (waited()) end();
+    const told = `A conversation about ${topicId} was started but not opened, because you went on. It is empty.`;
+    if (!chat.tell(told)) showToast(told);
+  };
+
+  return (
+    <>
+      <Button className="design-outline" variant="secondary" onClick={discuss} aria-disabled={opening || undefined} aria-busy={opening || undefined}>
+        {opening ? 'Opening…' : 'Discuss with agent'}
+      </Button>
+      {dialog && (
+        <DiscussDialog
+          project={project}
+          topicId={topicId}
+          stamp={stamp}
+          {...dialog}
+          onClose={() => { late.current = null; setDialog(null); }}
+        />
+      )}
+    </>
+  );
+}

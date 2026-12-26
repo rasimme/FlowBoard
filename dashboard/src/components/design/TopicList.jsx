@@ -40,7 +40,7 @@ function TopicCard({ topic, counts, onOpen }) {
   );
 }
 
-function NoTopics({ onOpenFiles }) {
+function NoTopics({ onNewTopic, onOpenFiles }) {
   return (
     <div className="design-empty">
       <h2>No topics yet</h2>
@@ -49,10 +49,13 @@ function NoTopics({ onOpenFiles }) {
         and what was decided. Agents read it with their task.
       </p>
       <p>
-        To start one, ask your agent for a design topic. Or write a Markdown file yourself, name it
-        {' '}<code>D-001-name.md</code>, and upload it to <code>context/</code> under Files.
+        To start one, a title is enough, best with a goal. You can also ask your agent, or write a Markdown file yourself,
+        name it <code>D-001-name.md</code>, and upload it to <code>context/</code> under Files.
       </p>
-      <Button className="design-outline" variant="secondary" onClick={onOpenFiles}>Open Files</Button>
+      <div className="design-actions">
+        <Button onClick={onNewTopic}>New topic</Button>
+        <Button className="design-outline" variant="secondary" onClick={onOpenFiles}>Open Files</Button>
+      </div>
     </div>
   );
 }
@@ -70,7 +73,7 @@ function WithoutTopic({ count, onOpen }) {
   );
 }
 
-export default function TopicList({ project, list, returnTo, onOpenTopic, onOpenFiles, onOpenWithoutTopic }) {
+export default function TopicList({ project, list, returnTo, onOpenTopic, onNewTopic, onOpenFiles, onOpenWithoutTopic }) {
   const { data, error, loading, reload } = list;
   const scrollRef = useRef(null);
   const topics = useMemo(() => sortTopics(data?.topics || []), [data]);
@@ -106,7 +109,7 @@ export default function TopicList({ project, list, returnTo, onOpenTopic, onOpen
           </ul>
           <aside className="design-aside"><WithoutTopic count={without} onOpen={onOpenWithoutTopic} /></aside>
         </div>
-      ) : <NoTopics onOpenFiles={onOpenFiles} />}
+      ) : <NoTopics onNewTopic={onNewTopic} onOpenFiles={onOpenFiles} />}
     </ScrollArea>
   );
 }

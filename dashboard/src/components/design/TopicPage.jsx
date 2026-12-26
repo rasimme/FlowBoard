@@ -6,15 +6,16 @@ import { useAppState } from '../../context/AppStateContext.jsx';
 import { useDesignData } from '../../hooks/useDesignData.js';
 import { leaveScroll, useScrollMemory } from '../../hooks/useScrollMemory.js';
 import { copyText } from '../../utils/clipboard.js';
-import { copyablePath, dateOf, fileAction, isPending, pageSections, projectPath, readNotice, slug, stateSentence } from '../../utils/designTopics.mjs';
+import { copyablePath, dateOf, fileAction, isPending, pageSections, projectPath, readNotice, slug, stateSentence, withExplanations } from '../../utils/designTopics.mjs';
 import { lastChecked, tasksOfTopic } from '../../utils/designTasks.mjs';
 import { showToast } from '../../utils/toast.js';
 import ChangesDialog from './ChangesDialog.jsx';
+import DiscussTopic from './DiscussTopic.jsx';
 import KeepPlace from './KeepPlace.jsx';
 import StateMark from './StateMark.jsx';
 import { ImageDialog } from './TopicImage.jsx';
 import TopicTasks from './TopicTasks.jsx';
-import TopicSection, { TopicContext, TopicText } from './TopicSection.jsx';
+import TopicSection, { NotWritten, TopicContext, TopicText } from './TopicSection.jsx';
 
 const NOTICES_AT_FIRST = 3;
 // A goal is one or two sentences. A longer one is set as text, not as a headline.
@@ -230,27 +231,32 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
           )}
           {error && <Alert variant="warn" title="This page may be out of date" action={retry} className="mb-3">{error.message}</Alert>}
           <header className="design-topic-head">
-            <h1 ref={titleRef} tabIndex={-1} className={topic.goal ? '' : 'is-goal'}>{topic.title}</h1>
-            {topic.goal && <div className={`design-goal${headline ? ' is-headline' : ''}`}><TopicText text={topic.goal} /></div>}
-            <p className="design-meta">
-              <StateMark state={topic.state}>{stateSentence(topic)}</StateMark>
-              <span>{topic.version ? `Version ${topic.version}${date && `, ${date}`}` : 'Version not known at the moment'}</span>
-              <span>{topic.id}</span>
-              {checked && <button type="button" className="design-link is-quiet" onClick={() => setComparing(true)}>Compare with version {checked}</button>}
-            </p>
+            <div>
+              <h1 ref={titleRef} tabIndex={-1} className={topic.goal ? '' : 'is-goal'}>{topic.title}</h1>
+              {topic.goal && <div className={`design-goal${headline ? ' is-headline' : ''}`}><TopicText text={topic.goal} /></div>}
+              <p className="design-meta">
+                <StateMark state={topic.state}>{stateSentence(topic)}</StateMark>
+                <span>{topic.version ? `Version ${topic.version}${date && `, ${date}`}` : 'Version not known at the moment'}</span>
+                <span>{topic.id}</span>
+                {checked && <button type="button" className="design-link is-quiet" onClick={() => setComparing(true)}>Compare with version {checked}</button>}
+              </p>
+            </div>
+            {topic.file && <div className="design-actions"><DiscussTopic project={project} topicId={topicId} stamp={stamp} /></div>}
           </header>
           <div className="design-columns">
             <div className="design-sheet">
               {!topic.interpreted && <PlainText content={topic.content} />}
               {topic.interpreted && !sections.length && <p className="design-hint">Nothing but the title{topic.goal && ' and the goal'} is written yet.</p>}
-              {sections.map(section => (
-                <TopicSection
-                  key={section.id ?? ''}
-                  section={section}
-                  all={expanded.has(section.id)}
-                  onShowAll={() => setExpanded(before => new Set(before).add(section.id))}
-                />
-              ))}
+              {withExplanations(sections, topic).map(section => (section.explanation
+                ? <NotWritten key={`explained ${section.title}`} {...section} />
+                : (
+                  <TopicSection
+                    key={section.id ?? ''}
+                    section={section}
+                    all={expanded.has(section.id)}
+                    onShowAll={() => setExpanded(before => new Set(before).add(section.id))}
+                  />
+                )))}
             </div>
             <aside className="design-side">
               <TopicTasks tasks={tasks} version={latest} onOpenTask={openTask} />

@@ -95,6 +95,16 @@ function Element({ element }) {
   );
 }
 
+/** The place of a section nobody has written yet, and what belongs there (T-543-14). */
+export function NotWritten({ title, explanation }) {
+  return (
+    <section className="design-section is-not-written" data-not-written={title}>
+      <h2>{title}</h2>
+      <p>{explanation}</p>
+    </section>
+  );
+}
+
 /** Thousands of entries are possible; more than this many are shown on request. */
 export const SHOWN_AT_FIRST = 100;
 

@@ -19,10 +19,12 @@ import { createFeatureClient } from 'openclaw/plugin-sdk/feature-contract';
 import { contract } from '../contract.js';
 import { buildPageParams } from './lib/deep-link.js';
 import { createHostAddress } from './lib/host-address.js';
+import { createHostChat } from './lib/host-chat.js';
 import { createGatewayTransport } from './gateway-transport.js';
 import NeedsMeView from './views/NeedsMeView.jsx';
 import TaskPanelView from './views/TaskPanelView.jsx';
 import { mountDashboard } from '../../dashboard/src/mount.jsx';
+import { setAgentChat } from '../../dashboard/src/utils/agentChat.js';
 import { setApiTransport } from '../../dashboard/src/utils/apiFetch.js';
 import { setPageAddress } from '../../dashboard/src/utils/pageAddress.js';
 import { setLiveUpdates } from '../../dashboard/src/utils/liveUpdates.js';
@@ -57,6 +59,8 @@ function mountPage(container, context, transport, live, host) {
   container.replaceChildren(root);
   const address = createHostAddress((params, options) => host.navigation?.openPage?.({ id: PAGE_ID, params }, options), context);
   setPageAddress(address);
+  const chat = createHostChat(host, context);
+  setAgentChat(chat);
   setLiveUpdates(live);
 
   let handle = null;
@@ -71,12 +75,16 @@ function mountPage(container, context, transport, live, host) {
     },
   );
   return {
-    update: (next) => address.update(next),
+    update(next) {
+      address.update(next);
+      chat.update(next);
+    },
     dispose() {
       disposed = true;
       handle?.dispose();
       setLiveUpdates(null);
       setPageAddress(null);
+      setAgentChat(null);
       // The widget and the panel outlive the page and share the transport.
       setApiTransport(transport);
       root.remove();

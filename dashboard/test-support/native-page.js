@@ -12,6 +12,10 @@
  * current one, and every change of the address, also by the back button, updates
  * the page with the parameters as `props`. In the page, `hostPage` can send an
  * update without a change, and take the page off the screen and mount it again.
+ *
+ * It has conversations like the Control UI (T-543-14): `hostChat` holds what the
+ * page asked for and can answer in another way. The address of one leads to a
+ * page with an input field that takes `?draft=` over and removes it.
  */
 
 const assert = require('node:assert/strict');
@@ -65,11 +69,23 @@ async function pageHost(dir, dashboard) {
   const script = `import plugin from '/index.js';
 const pages = {};
 const none = () => () => {};
+const hostChat = window.hostChat = {
+  basePath: '', selectedId: null, defaultId: 'main', canWrite: true, connected: true,
+  created: [], opened: [], toasts: [],
+  answer: ({ agentId = 'main' }) => 'agent:' + agentId + ':dashboard:' + crypto.randomUUID(),
+};
 const host = {
   pluginId: 'flowboard',
+  get basePath() { return hostChat.basePath; },
+  sessions: {
+    selectedKey: 'agent:main:main',
+    create: async (params) => { hostChat.created.push(params); return hostChat.answer(params); },
+    open: (session) => { hostChat.opened.push(session); },
+  },
+  agents: { get selectedId() { return hostChat.selectedId; }, get defaultId() { return hostChat.defaultId; } },
   request: async (method, params) => (await fetch('/gateway', { method: 'POST', body: JSON.stringify({ method, params }) })).json(),
   ui: { registerNavigation: none, registerPage: page => { pages[page.id] = page; return () => {}; }, registerWidget: none, registerPanel: none },
-  connection: { connected: true },
+  connection: { get connected() { return hostChat.connected; }, get canWrite() { return hostChat.canWrite; } },
   subscribe: none,
   navigation: {
     openPage({ id, params = {} }, { replace = false, preserveSearch = false } = {}) {
@@ -88,12 +104,21 @@ const update = () => view?.update(context());
 addEventListener('popstate', update);
 window.hostPage = {
   update,
+  present: presented => view.update({ ...context(), presented }),
+  host,
   open: params => host.navigation.openPage({ id: 'flowboard', params }),
   leave() { view.dispose(); view = null; },
   mount() { view = pages.flowboard.mount(document.getElementById('page'), context()); },
 };
 plugin.activate(host);
 window.hostPage.mount();`;
+  const chat = `const url = new URL(location.href);
+const field = document.querySelector('textarea');
+field.value = url.searchParams.get('draft') || '';
+field.focus();
+url.searchParams.delete('draft');
+history.replaceState({}, '', url);
+document.body.dataset.ready = 'true';`;
   return listen((req, res) => {
     const send = (type, body) => {
       // Like the Control UI, the page may load images from any https address,
@@ -115,6 +140,8 @@ window.hostPage.mount();`;
     }
     if (req.url === '/index.js') return send('text/javascript', fs.readFileSync(path.join(dir, 'index.js')));
     if (req.url === '/index.css') return send('text/css', fs.readFileSync(path.join(dir, 'index.css')));
+    if (req.url === '/chat.js') return send('text/javascript', chat);
+    if (/^(?:\/[\w-]+)?\/chat\//.test(req.url)) return send('text/html', '<!doctype html><meta charset="utf-8"><title>Chat</title><textarea aria-label="Message"></textarea><script type="module" src="/chat.js"></script>');
     if (req.url === '/host.js') return send('text/javascript', script);
     if (req.url.startsWith('/?') || req.url === '/') return send('text/html', html(new URL(req.url, 'http://host').searchParams.get('theme')));
     res.writeHead(404);
