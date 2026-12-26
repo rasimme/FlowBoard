@@ -7,11 +7,10 @@ import { LeftAnswers, OfTopic, PointDialog, useLeftAnswers, useSettled } from '.
 const AT_FIRST = 5;
 const MORE = 100;
 
-
 /**
  * What waits in all topics of a project, for `Waiting` and `WaitingHint`. `data` is the
- * answer of the design list. `sentence` is empty if nothing waits, `nothing` says so then: a
- * topic that could not be read may have something, so it is named.
+ * answer of the design list. `sentence` is empty if nothing waits, `nothing` says so then. A
+ * topic that could not be read may have something, so `unread` names it in every case.
  */
 export function useWaiting(project, data) {
   const { needs, assumed } = useMemo(() => waitingIn(data || {}), [data]);
@@ -21,17 +20,18 @@ export function useWaiting(project, data) {
     return [...needs, ...assumed].some(point => point.topic === topic && point.key === key);
   }, [data, needs, assumed]);
   const left = useLeftAnswers(project, isThere).length;
-  const unread = (data?.topics || []).filter(({ interpreted }) => !interpreted).length;
-  const nothing = unread ? `Nothing known is waiting. ${countOf(unread, 'topic')} could not be read.` : 'Nothing is waiting for you.';
-  return { needs, assumed, isThere, sentence: waitingSentence({ needs, assumed, left }), nothing };
+  const unreadCount = (data?.topics || []).filter(({ interpreted }) => !interpreted).length;
+  const unread = unreadCount ? ` ${countOf(unreadCount, 'topic')} could not be read.` : '';
+  const nothing = unread ? `Nothing known is waiting.${unread}` : 'Nothing is waiting for you.';
+  return { needs, assumed, isThere, sentence: waitingSentence({ needs, assumed, left }), nothing, unread };
 }
 
 /** On a narrow window the topics come first: this says above them what waits, and leads there. */
-export function WaitingHint({ waiting: { sentence, nothing }, onGo }) {
+export function WaitingHint({ waiting: { sentence, nothing, unread }, onGo }) {
   if (!sentence) return <p className="design-waits">{nothing}</p>;
   return (
     <button type="button" className="design-waits" onClick={onGo}>
-      <span><strong>Waiting for you:</strong> {sentence}</span>
+      <span><strong>Waiting for you:</strong> {sentence}{unread && `.${unread}`}</span>
       <ArrowDown size={16} aria-hidden="true" />
     </button>
   );
@@ -54,7 +54,7 @@ function Row({ title, points, age, onOpen, ...rest }) {
  * narrow window, below it: "Needs you" and "Assumed by agents". `waiting` is from useWaiting.
  */
 export default function Waiting({ project, waiting, onChanged, onOpenTopic, onOpenTask }) {
-  const { needs, assumed, isThere, sentence, nothing } = waiting;
+  const { needs, assumed, isThere, sentence, nothing, unread } = waiting;
   const [shown, setShown] = useState(AT_FIRST);
   const [chosen, setChosen] = useState(null);
   const headingRef = useRef(null);
@@ -80,9 +80,9 @@ export default function Waiting({ project, waiting, onChanged, onOpenTopic, onOp
       {/* On a narrow window the hint says already that nothing waits. It stays while somebody is here. */}
       <section className={`design-aside-part${sentence || isHere || settledHere.current ? '' : ' is-said-above'}`} aria-label="Needs you">
         <h2 ref={headingRef} tabIndex={-1}>Needs you</h2>
-        {needs.length > 0 && <p className="design-hint">Only you can settle these. Select one to answer.</p>}
+        {needs.length > 0 && <p className="design-hint">These need your answer. Select one.{unread}</p>}
         <LeftAnswers project={project} isThere={isThere} heading="h3" />
-        {!needs.length && <p className="design-hint">{sentence ? 'No deviations and no questions.' : nothing}</p>}
+        {!needs.length && <p className="design-hint">{sentence ? `No deviations and no questions${unread ? ` known.${unread}` : '.'}` : nothing}</p>}
         {needs.length > 0 && (
           <ul className="design-waiting-list">
             {needs.slice(0, shown).map(point => (

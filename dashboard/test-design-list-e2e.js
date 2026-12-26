@@ -192,7 +192,7 @@ function firstLook(d, view, s, { narrow }) {
       await list(s.busy);
       const says = () => page.$$eval('.design-aside-part', nodes => nodes.map(node => [...node.querySelectorAll('h2, h2 + p')].map(part => part.textContent)));
       assert.deepEqual(await says(), [
-        ['Needs you', 'Only you can settle these. Select one to answer.'],
+        ['Needs you', 'These need your answer. Select one.'],
         ['Assumed by agents', 'Agents use these until you confirm or change them.'],
       ]);
       await list(s.quiet);
@@ -212,6 +212,12 @@ function firstLook(d, view, s, { narrow }) {
       assert.deepEqual(shown, ['Nothing known is waiting. 1 topic could not be read.']);
       assert.equal(await page.$(HINT), null);
       assert.equal(await page.$('.design-left'), null);
+      // Something else waits: the topic nobody could read is named all the same.
+      s.write(s.fresh, 'D-002-members', '# Members\n\nA goal.\n\n## Assumptions\n\n- Nobody pays.\n');
+      await list(s.fresh);
+      await d.has('.design-aside', '1 assumption to confirm');
+      assert.equal(await page.$eval('.design-aside-part h2 + p', node => node.textContent), 'No deviations and no questions known. 1 topic could not be read.');
+      if (narrow) assert.equal(await hint(), 'Waiting for you: 1 assumption to confirm. 1 topic could not be read.');
       s.write(s.fresh, 'D-001-loans', loans);
       await list(s.fresh);
       await d.click(ROW, 'Who may extend a loan?');
