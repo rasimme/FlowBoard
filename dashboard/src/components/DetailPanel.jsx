@@ -22,6 +22,7 @@ import { isActivelyClaimed, ownerLabel } from '../utils/formatting.js';
 import { buildRoutableAgentRows } from '../utils/activeAgents.js';
 import { getTasks, replaceTasks } from '../state/appStateBridge.mjs';
 import { getState } from '../state/appStore.mjs';
+import { staysOpen } from '../state/pageHistory.mjs';
 import { applyTaskResponse, patchTask } from '../state/taskState.mjs';
 import { apiJson as apiFetch } from '../utils/apiFetch.js';
 import { fetchTasksForProject } from '../utils/dashboardApi.js';
@@ -634,6 +635,13 @@ export default function DetailPanel() {
     }
     return result;
   }
+
+  // The ways out of the design section. As with the back button, text that is not
+  // saved keeps the panel open; nothing opens behind it, where nobody would see it.
+  const unlessUnsaved = go => (...where) => {
+    if (unsaved) showToast(staysOpen(taskId), 'warn');
+    else go(...where);
+  };
 
   // The topic opens where the panel was; the back button leads to both again.
   function openTopic(topic, element) {
@@ -1593,8 +1601,8 @@ export default function DetailPanel() {
                 task={task}
                 parentDesign={(task.parentId && getTasks().find(t => t.id === task.parentId)?.design) || null}
                 dialogOpen={designDialogOpen}
-                onOpenTopic={openTopic}
-                onOpenTask={navigateToTask}
+                onOpenTopic={unlessUnsaved(openTopic)}
+                onOpenTask={unlessUnsaved(navigateToTask)}
                 onSave={saveDesign}
               />
             </Suspense>

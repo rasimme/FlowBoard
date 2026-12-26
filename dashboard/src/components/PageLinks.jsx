@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useDashboard } from '../context/DashboardContext.jsx';
 import { restoreScroll, scrollKept, scrollToKeep } from '../hooks/useScrollMemory.js';
 import { dispatch, getState } from '../state/appStore.mjs';
-import { addressOf, createPageHistory, placeOf, taskOnScreen, topicKey, topicOnScreen } from '../state/pageHistory.mjs';
+import { addressOf, createPageHistory, placeOf, staysOpen, taskOnScreen, topicKey, topicOnScreen } from '../state/pageHistory.mjs';
 import { getPageAddress } from '../utils/pageAddress.js';
 import { readPageParams, TASK_PARAM } from '../utils/pageLink.mjs';
 import { showToast } from '../utils/toast.js';
@@ -64,7 +64,7 @@ export default function PageLinks() {
   function showTask(id) {
     const { openTask: open, viewedProject: project } = getState();
     if (open?.unsaved && open.project === project) {
-      if (id && id !== open.id) showToast(`${open.id} stays open: it has text that is not saved.`, 'warn');
+      if (id && id !== open.id) showToast(staysOpen(open.id), 'warn');
     } else if (id) window.openTaskDetail?.(id);
     else if (open) dispatch({ openTask: null });
   }
