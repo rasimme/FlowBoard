@@ -38,9 +38,13 @@ prevents. Tasks lie in two databases, the events and what is read from them.
 6. **The same transaction notes what the plan made** (`design_plans`). A repeated
    confirmation finds that note, also after a restart, and creates nothing.
 7. **The events are committed first and count.** The note names its events. If the
-   second commit did not happen, they are applied from there: at once, or at the next
-   start.
-8. **Plans live in memory only.** They are limited in number and age, and end with
+   second commit did not happen, they are applied from there: at once, before the next
+   plan is written, or at the next start. What changed since counts: later changes of
+   the same tasks are applied once more after them.
+8. **A main task takes no begun work along.** If a plan moves it to another version,
+   subtasks that show its reference and are being worked on or finished get the old
+   one as their own first, in the same transaction. Those nobody has begun follow it.
+9. **Plans live in memory only.** They are limited in number and age, and end with
    the server. Nothing is lost by it but a proposal.
 
 ## Consequences
@@ -57,7 +61,15 @@ prevents. Tasks lie in two databases, the events and what is read from them.
     Tasks can then be missing, or be shown without their events.
   - If the second commit fails and cannot be made up for, for example on a full disk,
     the tasks are saved but cannot be used until the next request about the plan or
-    the next start completes them. The answer says so (`PLAN_NOT_FINISHED`).
+    the next start completes them. The answer says so (`PLAN_NOT_FINISHED`). Until
+    then changing a new task fails, and a changed one shows its old text. If its
+    status, claim or reference changes in this time, it keeps the older version of
+    the topic, because FlowBoard writes these fields together; whoever takes it sees
+    the difference. A new subtask whose main task was deleted in this time appears
+    below the deleted one.
+  - If `flowboard-cache.db` is missing or from before the first plan, nothing is
+    completed: these tasks would be a small part of what it lacks. The log says so,
+    and the files are restored as a pair, as `docs/project-mode/hzl.md` describes.
   - The policy ledger is a file. Entries for tasks that were taken back stay in it.
   - A file that is edited in the moment between the check and the commit is a new
     version. The tasks refer to the one they were planned for, and whoever takes them

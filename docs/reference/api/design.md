@@ -275,7 +275,7 @@ A plan belongs to its project and topic. It is kept in memory: up to 10 per proj
 - A row creates a task or updates one (`action`). `doneWhen` becomes the section "Done when" at the end of its description; `description` is without it. `before` is the whole description there was.
 - `place` is the part of the topic the row follows from; `kind` is `goal`, `section`, `element`, or `null` if the topic has no such part.
 - `parent` is the main task of a new one: `{ task, title }` for an existing task, `{ row, title }` for another new row, or `null`.
-- `notices` of a row are for whoever chooses, such as that a task has a spec, which is not changed.
+- `notices` of a row are for whoever chooses, such as that a task has a spec, which is not changed, or that sections below the old "Done when" go with it.
 - `running` are tasks somebody works on with an older version. They are never changed.
 - `notices` of the proposal: `request` if the agent got something shortened or not at all, `left-out` for each entry of its answer that was not used, with the reason.
 
@@ -313,7 +313,7 @@ Create and change the tasks of the chosen rows: `{ "rows": ["1.1", "1.2"] }`. Al
 
 - `task` is the whole task as it is now, `null` if it is gone since.
 - New tasks are in `backlog` and refer to the topic in the version of the proposal; a subtask whose main task does so inherits it. They have the priority of their main task, or `medium`. No specs are written.
-- Of an existing task only title, description and `design.version` change. A subtask that inherits its reference follows its main task if that is changed too; otherwise it gets a reference of its own.
+- Of an existing task only title, description and `design.version` change. A subtask that inherits its reference follows its main task if that is changed too; otherwise it gets a reference of its own. If a main task gets another version, its subtasks that are being worked on or finished keep theirs, as a reference of their own; those nobody has begun follow it.
 - **Sending a request again is safe**, also at the same time, after a lost answer or a restart: nothing is created twice, and the answer has `repeated: true`.
 - If the process ends while it writes, nothing is there afterwards, or all of it. What remains is in [ADR-0051](../../adr/0051-plans-are-confirmed-in-one-step.md#consequences).
 

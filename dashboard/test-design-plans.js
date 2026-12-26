@@ -141,9 +141,35 @@ async function answers() {
   await check('the acceptance is the section “Done when” of the description, once', () => {
     assert.equal(describeTask({ description: 'Text.', doneWhen: ['a', 'b'] }), 'Text.\n\n## Done when\n\n- a\n- b');
     assert.match(describeTask({ description: 'x\n```\ncode', doneWhen: ['a'] }), /code\n```\n\n## Done when\n/);
-    assert.equal(withoutDoneWhen('A\n\n## Done when\n\n- x\n\n### More\n\ny\n\n## Next\n\nB'), 'A\n\n\n## Next\n\nB'.replace('\n\n\n', '\n\n'));
-    assert.equal(withoutDoneWhen('```\n## Done when\n```'), '```\n## Done when\n```');
+    assert.deepEqual(withoutDoneWhen('A\n\n## Done when\n\n- x\n\n### More\n\ny\n\n## Next\n\nB'), { text: 'A\n\n## Next\n\nB', below: ['More'] });
+    assert.deepEqual(withoutDoneWhen('```\n## Done when\n```'), { text: '```\n## Done when\n```', below: [] });
+    assert.equal(withoutDoneWhen('A\n#  \tDone  When \t : ##\n- x').text, 'A');
     assert.equal(read([entry({ description: 'A.\n\n## Done When:\n- old' })], []).rows[0].description, 'A.');
+  });
+  await check('sections that go with “Done when” are named, also where the description stays', () => {
+    const given = task('T-1', { description: 'Mine.\n\n# Done when\n\n- old\n\n## Contact\n\nAsk at the counter.' });
+    const { rows: [row] } = read([entry({ change: 'T-1', description: null })], [given]);
+    assert.equal(row.description, 'Mine.');
+    assert.match(row.notices.join(), /“Done when” of the description is replaced, and “Contact” below it/);
+    assert.deepEqual(read([entry({ description: 'A.\n\n## Done when\n\n- x\n\n## Next\n\nB' })], []).rows[0].notices, []);
+  });
+  await check('a prepared text does not keep the server busy: seconds would be far too long, it takes milliseconds', () => {
+    const gap = ' '.repeat(4000);
+    const started = performance.now();
+    read([entry({ title: `x${gap}y`, description: `# done when${gap}x`, doneWhen: [`- [ ]${gap}x`], place: `#${gap}x` }), entry({ key: 'n2', description: `# done when${gap}:${gap}#${gap}x` }), entry({ key: 'n3', change: `T${gap}x`, parent: `T${gap}x` })], []);
+    const huge = 'word \n'.repeat(500000);
+    const { rows, notices } = read([entry({ description: huge }), entry({ key: 'n2', title: 'Other', doneWhen: Array(200000).fill('x') }), entry({ key: huge, title: 'Third', place: huge })], []);
+    assert.ok(performance.now() - started < 5000, `${performance.now() - started} ms`);
+    assert.deepEqual(rows.map(({ title }) => title), ['Third']);
+    assert.match(notices.join(), /4000 characters.*too long a list/);
+    const mostlyDone = `A.\n\n## Done when\n\n${'- x\n'.repeat(6000)}`;
+    assert.equal(read([entry({ description: mostlyDone })], []).rows.length, 0, 'its length is looked at before anything else');
+  });
+  await check('what nobody can see is taken out, and emoji stay', () => {
+    const hidden = String.fromCodePoint(0xE0001, 0xE0041, 0xE007F, 0x61C, 0xAD, 0x200B, 0x202E);
+    const family = '\u{1F469}\u200D\u{1F467} a\u200Cb';
+    const { rows: [row] } = read([entry({ title: `T${hidden}itle ${family}`, description: `De${hidden}sc ${family}`, doneWhen: [`Do${hidden}ne ${family}`], place: `Re${hidden}turn list` })], []);
+    assert.deepEqual([row.title, row.description, row.doneWhen, row.place.id], [`Title ${family}`, `Desc ${family}`, [`Done ${family}`], 'return-list']);
   });
   await check('an answer of another form is none', () => {
     for (const wrong of [{}, { tasks: {} }, { tasks: ['x'] }, { tasks: [null] }, { tasks: [entry(), entry()] }]) assert.ok(whatIsWrong(wrong), JSON.stringify(wrong));
@@ -180,6 +206,12 @@ async function answers() {
     assert.match(change({}, {}, { isUnchanged: () => false }).notices[0], /while the agent planned/);
     assert.match(change({}, {}, { whole: new Set() }).notices[0], /too long for the request/);
     assert.match(read([entry({ change: 'T-1' }), entry({ key: 'n2', change: 'T-1' })], [task('T-1')]).notices[0], /second change/);
+    let nested = [];
+    for (let i = 0; i < 50000; i++) nested = [nested];
+    for (const strange of [{ toString: 1 }, nested, true]) {
+      const { rows, notices } = read([entry({ change: strange }), entry({ key: 'n2' })], [task('T-1')]);
+      assert.deepEqual([rows.length, notices], [1, ['A change was left out: it does not name the task it is about.']]);
+    }
   });
   await check('a change shows what was there, what is different, and keeps a description the agent leaves out', () => {
     const given = task('T-1', { description: 'Mine.\n\n## Done when\n\n- old', design: { topic: 'D-001', version: 1, element: 'gone' }, specFile: 'specs/x.md' });
@@ -406,6 +438,50 @@ async function confirming() {
       }
       await app.write('### Due today', '### Return list');
     });
+    await check('a main task gets a new version: subtasks that were begun or finished keep theirs, the others follow', async () => {
+      const inherit = async (title, status) => (await add({ title, design: undefined, parentId: main.id, status: 'open' }).then(made => (status ? edit(made.id, { status }).then(() => made) : made))).id;
+      const main = await add({ title: 'Main with subtasks', design: { topic: 'D-001', element: 'return-list' }, status: 'open' });
+      const ids = { begun: await inherit('Begun', 'in-progress'), done: await inherit('Done already', 'done'), review: await inherit('In review', 'review'), open: await inherit('Not begun') };
+      await edit(main.id, { status: 'open' });
+      const { version: old } = main.design;
+      const { version } = await app.write('All that is due', 'Whatever is due');
+      app.answers(entry({ change: main.id, title: 'Main, changed' }), entry({ key: 'n2', change: ids.open, title: 'Not begun, changed' }));
+      const proposed = await plan();
+      assert.match(proposed.proposal.running.find(({ id }) => id === ids.begun).message, new RegExp(`stays on version ${old};`));
+      assert.equal((await confirm(proposed)).status, 200);
+      for (const name of ['begun', 'done', 'review']) assert.deepEqual((await task(ids[name])).design, { topic: 'D-001', version: old, element: 'return-list', pinned: false }, name);
+      assert.deepEqual((await task(ids.open)).design, { topic: 'D-001', version, element: 'return-list', pinned: false, inheritedFrom: main.id });
+      const { assignment } = await ok('POST', `/projects/p/tasks/${ids.begun}/claim`, { agent: 'worker' });
+      assert.deepEqual([assignment.design.changes.from, assignment.design.changes.to], [old, version], 'whoever takes it sees the difference');
+      await app.write('Whatever is due', 'All that is due');
+    });
+    await check('a new subtask of a main task with an older version has a reference of its own', async () => {
+      const main = await add({ title: 'Older main task' });
+      const { version } = await app.write('All that is due', 'All of what is due');
+      app.answers(entry({ title: 'Newer subtask', parent: main.id }));
+      const { body } = await confirm(await plan());
+      assert.deepEqual([body.created[0].task.design, (await task(main.id)).design.version], [{ topic: 'D-001', version, pinned: false }, main.design.version]);
+      await app.write('All of what is due', 'All that is due');
+    });
+    await check('a confirmed plan is not found through another project or topic', async () => {
+      await ok('POST', '/projects', { name: 'other' });
+      for (const project of ['p', 'other']) await ok('POST', `/projects/${project}/design`, { title: 'Members' });
+      app.answers(entry({ title: 'Only for D-001' }));
+      const proposed = await plan();
+      await confirm(proposed);
+      for (const elsewhere of ['/projects/p/design/D-002/plans', '/projects/other/design/D-001/plans']) {
+        assert.equal((await api('GET', `${elsewhere}/${proposed.id}`)).status, 404);
+        assert.equal((await api('POST', `${elsewhere}/${proposed.id}/confirm`, { rows: ['1.1'] })).status, 404);
+      }
+    });
+    await check('a newer version counts as another one, also with the same text again', async () => {
+      app.answers(entry({ title: 'Between two versions' }));
+      const proposed = await plan();
+      await app.write('All that is due', 'Something else');
+      const { version } = await app.write('Something else', 'All that is due');
+      const { status, body } = await confirm(proposed);
+      assert.deepEqual([status, body.conflicts.map(({ kind, from, to }) => [kind, from, to])], [409, [['topic', proposed.proposal.version, version]]]);
+    });
     await check('a subtask without its main task is refused', async () => {
       app.answers(entry({ key: 'a', title: 'Main one' }), entry({ key: 'b', title: 'Below it', parent: 'a' }));
       const before = await state();
@@ -525,6 +601,9 @@ async function interrupted() {
   await withPlans(async (app) => {
     const { add, plan, state, confirm, tasks, edit, ok } = app;
     const { id } = await add();
+    const begun = await add({ title: 'Begun below', design: undefined, parentId: id });
+    await edit(begun.id, { status: 'in-progress' });
+    await edit(id, { status: 'open' });
     const bystander = await add({ title: 'Of somebody else', design: undefined });
     await app.write('fourteen', 'ten');
     app.answers(...rows(id));
@@ -577,10 +656,135 @@ async function interrupted() {
       const made = body.created[1].id;
       await edit(made, { description: 'Goes on.' });
       await ok('POST', `/projects/p/tasks/${made}/claim`, { agent: 'worker' });
-      assert.deepEqual((await tasks()).map(({ title }) => title).sort(), ['Changed', 'First new', 'Of somebody else', 'Second new']);
+      assert.deepEqual((await tasks()).map(({ title }) => title).sort(), ['Begun below', 'Changed', 'First new', 'Of somebody else', 'Second new']);
       assert.equal((await confirm(proposed)).body.repeated, true);
     });
   }, { faultFile });
+
+  // The second database can take everything but the mark, so that neither the commit nor
+  // completing it works, and life goes on.
+  await withPlans(async (app) => {
+    const { ok, add, edit, api, plan, confirm } = app;
+    const act = (id, action, body = {}) => ok('POST', `/projects/p/tasks/${id}/${action}`, { agent: 'worker', ...body });
+    const other = new Database(app.cacheDbPath);
+    other.exec(`CREATE TABLE commit_target (id INTEGER PRIMARY KEY); CREATE TABLE commit_probe (id INTEGER REFERENCES commit_target(id) DEFERRABLE INITIALLY DEFERRED)`);
+    const block = () => other.exec("CREATE TRIGGER no_mark AFTER INSERT ON hzl_local_meta WHEN NEW.key = 'design_plans.last_event' BEGIN INSERT INTO commit_probe VALUES (1); END");
+    const unblock = () => other.exec('DROP TRIGGER no_mark');
+    const log = () => other.prepare("SELECT (SELECT count(*) FROM task_comments) || '/' || (SELECT count(*) FROM task_checkpoints) || '/' || (SELECT count(*) FROM task_search) AS n").all()[0].n;
+    try {
+      await check('a plan that is completed late overwrites nothing that happened since, and nothing is there twice', async () => {
+        await ok('POST', '/projects', { name: 'away' });
+        const names = ['quiet', 'titled', 'finished', 'taken', 'released', 'talked', 'moved', 'deleted'];
+        const ids = {};
+        for (const name of names) ids[name] = (await add({ title: name })).id;
+        const { version } = await app.write('fourteen', 'ten');
+        app.answers(...names.map(name => entry({ key: name, change: ids[name], title: `${name} by the plan` })), entry({ key: 'n', title: 'New main' }), entry({ key: 'm', title: 'New below', parent: 'n' }));
+        const proposed = await plan();
+        app.answers(entry({ title: 'Of a later plan' }));
+        const later = await plan();
+        block();
+        const first = await confirm(proposed);
+        assert.deepEqual([first.status, first.body.code], [503, 'PLAN_NOT_FINISHED']);
+
+        await edit(ids.titled, { title: 'By a person' });
+        await edit(ids.finished, { status: 'done' });
+        await act(ids.taken, 'claim');
+        await act(ids.released, 'claim');
+        await act(ids.released, 'release');
+        await act(ids.talked, 'comment', { message: 'Hello.' });
+        await act(ids.talked, 'claim');
+        await act(ids.talked, 'checkpoint', { message: 'Half way.' });
+        await act(ids.moved, 'move', { toProject: 'away' });
+        await ok('DELETE', `/projects/p/tasks/${ids.deleted}`);
+        const all = async () => ['p', 'away'].reduce(async (sum, name) => [...await sum, ...(await ok('GET', `/projects/${name}/tasks?includeArchived=true`)).tasks], []);
+        const before = new Map((await all()).map(task => [task.title.split(' ')[0], task]));
+        const counted = log();
+        const second = await confirm(later);
+        assert.deepEqual([second.status, second.body.code], [503, 'PLAN_NOT_SAVED'], 'one after the other');
+        unblock();
+
+        const again = await confirm(proposed);
+        assert.deepEqual([again.status, again.body.repeated], [200, true], JSON.stringify(again.body).slice(0, 300));
+        const now = await all();
+        const at = name => now.find(({ id, title }) => id === ids[name] || title.startsWith(name));
+        const kept = ({ status, agent, claimedAt, leaseUntil, checkpointCount, trashedAt, completed, enteredStatusAt }) => ({ status, agent, claimedAt, leaseUntil, checkpointCount, trashedAt, completed, enteredStatusAt });
+        for (const name of ['finished', 'taken', 'released', 'talked']) {
+          assert.deepEqual([kept(at(name)), at(name).title], [kept(before.get(name)), `${name} by the plan`], name);
+          assert.deepEqual(at(name).design, before.get(name).design, name);
+        }
+        assert.deepEqual([at('quiet').title, at('quiet').design.version, now.find(({ id }) => id === ids.titled).title], ['quiet by the plan', version, 'By a person']);
+        const { tasks: away } = await ok('GET', '/projects/away/tasks');
+        assert.deepEqual([away.map(({ title, design }) => [title, design]), now.find(({ id }) => id === ids.deleted).status], [[['moved by the plan', null]], 'archived'], 'as after every restart');
+        const [main, below] = ['New main', 'New below'].map(title => now.filter(task => task.title === title));
+        assert.deepEqual([main.length, below.length, below[0].parentId], [1, 1, main[0].id]);
+        const [comments, checkpoints, search] = counted.split('/').map(Number);
+        assert.equal(log(), `${comments}/${checkpoints}/${search + 2}`);
+        const { comments: said } = await ok('GET', `/projects/p/tasks/${ids.talked}/comments`);
+        assert.equal(said.filter(({ message }) => message === 'Hello.').length, 1);
+
+        const last = await confirm(later);
+        assert.deepEqual([last.status, last.body.conflicts.map(({ kind }) => kind)], [409, ['new-task', 'new-task']], 'the tasks of the first one count');
+      });
+      await check('before that, the tasks it made refuse a change instead of losing it', async () => {
+        app.answers(entry({ title: 'In between' }));
+        const proposed = await plan();
+        block();
+        await confirm(proposed);
+        const made = (await app.tasks()).find(({ title }) => title === 'In between');
+        const events = () => new Database(app.dbPath).prepare('SELECT count(*) AS n FROM events').all()[0].n;
+        const count = events();
+        const tried = [await api('PUT', `/projects/p/tasks/${made.id}`, { title: 'Mine' }), await api('POST', `/projects/p/tasks/${made.id}/claim`, { agent: 'worker' }), await api('POST', `/projects/p/tasks/${made.id}/comment`, { author: 'human', message: 'x' })];
+        assert.ok(tried.every(({ status }) => status >= 400), JSON.stringify(tried.map(({ status }) => status)));
+        assert.equal(events(), count, 'no event without its task');
+        const { id: below } = await add({ title: 'Below it', design: undefined, parentId: made.id });
+        unblock();
+        assert.equal((await confirm(proposed)).status, 200);
+        assert.deepEqual([(await app.task(below)).parentId, (await app.task(made.id)).subtaskIds], [made.id, [below]]);
+        await edit(made.id, { title: 'Mine' });
+      });
+      await check('a new subtask whose main task was deleted meanwhile is there once, below the deleted one; moving that is refused', async () => {
+        const [gone, stays] = [await add({ title: 'Main to delete', design: undefined }), await add({ title: 'Main to move', design: undefined })];
+        app.answers(entry({ title: 'Below deleted', parent: gone.id }), entry({ key: 'n2', title: 'Below moved', parent: stays.id }));
+        const proposed = await plan();
+        block();
+        await confirm(proposed);
+        await ok('DELETE', `/projects/p/tasks/${gone.id}?mode=keep-children`);
+        assert.ok((await api('POST', `/projects/p/tasks/${stays.id}/move`, { toProject: 'away' })).status >= 400);
+        unblock();
+        assert.equal((await confirm(proposed)).status, 200);
+        const { tasks: all } = await ok('GET', '/projects/p/tasks?includeArchived=true');
+        assert.deepEqual(['Below deleted', 'Below moved', 'Main to delete'].map(name => all.filter(({ title }) => title === name).map(({ parentId, status }) => [parentId, status])),
+          [[[gone.id, 'backlog']], [[stays.id, 'backlog']], [[null, 'archived']]]);
+      });
+    } finally { other.close(); }
+  });
+
+  // A database that was deleted, against one that has only just been made.
+  const whole = path.join(root, 'whole');
+  await withPlans(async (app) => { assert.equal((await app.confirm(await app.plan())).status, 200); }, { keep: whole });
+  for (const end of ['', '-wal', '-shm']) fs.rmSync(path.join(whole, `flowboard-cache.db${end}`), { force: true });
+  await withPlans(async (app) => {
+    await check('flowboard-cache.db was deleted: the board is empty as documented, and the log says so', async () => {
+      const db = new Database(app.cacheDbPath);
+      assert.equal(db.prepare('SELECT count(*) AS n FROM tasks_current').all()[0].n, 0);
+      db.close();
+      assert.match(app.readLogs(), /not completed: flowboard-cache\.db is new/);
+      assert.doesNotMatch(app.readLogs(), /was completed from its events/);
+    });
+  }, { restartFrom: whole });
+  const firstOne = path.join(root, 'first-one');
+  let only = null;
+  await withPlans(async (app) => {
+    only = await app.plan();
+    fs.writeFileSync(faultFile, 'crash:commit:2');
+    await assert.rejects(app.confirm(only));
+  }, { faultFile, keep: firstOne });
+  await withPlans(async (app) => {
+    await check('the very first tasks of all are completed after a crash', async () => {
+      assert.deepEqual((await app.tasks()).map(({ title }) => title), ['Show what is due']);
+      assert.equal((await app.confirm(only)).body.repeated, true);
+    });
+  }, { restartFrom: firstOne });
 
   // The process is killed at these points, and the same confirmation is sent to the next one.
   for (const [fault, isThere] of [['crash:metadata:1', false], ['crash:createTask', false], ['crash:commit:1', false], ['crash:commit:2', true]]) {

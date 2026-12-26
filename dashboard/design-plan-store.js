@@ -71,17 +71,27 @@ function withSavepoints(databases, work) {
 function createPlanStore({ database: { withDb, rows }, databases, applyEvents, reload, renewWrites, now = Date.now }) {
   const lastEvent = db => Number(db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM events').all()[0].id);
   const setMark = (db, id) => db.prepare('INSERT OR REPLACE INTO hzl_local_meta (key, value) VALUES (?, ?)').run(MARK, String(id));
-  const markOf = db => Number(db.prepare('SELECT value FROM hzl_local_meta WHERE key = ?').all(MARK)[0]?.value || 0);
+  const markOf = db => db.prepare('SELECT value FROM hzl_local_meta WHERE key = ?').all(MARK)[0]?.value;
 
   const read = planId => withDb(true, db => rows(db, 'SELECT * FROM design_plans WHERE plan = ?', planId)[0] || null);
 
-  /** Do what the second database missed. */
+  /**
+   * Do what the second database missed. The mark is there from the first start on. A
+   * database without it is not the one the plans were written to: what they made is a
+   * small part of what it lacks, so nothing is put in, and it counts from here on.
+   */
   function finish() {
     const [, tasks] = databases();
-    const missing = withDb(true, db => rows(db, 'SELECT first_event, last_event FROM design_plans WHERE last_event > ? ORDER BY last_event', markOf(tasks)));
+    if (markOf(tasks) === undefined) {
+      const last = withDb(true, db => rows(db, 'SELECT MAX(last_event) AS id FROM design_plans')[0]?.id);
+      if (last) console.warn('[design] the tasks of confirmed plans are not completed: flowboard-cache.db is new or from before them, see docs/project-mode/hzl.md');
+      inOneStep([tasks], WRITE_WAIT_MS, () => setMark(tasks, Number(last || 0)));
+      return;
+    }
+    const missing = withDb(true, db => rows(db, 'SELECT first_event, last_event FROM design_plans WHERE last_event > ? ORDER BY last_event', Number(markOf(tasks))));
     for (const { first_event: first, last_event: last } of missing) {
       inOneStep([tasks], WRITE_WAIT_MS, () => {
-        if (markOf(tasks) >= last) return; // somebody else was faster
+        if (Number(markOf(tasks)) >= last) return; // somebody else was faster
         applyEvents(Number(first), Number(last));
         setMark(tasks, last);
       });

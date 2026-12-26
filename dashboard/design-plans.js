@@ -17,7 +17,7 @@ const crypto = require('node:crypto');
 const { STATES, callAgent } = require('./agent-call.js');
 const { refusal } = require('./design-files.js');
 const { LIMITS: PROPOSAL, planRequest } = require('./design-plan-request.js');
-const { describeTask, isFinished, readProposal, whatIsWrong, whyNoParent, whyNotChangeable } = require('./design-plan-proposal.js');
+const { describeTask, isFinished, isStarted, readProposal, whatIsWrong, whyNoParent, whyNotChangeable } = require('./design-plan-proposal.js');
 const { createPlanStore } = require('./design-plan-store.js');
 const { sameText } = require('./design-versions.js');
 
@@ -313,10 +313,22 @@ function createDesignPlans({ reader, versions, projectFound, tasks, ask = callAg
     const touched = [];
     const isSubtask = ({ task }) => Boolean(seen.get(task.id).task.parentId);
 
+    // A subtask that is being worked on or finished does not follow its main task to
+    // another version: it gets the reference it shows as its own before that.
+    function keepForStarted(id) {
+      for (const task of tasks.list(project)) {
+        const { inheritedFrom, topic, version: has, element } = task.design || {};
+        if (inheritedFrom !== id || !isStarted(task)) continue;
+        touched.push(task.id);
+        tasks.update(project, task.id, { design: { topic, version: has, ...(element ? { element } : {}) } });
+      }
+    }
+
     function change(row) {
       const { id } = row.task;
       const { version: has, element, pinned } = tasks.get(project, id).design;
       const keeps = element && (!elements || elements.has(element));
+      if (has !== version) keepForStarted(id);
       touched.push(id);
       tasks.update(project, id, {
         title: row.title, description: describeTask(row),
@@ -453,6 +465,12 @@ function createDesignPlans({ reader, versions, projectFound, tasks, ask = callAg
         const same = earlier.chosen.length === ids.length && ids.every(id => earlier.chosen.includes(id));
         if (!same) throw refusal(409, 'PLAN_CONFIRMED', 'This plan was confirmed before with other rows, and nothing was added now. Start a new plan for the rest', { result });
         return { ok: true, repeated: true, ...result };
+      }
+      try {
+        store.finish(); // another plan, before this one: its tasks count below
+      } catch (error) {
+        console.warn('[design] plan not completed:', error.message);
+        throw refusal(503, 'PLAN_NOT_SAVED', `The tasks of an earlier plan have to be completed first, and that is not possible at the moment. ${NOTHING} Send the request again`);
       }
       const plan = find(project, topicId, planId);
       if (!plan) throw gone(planId);

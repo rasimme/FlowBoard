@@ -1504,10 +1504,27 @@ function rereadTasks(project, flowboardIds) {
   }
 }
 
-/** T-543-15: put the events `first` to `last` into the tasks; see design-plan-store.js. */
+/**
+ * T-543-15: put the events `first` to `last` of a confirmed plan into the tasks; see
+ * design-plan-store.js. A task can have changed since, and what is newer counts. Of
+ * a task that was there the plan wrote fields only, so the later changes of fields are
+ * applied once more; everything else, such as status, claim, project and comments, was
+ * not touched. What a claim holds beside the events stays, too.
+ */
 function applyEvents(first, last) {
-  for (const event of _eventStore.getEvents({ afterId: first - 1, limit: last - first + 1 })) {
-    if (event.rowid <= last) _projectionEngine.applyEvent(event);
+  const events = _eventStore.getEvents({ afterId: first - 1, limit: last - first + 1 }).filter(event => event.rowid <= last);
+  const row = _cacheDb.prepare('SELECT updated_at, last_event_id FROM tasks_current WHERE task_id = ?');
+  const ulids = [...new Set(events.map(event => event.task_id))];
+  const before = new Map(ulids.map(ulid => [ulid, row.all(ulid)[0]]));
+  for (const event of events) _projectionEngine.applyEvent(event);
+  for (const ulid of ulids) {
+    for (const event of getAllTaskEvents(ulid)) {
+      if (event.rowid > last && event.type === _EventType.TaskUpdated) _projectionEngine.applyEvent(event);
+    }
+    const was = before.get(ulid);
+    if (was?.last_event_id > last) {
+      _cacheDb.prepare('UPDATE tasks_current SET updated_at = ?, last_event_id = ? WHERE task_id = ?').run(was.updated_at, was.last_event_id, ulid);
+    }
   }
 }
 

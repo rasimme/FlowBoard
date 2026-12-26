@@ -13,10 +13,16 @@ const { closeOpenFence } = require('./task-assignment.js');
 
 const MAX_NOTICES = 50;
 
-// What nobody can see and what turns the direction of a line around.
-const HIDDEN = /[\u200B\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+// Looked at before anything is cleaned: an answer can have 4 MB.
+const RAW_LINE = 2000;
+const RAW_BLOCK = 5 * LIMITS.description;
+const RAW_LIST = 100;
+
+// What nobody can see and what turns the direction of a line around. The joiners
+// U+200C and U+200D stay, emoji and some scripts need them.
+const HIDDEN = /[\u00AD\u061C\u200B\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u{E0000}-\u{E007F}]/gu;
 const clean = text => text.toWellFormed().replace(HIDDEN, '');
-const oneLine = value => (typeof value === 'string' ? clean(value).replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ').trim() : '');
+const oneLine = value => (typeof value === 'string' ? clean(value.slice(0, RAW_LINE)).replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ').trim() : '');
 const block = value => (typeof value === 'string' ? clean(value).replace(/\r\n?|[\u2028\u2029]/g, '\n').replace(/[^\P{Cc}\n\t]/gu, '').trim() : '');
 const shorten = (text, most) => (text.length > most ? `${text.slice(0, most - 1).toWellFormed()}…` : text);
 const quoted = text => `“${shorten(text, 80)}”`;
@@ -26,11 +32,12 @@ const sameName = text => text.toLowerCase().replace(/\s+/g, ' ').trim();
 // The acceptance in a description
 // ---------------------------------------------------------------------------
 
-const DONE_WHEN = /^(#{1,6})[ \t]+done when[ \t]*:?[ \t]*#*[ \t]*$/i;
+const DONE_WHEN = /^(#{1,6}) done when ?:? ?#* ?$/i; // for a line without runs of white space
 
-/** A description without its section "Done when". */
+/** A description without its section "Done when": `{ text, below }`, `below` the headings that went with it. */
 function withoutDoneWhen(description) {
   const kept = [];
+  const below = [];
   let level = 0; // of the section that is being left out
   let fence = null;
   for (const line of description.split('\n')) {
@@ -40,11 +47,12 @@ function withoutDoneWhen(description) {
     else {
       const heading = /^(#{1,6})[ \t]/.exec(line)?.[1].length;
       if (level && heading && heading <= level) level = 0;
-      if (!level) level = DONE_WHEN.exec(line)?.[1].length || 0;
+      if (level && heading) below.push(oneLine(line).replace(/^#+ ?/, ''));
+      if (!level && heading) level = DONE_WHEN.exec(line.replace(/[ \t]+/g, ' '))?.[1].length || 0;
     }
     if (!level) kept.push(line);
   }
-  return kept.join('\n').trim();
+  return { text: kept.join('\n').trim(), below };
 }
 
 /** The text of a task: its description, with the acceptance as a section of its own. */
@@ -56,6 +64,7 @@ const describeTask = ({ description, doneWhen }) => `${closeOpenFence(descriptio
 
 const isTaken = task => Boolean(task.claimedAt || task.leaseUntil);
 const isFinished = task => ['review', 'done', 'archived'].includes(task.status);
+const isStarted = task => isTaken(task) || !['backlog', 'open'].includes(task.status);
 const takenBy = task => (task.agent ? `${task.agent} has taken it` : 'somebody has taken it');
 
 /** Why this task cannot be changed for the topic, or null. */
@@ -143,6 +152,7 @@ function readProposal(reply, { round, topic, version, parsed, tasks, taskAt, sha
   function rowOf(entry, id) {
     const title = oneLine(entry.title);
     const isChange = entry.change !== null && entry.change !== undefined && entry.change !== '';
+    if (isChange && !['string', 'number'].includes(typeof entry.change)) return 'A change was left out: it does not name the task it is about.';
     const task = isChange ? taskAt(oneLine(String(entry.change))) : null;
     if (isChange) {
       const name = shorten(oneLine(String(entry.change)), 40);
@@ -157,15 +167,20 @@ function readProposal(reply, { round, topic, version, parsed, tasks, taskAt, sha
     if (!title) return without('no title');
     if (title.length > LIMITS.title) return without(`a title of more than ${LIMITS.title} characters`);
     // Left out by the agent, the description of an existing task stays.
-    const description = withoutDoneWhen(isChange && (entry.description === undefined || entry.description === null) ? task.description : block(entry.description));
-    if (!description && !isChange) return without('no description');
-    if (description.length > LIMITS.description) return without(`a description of more than ${LIMITS.description} characters`);
-    const doneWhen = (Array.isArray(entry.doneWhen) ? entry.doneWhen : []).map(item => oneLine(item).replace(/^[-*]\s+(?:\[[ xX]\]\s+)?/, '')).filter(Boolean);
+    const stays = isChange && (entry.description === undefined || entry.description === null);
+    const isHuge = !stays && typeof entry.description === 'string' && entry.description.length > RAW_BLOCK;
+    const { text: description, below } = isHuge ? { text: '' } : withoutDoneWhen(stays ? task.description : block(entry.description));
+    if (!description && !isChange && !isHuge) return without('no description');
+    if (isHuge || description.length > LIMITS.description) return without(`a description of more than ${LIMITS.description} characters`);
+    const statements = Array.isArray(entry.doneWhen) ? entry.doneWhen : [];
+    if (statements.length > RAW_LIST) return without('too long a list of what has to be done');
+    const doneWhen = statements.map(item => oneLine(item).replace(/^[-*]\s+(?:\[[ xX]\]\s+)?/, '')).filter(Boolean);
     if (!doneWhen.length) return without('nothing that says when it is done');
     if (doneWhen.length > LIMITS.doneWhen || doneWhen.some(item => item.length > LIMITS.doneWhenItem)) return without('too long a list of what has to be done');
     const place = placeOf(entry.place);
     if (!place) return without('no place in the topic it follows from');
     const row = { id, action: isChange ? 'update' : 'create', title, description, doneWhen, place, parent: null, notices: [] };
+    if (below.length) row.notices.push(`The section “Done when” of the description is replaced, and ${below.map(quoted).join(', ')} below it with it.`);
     if (parsed && !place.kind) row.notices.push(`The topic has no part called ${quoted(place.title)}.`);
     if (!isChange) {
       const same = existing.get(sameName(title));
@@ -229,4 +244,4 @@ function readProposal(reply, { round, topic, version, parsed, tasks, taskAt, sha
   };
 }
 
-module.exports = { describeTask, isFinished, readProposal, runningNotice, whatIsWrong, whyNoParent, whyNotChangeable, withoutDoneWhen };
+module.exports = { describeTask, isFinished, isStarted, readProposal, runningNotice, whatIsWrong, whyNoParent, whyNotChangeable, withoutDoneWhen };
