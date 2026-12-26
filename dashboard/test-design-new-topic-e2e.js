@@ -115,7 +115,6 @@ function helpers(d, { prefix, seeded }) {
     isNew: async () => assert.equal(await page.evaluate(() => window.sameLoad), undefined, 'the page was loaded anew'),
     /** The panel of the task that refers to D-002, and a comment typed there. */
     comment: async (text) => {
-      await page.waitForFunction(() => window.openTaskDetail, WAIT); // the panel is there a little later than the topic
       await page.evaluate(id => window.openTaskDetail(id, { focus: true }), seeded.task);
       await page.waitForSelector(COMMENT, WAIT);
       if (text) await page.type(COMMENT, text);
@@ -654,6 +653,7 @@ async function talking(d, view, seeded, h, host) {
     const asked = new Promise((resolve) => { page.once('dialog', dialog => resolve(dialog.type())); });
     await page.reload({ waitUntil: 'domcontentloaded' });
     assert.equal(await Promise.race([asked, d.title('Loans').then(() => 'left without a question')]), 'beforeunload');
+    await d.title('Loans'); // the address counts now, and does not close a task that is opened
     await page.evaluate(() => sessionStorage.clear());
     // Once it is discarded or saved nothing is asked any more.
     const questions = [];
