@@ -23,7 +23,7 @@ The state comes from tasks, never from the file. Finished tasks alone do not mak
 
 ## Settle what waits for you
 
-Beside the cards stands what waits for you in all topics. On a phone it stands below them, and a line above the cards, **Waiting for you**, says how much there is of each kind. Tap it to get there.
+Beside the cards stands what waits for you in all topics. On a phone it stands below them, and a line above the cards, **Waiting for you**, says how much there is of each kind. Tap it to get there. If nothing waits, it says so, and names how many topics could not be read, because something may wait there.
 
 - **Needs you**: results that deviate from the design, the newest first, and open questions.
 - **Assumed by agents**: what agents assumed to keep going, until you confirm it or decide differently.
