@@ -415,6 +415,22 @@ async function once() {
       assert.deepEqual([late.status, late.body.repeated], [200, true]);
       assert.ok(!text().includes('user. No.'));
     });
+    await check('whoever only asks learns what became of a request, and nothing is written', async () => {
+      const { id, question } = await deviate('Asked.', { title: 'Asked' });
+      const page = await topic();
+      const before = text();
+      const requests = [{ kind: 'accept', target: question, expectedRevision: page.revision }, { kind: 'reopen', target: question, text: 'No.' }, { kind: 'confirm', target: page.assumptions[0].id, expectedRevision: page.revision }];
+      for (const request of requests) {
+        const { status, body } = await send({ ...request, ask: true });
+        assert.deepEqual([status, body.code], [409, 'NOT_ENTERED'], request.kind);
+      }
+      assert.deepEqual([text() === before, (await answers(id)).length, (await task(id)).status], [true, 0, 'review']);
+      const [first] = requests;
+      const { decision } = (await send(first)).body;
+      const asked = await send({ ...first, ask: true });
+      assert.deepEqual([asked.status, asked.body.repeated, asked.body.decision], [200, true, decision]);
+      assert.equal((await send({ ...first, ask: 'yes' })).body.code, 'ANSWER_INVALID');
+    });
     await check('sent back twice: one answer; accepted after that: refused', async () => {
       const { id, question } = await deviate();
       const request = { kind: 'reopen', target: question, text: 'No.' };
@@ -528,6 +544,8 @@ async function once() {
         const first = await send({ kind: 'accept', target: question, expectedRevision: revision });
         assert.deepEqual([first.status, first.body.code, first.body.version, entered(text())], [503, 'ANSWER_NOT_SAVED', 2, 1]);
         assert.equal((await topic()).deviations.length, 1, 'it still waits');
+        const asked = await send({ kind: 'accept', target: question, expectedRevision: revision, ask: true });
+        assert.deepEqual([asked.status, asked.body.code, (await answers(id)).length], [503, 'ANSWER_NOT_SAVED', 0], 'asking does not finish it');
         // The other answer would contradict the file.
         const other = await send({ kind: 'reopen', target: question, text: 'No.' });
         assert.deepEqual([other.status, other.body.code, (await task(id)).status], [409, 'POINT_ENTERED', 'review']);

@@ -179,7 +179,7 @@ Mistakes in the format are never refused: the text is saved, and `warnings` name
 
 ## POST /api/projects/:name/design/:topicId/answers
 
-Settle one point that waits for the user (T-543-17): `{ kind, target, text?, expectedRevision }`. FlowBoard writes the file first, then the answer on the task.
+Settle one point that waits for the user (T-543-17): `{ kind, target, text?, expectedRevision, ask? }`. FlowBoard writes the file first, then the answer on the task.
 
 | `kind` | `target` | `text` | What happens |
 |---|---|---|---|
@@ -193,6 +193,7 @@ Settle one point that waits for the user (T-543-17): `{ kind, target, text?, exp
 - `text` has up to 10,000 characters and is plain text, like the report of the agent: Markdown in it is escaped where it would act.
 - A decision goes to the end of Decisions, dated in UTC like every date FlowBoard writes. Nothing else in the file changes, and no notice is new. An empty section stays; the rest of the text is for the next agent to adjust.
 - **Sending a request again is safe**, also after a crash, with an old `expectedRevision`, or at the same time: nothing is entered twice, and the answer has `repeated: true`. What was missing is done, such as the answer on the task. If the decision was changed or removed since, `decision` is `null` and `warnings` says so: nobody can tell one that was taken out from one with another heading.
+- With `ask: true` FlowBoard only says what became of a request sent before and writes nothing: the answer of a repeated request, `409` `NOT_ENTERED`, or `503` `ANSWER_NOT_SAVED` if only the file has it.
 
 ```json
 {

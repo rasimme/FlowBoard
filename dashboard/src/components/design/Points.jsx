@@ -5,7 +5,7 @@ import MarkdownPreview from '../MarkdownPreview.jsx';
 import Modal from '../Modal.jsx';
 import ScrollArea from '../ScrollArea.jsx';
 import Textarea from '../Textarea.jsx';
-import { answerId, answerOf, dropAnswer, leftAnswers, onAnswers, onSettled, openAnswer, sendAnswer, showAnswer, typeAnswer } from '../../utils/designAnswers.mjs';
+import { answerId, answerOf, askAgain, closeAnswer, dropAnswer, leftAnswers, onAnswers, onSettled, openAnswer, sendAnswer, showAnswer, startOver, typeAnswer } from '../../utils/designAnswers.mjs';
 import { limitOf, reportedBy } from '../../utils/designPoints.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
 import { copyText } from '../../utils/clipboard.js';
@@ -29,16 +29,21 @@ const FIELDS = {
 const PROBLEMS = {
   changed: ['The topic has changed meanwhile', 'Nothing was saved. This is how it is now: look at it, then choose again.'],
   gone: ['This is settled or gone already', 'Nothing was saved.'],
-  unknown: ['Nobody knows yet whether this was saved', 'FlowBoard did not answer. Try again: nothing is entered twice.'],
+  unknown: ['Nobody knows yet whether this was saved', 'Try again: nothing is entered twice.'],
+  first: ['This was not saved, and nobody knows whether your earlier answer was', 'The decisions of the topic show it.'],
   unfinished: ['Not finished yet', ''],
   refused: ['Nothing was saved', ''],
 };
 
-function Problem({ problem, typed }) {
+function Problem({ problem, typed, action }) {
   const [title, text] = PROBLEMS[problem.type];
   return (
-    <Alert variant={problem.type === 'refused' ? 'error' : 'warn'} title={title}>
-      {[text, problem.message && `${problem.message.replace(/\.$/, '')}.`, typed && 'Your text is still here.'].filter(Boolean).join(' ')}
+    <Alert
+      variant={problem.type === 'refused' ? 'error' : 'warn'}
+      title={title}
+      action={action}
+    >
+      {[problem.type === 'unknown' && !problem.message && 'FlowBoard did not answer.', problem.message && `${problem.message.replace(/\.$/, '')}.`, text, typed && 'Your text is still here.'].filter(Boolean).join(' ')}
     </Alert>
   );
 }
@@ -51,7 +56,8 @@ function Problem({ problem, typed }) {
  */
 export function PointForm({ project, point, open = null, gone = false, explained = false }) {
   const id = answerId(project, point);
-  const { kind: chosen, text, sent, waiting, problem } = useAnswer(id);
+  const { kind: chosen, text, open: unknown, sending, problem } = useAnswer(id);
+  const waiting = Boolean(sending);
   const kind = FIELDS[chosen] ? chosen : open;
   const fieldId = useId();
   const fieldRef = useRef(null);
@@ -65,7 +71,7 @@ export function PointForm({ project, point, open = null, gone = false, explained
     setWasOpened(true);
   };
   const cancel = () => {
-    dropAnswer(id);
+    closeAnswer(id);
     setWasOpened(false);
     requestAnimationFrame(() => actionsRef.current?.querySelector('button')?.focus());
   };
@@ -76,7 +82,6 @@ export function PointForm({ project, point, open = null, gone = false, explained
   };
 
   const outline = { className: 'design-outline', variant: 'secondary', size: 'sm', disabled: waiting || gone };
-  const again = waiting ? 'Saving…' : null;
   const { type, accept, reopen, working, deviation } = point;
   const { label, send, hint } = FIELDS[kind] || {};
   const sendLabel = send || (working ? 'Send reason' : 'Reopen task');
@@ -84,9 +89,9 @@ export function PointForm({ project, point, open = null, gone = false, explained
     <div className="design-point-form" data-point={point.key}>
       {(!kind || type === 'deviation' || type === 'assumption') && !(open && kind === open) && (
         <div className="design-actions" ref={actionsRef}>
-          {type === 'deviation' && accept && <Button {...outline} title="Enter what was built as a decision of this topic" onClick={() => direct('accept')}>{sent?.kind === 'accept' && again ? again : 'Update design'}</Button>}
+          {type === 'deviation' && accept && <Button {...outline} title="Enter what was built as a decision of this topic" onClick={() => direct('accept')}>{sending === 'accept' ? 'Saving…' : 'Update design'}</Button>}
           {type === 'deviation' && reopen && <Button {...outline} aria-expanded={kind === 'reopen'} onClick={() => choose('reopen')}>{working ? 'Keep design' : 'Keep design, reopen task'}</Button>}
-          {type === 'assumption' && <Button {...outline} onClick={() => direct('confirm')}>{sent?.kind === 'confirm' && again ? again : 'Confirm'}</Button>}
+          {type === 'assumption' && <Button {...outline} onClick={() => direct('confirm')}>{sending === 'confirm' ? 'Saving…' : 'Confirm'}</Button>}
           {type === 'assumption' && <Button {...outline} aria-expanded={kind === 'decide'} onClick={() => choose('decide')}>Decide differently</Button>}
           {type === 'question' && <Button {...outline} onClick={() => choose('answer')}>Answer</Button>}
         </div>
@@ -99,8 +104,20 @@ export function PointForm({ project, point, open = null, gone = false, explained
       )}
       {type === 'deviation' && limitOf(point) && <p className="design-hint">{limitOf(point)}</p>}
       {type === 'deviation' && reopen && working && <p className="design-hint">{deviation.task.sharesId ? 'The task' : deviation.task.id} is open again already.</p>}
-      {problem && !gone && <Problem problem={problem} typed={Boolean(kind && text)} />}
-      {gone && <Problem problem={{ type: 'gone' }} typed={Boolean(kind && text)} />}
+      {problem && !gone && (
+        <Problem
+          problem={problem}
+          typed={Boolean(kind && text)}
+          action={unknown.length > 0 && <Button {...outline} title="Forget the earlier answer. Look at the decisions of the topic first" onClick={() => startOver(id)}>Start over</Button>}
+        />
+      )}
+      {gone && (
+        <Problem
+          problem={{ type: unknown.length ? 'unknown' : 'gone' }}
+          typed={Boolean(kind && text)}
+          action={unknown.length > 0 && <Button {...outline} disabled={waiting} onClick={() => askAgain(project, point)}>Ask again</Button>}
+        />
+      )}
       {kind && (
         <form className="design-point-field" onSubmit={submit}>
           <label htmlFor={fieldId}>{label}</label>
@@ -120,7 +137,7 @@ export function PointForm({ project, point, open = null, gone = false, explained
           />
           <p className="design-hint" id={`${fieldId}-hint`}>{hint}</p>
           <div className="design-actions">
-            <Button type="submit" size="sm" disabled={waiting || gone || !text.trim()}>{waiting && sent?.kind === kind ? 'Saving…' : sendLabel}</Button>
+            <Button type="submit" size="sm" disabled={waiting || gone || !text.trim()}>{sending === kind ? 'Saving…' : sendLabel}</Button>
             {(!open || text) && <Button {...outline} disabled={waiting} onClick={cancel}>{open ? 'Clear' : 'Cancel'}</Button>}
           </div>
         </form>
@@ -172,18 +189,23 @@ export function LeftAnswers({ project, isThere, heading = 'h2' }) {
   const left = JSON.parse(text);
   if (!left.length) return null;
   const Heading = heading;
-  return left.map(({ id, topic, key, about, text: typed, sent }) => {
-    const point = { topic, key, target: sent?.target, revision: sent?.expectedRevision, about: about?.point || '', topicTitle: about?.topic || topic };
+  return left.map(({ id, topic, key, about, text: typed, open, savedBefore }) => {
+    const changed = typed.trim() && !open.some(({ text: sent }) => sent === typed.trim());
+    const point = { topic, key, about: about?.point || '', topicTitle: about?.topic || topic };
     return (
-      <section key={id} className="design-panel is-notices design-left" aria-label="An answer that was not saved">
-        <Heading>{sent ? 'Nobody knows whether this was saved' : 'Your answer was not saved'}</Heading>
+      <section key={id} className="design-panel is-notices design-left" aria-label="An answer that is not settled">
+        <Heading>
+          {open.length > 0 && (changed ? 'This was not saved, and nobody knows whether your earlier answer was' : 'Nobody knows whether this was saved')}
+          {!open.length && (savedBefore ? 'Your earlier answer was saved, this text was not' : 'Your answer was not saved')}
+        </Heading>
         <p>
           “{about?.point}” is not in “{about?.topic}” any more.{' '}
-          {sent ? 'FlowBoard did not confirm your answer. Ask again: nothing is entered twice.' : 'It was settled, changed or removed while you were typing.'}
+          {open.length > 0 && 'FlowBoard did not confirm your answer. Ask again: nothing is entered twice.'}
+          {!open.length && !savedBefore && 'It was settled, changed or removed while you were typing.'}
         </p>
         {typed && <p className="design-note">{typed}</p>}
         <div className="design-actions">
-          {sent && <Button className="design-outline" variant="secondary" size="sm" onClick={() => sendAnswer(project, point, sent.kind, { again: true })}>Ask again</Button>}
+          {open.length > 0 && <Button className="design-outline" variant="secondary" size="sm" onClick={() => askAgain(project, point)}>Ask again</Button>}
           {typed && (
             <Button
               className="design-outline"
@@ -274,8 +296,8 @@ export function PointDialog({ project, chosen, points, onOpenTopic, onOpenTask, 
       <ScrollArea className="design-points" innerClassName="design-points-inner">
         {chosen === 'assumed' && <Assumptions project={project} points={points} onOpenTopic={go} />}
         {point && <p className="design-hint">{[point.topicTitle || point.topic, point.deviation && !point.deviation.task.sharesId && point.deviation.task.title].filter(Boolean).join(' · ')}</p>}
-        {point?.type === 'deviation' && <Deviation project={project} point={point} titled={false} gone={!now && !form.waiting} />}
-        {point?.type === 'question' && <PointForm project={project} point={point} open="answer" gone={!now && !form.waiting} />}
+        {point?.type === 'deviation' && <Deviation project={project} point={point} titled={false} gone={!now && !form.sending} />}
+        {point?.type === 'question' && <PointForm project={project} point={point} open="answer" gone={!now && !form.sending} />}
       </ScrollArea>
     </Modal>
   );
