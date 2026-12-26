@@ -142,7 +142,9 @@ itself still runs on the repo's normal Node version. The build regenerates
 `contracts` and `controlUi` from the plugin entry, while `enabledByDefault`,
 `uiHints` and `configContracts` are hand-authored and survive regeneration.
 Never hand-edit a generated field — `validate:plugin` fails on a stale
-manifest. `dist/` is gitignored and is built before packing a release.
+manifest. Always build through `npm run`: it takes the pinned CLI. An `openclaw`
+called directly can be another version from the `PATH`; it bundles its own plugin SDK
+into the page, which gives another hash for the same source. `dist/` is gitignored and is built before packing a release.
 
 `validate:plugin` and `build:plugin -- --check` both **refuse outright when
 `dist/control-ui/` is missing** ("Control UI build is missing or stale"), so run
