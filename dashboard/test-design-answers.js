@@ -321,23 +321,45 @@ async function reopening() {
       assert.equal((await task(id)).status, 'in-progress');
       app.write(text);
     });
-    await check('a task whose id is shared is named by its title only (T-545)', async () => {
-      const original = await deviate('Four.', { title: 'Shared id' });
-      const db = new (require('libsql'))(app.dbPath);
-      const row = db.prepare("SELECT data FROM events WHERE id = ?").all(original.question)[0];
-      db.close();
-      assert.ok(row);
-      const { createDeviations } = require('./design-deviations.js');
-      const fake = { prepare: sql => ({ all: () => (sql.startsWith('SELECT max') ? [{ id: 7 }] : [{ id: 7, task_id: 'x', timestamp: 't', data: row.data }]) }) };
-      const listed = createDeviations({ getDb: () => fake, taskAt: () => ({ project: 'p', id: 'T-004.dup_0123456789abcdef', title: 'Shared id', status: 'done', trashedAt: null, parentStatus: null }) });
-      const [deviation] = listed.list('p');
-      assert.equal(deviation.task.sharesId, true);
-      const { parseTopic } = await import('./design-format.mjs');
-      const { entryFor } = await import('./design-entries.mjs');
-      const entry = entryFor(parseTopic(LOANS), LOANS, { kind: 'accept', target: 7, date: '2026-03-02', deviation: { task: null, title: 'Shared id', version: 1, element: null, note: deviation.note } });
-      assert.deepEqual([entry.name, /T-\d/.test(entry.bodies[0]), /What the task built counts/.test(entry.bodies[0])], ['Accepted as built: Shared id', false, true]);
+    await check('a task that moved to another project leaves its deviation behind, also where that has a topic of the same number', async () => {
+      await ok('POST', '/projects', { name: 'other' });
+      await ok('POST', '/projects/other/design', { title: 'Something else' });
+      const { id, question } = await deviate('Five.', { title: 'Moving' });
+      await ok('POST', `${tasks}/${id}/move`, { toProject: 'other' });
+      const { topics, deviations } = await ok('GET', '/projects/other/design');
+      assert.deepEqual([topics[0].id, topics[0].deviations, deviations, (await topic()).deviations.some(d => d.id === question)], ['D-001', [], [], false]);
     });
   });
+
+  // Two tasks with one id, as an earlier version could leave them (T-545).
+  const scratch = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'flowboard-answers-shared-'));
+  try {
+    const kept = path.join(scratch, 'kept');
+    await withProject(async (app) => {
+      const { id } = await app.deviate('Four.', { title: 'First of two' });
+      await app.deviate('Five.', { title: 'Second of two' });
+      await app.deviate('Six.', { title: 'Third of them' });
+      fs.cpSync(app.tempRoot, kept, { recursive: true });
+      const db = new (require('libsql'))(path.join(kept, 'flowboard-cache.db'));
+      db.prepare("UPDATE tasks_current SET metadata = json_set(metadata, '$.flowboard.id', ?) WHERE project = 'p'").run(id);
+      db.close();
+    });
+    await withProject(async (app) => {
+      await check('a task whose id is shared is named by its title only (T-545), and can be answered like any other', async () => {
+        const shared = (await app.topic()).deviations.filter(({ task }) => task.sharesId);
+        assert.equal(shared.length, 2);
+        assert.ok(shared.every(({ task }) => /\.dup_/.test(task.id)));
+        await app.settle({ kind: 'accept', target: shared[0].id });
+        assert.match(app.text(), new RegExp(`### Accepted as built: ${shared[0].task.title}\n\n[^\n]+ What the task built counts`));
+        assert.ok(!/T-\d|dup_/.test(app.text()));
+        const { status, body } = await app.send({ kind: 'reopen', target: shared[1].id, text: 'As it was.' });
+        assert.deepEqual([status, body.task.id, body.task.status, body.task.title], [200, shared[1].task.id, 'in-progress', shared[1].task.title]);
+        assert.equal((await app.topic()).deviations.length, 1, 'the one that kept the id still waits');
+      });
+    }, { restartFrom: kept });
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
 }
 const settleStatus = async (app, body) => app.send({ expectedRevision: (await app.topic()).revision, ...body });
 
@@ -504,6 +526,24 @@ async function once() {
       assert.deepEqual([again.status, again.body.repeated], [200, undefined]);
       assert.equal(fs.readFileSync(file, 'utf8').match(/user\. No\./g).length, 1);
     });
+    await check('somebody goes back to the text before: the same request counts again', async () => {
+      const { revision, openQuestions } = (await api('GET', '/D-001')).body;
+      assert.deepEqual(openQuestions.map(({ id }) => id), ['who-may-extend-a-loan']);
+      const before = fs.readFileSync(file, 'utf8');
+      const request = { kind: 'answer', target: 'who-may-extend-a-loan', text: 'Nobody.', expectedRevision: revision };
+      assert.equal((await api('POST', '/D-001/answers', request)).status, 200);
+      fs.writeFileSync(file, before);
+      const again = await api('POST', '/D-001/answers', request);
+      assert.deepEqual([again.status, again.body.repeated, /user\. Nobody\./.test(fs.readFileSync(file, 'utf8'))], [200, undefined, true]);
+    });
+    await check('what was entered goes with the versions when a project of that name starts anew', async () => {
+      const kept = () => db.prepare("SELECT count(*) AS n FROM design_answers WHERE project = 'p'").all()[0].n;
+      assert.ok(kept() > 0);
+      db.exec('BEGIN');
+      require('./design-versions.js').setAsideVersions(db, 'p');
+      assert.equal(kept(), 0);
+      db.exec('ROLLBACK');
+    });
     await check('the file changes while the answer is prepared: refused, the other change stays', async () => {
       const { updateTopic } = writer;
       writer.updateTopic = async (...args) => {
@@ -529,6 +569,36 @@ async function once() {
       other.close();
       assert.deepEqual([answer.status, answer.body.code, fs.readFileSync(file, 'utf8') === before], [503, 'VERSIONS_UNAVAILABLE', true]);
     });
+  });
+}
+
+/** A question on a task that is settled elsewhere after it was asked for `times` times. */
+async function overtaken() {
+  console.log('# 3b. the question is settled while the answer is on its way');
+  let left = 0;
+  const comments = [];
+  const deviation = { id: 7, topic: 'D-001', version: 1, scope: 'task', element: null, note: 'Other.', task: { id: 'T-1', title: 'Lend', status: 'review', sharesId: false }, finished: true, keptClosed: null };
+  await withDesignApp(async ({ api, context, write }) => {
+    write('D-001-loans.md', LOANS);
+    const { revision } = (await api('GET', '/D-001')).body;
+    const text = () => fs.readFileSync(path.join(context, 'D-001-loans.md'), 'utf8');
+    await check('before the file is written: refused, the file stays', async () => {
+      left = 1;
+      const answer = await api('POST', '/D-001/answers', { kind: 'accept', target: 7, expectedRevision: revision });
+      assert.deepEqual([answer.status, answer.body.code, text() === LOANS], [409, 'POINT_SETTLED', true]);
+    });
+    await check('after that: the decision stays, the answer says so, and the task gets no second answer', async () => {
+      left = 2;
+      const answer = await api('POST', '/D-001/answers', { kind: 'accept', target: 7, expectedRevision: revision });
+      assert.equal(answer.status, 200);
+      assert.match(answer.body.warnings.at(-1), /settled or deleted meanwhile/);
+      assert.deepEqual([comments, /Accepted as built in T-1: Lend/.test(text())], [[], true]);
+    });
+  }, {
+    answerTasks: {
+      deviation: () => (left-- > 0 ? deviation : null), answerTo: () => ({ message: 'Outdated', design: null }), databases: () => [],
+      comment: (...given) => { comments.push(given); return { id: 1 }; }, isSaved: () => true, renewWrites: () => {}, get: () => ({ id: 'T-1' }),
+    },
   });
 }
 
@@ -643,7 +713,7 @@ async function forms() {
 
 (async () => {
   const only = process.argv[2];
-  for (const part of [settling, reopening, once, forms]) if (!only || part.name === only) await part();
+  for (const part of [settling, reopening, once, overtaken, forms]) if (!only || part.name === only) await part();
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exitCode = failed ? 1 : 0;
 })();

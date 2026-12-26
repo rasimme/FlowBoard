@@ -95,7 +95,7 @@ async function seed(api, projects, name) {
   };
   // Everything as at the beginning, without what earlier steps left behind.
   s.fresh = async (page) => {
-    await page?.evaluate(() => sessionStorage.removeItem('flowboard:drafts'));
+    await page?.evaluate(() => { if (location.protocol !== 'about:') sessionStorage.removeItem('flowboard:drafts'); });
     for (const { id } of (await ok('GET', `${s.tasks}`)).tasks) await ok('PUT', `${s.tasks}/${id}`, { trashedAt: new Date().toISOString() });
     await api('DELETE', `${s.tasks}/trash`, { confirmation: 'empty-trash' });
     for (const other of fs.readdirSync(path.dirname(file('x')))) fs.rmSync(path.join(path.dirname(file('x')), other), { recursive: true });
@@ -442,7 +442,23 @@ async function failing(d, view, s, h) {
     assert.equal(s.read('D-002-loans').match(/### Accepted as built/g).length, 1);
     assert.equal((await s.comments(id)).filter(({ kind }) => kind === 'answer').length, 1);
   });
+  await step(`${view}: the same assumption twice, and the answer about one gets lost: the other one stays open`, async () => {
+    await s.fresh(page);
+    s.write('D-002-loans', '# Loans\n\n## Assumptions\n\n- Nobody pays.\n- Nobody pays.\n');
+    await h.topic();
+    const held = h.hold();
+    await d.click('[data-assumption] button', 'Confirm');
+    await (await held).lose();
+    await d.has('[data-assumption] [role="alert"]', 'Nobody knows yet');
+    await d.look();
+    await page.waitForFunction(() => document.querySelectorAll('[data-assumption]').length === 1, WAIT);
+    await d.click('[data-assumption] button', 'Confirm');
+    await d.toast('Added to the decisions of “Loans”.');
+    await h.gone('[data-assumption] [role="alert"]');
+    assert.deepEqual([s.read('D-002-loans').match(/it is decided/g).length, (await s.topic('D-002')).assumptions.length], [1, 1]);
+  });
   await step(`${view}: without a connection nothing is claimed, and a second press sends nothing twice`, async () => {
+    await s.fresh(page);
     await h.topic();
     const point = h.point('question:may-a-loan-start-early');
     await d.click(`${point} button`, 'Answer');
