@@ -25,6 +25,7 @@ async function check(name, fn) {
 }
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-agent-call-'));
+process.on('exit', () => fs.rmSync(root, { recursive: true, force: true })); // also if something hangs
 let installs = 0;
 const install = settings => installFakeOpenClaw(path.join(root, `cli-${++installs}`), settings);
 // Long enough for any machine; only the timeout test waits for its limit.

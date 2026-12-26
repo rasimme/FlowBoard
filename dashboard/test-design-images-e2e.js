@@ -103,7 +103,10 @@ async function fileView(page, view, outsideRequests) {
 }
 
 async function main() {
-  const projects = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-design-images-'));
+  // The server puts a backup of the projects beside their directory.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-design-images-'));
+  const projects = path.join(root, 'projects');
+  fs.mkdirSync(projects);
   const outsideRequests = [];
   const outside = await listen((req, res) => { outsideRequests.push(req.url); res.writeHead(404); res.end(); });
   const external = `http://127.0.0.1:${outside.address().port}/tracker.png`;
@@ -197,7 +200,7 @@ async function main() {
     if (result.skipped) r.skip(result.reason);
   } finally {
     await close(outside);
-    fs.rmSync(projects, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
   }
 }
 
