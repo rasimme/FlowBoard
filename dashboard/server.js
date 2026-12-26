@@ -3992,6 +3992,19 @@ const designTopics = registerDesignRoutes(app, {
   getDb: () => hzlService.getEventsDb(),
   taskReferences: hzlService.designReferenceQuestions,
   taskStandings: hzlService.designStandings,
+  taskDeviations: hzlService.designDeviations.list,
+  // T-543-17: settling what waits for the user.
+  answerTasks: {
+    get: (project, id) => hzlService.getTask(project, id, { includeArchived: true }),
+    deviation: hzlService.designDeviations.find,
+    answerTo: hzlService.getAnswer,
+    reopen: hzlService.reopenTask,
+    comment: hzlService.addComment,
+    isSaved: hzlService.isCommentSaved,
+    renewWrites: hzlService.renewEventWrites,
+    databases: () => [hzlService.getEventsDb(), hzlService.getCacheDb()],
+    parentOf: recalcParentForResponse,
+  },
 });
 const designRequests = createReferenceRequests(designTopics);
 // T-543-8: topics in project bundles.
@@ -4001,6 +4014,7 @@ const designAssignment = createDesignAssignment({
   tasks: {
     get: (project, id) => hzlService.getTask(project, id, { includeArchived: true }),
     update: (project, id, updates) => hzlService.updateTask(project, id, updates),
+    sentBack: hzlService.getSentBack,
     databases: () => [hzlService.getEventsDb(), hzlService.getCacheDb()],
   },
   apiBase: AGENT_API_BASE,

@@ -48,7 +48,7 @@ const completionNotes = design => [
  * @returns {string[]} lines
  */
 function topicSection(design, heading) {
-  const { version, currentVersion, pinned, element, changes, screens, warnings, content } = design;
+  const { version, currentVersion, pinned, element, changes, screens, warnings, content, sentBack } = design;
   const id = oneLine(design.topic);
   const block = lines => [...delimitBlock('DESIGN_TOPIC', id, lines), ''];
   const lines = [
@@ -64,6 +64,9 @@ function topicSection(design, heading) {
     ...warnings.map(warning => `- **Notice**: ${oneLine(warning)}`),
     '',
   ];
+  if (sentBack) {
+    lines.push('### Sent Back by the User', 'An earlier result of this task deviated from the topic. The topic stays as it is, for this reason:', ...quoted(sentBack.reason).map(defuseMarker), '');
+  }
   if (changes) {
     lines.push(`### Changed from version ${changes.from} to version ${changes.to}`);
     lines.push(changes.from === version

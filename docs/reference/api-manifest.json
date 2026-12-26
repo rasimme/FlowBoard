@@ -160,7 +160,7 @@
       "path": "/api/projects/:name/design",
       "auth": "user",
       "group": "design",
-      "description": "List the design topics of a project with goal, version, open questions, assumptions and notices; answers within a time budget.",
+      "description": "List the design topics of a project with goal, version, checksum, open questions, assumptions, open deviations and notices; answers within a time budget.",
       "doc": "api/design.md"
     },
     {
@@ -168,7 +168,7 @@
       "path": "/api/projects/:name/design/:topicId",
       "auth": "user",
       "group": "design",
-      "description": "One design topic, with ?version=N an earlier version: text, version, checksum, sections, elements with relations and references, open questions, assumptions and notices.",
+      "description": "One design topic, with ?version=N an earlier version: text, version, checksum, sections, elements with relations and references, open questions, assumptions, open deviations and notices.",
       "doc": "api/design.md"
     },
     {
@@ -193,6 +193,14 @@
       "auth": "user",
       "group": "design",
       "description": "Replace the text of a design topic; requires expectedRevision, answers with the new version and notices.",
+      "doc": "api/design.md"
+    },
+    {
+      "method": "POST",
+      "path": "/api/projects/:name/design/:topicId/answers",
+      "auth": "user",
+      "group": "design",
+      "description": "Settle one point that waits for the user: accept a deviation or send its task back, confirm an assumption or decide otherwise, answer an open question. Sending it again enters nothing twice.",
       "doc": "api/design.md"
     },
     {

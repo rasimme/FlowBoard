@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * T-543-2, T-543-3, T-543-6, T-543-7: the design topic endpoints. Registered on the app
+ * T-543-2, T-543-3, T-543-6, T-543-7, T-543-17: the design topic endpoints. Registered on the app
  * itself, so the project name validation (`app.param('name')`) applies as for
  * every other project route; a project the file API hides is hidden here too.
  */
@@ -9,6 +9,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const express = require('express');
+const { createDesignAnswers } = require('./design-answers.js');
 const { addStandings } = require('./design-feedback.js');
 const { refusal } = require('./design-files.js');
 const { IMAGE_MAX_BYTES, createDesignImages } = require('./design-images.js');
@@ -52,14 +53,18 @@ function versionNumber(value, name) {
  *   NO_TASK_REFERENCES in design-versions.js
  * @param {(project: string) => Map} [deps.taskStandings] what tasks and checks say
  *   about the topics now, see `standings` of design-feedback.js
+ * @param {(project: string) => object[]} [deps.taskDeviations] the deviations nobody
+ *   has answered, see design-deviations.js
+ * @param {object} [deps.answerTasks] `tasks` of design-answers.js
  * @param {object} [deps.limits] overrides for tests, see design-reader.js and
  *   `settleMs` of design-images.js
  */
-function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile, getDb, taskReferences, taskStandings = () => new Map(), limits }) {
+function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile, getDb, taskReferences, taskStandings = () => new Map(), taskDeviations = () => [], answerTasks, limits }) {
   const versions = createDesignVersions({ getDb, taskReferences });
   const images = createDesignImages({ resolveFile, versions, settleMs: limits?.settleMs });
   const reader = createDesignReader({ projectsDir, resolveFile, versions, images, limits });
   const writer = createDesignWriter({ projectsDir, resolveFile, reader, versions });
+  const answers = createDesignAnswers({ reader, versions, writer, tasks: answerTasks, limits: limits?.answers });
 
   // The name exactly as the directory is written: versions are kept by name,
   // and a volume may ignore upper and lower case.
@@ -87,6 +92,13 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
     return found;
   }
 
+  // T-543-17: read after the topics, so an answer that is in their text is known here.
+  function withDeviations(project, topics) {
+    const open = taskDeviations(project);
+    for (const topic of topics) topic.deviations = open.filter(deviation => deviation.topic === topic.id);
+    return open;
+  }
+
   const handle = work => async (req, res) => {
     if (!projectFound(req.params.name)) return res.status(404).json({ error: 'Project not found' });
     try {
@@ -100,7 +112,9 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
 
   app.get('/api/projects/:name/design', handle(async (req, res) => {
     const { name } = req.params;
-    res.json({ topics: await withStandings(name, () => reader.listTopics(name)) });
+    const topics = await withStandings(name, () => reader.listTopics(name));
+    // Those about a topic without a file wait all the same.
+    res.json({ topics, deviations: withDeviations(name, topics).filter(({ topic }) => !topics.some(({ id }) => id === topic)) });
   }));
 
   app.post('/api/projects/:name/design', parseTopicBody, handle(async (req, res) => {
@@ -110,9 +124,13 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
   app.get('/api/projects/:name/design/:topicId', handle(async (req, res) => {
     const { name, topicId } = req.params;
     const { version } = req.query;
-    res.json(await withStandings(name, () => (version === undefined
-      ? reader.getTopic(name, topicId)
-      : reader.getVersion(name, topicId, versionNumber(version, 'version')))));
+    if (version !== undefined) {
+      res.json(await withStandings(name, () => reader.getVersion(name, topicId, versionNumber(version, 'version'))));
+      return;
+    }
+    const topic = await withStandings(name, () => reader.getTopic(name, topicId));
+    withDeviations(name, [topic]);
+    res.json(topic);
   }));
 
   app.put('/api/projects/:name/design/:topicId', parseTopicBody, handle(async (req, res) => {
@@ -123,6 +141,10 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
     const { from, to } = req.query;
     res.json(await reader.getChanges(req.params.name, req.params.topicId,
       versionNumber(from, 'from'), to === undefined ? undefined : versionNumber(to, 'to')));
+  }));
+
+  app.post('/api/projects/:name/design/:topicId/answers', handle(async (req, res) => {
+    res.json(await answers.answer(req.params.name, req.params.topicId, req.body));
   }));
 
   app.get('/api/projects/:name/design/:topicId/assets', handle(async (req, res) => {
@@ -142,7 +164,7 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
 
   const { search } = createDesignSearch({ reader, limits: limits?.search });
   // What a view compares to notice a change, see design-stamp.js.
-  const stamp = project => (projectFound(project) ? designStamp(path.join(projectsDir, project), taskStandings(project)) : null);
+  const stamp = project => (projectFound(project) ? designStamp(path.join(projectsDir, project), taskStandings(project), taskDeviations(project)) : null);
   return { reader, writer, versions, images, projectFound, search, stamp };
 }
 
