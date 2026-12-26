@@ -31,7 +31,7 @@ function readKey(key) {
  */
 export function createHostChat(host, context, goTo = (address) => window.location.assign(address)) {
   let presented = context?.presented !== false;
-  const unopened = new Map(); // agent and subject -> the conversation nobody has been to yet
+  const starting = new Map(); // agent and subject -> { created, latest }, until OpenClaw answers
 
   const agent = () => host.agents?.selectedId || host.agents?.defaultId || null;
 
@@ -50,16 +50,18 @@ export function createHostChat(host, context, goTo = (address) => window.locatio
       if (host.connection?.connected === false) return 'disconnected';
       return host.connection?.canWrite === false ? 'read-only' : null;
     },
-    /** The same conversation for the same subject until somebody has been there. */
+    /**
+     * Who asks again before OpenClaw has answered gets that conversation, and who
+     * asked first gets null. One that exists is never given out again: somebody can
+     * have been there in the meantime, and no host says for sure that nobody was.
+     */
     start(subject) {
       const agentId = agent();
       const id = JSON.stringify([agentId, subject]);
-      if (!unopened.has(id)) {
-        const started = create(agentId);
-        unopened.set(id, started);
-        started.catch(() => unopened.delete(id));
-      }
-      return unopened.get(id);
+      if (!starting.has(id)) starting.set(id, { created: create(agentId).finally(() => starting.delete(id)) });
+      const entry = starting.get(id);
+      const mine = entry.latest = Symbol(subject);
+      return entry.created.then((conversation) => (entry.latest === mine ? conversation : null));
     },
     open({ path }, text) {
       if (!presented) return false;
@@ -67,18 +69,13 @@ export function createHostChat(host, context, goTo = (address) => window.locatio
       goTo(`${base}/${path}?draft=${encodeURIComponent(text)}`);
       return true;
     },
-    show({ sessionKey, agentId }) {
-      unopened.clear();
-      host.sessions.open({ sessionKey, agentId });
-    },
+    show: ({ sessionKey, agentId }) => host.sessions.open({ sessionKey, agentId }),
     /** Say something although this page may be gone. False on a host that cannot. */
     tell(message) {
       if (typeof host.ui?.showToast !== 'function') return false;
       host.ui.showToast({ message, severity: 'info', placement: 'background' });
       return true;
     },
-    /** The page is left: what was opened there is no longer empty. */
-    left: () => unopened.clear(),
     /** With every context the host hands over. */
     update(next) { presented = next?.presented !== false; },
   };

@@ -40,6 +40,7 @@ const instrument = page => page.evaluateOnNewDocument(() => {
 
 /** One view of FlowBoard. `base` is where it is, `prefix` how it names parameters, `theme` that of a host. */
 function driver(page, { base, prefix, asked, theme }) {
+  page.on('dialog', dialog => dialog.accept().catch(() => {})); // text that is not saved, see DetailPanel
   const has = (selector, text = '') => page.waitForFunction((target, wanted) => [...document.querySelectorAll(target)]
     .some(node => node.textContent.includes(wanted)), WAIT, selector, text);
   const click = async (selector, text = '') => {

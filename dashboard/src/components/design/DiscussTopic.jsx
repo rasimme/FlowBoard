@@ -5,8 +5,12 @@ import Modal from '../Modal.jsx';
 import Textarea from '../Textarea.jsx';
 import { useDashboard } from '../../context/DashboardContext.jsx';
 import { readDesign, useDesignData } from '../../hooks/useDesignData.js';
+import { useAppState } from '../../context/AppStateContext.jsx';
+import { getState } from '../../state/appStore.mjs';
+import { taskOnScreen } from '../../state/pageHistory.mjs';
 import { getAgentChat } from '../../utils/agentChat.js';
 import { copyText } from '../../utils/clipboard.js';
+import { getPortalRoot } from '../../utils/portalRoot.js';
 import { showToast } from '../../utils/toast.js';
 import { discussionText } from '../../utils/topicDiscussion.mjs';
 
@@ -17,7 +21,8 @@ const WHY = {
   'read-only': 'Your access to OpenClaw only allows reading, so no conversation was started.',
   failed: 'OpenClaw did not confirm a new conversation. If its list has an empty one now, it is from here.',
   slow: 'OpenClaw has not answered yet.',
-  unopened: 'The conversation was started but did not open. It is still empty.',
+  unopened: 'A new conversation was started, but it did not open from here.',
+  task: 'A new conversation was started. It was not opened, because a task is open here.',
 };
 const READ_WITHIN_MS = 10000;
 const SLOW_AFTER_MS = 20000;
@@ -25,12 +30,30 @@ const UNOPENED_AFTER_MS = 6000;
 
 const addressOf = (project, topicId) => `/api/projects/${project}/design/${encodeURIComponent(topicId)}`;
 
+/** Where an agent reaches FlowBoard, or '' if that is not known. */
+async function readServer() {
+  const { data } = await readDesign('/api/info', { timeoutMs: READ_WITHIN_MS });
+  return data?.api_base || '';
+}
+
+/** A dialog, or a field somebody types in: leaving the page would take that away. */
+const isBusy = () => Boolean(getPortalRoot().querySelector('[role="dialog"]')
+  || document.activeElement?.closest('input, textarea, select, [contenteditable="true"]'));
+
 /** The text to copy. It is made from the topic as it is now, whatever the page shows. */
 function DiscussDialog({ project, topicId, stamp, why, conversation, onClose }) {
   const { data, error, loading, reload } = useDesignData(addressOf(project, topicId), { stamp });
+  const [server, setServer] = useState(null);
+  useEffect(() => {
+    let shown = true;
+    readServer().then((address) => { if (shown) setServer(address); });
+    return () => { shown = false; };
+  }, []);
+  const { openTask } = useAppState().state;
+  const unsaved = Boolean(conversation && openTask?.unsaved);
   const [copied, setCopied] = useState(null);
   const textRef = useRef(null);
-  const text = data && !error && !loading ? discussionText(project, data) : null;
+  const text = data && !error && !loading && server !== null ? discussionText(project, data, server) : null;
   useEffect(() => setCopied(null), [text]);
 
   const copy = async () => {
@@ -47,13 +70,14 @@ function DiscussDialog({ project, topicId, stamp, why, conversation, onClose }) 
       actions={(
         <>
           <Button className="design-outline" variant="secondary" onClick={onClose}>Close</Button>
-          {conversation && <Button className="design-outline" variant="secondary" onClick={() => getAgentChat()?.show(conversation)}>Open the conversation</Button>}
+          {conversation && <Button className="design-outline" variant="secondary" onClick={() => getAgentChat()?.show(conversation)} disabled={unsaved}>Open the conversation</Button>}
           <Button onClick={copy} disabled={!text}>Copy text</Button>
         </>
       )}
     >
       <div className="design-discuss">
         {why && <p>{WHY[why]}</p>}
+        {unsaved && <p>{openTask.id} has text that is not saved. Copy this text, then save or discard yours before you go there.</p>}
         {error ? (
           <Alert variant="error" title="The text cannot be prepared" action={<Button className="design-outline" variant="secondary" size="sm" onClick={reload} disabled={loading}>Try again</Button>}>
             {error.code === 'TOPIC_NOT_FOUND' ? `${topicId} is not there any more.` : error.message}
@@ -98,11 +122,12 @@ export default function DiscussTopic({ project, topicId, stamp }) {
     if (shown) setDialog({ conversation: null, ...shown });
   };
   useEffect(() => {
-    // The page is left. A browser can bring it back later as it was.
+    // The page is left. A browser can bring it back later as it was, and then the
+    // conversation is no longer new.
     const left = () => {
-      if (!attempt.current?.opened) return;
       end();
-      getAgentChat()?.left();
+      late.current = null;
+      setDialog(shown => (shown?.conversation ? null : shown));
     };
     window.addEventListener('pagehide', left);
     return () => {
@@ -120,13 +145,15 @@ export default function DiscussTopic({ project, topicId, stamp }) {
       end({ why: refusal });
       return;
     }
-    const mine = { opened: false };
+    const mine = {};
     const waited = () => attempt.current === mine;
     attempt.current = mine;
     setOpening(true);
 
     // The page can be out of date, so the text is made from a new answer.
-    const { data: topic } = await readDesign(addressOf(project, topicId), { timeoutMs: READ_WITHIN_MS });
+    const [{ data: topic }, server] = await Promise.all([
+      readDesign(addressOf(project, topicId), { timeoutMs: READ_WITHIN_MS }), readServer(),
+    ]);
     if (!waited()) return;
     if (!topic || !staysIn(project)) {
       end(!topic && {}); // the dialog reads the topic too, and says what is wrong
@@ -143,20 +170,28 @@ export default function DiscussTopic({ project, topicId, stamp }) {
       if (waited() || late.current === mine) end({ why: 'failed' });
       return;
     }
+    if (!conversation) { // somebody asked again since, and has it now
+      if (waited()) end();
+      return;
+    }
     if (late.current === mine) {
       setDialog({ why: 'unopened', conversation });
       return;
     }
     let left = false;
     try {
-      left = waited() && staysIn(project) && chat.open(conversation, discussionText(project, topic));
+      const here = waited() && staysIn(project);
+      if (here && taskOnScreen(getState())) {
+        end({ why: 'task', conversation });
+        return;
+      }
+      left = here && !isBusy() && chat.open(conversation, discussionText(project, topic, server));
     } catch {
       end({ why: 'unopened', conversation });
       return;
     }
     if (left) {
       clearTimeout(mine.timer);
-      mine.opened = true;
       mine.timer = setTimeout(() => end({ why: 'unopened', conversation }), UNOPENED_AFTER_MS);
       return;
     }

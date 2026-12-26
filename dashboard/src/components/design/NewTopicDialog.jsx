@@ -6,7 +6,7 @@ import Input from '../Input.jsx';
 import Modal from '../Modal.jsx';
 import Textarea from '../Textarea.jsx';
 import { useDashboard } from '../../context/DashboardContext.jsx';
-import { forgetForm, formOf, submitTopic } from '../../utils/newTopic.mjs';
+import { changeForm, forgetForm, formOf, submitTopic } from '../../utils/newTopic.mjs';
 import { showToast } from '../../utils/toast.js';
 
 /** The answer came after the dialog was left: say it, and go nowhere. */
@@ -52,7 +52,7 @@ export default function NewTopicDialog({ project, known, onCreated, onClose }) {
   }, [form]);
 
   const type = (field, set) => (event) => {
-    form[field] = event.target.value;
+    changeForm(project, { [field]: event.target.value });
     set(event.target.value);
   };
   const submit = (event) => {
@@ -63,11 +63,12 @@ export default function NewTopicDialog({ project, known, onCreated, onClose }) {
     submitTopic(project, known, tellLater(project, title.trim()));
   };
   const cancel = () => {
-    if (!form.lost) forgetForm(project); // a lost request is looked for before the next one
+    if (form.lost) changeForm(project, { title: '', goal: '' }); // it is looked for before the next one is sent
+    else forgetForm(project);
     onClose();
   };
 
-  const { refused, unknown, earlier } = answer || {};
+  const { refused, unknown, asked, earlier, own } = answer || {};
   return (
     <Modal
       open
@@ -84,17 +85,21 @@ export default function NewTopicDialog({ project, known, onCreated, onClose }) {
       <form id="design-new-topic" className="design-new" onSubmit={submit}>
         {refused && <Alert variant="error" title="The topic was not created">{refused}.</Alert>}
         {unknown && (
-          <Alert variant="warn" title="FlowBoard cannot be reached">
-            It is not known whether the topic was created. Your text is still here. Try again: FlowBoard looks for the topic first, so there will not be two.
+          <Alert variant="warn" title="Nobody knows yet whether the topic was created">
+            {asked ? 'The connection was lost, and FlowBoard does not have the topic so far.' : 'FlowBoard cannot be reached.'}
+            {' '}Your text is still here. Try again: FlowBoard looks for the topic before it creates one.
           </Alert>
         )}
         {earlier && (
           <Alert
             variant="warn"
             title={`“${earlier.title}” is already there`}
-            action={<Button className="design-outline" variant="secondary" size="sm" onClick={() => { forgetForm(project); onClose(); onCreated(earlier.id); }}>Open it</Button>}
+            action={<Button className="design-outline" variant="secondary" size="sm" onClick={() => { onClose(); onCreated(earlier.id); }}>Open it</Button>}
           >
-            Your first attempt created it before the connection was lost. Create topic now makes another one from this text.
+            {own
+              ? 'Your first attempt created it before the connection was lost.'
+              : 'A topic with this title appeared meanwhile, but with another goal. It is probably not yours.'}
+            {' '}Create topic now makes another one from this text, which stays here until then.
           </Alert>
         )}
         <FormGroup label="Title" htmlFor="design-new-title">

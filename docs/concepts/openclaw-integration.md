@@ -126,9 +126,13 @@ normal navigation and does not imitate the host's router.
   titles, no content of the topic.
 - Without `operator.write`, a connection or `host.sessions`, FlowBoard creates nothing and shows the text
   to copy. The same happens if the host creates no session or the chat does not open.
-- FlowBoard does not delete sessions. An empty one that was not opened is named, can be opened from the
-  dialog with `host.sessions.open`, and is used for the next attempt on the same topic while the page is open.
-- Somebody who went to another topic, project or page meanwhile stays there.
+- FlowBoard does not delete sessions. One that was not opened is named, and can be opened from the dialog
+  with `host.sessions.open`. The next attempt starts a new one: somebody can have been in the first one in
+  the meantime, and the host does not say for sure that nobody was.
+- Somebody who went to another topic, project or page meanwhile stays there. While a task, a dialog or a
+  text field is in use the page is not left either; over a task the dialog offers text and conversation.
+- Comments and a new topic that were typed and not sent outlast the page in the `sessionStorage` of the tab,
+  not in `host.recoveryStorage`: that one does not exist in the older supported hosts or standalone.
 
 ### Checkpoint discipline hooks (T-521)
 
