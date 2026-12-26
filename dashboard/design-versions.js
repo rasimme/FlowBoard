@@ -323,7 +323,8 @@ function setAsideVersions(db, project) {
     try {
       db.prepare(`UPDATE ${table} SET project = ? WHERE project = ?`).run(aside, project);
     } catch (error) {
-      if (!/no such table/.test(error.message)) throw error;
+      // A table that does not know projects holds nothing of this one, and nothing is ever read from it.
+      if (!/no such (?:table|column: project\b)/.test(error.message)) throw error;
     }
   }
 }
