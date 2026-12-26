@@ -38,6 +38,9 @@ export function showAnswer(id) {
   return () => shown.set(id, shown.get(id) - 1);
 }
 
+// Whatever somebody does with the field: what is open is said until it is settled.
+const doubt = open => (open.length ? { type: 'unknown' } : null);
+
 /**
  * Which answer to a point is chosen, and what about it: `sending` is the kind that is on
  * its way, `open` the requests nobody knows the outcome of, `savedBefore` says that an
@@ -45,9 +48,8 @@ export function showAnswer(id) {
  */
 export function answerOf(id) {
   if (!forms.has(id)) {
-    const { kind, text, open = [], savedBefore = false } = draftOf(DRAFT, id) || {};
-    // What was open when the page ended still is.
-    forms.set(id, kind ? { ...NOTHING, kind, text: String(text ?? ''), open, savedBefore, problem: open.length ? { type: 'unknown' } : null } : NOTHING);
+    const { kind = null, text, open = [], savedBefore = false } = draftOf(DRAFT, id) || {};
+    forms.set(id, { ...NOTHING, kind, text: String(text ?? ''), open, savedBefore, problem: doubt(open) });
   }
   return forms.get(id);
 }
@@ -56,7 +58,7 @@ function change(id, patch, about) {
   const next = { ...answerOf(id), ...patch };
   forms.set(id, next);
   const known = draftOf(DRAFT, id);
-  keepDraft(DRAFT, id, next.kind && (next.text || next.open.length)
+  keepDraft(DRAFT, id, next.text || next.open.length
     ? { kind: next.kind, text: next.text, open: next.open, savedBefore: next.savedBefore, about: about ?? known?.about ?? null } : null);
   listeners.forEach(listener => listener());
 }
@@ -69,9 +71,11 @@ onOtherDrafts(() => {
 const aboutOf = ({ about, topic, topicTitle }) => ({ point: about.slice(0, 200), topic: topicTitle || topic });
 
 /** Open the field for an answer; what was typed for another one is still there. */
-export const openAnswer = (project, point, kind) => change(answerId(project, point), { kind, problem: null }, aboutOf(point));
+export const openAnswer = (project, point, kind) => change(answerId(project, point), { kind, problem: doubt(answerOf(answerId(project, point)).open) }, aboutOf(point));
 export const typeAnswer = (project, point, text) => change(answerId(project, point), { text }, aboutOf(point));
-/** Close the field. With a text only if it is meant to go. */
+/** Close the field and forget what was typed there. What was sent stays open. */
+export const closeAnswer = id => change(id, { ...NOTHING, open: answerOf(id).open, problem: doubt(answerOf(id).open) });
+/** Forget everything, also the requests nobody knows the outcome of. */
 export const dropAnswer = id => change(id, NOTHING);
 /** Give up on the requests nobody knows the outcome of. What was typed stays. */
 export const startOver = id => change(id, { open: [], problem: null });
@@ -84,7 +88,7 @@ const GONE = new Set(['POINT_SETTLED', 'POINT_NOT_FOUND', 'TOPIC_NOT_FOUND']);
 const NOT_WRITTEN = new Set(['TOPIC_WRITE_FAILED', 'VERSIONS_UNAVAILABLE', 'TASK_NOT_REOPENED']);
 
 // Refusals that come after FlowBoard has looked for the entry and found none.
-const LOOKED = new Set(['TOPIC_REVISION_CONFLICT', 'TOPIC_REVISION_REQUIRED', 'TOPIC_NOT_TEXT', 'TOPIC_TOO_LARGE', 'TOPIC_NOT_WRITABLE',
+const LOOKED = new Set(['NOT_ENTERED', 'TOPIC_REVISION_CONFLICT', 'TOPIC_REVISION_REQUIRED', 'TOPIC_NOT_TEXT', 'TOPIC_TOO_LARGE', 'TOPIC_NOT_WRITABLE',
   'ENTRY_NOT_POSSIBLE', 'TOPIC_WRITE_FAILED', 'TASK_NOT_REOPENED', 'TASK_NOT_REOPENABLE', 'POINT_ENTERED']);
 // Without the question on the task FlowBoard does not look in the topic any more.
 const saysNoEntry = (kind, code) => LOOKED.has(code) || (code === 'POINT_SETTLED' && kind === 'reopen')
@@ -122,8 +126,11 @@ function told(project, { about }, { kind, task, reopened, decision }) {
 const NOT_SAVED = 'Your answer was not saved';
 const SAID = { unknown: 'Nobody knows whether your answer was saved', first: 'Your last answer was not saved, and nobody knows whether an earlier one was', unfinished: 'Your answer is not finished yet' };
 
-/** Send one request and say what became of it: true if the point is settled. */
-async function send(project, point, request) {
+/**
+ * Send one request and say what became of it: true if the point is settled. With `ask`
+ * FlowBoard only says that and enters nothing.
+ */
+async function send(project, point, request, { ask = false } = {}) {
   const id = answerId(project, point);
   const about = aboutOf(point);
   const before = answerOf(id);
@@ -134,16 +141,16 @@ async function send(project, point, request) {
   let res = null;
   let body = null;
   try {
-    res = await apiFetch(`/api/projects/${project}/design/${encodeURIComponent(point.topic)}/answers`, { method: 'POST', timeoutMs: ANSWER_WITHIN_MS, body: request });
+    res = await apiFetch(`/api/projects/${project}/design/${encodeURIComponent(point.topic)}/answers`, { method: 'POST', timeoutMs: ANSWER_WITHIN_MS, body: ask ? { ...request, ask } : request });
     body = await res.json();
   } catch { /* no answer, or half of one */ }
   const refresh = () => settled.forEach(listener => listener(project, point.topic, point.key));
   if (res?.ok && body?.ok) {
     // An earlier answer that is found saved is not the text that was typed since.
     const { text } = before;
-    const typedSince = again && WITH_TEXT.has(request.kind) && text.trim() && text.trim() !== request.text;
-    change(id, typedSince ? { ...NOTHING, kind: request.kind, text, savedBefore: true } : NOTHING);
-    showToast(told(project, { about }, body), body.kind !== 'reopen' && !body.decision ? 'warn' : 'success');
+    const typedSince = again && text.trim() && text.trim() !== request.text;
+    change(id, typedSince ? { ...NOTHING, kind: before.kind, text, savedBefore: true } : NOTHING);
+    showToast(`${told(project, { about }, body)}${typedSince ? ' What you typed since was not saved.' : ''}`, body.kind !== 'reopen' && !body.decision ? 'warn' : 'success');
     if (getCurrentProject() === project) refreshTasks(project);
     refresh();
     return true;
@@ -156,7 +163,7 @@ async function send(project, point, request) {
   if (problem.type === 'gone' && !answerOf(id).text) showToast(`This was settled already in ${where}: ${about.point}`, 'info');
   // Whoever went elsewhere sees no form that says it.
   else if (!shown.get(id)) showToast(`${SAID[problem.type] || NOT_SAVED}, for ${where}: ${about.point}`, 'warn');
-  if (said.type === 'changed' || GONE.has(body?.code)) refresh();
+  if (said.type === 'changed' || body?.code === 'NOT_ENTERED' || GONE.has(body?.code)) refresh();
   return false;
 }
 
@@ -172,13 +179,16 @@ export async function sendAnswer(project, point, kind) {
     || { kind, target: point.target, text, expectedRevision: point.revision ?? undefined });
 }
 
-/** Learn what became of the requests nobody knows the outcome of. */
+/**
+ * Learn what became of the requests nobody knows the outcome of, the newest first. It
+ * enters none of them: somebody may have decided otherwise since.
+ */
 export async function askAgain(project, point) {
   const { open, sending } = answerOf(answerId(project, point));
   if (sending) return;
-  for (const request of open) {
+  for (const request of [...open].reverse()) {
     // Stops where asking does not help now.
-    if (await send(project, point, request) || answerOf(answerId(project, point)).open.includes(request)) return;
+    if (await send(project, point, request, { ask: true }) || answerOf(answerId(project, point)).open.includes(request)) return;
   }
 }
 

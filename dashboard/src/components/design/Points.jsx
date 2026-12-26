@@ -5,7 +5,7 @@ import MarkdownPreview from '../MarkdownPreview.jsx';
 import Modal from '../Modal.jsx';
 import ScrollArea from '../ScrollArea.jsx';
 import Textarea from '../Textarea.jsx';
-import { answerId, answerOf, askAgain, dropAnswer, leftAnswers, onAnswers, onSettled, openAnswer, sendAnswer, showAnswer, startOver, typeAnswer } from '../../utils/designAnswers.mjs';
+import { answerId, answerOf, askAgain, closeAnswer, dropAnswer, leftAnswers, onAnswers, onSettled, openAnswer, sendAnswer, showAnswer, startOver, typeAnswer } from '../../utils/designAnswers.mjs';
 import { limitOf, reportedBy } from '../../utils/designPoints.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
 import { copyText } from '../../utils/clipboard.js';
@@ -71,7 +71,7 @@ export function PointForm({ project, point, open = null, gone = false, explained
     setWasOpened(true);
   };
   const cancel = () => {
-    dropAnswer(id);
+    closeAnswer(id);
     setWasOpened(false);
     requestAnimationFrame(() => actionsRef.current?.querySelector('button')?.focus());
   };
