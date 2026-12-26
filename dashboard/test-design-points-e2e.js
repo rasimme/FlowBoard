@@ -317,8 +317,8 @@ async function answering(d, view, s, h) {
     await d.has('[data-section="Decisions"]', 'This was an assumption, now it is decided');
     assert.deepEqual(await meta(), before);
     await d.click(`${h.point(second)} button`, 'Decide differently');
-    await page.waitForSelector(FIELD, WAIT);
-    await page.type(FIELD, 'Cards are red.');
+    await page.waitForSelector(`${h.point(second)} textarea`, WAIT);
+    await page.type(`${h.point(second)} textarea`, 'Cards are red.');
     await d.click(`${h.point(second)} button[type="submit"]`, 'Save decision');
     await h.gone(h.point(second));
     await d.has('.design-topic-head .design-meta', `Version ${now.version} checked, version ${now.version + 1} open`);
