@@ -911,6 +911,11 @@ async function meanwhile(v, view, { name, ids, P, api, create, take, complete, t
     ]);
     assert.deepEqual(await loses(ids.first), ['The task is about the part “loan”. That is lost with it.']);
     assert.deepEqual(await loses(ids.matches), ['This task is held at version 2 of D-001. That ends with another topic or none, also if you choose D-001 again later.']);
+    assert.deepEqual(await loses(ids.checked), [
+      'This task is held at version 1 of D-001. That ends with another topic or none, also if you choose D-001 again later.',
+      'This task has the only check of the whole topic: without it D-001 does not count as checked any more.',
+    ]);
+    assert.deepEqual(await loses(ids.parent), [`Subtasks that have the topic from this task get another one too, or lose it: ${ids.sub}.`]);
     assert.deepEqual(await loses(ids.sub), []);
     assert.deepEqual(await loses(ids.free), []);
   });

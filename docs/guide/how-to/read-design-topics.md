@@ -65,7 +65,7 @@ If a project has topics, the panel of a task has a section **Design**. It shows:
 - the version the task was **planned for**, or is **held at** since an agent took it, and the current one.
 - what the agent reported when it completed the task, and for which version. This does not replace your approval.
 
-A subtask without a topic of its own has the one of its parent, and says so. **Change topic** gives it its own, chooses another one or removes it. If FlowBoard did not do what you chose, or only with a restriction, it says why.
+A subtask without a topic of its own has the one of its parent, and says so. **Change topic** gives it its own, chooses another one or removes it. The dialog says before what goes with the old one, such as the only check of the whole topic, and which subtasks have their topic from this task. If FlowBoard did not do what you chose, or only with a restriction, it says why.
 
 ## See what changed
 
@@ -100,7 +100,7 @@ You can also ask your agent for a design topic. Or write a Markdown file yoursel
 
 **Plan tasks** on the page of a topic has an agent compare the topic with its tasks and propose what is missing. It needs OpenClaw, and the agent works without tools: it can only answer. Nothing is created or changed before you confirm.
 
-The proposal lists new tasks and changes to tasks nobody has started. Each row says what the task is about, when it is done, which part of the topic it follows from and where it belongs. A change shows the title and description before and after. Tasks in progress are named below and stay as they are. Notices say what the agent did not get in full, and what of its answer FlowBoard left out.
+The proposal lists new tasks and changes to tasks nobody has started. Each row says what the task is about, when it is done, which part of the topic it follows from and where it belongs. A change shows the title and description before and after. Tasks in progress are named below and stay as they are; an agent that is working on one gets what changed when it claims the task again. Notices say what the agent did not get in full, and what of its answer FlowBoard left out.
 
 - Clear the box of what you do not want. A new subtask goes with its new main task, because it cannot exist without it. The button says what happens, such as **Create 2, update 1**.
 - **Request changes** takes your words and brings a new proposal. If the agent fails, your text is back and the proposal before it still counts.

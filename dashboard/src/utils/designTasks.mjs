@@ -63,6 +63,15 @@ export function countSentence({ done, active, open, total }) {
   return { text: done === total ? all : `${done} of ${all}`, spoken: `: ${parts}` };
 }
 
+/** The subtasks that have their topic from this task, and so get another one, or none, with it. */
+export const inheritorsOf = (tasks, id) => tasks.filter(task => task.design?.inheritedFrom === id && !task.trashedAt);
+
+/** Does the topic of this task count as checked by nothing but its report? One in the trash counts too. */
+export function isOnlyCheck(task, tasks) {
+  const checks = ({ design, designCheck }) => design?.topic === task.design?.topic && designCheck?.scope === 'topic' && designCheck.result === 'matches';
+  return checks(task) && !tasks.some(other => other.id !== task.id && checks(other));
+}
+
 /** Open tasks that refer to no topic. That is normal; they are only counted. */
 export const openWithoutTopic = tasks => tasks.filter(task => !task.design && !task.trashedAt && isUnfinished(task));
 

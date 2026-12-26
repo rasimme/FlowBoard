@@ -39,7 +39,7 @@ function Part({ id, topic, current, settled, onOpen }) {
  * `onSave(design)` resolves to `{ ok, error, task, warnings }`. `dialogOpen` is a
  * ref with the name of the dialog of this section that Escape belongs to, or null.
  */
-export default function TaskDesign({ project, task, parentDesign, dialogOpen, onOpenTopic, onOpenTask, onSave }) {
+export default function TaskDesign({ project, task, tasks, parentDesign, dialogOpen, onOpenTopic, onOpenTask, onSave }) {
   const { watchDesign } = useDashboard();
   const stamp = useDesignStamp(project);
   const { design } = task;
@@ -90,7 +90,7 @@ export default function TaskDesign({ project, task, parentDesign, dialogOpen, on
 
   const editable = !task.trashedAt;
   const picker = dialog === 'pick' && (
-    <TopicPicker project={project} task={task} parentDesign={parentDesign} stamp={stamp} saving={saving} refused={outcome && !outcome.done ? outcome.message : null} onChoose={choose} onClose={() => { setOutcome(null); close(); }} />
+    <TopicPicker project={project} task={task} tasks={tasks} parentDesign={parentDesign} stamp={stamp} saving={saving} refused={outcome && !outcome.done ? outcome.message : null} onChoose={choose} onClose={() => { setOutcome(null); close(); }} />
   );
   const head = (
     <div className="design-task-head">
