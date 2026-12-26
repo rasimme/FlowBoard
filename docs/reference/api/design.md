@@ -218,6 +218,128 @@ Settle one point that waits for the user (T-543-17): `{ kind, target, text?, exp
 
 The codes of `PUT` occur too, such as `TOPIC_REVISION_CONFLICT`. Nothing is written then.
 
+## POST /api/projects/:name/design/:topicId/plans
+
+Have an agent propose tasks for the topic (T-543-15): new ones, and changes to tasks nobody has started. Nothing is created or changed before [`confirm`](#post-apiprojectsnamedesigntopicidplansplanidconfirm). No body. Answers `202` with `{ "planId": "…" }` at once; ask for the plan until its `state` is no longer `working`.
+
+The agent gets the topic, all its tasks with their status, and what changed since the versions they have. It is asked without tools ([ADR-0050](../../adr/0050-agent-calls-without-tools.md)); `SPECIFY_WORKER_ALLOW_TOOLS` does not change that. Which agent answers is set [for Specify](../env-vars.md).
+
+A plan belongs to its project and topic. It is kept in memory: up to 10 per project, where a new one takes the place of the oldest, for 24 hours after its last change, and not beyond a restart. At most 3 agents plan for a project at a time.
+
+| Status | `code` | Reason |
+|---|---|---|
+| `404` | `TOPIC_NOT_FOUND` | There is no such topic, or its file is gone. |
+| `409` | `TOPIC_NOT_READABLE` | The file cannot be read. |
+| `429` | `PLANS_BUSY` | Three agents are planning for this project already. |
+| `503` | `VERSIONS_UNAVAILABLE` | The stored versions cannot be reached. |
+
+## GET /api/projects/:name/design/:topicId/plans/:planId
+
+```json
+{
+  "id": "5f1c09ab-…", "topic": "D-002", "state": "ready", "startedAt": "2026-03-14T09:26:53.000Z", "failure": null,
+  "proposal": {
+    "version": 4,
+    "summary": "Version 4 adds one behavior and changes one. The finished tasks stay as they are.",
+    "rows": [
+      {
+        "id": "1.1", "action": "create", "title": "List what is due today",
+        "description": "A page with every loan that ends today.", "doneWhen": ["A loan that ends today is listed."],
+        "place": { "kind": "element", "id": "return-list", "title": "Return list" },
+        "parent": { "task": "T-012", "title": "Returns" }, "notices": []
+      },
+      {
+        "id": "1.2", "action": "update", "title": "Lend a tool for ten days",
+        "description": "Lend it at the counter.", "doneWhen": ["The loan ends after ten days."],
+        "place": { "kind": "section", "id": "behavior", "title": "Behavior" }, "parent": null, "notices": [],
+        "task": { "id": "T-014", "title": "Lend a tool", "status": "open", "version": 3 },
+        "before": { "title": "Lend a tool", "description": "Lend it at the counter." },
+        "changes": ["title", "description", "version"]
+      }
+    ],
+    "running": [{ "id": "T-013", "title": "Cards", "status": "in-progress", "agent": "worker", "version": 3, "message": "T-013 is in progress already. It stays on version 3; worker gets the difference with the assignment." }],
+    "notices": [{ "kind": "left-out", "message": "A change of T-011 was left out: it is finished (done)." }]
+  },
+  "result": null
+}
+```
+
+| `state` | Meaning |
+|---|---|
+| `working` | The agent is at work since `startedAt`. During a revision `proposal` is still the last one. |
+| `ready` | There is a `proposal`. `rows` can be empty: nothing is missing. If `failure` is set, the last revision failed and the proposal before it still counts. |
+| `failed` | There is none; `failure` is `{ code, message }`. |
+| `confirmed` | `result` is what [`confirm`](#post-apiprojectsnamedesigntopicidplansplanidconfirm) answered. |
+
+- A row creates a task or updates one (`action`). `doneWhen` becomes the section "Done when" at the end of its description; `description` is without it. `before` is the whole description there was.
+- `place` is the part of the topic the row follows from; `kind` is `goal`, `section`, `element`, or `null` if the topic has no such part.
+- `parent` is the main task of a new one: `{ task, title }` for an existing task, `{ row, title }` for another new row, or `null`.
+- `notices` of a row are for whoever chooses, such as that a task has a spec, which is not changed.
+- `running` are tasks somebody works on with an older version. They are never changed.
+- `notices` of the proposal: `request` if the agent got something shortened or not at all, `left-out` for each entry of its answer that was not used, with the reason.
+
+Left out are entries without title, description, acceptance or place, or with more than 128 characters of title, 4,000 of description, 10 statements or 400 characters in one; everything after the 30th; a new task with the title of an existing one; a change of a task that does not belong to this topic, is not in `backlog` or `open`, or is claimed; a main task that is a subtask itself, claimed, in `review`, `done` or `archived`, in the trash, or [shares its id](#deviations). Anything else in the answer is ignored: status, agent, priority and project cannot come from it.
+
+| `failure.code` | Reason |
+|---|---|
+| `AGENT_NOT_TOOLLESS` | This OpenClaw cannot run an agent without tools. None was started. |
+| `AGENT_NOT_CONFIGURED` | The CLI or the credentials for the model are missing. |
+| `AGENT_DISABLED` | `SPECIFY_WORKER_DISABLED` is set. |
+| `AGENT_TIMED_OUT` | There was no answer in time. |
+| `AGENT_REPLY_UNUSABLE` | The answer has not the expected form. |
+| `REQUEST_TOO_LARGE` | Topic and tasks do not fit in a request, also shortened. |
+| `AGENT_FAILED`, `PLAN_FAILED` | Something else; `message` says what is known. |
+
+`404` `PLAN_LOST` says that FlowBoard was restarted since the plan was started, `404` `PLAN_NOT_FOUND` that it was cancelled, is too old, made room for others or belongs to another topic. In both cases it created nothing: a confirmed plan is found also after a restart.
+
+## POST /api/projects/:name/design/:topicId/plans/:planId/revise
+
+Ask for another proposal: `{ note }`, up to 4,000 characters on what should be different. Answers `202` like starting one. Topic and tasks are read again, so this is also the way on after `PLAN_OUTDATED`. The new rows have other ids.
+
+`400` `NOTE_REQUIRED` or `NOTE_TOO_LONG`, `409` `PLAN_NOT_READY` while the agent is at work, `409` `PLAN_CONFIRMED`, and what starting a plan answers.
+
+## POST /api/projects/:name/design/:topicId/plans/:planId/confirm
+
+Create and change the tasks of the chosen rows: `{ "rows": ["1.1", "1.2"] }`. All of them are written or none.
+
+```json
+{
+  "ok": true, "version": 4,
+  "created": [{ "row": "1.1", "id": "T-012-3", "title": "List what is due today", "task": { "id": "T-012-3" } }],
+  "updated": [{ "row": "1.2", "id": "T-014", "title": "Lend a tool for ten days", "task": { "id": "T-014" } }]
+}
+```
+
+- `task` is the whole task as it is now, `null` if it is gone since.
+- New tasks are in `backlog` and refer to the topic in the version of the proposal; a subtask whose main task does so inherits it. They have the priority of their main task, or `medium`. No specs are written.
+- Of an existing task only title, description and `design.version` change. A subtask that inherits its reference follows its main task if that is changed too; otherwise it gets a reference of its own.
+- **Sending a request again is safe**, also at the same time, after a lost answer or a restart: nothing is created twice, and the answer has `repeated: true`.
+- If the process ends while it writes, nothing is there afterwards, or all of it. What remains is in [ADR-0051](../../adr/0051-plans-are-confirmed-in-one-step.md#consequences).
+
+| Status | `code` | Reason |
+|---|---|---|
+| `400` | `ROWS_INVALID` | `rows` is no list of 1 to 30 different ids. |
+| `400` | `ROW_NEEDS_PARENT` | `rows` in the answer are subtasks of a new row that was not chosen. |
+| `404` | `PLAN_LOST`, `PLAN_NOT_FOUND` | See above. |
+| `409` | `PLAN_NOT_READY` | The agent is at work, or there is no proposal. |
+| `409` | `PLAN_CHANGED` | A row is not in the current proposal, for example after a revision in another window. |
+| `409` | `PLAN_CONFIRMED` | The plan was confirmed with other rows; `result` is what it made. |
+| `409` | `PLAN_OUTDATED` | Topic or tasks are not as they were. `conflicts` says where. |
+| `503` | `PLAN_NOT_SAVED` | The database refused, for example because it is locked. Send the request again. |
+| `503` | `PLAN_NOT_FINISHED` | It is confirmed and saved, but the tasks cannot be used yet. Send the request again or restart FlowBoard, and do not plan the tasks again. |
+
+Every refusal but the last one means that nothing was written; `PLAN_NOT_SAVED` says so if FlowBoard cannot tell. A conflict has a `message` and one of these forms:
+
+| `kind` | Fields |
+|---|---|
+| `task` | `row`, `task` and `fields`: what is different, such as `title`, `status`, `agent`, `design`. Empty if the task is gone or cannot be the main task any more. |
+| `new-task` | `task`: it was added to the topic since, so the same work could be planned twice. Only if new tasks were chosen. |
+| `topic` | `from`, `to` (`null` if the file is gone) and `parts`: `[{ kind, change, id, title, section }]` as in [`changes`](#get-apiprojectsnamedesigntopicidchanges), up to 20. Also after a correction with `editorial: true`; white space does not count. |
+
+## DELETE /api/projects/:name/design/:topicId/plans/:planId
+
+Cancel a plan: its agent is ended, and an answer that still comes changes nothing. Answers `{ "ok": true }`, also if there is no such plan any more. `409` `PLAN_CONFIRMED` with the `result` if it was confirmed: its tasks stay.
+
 ## Images
 
 Images are PNG, JPEG or WebP files of up to 5 MB. Their content says which, not their name. A topic refers to one with `- file: [name](path)`, anywhere below `context/`.
