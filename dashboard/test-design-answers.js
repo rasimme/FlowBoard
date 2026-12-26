@@ -422,7 +422,7 @@ async function once() {
       const requests = [{ kind: 'accept', target: question, expectedRevision: page.revision }, { kind: 'reopen', target: question, text: 'No.' }, { kind: 'confirm', target: page.assumptions[0].id, expectedRevision: page.revision }];
       for (const request of requests) {
         const { status, body } = await send({ ...request, ask: true });
-        assert.deepEqual([status, body.code], [409, 'NOT_ENTERED'], request.kind);
+        assert.deepEqual([status, body.code, body.error], [409, 'NOT_ENTERED', 'This request has entered nothing'], request.kind);
       }
       assert.deepEqual([text() === before, (await answers(id)).length, (await task(id)).status], [true, 0, 'review']);
       const [first] = requests;
@@ -577,6 +577,8 @@ async function once() {
         assert.deepEqual([first.status, first.body.code, (await task(id)).status], [503, 'ANSWER_NOT_SAVED', 'in-progress']);
         assert.match(first.body.error, /is open again, but the reason was not saved/);
         assert.deepEqual((await topic()).deviations.map(d => [d.id, d.finished]), [[question, false]], 'it still waits');
+        const asked = await send({ kind: 'reopen', target: question, text: 'No.', ask: true });
+        assert.deepEqual([asked.status, asked.body.code, asked.body.error], [409, 'NOT_ENTERED', `The reason is not saved, but ${id} is open already`]);
         const second = await send({ kind: 'reopen', target: question, text: 'No.' });
         assert.deepEqual([second.status, (await task(id)).status, (await answers(id)).length], [200, 'in-progress', 1]);
       });

@@ -212,6 +212,7 @@ Settle one point that waits for the user (T-543-17): `{ kind, target, text?, exp
 | `400` | `ANSWER_TEXT_REQUIRED`, `ANSWER_TOO_LONG` | `text` is missing or too long. |
 | `404` | `POINT_NOT_FOUND` | The topic does not have this point any more, or the task was deleted for good. |
 | `409` | `POINT_SETTLED` | The deviation was answered in another way meanwhile, or the task completed again. |
+| `409` | `NOT_ENTERED` | Only with `ask: true`: the request has entered nothing. After a `reopen` that was interrupted, the task can be open already without the reason; `error` says so. |
 | `409` | `POINT_ENTERED` | `reopen`, but an `accept` that did not finish is in the topic already. |
 | `409` | `TASK_NOT_REOPENABLE` | See `keptClosed`. |
 | `409` | `TOPIC_NOT_INTERPRETED`, `TOPIC_NOT_TEXT`, `ENTRY_NOT_POSSIBLE` | The decision cannot be entered without changing more, for example after a code block that is never closed. |

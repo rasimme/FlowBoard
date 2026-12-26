@@ -104,7 +104,7 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
   }
 
   // The answer to somebody who only asks: nothing is written then, whatever is missing.
-  const notEntered = () => refusal(409, 'NOT_ENTERED', 'This request has entered nothing');
+  const notEntered = (message = 'This request has entered nothing') => refusal(409, 'NOT_ENTERED', message);
 
   const decisionIn = (parsed, id) => parsed?.elements.find(element => element.id === id && element.kind === 'decision') || null;
 
@@ -255,8 +255,10 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
 
   async function reopen(project, topicId, { target, text, ask }) {
     const settled = () => questionFor(project, topicId, { kind: 'reopen', target, text });
-    if (!settled().deviation) return { repeated: true, warnings: [] };
-    if (ask) throw notEntered();
+    const { deviation: waiting } = settled();
+    if (!waiting) return { repeated: true, warnings: [] };
+    // Opening the task comes first, so it can be open without the reason.
+    if (ask) throw notEntered(waiting.finished ? undefined : `The reason is not saved, but ${waiting.task.id} is open already`);
     const row = noted(project, topicId, requestOf(target));
     if (row) {
       // An acceptance that did not get as far as the task.
