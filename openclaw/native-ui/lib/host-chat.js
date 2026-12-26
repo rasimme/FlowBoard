@@ -33,7 +33,13 @@ function readKey(key) {
  */
 export function createHostChat(host, context, goTo = (address) => window.location.assign(address), stop = () => window.stop()) {
   let presented = context?.presented !== false;
+  let leaving = false; // for a conversation that has not answered yet
   const starting = new Map(); // agent and subject -> { created, latest }, until OpenClaw answers
+
+  const stay = () => {
+    if (leaving) stop();
+    leaving = false;
+  };
 
   const agent = () => host.agents?.selectedId || host.agents?.defaultId || null;
 
@@ -69,9 +75,12 @@ export function createHostChat(host, context, goTo = (address) => window.locatio
       if (!presented) return false;
       const base = String(host.basePath || '').split('/').filter(Boolean).map((part) => `/${part}`).join('');
       goTo(`${base}/${path}?draft=${encodeURIComponent(text)}`);
+      leaving = true;
+      // A browser can bring the page back as it was, and then it is no longer being left.
+      globalThis.window?.addEventListener?.('pagehide', () => { leaving = false; }, { once: true });
       return true;
     },
-    stay: () => stop(),
+    stay,
     show: ({ sessionKey, agentId }) => host.sessions.open({ sessionKey, agentId }),
     /** Say something although this page may be gone. False on a host that cannot. */
     tell(message) {
@@ -79,7 +88,10 @@ export function createHostChat(host, context, goTo = (address) => window.locatio
       host.ui.showToast({ message, severity: 'info', placement: 'background' });
       return true;
     },
-    /** With every context the host hands over. */
-    update(next) { presented = next?.presented !== false; },
+    /** With every context the host hands over. Once it shows something else, nobody is taken away from there. */
+    update(next) {
+      presented = next?.presented !== false;
+      if (!presented) stay();
+    },
   };
 }

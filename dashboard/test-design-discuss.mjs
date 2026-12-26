@@ -224,6 +224,19 @@ await check('leaving the page can be called off', async () => {
   chat.stay()
   assert.equal(stopped, 1)
 })
+await check('leaving is also called off once the host shows something else, and only then', async () => {
+  let stopped = 0
+  const chat = createHostChat(fakeHost().host, {}, () => {}, () => { stopped += 1 })
+  chat.update({ presented: false })
+  chat.update({ presented: true })
+  assert.equal(stopped, 0, 'nothing was being left')
+  chat.open(await chat.start('a'), 'x')
+  chat.update({ presented: true })
+  assert.equal(stopped, 0)
+  chat.update({ presented: false })
+  chat.update({ presented: false })
+  assert.equal(stopped, 1, 'what the host loads next is not stopped')
+})
 await check('no key, a main session or the one on screen is no new conversation, and the next attempt asks again', async () => {
   for (const key of [null, '', 'global', 'agent:planner:main', 'agent:planner:', 'agent:planner:dashboard:', 'agent::dashboard:x', 'agent:planner:dashboard:here']) {
     let asked = 0
