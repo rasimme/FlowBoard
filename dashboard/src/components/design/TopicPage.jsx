@@ -89,6 +89,7 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
   const onTheWay = useRef(null); // the place the page is scrolling to
   const scrollRef = useRef(null);
   const titleRef = useRef(null);
+  const goneRef = useRef(null);
   const ready = Boolean(topic);
   useScrollMemory(scrollRef, `${project}/${topicId}`, ready);
 
@@ -166,11 +167,16 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
   });
   // Its buttons are gone with the next answer: the keyboard goes on in their section.
   useEffect(() => {
-    if (!topic || !settledIn.current || document.activeElement !== document.body) return;
+    if (!settledIn.current || document.activeElement !== document.body) return;
+    if (!topic) {
+      goneRef.current?.focus(); // what is left without a file
+      settledIn.current = null;
+      return;
+    }
     const section = [...scrollRef.current.querySelectorAll('[data-section]')].find(({ dataset }) => dataset.section === settledIn.current);
     settledIn.current = null;
     (section || titleRef.current).focus({ preventScroll: true });
-  }, [topic]);
+  }, [topic, error]);
 
   const actions = useMemo(() => ({
     project,
@@ -224,13 +230,13 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
         {crumbs}
         {!error && <div className="design-status" role="status">Loading {topicId}…</div>}
         {gone && (
-          <Alert
+          <div ref={goneRef} tabIndex={-1} className="design-gone"><Alert
             variant="warn"
             title={`${topicId} is not there`}
             action={error.version && <Button className="design-outline" variant="secondary" size="sm" onClick={() => setVersion(error.version)}>Show version {error.version}</Button>}
           >
             {error.version ? 'Its file was deleted or renamed. FlowBoard kept the text of its versions.' : 'There is no file for this topic in context/.'}
-          </Alert>
+          </Alert></div>
         )}
         {waiting.length > 0 && <ScrollArea className="design-scroll mt-3" innerClassName="design-scroll-inner"><div className="design-side"><DeviationPanels project={project} points={waiting} /></div></ScrollArea>}
         {error && !gone && <Alert variant="error" title={`${topicId} cannot be shown`} action={retry}>{error.message}</Alert>}

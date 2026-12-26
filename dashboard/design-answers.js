@@ -103,6 +103,9 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
     } catch { /* logged; the text of the file says it too */ }
   }
 
+  // The answer to somebody who only asks: nothing is written then, whatever is missing.
+  const notEntered = () => refusal(409, 'NOT_ENTERED', 'This request has entered nothing');
+
   const decisionIn = (parsed, id) => parsed?.elements.find(element => element.id === id && element.kind === 'decision') || null;
 
   // Is the decision of this row in the file, or was it? One that somebody took out
@@ -158,13 +161,14 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
    * revision, warnings, repeated }`. `stillWanted` is asked right before the file is
    * written and throws if something else came first.
    */
-  async function enter(project, topicId, request, answer, expectedRevision, stillWanted = () => {}) {
+  async function enter(project, topicId, request, answer, { expectedRevision, ask }, stillWanted = () => {}) {
     const found = await read(project, topicId);
     const { state, version, parsed } = found;
     const row = noted(project, topicId, request);
     if (isEntered(row, state, parsed)) {
       return { ...asItIs(parsed, row.decision), version: row.version || version, revision: state.revision, repeated: true };
     }
+    if (ask) throw notEntered();
     if (typeof expectedRevision !== 'string' || !expectedRevision) {
       throw refusal(400, 'TOPIC_REVISION_REQUIRED', 'expectedRevision is required: the revision of the text the answer is about', { revision: state.revision, version });
     }
@@ -215,7 +219,7 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
     }
   }
 
-  async function accept(project, topicId, { target, expectedRevision }) {
+  async function accept(project, topicId, { target, expectedRevision, ask }) {
     const { deviation, design } = questionFor(project, topicId, { kind: 'accept', target });
     if (!deviation) {
       const { parsed, state } = await read(project, topicId);
@@ -225,7 +229,7 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
     const entered = await enter(project, topicId, requestOf(target), {
       kind: 'accept',
       deviation: { task: task.sharesId ? null : task.id, title: task.title, version, element: scope === 'task' ? element : null, note: report },
-    }, expectedRevision, () => questionFor(project, topicId, { kind: 'accept', target }));
+    }, { expectedRevision, ask }, () => questionFor(project, topicId, { kind: 'accept', target }));
     const answer = said(entered);
 
     // It took a moment: the task may be gone, or its question answered.
@@ -234,6 +238,9 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
       return { ...answer, warnings: [...answer.warnings, 'The decision is in the topic. The question on the task had been settled or deleted meanwhile, so nothing was added there.'] };
     }
     const { decision } = answer;
+    const unfinished = () => refusal(503, 'ANSWER_NOT_SAVED', 'The decision is in the topic, but the answer was not saved on the task. Send the request again: nothing is entered twice',
+      { decision, version: answer.version, revision: answer.revision });
+    if (ask) throw unfinished();
     try {
       const where = nameReference({ topic: topicId, version: answer.version });
       answerOnTask(project, still, decision
@@ -241,15 +248,15 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
         : `What this task built counts. The decision was entered in the design (${where}), but it was changed or removed there since.`,
         { project, topic: topicId, answer: 'accept', decision, version: answer.version });
     } catch {
-      throw refusal(503, 'ANSWER_NOT_SAVED', 'The decision is in the topic, but the answer was not saved on the task. Send the request again: nothing is entered twice',
-        { decision, version: answer.version, revision: answer.revision });
+      throw unfinished();
     }
     return { ...answer, task: tasks.get(project, still.task.id) };
   }
 
-  async function reopen(project, topicId, { target, text }) {
+  async function reopen(project, topicId, { target, text, ask }) {
     const settled = () => questionFor(project, topicId, { kind: 'reopen', target, text });
     if (!settled().deviation) return { repeated: true, warnings: [] };
+    if (ask) throw notEntered();
     const row = noted(project, topicId, requestOf(target));
     if (row) {
       // An acceptance that did not get as far as the task.
@@ -288,20 +295,21 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
 
   // --- Requests ---------------------------------------------------------------
   async function understand(body) {
-    const { kind, target, text, expectedRevision } = body && typeof body === 'object' ? body : {};
+    const { kind, target, text, expectedRevision, ask = false } = body && typeof body === 'object' ? body : {};
     if (!Object.hasOwn(KINDS, kind ?? '')) throw invalid('ANSWER_INVALID', `kind must be one of ${Object.keys(KINDS).join(', ')}`);
     const { onTask, text: needsText } = KINDS[kind];
     if (onTask ? !(Number.isSafeInteger(target) && target > 0) : typeof target !== 'string' || !target) {
       throw invalid('ANSWER_INVALID', onTask ? 'target must be the id of a deviation, a number' : 'target must be the id of a question or an assumption');
     }
+    if (typeof ask !== 'boolean') throw invalid('ANSWER_INVALID', 'ask must be true or false');
     if (!needsText) {
       if (text !== undefined && text !== null && text !== '') throw invalid('ANSWER_INVALID', `${kind} takes no text; it would be lost`);
-      return { kind, target, expectedRevision };
+      return { kind, target, expectedRevision, ask };
     }
     const { saysSomething } = await entries();
     if (!saysSomething(text)) throw invalid('ANSWER_TEXT_REQUIRED', `text is required: ${kind === 'reopen' ? 'the reason, for whoever works on the task next' : 'what was decided'}`);
     if (text.length > TEXT_MAX) throw invalid('ANSWER_TOO_LONG', `text is longer than ${TEXT_MAX} characters`);
-    return { kind, target, text: text.trim(), expectedRevision };
+    return { kind, target, text: text.trim(), expectedRevision, ask };
   }
 
   return {
@@ -315,7 +323,7 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
         if (kind === 'accept') return { ...done, ...await accept(project, topicId, wanted) };
         if (kind === 'reopen') return { ...done, ...await reopen(project, topicId, wanted) };
         const request = crypto.createHash('sha256').update(JSON.stringify([kind, target, text ?? null, expectedRevision ?? null])).digest('hex');
-        return { ...done, ...said(await enter(project, topicId, request, { kind, target, text }, expectedRevision)) };
+        return { ...done, ...said(await enter(project, topicId, request, { kind, target, text }, wanted)) };
       });
     },
   };
