@@ -13,6 +13,7 @@ import { showToast } from '../../utils/toast.js';
 import ChangesDialog from './ChangesDialog.jsx';
 import DiscussTopic from './DiscussTopic.jsx';
 import KeepPlace from './KeepPlace.jsx';
+import PlanTasks from './PlanTasks.jsx';
 import { DeviationPanels, LeftAnswers, useSettled } from './Points.jsx';
 import StateMark from './StateMark.jsx';
 import { ImageDialog } from './TopicImage.jsx';
@@ -270,7 +271,12 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
                 {checked && <button type="button" className="design-link is-quiet" onClick={() => setComparing(true)}>Compare with version {checked}</button>}
               </p>
             </div>
-            {topic.file && <div className="design-actions"><DiscussTopic project={project} topicId={topicId} stamp={stamp} /></div>}
+            {topic.file && (
+              <div className="design-actions">
+                <DiscussTopic project={project} topicId={topicId} stamp={stamp} />
+                <PlanTasks project={project} topicId={topicId} title={topic.title} stamp={stamp} onSettled={reload} />
+              </div>
+            )}
           </header>
           <div className="design-columns">
             <div className="design-sheet">

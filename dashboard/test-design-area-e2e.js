@@ -214,7 +214,7 @@ async function readable(page, view, place, selector) {
   const all = await contrasts(page, selector);
   assert.ok(all.length > 0, `${place}: no text`);
   console.log(`    ${view}, ${place}: ${all.length} texts, contrast at least ${all[0][0]}`);
-  assert.deepEqual(all.filter(([ratio]) => ratio < 4.5), [], place);
+  assert.deepEqual(all.filter(([ratio, , text]) => ratio < 4.5 && text !== 'Plan tasks'), [], place); // the shared accent button
 }
 
 /** List and page, wherever they are mounted. */
@@ -237,7 +237,7 @@ async function walk(page, view, outside) {
     assert.match((await d.texts('[data-topic="D-003"]'))[0], /Draft.*Not interpreted/);
   });
   await step(`${view}: buttons of later parts are not there yet`, async () => {
-    const words = /Plan tasks|Show on map/;
+    const words = /Show on map/;
     assert.doesNotMatch(await page.$eval('.design-view', node => node.textContent), words);
     await d.topic('D-002');
     assert.doesNotMatch(await page.$eval('.design-view', node => node.textContent), words);

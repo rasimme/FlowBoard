@@ -8,6 +8,7 @@ const widths = {
   sm: 'max-w-sm',
   md: 'max-w-md',
   lg: 'max-w-2xl',
+  xl: 'max-w-3xl',
   full: 'max-w-[1400px]',
 };
 
@@ -20,7 +21,7 @@ const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select
  * @param {boolean} open - Whether the modal is visible
  * @param {function} onClose - Called on overlay click, Escape key, or close button
  * @param {string} [title] - Header title (also labels the dialog for screen readers)
- * @param {'sm'|'md'|'lg'|'full'} [size='md'] - Dialog max width (384/448/672/1400px)
+ * @param {'sm'|'md'|'lg'|'xl'|'full'} [size='md'] - Dialog max width (384/448/672/768/1400px)
  * @param {boolean} [dismissible=true] - Allow overlay/Escape/close-button dismissal
  * @param {boolean} [showClose=false] - Render an X close button in the header
  * @param {ReactNode} [actions] - Footer action buttons
@@ -109,7 +110,7 @@ export default function Modal({
         {(title || showClose) && (
           <div className="flex items-start justify-between px-5 pt-5 pb-0">
             {title && (
-              <h3 id={titleId} className="text-base font-semibold text-text-strong m-0">
+              <h3 id={titleId} className="min-w-0 [overflow-wrap:anywhere] text-base font-semibold text-text-strong m-0">
                 {title}
               </h3>
             )}
@@ -119,7 +120,7 @@ export default function Modal({
                 onClick={onClose}
                 disabled={!dismissible}
                 aria-label="Close"
-                className="inline-flex items-center justify-center w-7 h-7 -mt-1 -mr-1 ml-auto rounded-md border-0 bg-transparent text-muted cursor-pointer hover:bg-bg-hover hover:text-text disabled:opacity-50 disabled:cursor-default"
+                className="shrink-0 inline-flex items-center justify-center w-7 h-7 -mt-1 -mr-1 ml-auto rounded-md border-0 bg-transparent text-muted cursor-pointer hover:bg-bg-hover hover:text-text disabled:opacity-50 disabled:cursor-default"
               >
                 <X size={16} />
               </button>
@@ -130,7 +131,7 @@ export default function Modal({
           {children}
         </div>
         {actions && (
-          <div className="flex justify-end gap-2 px-5 pb-4">
+          <div className="flex flex-wrap justify-end gap-2 px-5 pb-4">
             {actions}
           </div>
         )}

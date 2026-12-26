@@ -20,7 +20,8 @@ export default function Checkbox({
   return (
     <label
       className={[
-        'inline-flex items-center gap-2 text-sm text-text cursor-pointer select-none',
+        // relative: the hidden input is placed here, or a browser scrolls elsewhere to show it.
+        'relative inline-flex items-center gap-2 text-sm text-text cursor-pointer select-none',
         disabled && 'opacity-50 cursor-not-allowed',
         className,
       ].filter(Boolean).join(' ')}

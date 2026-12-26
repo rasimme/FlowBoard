@@ -255,6 +255,7 @@ A plan belongs to its project and topic. It is kept in memory: up to 10 per proj
         "place": { "kind": "section", "id": "behavior", "title": "Behavior" }, "parent": null, "notices": [],
         "task": { "id": "T-014", "title": "Lend a tool", "status": "open", "version": 3 },
         "before": { "title": "Lend a tool", "description": "Lend it at the counter." },
+        "after": { "title": "Lend a tool for ten days", "description": "Lend it at the counter.\n\n## Done when\n\n- The loan ends after ten days." },
         "changes": ["title", "description", "version"]
       }
     ],
@@ -272,7 +273,7 @@ A plan belongs to its project and topic. It is kept in memory: up to 10 per proj
 | `failed` | There is none; `failure` is `{ code, message }`. |
 | `confirmed` | `result` is what [`confirm`](#post-apiprojectsnamedesigntopicidplansplanidconfirm) answered. |
 
-- A row creates a task or updates one (`action`). `doneWhen` becomes the section "Done when" at the end of its description; `description` is without it. `before` is the whole description there was.
+- A row creates a task or updates one (`action`). `doneWhen` becomes the section "Done when" at the end of its description; `description` is without it. `before` is the title and the whole description there was, `after` what `confirm` writes in their place.
 - `place` is the part of the topic the row follows from; `kind` is `goal`, `section`, `element`, or `null` if the topic has no such part.
 - `parent` is the main task of a new one: `{ task, title }` for an existing task, `{ row, title }` for another new row, or `null`.
 - `notices` of a row are for whoever chooses, such as that a task has a spec, which is not changed, or that sections below the old "Done when" go with it.

@@ -1,6 +1,7 @@
 /**
- * What somebody typed and has not sent (T-543-14): comments, the form of a new topic
- * and answers to what waits on one (T-543-17). It is in the storage of the tab, so that it is still there after the page
+ * What somebody typed and has not sent (T-543-14): comments, the form of a new topic,
+ * answers to what waits on one (T-543-17), and the plan of tasks somebody is looking
+ * at, with the request for changes (T-543-18). It is in the storage of the tab, so that it is still there after the page
  * was left for a conversation, whether or not the browser kept the page. Every
  * change is written at once: nothing says reliably when a page ends.
  *

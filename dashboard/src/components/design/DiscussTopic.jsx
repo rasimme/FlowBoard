@@ -1,18 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import Alert from '../Alert.jsx';
 import Button from '../Button.jsx';
 import Modal from '../Modal.jsx';
-import Textarea from '../Textarea.jsx';
 import { useDashboard } from '../../context/DashboardContext.jsx';
-import { readDesign, useDesignData } from '../../hooks/useDesignData.js';
+import { readDesign } from '../../hooks/useDesignData.js';
 import { useAppState } from '../../context/AppStateContext.jsx';
 import { getState } from '../../state/appStore.mjs';
 import { taskOnScreen } from '../../state/pageHistory.mjs';
 import { getAgentChat } from '../../utils/agentChat.js';
-import { copyText } from '../../utils/clipboard.js';
 import { getPortalRoot } from '../../utils/portalRoot.js';
 import { showToast } from '../../utils/toast.js';
 import { discussionText } from '../../utils/topicDiscussion.mjs';
+import AgentText, { readServer, useAgentText } from './AgentText.jsx';
 
 const WHY = {
   standalone: 'FlowBoard can start a conversation only inside OpenClaw.',
@@ -31,37 +29,15 @@ const UNOPENED_AFTER_MS = 6000;
 
 const addressOf = (project, topicId) => `/api/projects/${project}/design/${encodeURIComponent(topicId)}`;
 
-/** Where an agent reaches FlowBoard, or '' if that is not known. */
-async function readServer() {
-  const { data } = await readDesign('/api/info', { timeoutMs: READ_WITHIN_MS });
-  return data?.api_base || '';
-}
-
 /** A dialog, or a field somebody types in: leaving the page would take that away. */
 const isBusy = () => Boolean(getPortalRoot().querySelector('[role="dialog"]')
   || document.activeElement?.closest('input, textarea, select, [contenteditable="true"]'));
 
-/** The text to copy. It is made from the topic as it is now, whatever the page shows. */
+/** The text to copy, and the way to a conversation that did not open. */
 function DiscussDialog({ project, topicId, stamp, why, conversation, onShow, onClose }) {
-  const { data, error, loading, reload } = useDesignData(addressOf(project, topicId), { stamp });
-  const [server, setServer] = useState(null);
-  useEffect(() => {
-    let shown = true;
-    readServer().then((address) => { if (shown) setServer(address); });
-    return () => { shown = false; };
-  }, []);
+  const agentText = useAgentText({ project, topicId, stamp, make: discussionText });
   const { openTask } = useAppState().state;
   const unsaved = Boolean(conversation && openTask?.unsaved);
-  const [copied, setCopied] = useState(null);
-  const textRef = useRef(null);
-  const text = data && !error && !loading && server !== null ? discussionText(project, data, server) : null;
-  useEffect(() => setCopied(null), [text]);
-
-  const copy = async () => {
-    const done = await copyText(text);
-    if (!done) textRef.current?.select();
-    setCopied(done);
-  };
   return (
     <Modal
       open
@@ -72,32 +48,17 @@ function DiscussDialog({ project, topicId, stamp, why, conversation, onShow, onC
         <>
           <Button className="design-outline" variant="secondary" onClick={onClose}>Close</Button>
           {conversation && <Button className="design-outline" variant="secondary" onClick={() => onShow(conversation)} disabled={unsaved}>Open the conversation</Button>}
-          <Button onClick={copy} disabled={!text}>Copy text</Button>
+          <Button onClick={agentText.copy} disabled={!agentText.text}>Copy text</Button>
         </>
       )}
     >
       <div className="design-discuss">
         {why && <p>{WHY[why]}</p>}
         {unsaved && <p>{openTask.id} has text that is not saved. Copy this text, then save or discard yours before you go there.</p>}
-        {error ? (
-          <Alert variant="error" title="The text cannot be prepared" action={<Button className="design-outline" variant="secondary" size="sm" onClick={reload} disabled={loading}>Try again</Button>}>
-            {error.code === 'TOPIC_NOT_FOUND' ? `${topicId} is not there any more.` : error.message}
-          </Alert>
-        ) : (
-          <>
-            <p>
-              {conversation ? 'Copy this text, open the conversation, paste it' : 'Copy this text into a conversation with your agent'}
-              {' '}and add at the end what you want to discuss.
-            </p>
-            {text === null
-              ? <p className="design-status" role="status">Preparing the text…</p>
-              : <Textarea ref={textRef} className="design-discuss-text" readOnly rows={19} value={text} aria-label="Text for your agent" />}
-          </>
-        )}
-        <p className="design-hint" role="status">
-          {copied && 'Copied.'}
-          {copied === false && 'Not copied: the browser refused. The text is selected, copy it yourself.'}
-        </p>
+        <AgentText {...agentText}>
+          {conversation ? 'Copy this text, open the conversation, paste it' : 'Copy this text into a conversation with your agent'}
+          {' '}and add at the end what you want to discuss.
+        </AgentText>
       </div>
     </Modal>
   );

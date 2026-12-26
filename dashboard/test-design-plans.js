@@ -217,6 +217,7 @@ async function answers() {
     const given = task('T-1', { description: 'Mine.\n\n## Done when\n\n- old', design: { topic: 'D-001', version: 1, element: 'gone' }, specFile: 'specs/x.md' });
     const { rows: [row] } = read([entry({ change: 'T-1', title: given.title, description: null, doneWhen: ['new'], parent: 'T-9' })], [given]);
     assert.deepEqual([row.action, row.task, row.before, row.changes, row.description, row.parent], ['update', { id: 'T-1', title: 'Task T-1', status: 'open', version: 1 }, { title: given.title, description: given.description }, ['description', 'version'], 'Mine.', null]);
+    assert.deepEqual(row.after, { title: given.title, description: describeTask(row) }, 'exactly what is written');
     assert.match(row.notices.join(), /part “gone”.*has a spec/);
     assert.match(read([entry({ change: 'T-1', title: 'Task T-1', description: 'Text.', doneWhen: ['a'] })], [task('T-1', { description: 'Text.\n\n## Done when\n\n- a' })]).notices[0], /nothing would be different/);
   });
