@@ -59,6 +59,7 @@
 /* --- Tasks of a topic: one mark each, or a bar --- */
 .design-mark { display: inline-block; flex: none; width: 11px; height: 11px; border: 1.5px solid var(--muted); border-radius: 2.5px; }
 .design-mark.is-done { border-color: var(--text); background: var(--text); }
+.design-mark.is-archived { border-style: dotted; }
 .design-mark.is-active { border-color: var(--status-in-progress); background: var(--status-in-progress); }
 .design-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-left: auto; list-style: none; font-size: 12px; color: var(--muted); }
 .design-legend li { display: inline-flex; align-items: center; gap: 6px; }

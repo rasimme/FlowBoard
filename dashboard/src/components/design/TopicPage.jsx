@@ -180,6 +180,12 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
     },
   }), [project, topic, topicId, goTo, onOpenFile, onOpenTopic]);
 
+  // The comparison is over once there is nothing to compare, and does not come back by itself.
+  const checked = topic && lastChecked(topic);
+  useEffect(() => {
+    if (!checked) setComparing(false);
+  }, [checked]);
+
   const crumbs = (
     <nav className="design-crumbs" aria-label="Topic">
       <button type="button" onClick={onAllTopics}>All topics</button>
@@ -211,7 +217,6 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
   const headline = topic.goal && topic.goal.length <= GOAL_AS_HEADLINE && !topic.goal.includes('\n\n');
   const date = dateOf(topic.versionAt);
   const latest = topic.currentVersion ?? topic.version;
-  const checked = lastChecked(topic);
   return (
     <TopicContext.Provider value={actions}>
       {crumbs}

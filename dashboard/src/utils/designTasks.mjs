@@ -13,9 +13,12 @@ export const TASK_STATUS = {
   archived: 'Archived',
 };
 
-/** `done`, `active` or `open`. Only finished tasks can be archived. */
+/**
+ * `done`, `active` or `open`, and `archived` for a task that was put away in
+ * whatever status: nothing says whether it was ever done.
+ */
 export function progressOf({ status }) {
-  if (status === 'done' || status === 'archived') return 'done';
+  if (status === 'done' || status === 'archived') return status;
   return status === 'in-progress' || status === 'review' ? 'active' : 'open';
 }
 
@@ -29,7 +32,12 @@ export function tasksOfTopic(tasks, topic) {
     .sort((a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) || byNumber.compare(a.id, b.id));
 }
 
-/** Topic → `{ done, active, open, total }`, for a list of many topics. */
+const isUnfinished = task => ['active', 'open'].includes(progressOf(task));
+
+/** Is the task still to be done, and has it an earlier version of its topic than `current`? */
+export const isBehind = (task, current) => isUnfinished(task) && isEarlier(task.design, current);
+
+/** Topic → `{ done, active, open, total }` without archived tasks, for a list of many topics. */
 export function countsByTopic(tasks) {
   const topics = new Map();
   for (const task of tasks) {
@@ -37,6 +45,7 @@ export function countsByTopic(tasks) {
     if (!topic || task.trashedAt) continue;
     if (!topics.has(topic)) topics.set(topic, { done: 0, active: 0, open: 0, total: 0 });
     const counts = topics.get(topic);
+    if (progressOf(task) === 'archived') continue; // a topic with nothing else has a total of 0
     counts[progressOf(task)] += 1;
     counts.total += 1;
   }
@@ -55,10 +64,16 @@ export function countSentence({ done, active, open, total }) {
 }
 
 /** Open tasks that refer to no topic. That is normal; they are only counted. */
-export const openWithoutTopic = tasks => tasks.filter(task => !task.design && !task.trashedAt && progressOf(task) !== 'done');
+export const openWithoutTopic = tasks => tasks.filter(task => !task.design && !task.trashedAt && isUnfinished(task));
 
 /** Was the task planned with, or does it hold on to, an earlier version than `current`? */
 export const isEarlier = ({ version } = {}, current) => Boolean(version && current && version < current);
+
+/**
+ * The version a topic has now, if `latest` can be it. A task can know a newer one
+ * first; then the topic is still to be read again, and its version is not known.
+ */
+export const currentVersion = (latest, ...known) => (latest && !known.some(version => version > latest) ? latest : null);
 
 /**
  * Which version a task has and which one the topic has now. `current` is null

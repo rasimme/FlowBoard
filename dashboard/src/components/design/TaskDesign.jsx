@@ -5,7 +5,7 @@ import MarkdownPreview from '../MarkdownPreview.jsx';
 import { useDashboard } from '../../context/DashboardContext.jsx';
 import { useDesignData, useDesignStamp } from '../../hooks/useDesignData.js';
 import { LIMITS } from '../../../design-format.mjs';
-import { checkSentence, progressOf, versionSentence } from '../../utils/designTasks.mjs';
+import { checkSentence, currentVersion, isBehind, isEarlier, versionSentence } from '../../utils/designTasks.mjs';
 import { showToast } from '../../utils/toast.js';
 import ChangesDialog from './ChangesDialog.jsx';
 import TopicPicker from './TopicPicker.jsx';
@@ -55,8 +55,17 @@ export default function TaskDesign({ project, task, parentDesign, dialogOpen, on
   const topicId = design?.topic;
   useEffect(() => (topicId ? watchDesign() : undefined), [topicId, watchDesign]);
 
+  const latest = currentVersion(topic?.version, design?.version, task.designCheck?.version);
+  const comparable = isEarlier(design || {}, latest);
+
   const open = (name) => { dialogOpen.current = name; setDialog(name); };
   const close = () => { dialogOpen.current = null; setDialog(null); };
+
+  // Nothing to compare any more, or another topic: the dialog is over, and does not
+  // come back by itself when there is something again.
+  useEffect(() => {
+    if (dialogOpen.current === 'changes') close();
+  }, [topicId, comparable]);
 
   async function choose(wanted) {
     if (saving) return;
@@ -104,8 +113,7 @@ export default function TaskDesign({ project, task, parentDesign, dialogOpen, on
 
   const gone = error?.code === 'TOPIC_NOT_FOUND';
   // What is known from before is shown meanwhile, but not called the current version.
-  const settled = !loading && !error;
-  const latest = topic?.version ?? null;
+  const settled = !loading && !error && Boolean(latest || !topic?.version);
   const current = settled ? latest : null;
   const version = versionSentence(design, current);
   const check = checkSentence(task.designCheck, current);
@@ -130,11 +138,11 @@ export default function TaskDesign({ project, task, parentDesign, dialogOpen, on
           {' '}<button type="button" className="design-link" onClick={reload} disabled={loading}>Try again</button>
         </p>
       )}
-      <div className={`design-task-version${version.changed && progressOf(task) !== 'done' ? ' is-warn' : ''}`}>
+      <div className={`design-task-version${isBehind(task, current) ? ' is-warn' : ''}`}>
         <span>{version.text}{gone && error.version ? `, last known version ${error.version}` : ''}</span>
-        {version.changed && design.version < current && <button type="button" className="design-link" onClick={() => open('changes')}>Show changes</button>}
+        {current && comparable && <button type="button" className="design-link" onClick={() => open('changes')}>Show changes</button>}
       </div>
-      {settled && topic && !latest && <p className="design-hint">The current version is not known at the moment.</p>}
+      {!loading && !error && topic && !latest && <p className="design-hint">The current version is not known at the moment.</p>}
       {design.element && <Part id={design.element} topic={topic} current={current} settled={settled} onOpen={show} />}
       {design.inheritedFrom && (
         <p className="design-hint" data-inherited-from={design.inheritedFrom}>
@@ -151,7 +159,7 @@ export default function TaskDesign({ project, task, parentDesign, dialogOpen, on
         </p>
       )}
       {picker}
-      {dialog === 'changes' && latest && design.version && (
+      {dialog === 'changes' && comparable && (
         <ChangesDialog project={project} topic={design.topic} title={topic.title} from={design.version} to={latest} current={current} stamp={stamp} onClose={close} />
       )}
     </section>

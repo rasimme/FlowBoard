@@ -103,6 +103,7 @@ export function DashboardProvider({ children }) {
   // timer again when the first one comes.
   const designViewsRef = useRef(0);
   const reschedulePollRef = useRef(null);
+  const pollNowRef = useRef(null);
   // T-450-4: the ETag from the last snapshot this tab received, sent back as
   // If-None-Match on the *next* poll only (never on 'initial'/'retry', which
   // must always get an unconditional full body). Warms up from the first
@@ -585,7 +586,10 @@ export function DashboardProvider({ children }) {
         return null;
       }
     })().finally(() => {
-      if (projectSwitchRef.current === pending) projectSwitchRef.current = null;
+      if (projectSwitchRef.current !== pending) return;
+      projectSwitchRef.current = null;
+      // T-543-13: whether the project has design topics is only in the snapshot.
+      if (window.appState?.viewedProject === name) pollNowRef.current?.();
     });
     return pending.promise;
   }, [dispatch, fetchCoordinatedTasks, invalidateSnapshotRequest, markConnectionFailure, markConnectionSuccess, resetPollInterval]);
@@ -781,6 +785,7 @@ export function DashboardProvider({ children }) {
       scheduleNext();
     };
 
+    pollNowRef.current = runTick;
     const unsubscribeLive = live?.subscribe(() => { runTick(); });
 
     const onVisibilityChange = () => {
@@ -803,6 +808,7 @@ export function DashboardProvider({ children }) {
     return () => {
       cancelled = true;
       reschedulePollRef.current = null;
+      pollNowRef.current = null;
       unsubscribeLive?.();
       document.removeEventListener('visibilitychange', onVisibilityChange);
       if (timeoutId) clearTimeout(timeoutId);

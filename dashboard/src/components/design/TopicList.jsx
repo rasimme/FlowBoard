@@ -30,7 +30,7 @@ function TopicCard({ topic, counts, onOpen }) {
         </div>
       )}
       <div className="design-card-foot">
-        {counts ? <TaskMarks counts={counts} /> : <span>No tasks yet</span>}
+        {counts?.total > 0 ? <TaskMarks counts={counts} /> : <span>{counts ? 'Only archived tasks' : 'No tasks yet'}</span>}
         <span>
           {!interpreted && 'Not interpreted; open it to see why'}
           {interpreted && (questions ? countOf(questions, 'open question') : 'No open questions')}

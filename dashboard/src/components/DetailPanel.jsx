@@ -194,7 +194,7 @@ export default function DetailPanel() {
   const [task, setTask] = useState(null);
   const [feed, setFeed] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [comment, setComment] = useState('');
+  const [comments, setComments] = useState({}); // project/task -> what is typed there and not sent
   const [submitting, setSubmitting] = useState(false);
   const [hzlAvailable, setHzlAvailable] = useState(true);
   const [syntheticItems, setSyntheticItems] = useState([]);
@@ -301,6 +301,19 @@ export default function DetailPanel() {
       if (getState().openTask) dispatch({ openTask: null });
     };
   }, []);
+
+  // T-543-13: a comment that is not sent stays with its task.
+  const draftKey = `${opened?.project}/${opened?.id}`;
+  const comment = comments[draftKey] || '';
+  const setComment = change => setComments(all => ({ ...all, [draftKey]: typeof change === 'function' ? change(all[draftKey] || '') : change }));
+
+  // T-543-13: whoever goes back does not lose what they typed here, see PageLinks.
+  const unsaved = Boolean(task) && ((isEditingTitle && editTitle !== (task.title || ''))
+    || (isEditingDescription && editDescription !== (task.description || '')));
+  useEffect(() => {
+    const { openTask: shown } = getState();
+    if (shown && Boolean(shown.unsaved) !== unsaved) dispatch({ openTask: { ...shown, unsaved } });
+  }, [unsaved]);
 
   // T-543-13: the back button leads to where no task was open.
   const openTask = state?.openTask;

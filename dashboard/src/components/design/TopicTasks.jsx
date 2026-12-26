@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { isEarlier, progressOf, TASK_STATUS } from '../../utils/designTasks.mjs';
+import { isBehind, progressOf, TASK_STATUS } from '../../utils/designTasks.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
 import { Mark } from './TaskMarks.jsx';
 
@@ -12,14 +12,16 @@ const SHOWN_AT_FIRST = 8;
  */
 export default function TopicTasks({ tasks, version, onOpenTask }) {
   const [all, setAll] = useState(false);
-  const done = tasks.filter(task => progressOf(task) === 'done').length;
-  const earlier = tasks.filter(task => progressOf(task) !== 'done' && isEarlier(task.design, version)).length;
+  const counted = tasks.filter(task => progressOf(task) !== 'archived');
+  const done = counted.filter(task => progressOf(task) === 'done').length;
+  const earlier = tasks.filter(task => isBehind(task, version)).length;
   const shown = all ? tasks : tasks.slice(0, SHOWN_AT_FIRST);
   return (
     <section className="design-panel is-tasks" aria-label="Tasks">
       <h2>Tasks</h2>
       <p className="design-hint">
-        {tasks.length ? `${done} of ${tasks.length} done.` : 'No task refers to this topic yet.'}
+        {counted.length > 0 && `${done} of ${counted.length} done.`}
+        {!counted.length && (tasks.length ? 'Only archived tasks.' : 'No task refers to this topic yet.')}
         {earlier > 0 && ` ${countOf(earlier, 'unfinished task refers', 'unfinished tasks refer')} to an earlier version.`}
       </p>
       {tasks.length > 0 && (
@@ -32,7 +34,7 @@ export default function TopicTasks({ tasks, version, onOpenTask }) {
                 <code>{task.id}</code>
                 <span className="design-task-status">
                   {TASK_STATUS[task.status] || task.status}
-                  {progressOf(task) !== 'done' && isEarlier(task.design, version) && <span className="is-warn"> · version {task.design.version}</span>}
+                  {isBehind(task, version) && <span className="is-warn"> · version {task.design.version}</span>}
                 </span>
               </button>
             </li>

@@ -13,7 +13,7 @@ A [design topic](../../concepts/design-topics.md) says what one part of a projec
 | Checked | The result was compared with the whole topic as it is now. |
 | Changed since last check | The topic was changed after that. |
 
-Marks beside it say how the work stands: one for each task that refers to the topic, done, in progress or open, and a bar with the numbers if there are many. Tasks in review count as in progress until they are approved.
+Marks beside it say how the work stands: one for each task that refers to the topic, done, in progress or open, and a bar with the numbers if there are many. Tasks in review count as in progress until they are approved, archived tasks do not count.
 
 **Without a topic** is the number of open tasks that refer to none. That is fine for small fixes, and there is nothing to do about it. Select it to see these tasks on the board; **Back to Design** leads back.
 

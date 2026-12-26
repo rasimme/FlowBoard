@@ -45,6 +45,8 @@ export default function TopicPicker({ project, task, parentDesign, stamp, saving
       <ScrollArea innerClassName="design-picker">
         {refused && <Alert variant="warn" title="The topic was not changed">{refused}</Alert>}
         {design?.inheritedFrom && <p className="design-hint">Now it is {design.topic}, from the parent task {design.inheritedFrom}. A topic you choose here counts for this task instead.</p>}
+        {own && design.pinned && <p className="design-hint" data-loses="version">This task is held at version {design.version} of {design.topic}. That ends with another topic or none, also if you choose {design.topic} again later.</p>}
+        {design?.element && <p className="design-hint" data-loses="element">The task is about the part “{design.element}”. That is lost with it.</p>}
         {own && designCheck?.agent && <p className="design-hint">What was reported on {design.topic} is removed with it.</p>}
         {design && task.agent && task.status === 'in-progress' && <p className="design-hint">{task.agent} is working on this task and is not told about another topic.</p>}
         {topics.length >= SEARCH_FROM && (

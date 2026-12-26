@@ -31,7 +31,7 @@ const INITIAL = {
   design: null,
   // Another value: the topics of that project changed ({ project, value }, see design-stamp.js).
   designStamp: null,
-  // The task in the panel ({ project, id }), see DetailPanel. Set to null it closes.
+  // The task in the panel ({ project, id, unsaved }), see DetailPanel. Set to null it closes.
   openTask: null,
   // What the board is limited to ({ project, only: 'no-topic' }), see openTasksWithoutTopic
   // in DashboardContext; null for all tasks.
