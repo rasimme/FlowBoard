@@ -93,7 +93,9 @@ async function run(state) {
 
     ids.answered = await start('Deviates, answered');
     const { question } = await complete('source', ids.answered, { result: 'deviates', version: 1, note: note('answered') });
-    await act('source', ids.answered, 'comment', { agent: undefined, author: 'human', message: 'Keep the result.', kind: 'answer', questionId: question.id });
+    await ok('POST', `/projects/source/design/${TOPIC}/answers`, { kind: 'reopen', target: question.id, text: 'As in the design.' });
+    await act('source', ids.answered, 'claim');
+    await complete('source', ids.answered, { result: 'unchecked', version: 1 });
 
     ids.unchecked = await start('Unchecked');
     await complete('source', ids.unchecked, { result: 'unchecked', version: 1, note: note('unchecked') });
@@ -134,14 +136,16 @@ async function run(state) {
     await check('the rest of the history is complete, and the answer of a person is an ordinary comment', async () => {
       for (const id of Object.values(ids)) {
         const before = await app.comments('source', id);
-        const results = new Set(before.filter(c => c.design).map(c => c.id));
-        const rest = before.filter(c => !c.design && !(c.author === 'system' && results.has(c.questionId)));
+        const results = new Set(before.filter(c => c.design && c.kind !== 'answer').map(c => c.id));
+        const rest = before.filter(c => !results.has(c.id) && !(c.author === 'system' && results.has(c.questionId)));
         expected[id] = rest.map(c => visible(results.has(c.questionId) ? { ...c, kind: 'comment' } : c));
         assert.deepEqual((await app.comments('with-history', id)).map(visible), expected[id], id);
         assert.deepEqual((await app.checkpoints('with-history', id)).map(c => c.message), (await app.checkpoints('source', id)).map(c => c.message), id);
         assert.deepEqual(await app.comments('without-history', id), []);
       }
-      assert.deepEqual(expected[ids.answered], [{ message: 'Keep the result.', author: 'human', kind: 'comment' }]);
+      const [answer, ...more] = expected[ids.answered];
+      assert.deepEqual([answer.author, answer.kind, more], ['human', 'comment', []]);
+      assert.match(answer.message, /^The design stays as it is .*\n\nReason: As in the design\.$/);
       assert.deepEqual(expected[ids.matches].map(c => c.kind), ['comment', 'question', 'question', 'answer']);
       assert.match(expected[ids.open][0].message, /Look again/);
     });
