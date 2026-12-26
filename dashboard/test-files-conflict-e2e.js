@@ -268,6 +268,77 @@ async function main() {
         await saved();
         assert.match(onDisk(), /survives/);
       });
+      // --- Only wording (T-543-16) ---
+      const topic = async (end = '') => (await api('GET', `/projects/p/design/D-001${end}`)).body;
+      const wording = '.file-wording input';
+      const edited = async (from, to) => { // one text for another, as the editor has it
+        fs.writeFileSync(file, `# Loans\n\n${from}\n`);
+        await has('.md-content', from).catch(() => page.waitForFunction(text => document.querySelector('.md-content')?.textContent.includes(text), POLL, from));
+        await topic(); // it is a version now
+        await edit(to);
+      };
+      await step('“Only wording” is off at first, and replaces the text of the current version instead of making one', async () => {
+        await edited('The tool wich is out.', 'Corrected.');
+        assert.equal(await page.$eval(wording, node => node.checked), false);
+        const { version } = await topic();
+        await page.click(wording);
+        await save();
+        await saved();
+        const now = await topic();
+        assert.match(onDisk(), /Corrected\./);
+        assert.deepEqual([now.version, now.content], [version, onDisk()]);
+        assert.equal((await topic(`?version=${version}`)).content, onDisk());
+        await edit('Another sentence.');
+        assert.equal(await page.$eval(wording, node => node.checked), false, 'off again');
+        await save();
+        await saved();
+        assert.equal(await page.$('.file-conflict-banner'), null, 'the version of the file was taken over');
+        // Within two minutes edits of the file are one version, so only the text is compared.
+        assert.equal((await topic()).content, onDisk());
+      });
+      const theirs = '# Loans\n\nTheir decision.\n';
+      const refusedWording = async () => {
+        await banner('Not saved.');
+        await banner('Your text is still here');
+        assert.equal(onDisk(), theirs);
+        assert.equal(await page.$eval(wording, node => node.checked), false, 'to overwrite somebody is no wording');
+      };
+      await step('it does not overwrite somebody else either, before it is sent or on its way', async () => {
+        await edited('Before.', 'mine');
+        await page.click(wording);
+        fs.writeFileSync(file, theirs);
+        await save();
+        await refusedWording();
+        await click('.file-conflict-banner button', 'load the file');
+        await has('.md-content', 'Their decision.');
+
+        await edited('Before that.', 'mine');
+        await page.click(wording);
+        const writing = hold('PUT', '/design/D-001');
+        await save();
+        const request = await writing;
+        assert.equal(JSON.parse(request.postData()).editorial, true);
+        fs.writeFileSync(file, theirs);
+        request.continue();
+        await refusedWording();
+        const { version } = await topic();
+        await click('.file-conflict-banner button', 'Overwrite with my text');
+        await saved();
+        assert.match(onDisk(), /Before that\.[\s\S]*mine/);
+        assert.equal((await topic()).content, onDisk());
+        assert.ok((await topic()).version >= version);
+      });
+      await step('and it does not bring back a file that was deleted meanwhile', async () => {
+        await edited('Short.', 'mine');
+        await page.click(wording);
+        fs.rmSync(file);
+        await save();
+        await banner('This file was deleted while you were editing');
+        assert.equal(fs.existsSync(file), false);
+        await click('.file-conflict-banner button', 'Save as a new file');
+        await saved();
+        assert.match(onDisk(), /mine/);
+      });
       await step('while a text is being saved it cannot be changed or thrown away', async () => {
         const writing = hold('PUT', '/D-001-loans.md');
         await edit('sent');

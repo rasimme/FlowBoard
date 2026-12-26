@@ -71,6 +71,8 @@ A subtask without a topic of its own has the one of its parent, and says so. **C
 
 **Show changes** in a task leads from its version to the current one, **Compare with version …** on the page of a topic from the version that was checked last. Both show each part that changed: what was removed, what was added, with the words that differ, and of an image the old one beside the new one. If the file of the old image was replaced meanwhile, FlowBoard says so instead of showing the wrong one.
 
+A correction of the language that leaves the meaning as it is needs no new version: tick [**Only wording**](browse-and-edit-files.md#only-wording-correct-the-language-of-a-design-topic) when you save the file under Files.
+
 ## Find it, link to it, go back
 
 - The [search](search-and-filter.md) finds topics by title, goal and the headings of their parts, in all projects.
