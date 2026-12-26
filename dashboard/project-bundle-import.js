@@ -974,6 +974,9 @@ class ProjectBundleImporter {
       const staged = this._stageBundle(importId, admission.bundle, admission.placement);
       stagingDir = staged.stagingDir;
       const { bundles, versions } = this.designTopics();
+      // Asked before anything is created: without the versions a topic cannot be imported.
+      const topicVersions = this._topicVersions(admission.bundle);
+      if (topicVersions.length) versions.latest(admission.target, topicVersions[0].topicId);
       const stagedImages = await bundles.stage(admission.images, stagingDir);
       journal = this._transition(importId, IMPORT_JOURNAL_STATES.CREATING_PROJECT, {
         phase: 'creating-project', stagedFiles: staged.stagedFiles, stagedSpecs: staged.stagedSpecs,
@@ -993,7 +996,7 @@ class ProjectBundleImporter {
       });
       this._maybeFail('file');
       // Before the texts are there, so that nothing can count them from 1.
-      versions.adopt(admission.target, this._topicVersions(admission.bundle));
+      versions.adopt(admission.target, topicVersions);
       const published = this._publishStagedFiles(stagingDir, admission.targetDir, admission.bundle, admission.placement);
       await bundles.publish(stagedImages, stagingDir, admission.targetDir, file => this._assertNoSymlink(file));
       this._maybeFail('images');
@@ -1035,7 +1038,7 @@ class ProjectBundleImporter {
     } catch (error) {
       const failure = error instanceof ProjectBundleImportError
         ? error
-        : errorWithCode(error?.message || 'Project import failed', error?.code || 'PROJECT_IMPORT_FAILED', error?.status || 500);
+        : errorWithCode(error?.message || 'Project import failed', error?.code || 'PROJECT_IMPORT_FAILED', error?.status || (error?.code === 'VERSIONS_UNAVAILABLE' ? 503 : 500));
       const failed = this._failJournal(importId, failure, { phase: this._journal(importId)?.progress?.phase || 'failed' });
       let cleanupDir = stagingDir;
       if (!cleanupDir && importId) {

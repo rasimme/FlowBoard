@@ -62,14 +62,24 @@ prevents. Tasks lie in two databases, the events and what is read from them.
   - If the second commit fails and cannot be made up for, for example on a full disk,
     the tasks are saved but cannot be used until the next request about the plan or
     the next start completes them. The answer says so (`PLAN_NOT_FINISHED`). Until
-    then changing a new task fails, and a changed one shows its old text. If its
-    status, claim or reference changes in this time, it keeps the older version of
-    the topic, because FlowBoard writes these fields together; whoever takes it sees
-    the difference. A new subtask whose main task was deleted in this time appears
-    below the deleted one.
-  - If `flowboard-cache.db` is missing or from before the first plan, nothing is
-    completed: these tasks would be a small part of what it lacks. The log says so,
-    and the files are restored as a pair, as `docs/project-mode/hzl.md` describes.
+    then changing a new task fails, and a changed one shows its old text. If anything
+    of it that FlowBoard keeps beside title and description changes in this time
+    (status, claim, reference, order, work state, a lease of its own, the trash), it
+    keeps the older version of the topic, because these fields are written together;
+    whoever takes it sees the difference. For the same reason a subtask that is being
+    worked on or finished loses the older version it got under point 8, for example
+    if it is only put in another order: it then shows the new version of its main
+    task, and nobody is told. A new subtask whose main task was deleted in this time
+    appears below the deleted one.
+  - If `flowboard-cache.db` is missing or was never used by a FlowBoard that knows
+    plans, nothing is completed: these tasks would be a small part of what it lacks.
+    The log says so. An old one that such a FlowBoard has started with before the
+    first plan cannot be told from one that only missed the plans: these are
+    completed, and the rest of what it lacks stays missing without a word. So the
+    files are restored as a pair, as `docs/project-mode/hzl.md` describes.
+  - If only `flowboard.db` was restored, the other file is ahead of it. The next start
+    counts plans from the last event there is, so that later ones are completed again;
+    what else the two files disagree on stays as it is.
   - The policy ledger is a file. Entries for tasks that were taken back stay in it.
   - A file that is edited in the moment between the check and the commit is a new
     version. The tasks refer to the one they were planned for, and whoever takes them

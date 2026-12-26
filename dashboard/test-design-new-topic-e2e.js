@@ -573,6 +573,17 @@ async function talking(d, view, seeded, h, host) {
       await h.noDialog();
     }
   });
+  await step(`${view}: if the host shows something else while the chat loads, it is not taken away from there`, async () => {
+    await h.page();
+    const answer = await slowChat(async ({ until, dialog }) => {
+      await until(() => dialog().includes('Opening the conversation'));
+      window.hostPage.present(false);
+    });
+    await answer();
+    await stillHere();
+    await page.evaluate(() => window.hostPage.present(true));
+    await d.has('.design-discuss', 'takes long to open');
+  });
   await step(`${view}: a comment that was sent on another load of the page is not there again when the browser brings this one back`, async () => {
     await h.page();
     await h.comment('Sent elsewhere');

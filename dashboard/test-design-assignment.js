@@ -480,6 +480,14 @@ async function atTheSameMoment() {
   }));
 }
 
+/** A text with 400 images in long folders; the first 100 of them are there. */
+function manyImages(context) {
+  const deep = path.join('i', ...Array(20).fill('d'.repeat(40)));
+  fs.mkdirSync(path.join(context, deep), { recursive: true });
+  for (let i = 0; i < 100; i++) fs.writeFileSync(path.join(context, deep, `${i}.png`), png());
+  return `# T\n\n## Screens\n\n${Array.from({ length: 400 }, (_, i) => `### ${'S'.repeat(300)} ${i}\n\n- file: [x](${deep}/${i}.png)`).join('\n\n')}\n`;
+}
+
 async function outages() {
   console.log('# 5. nothing about a topic keeps a task from being taken over');
   const waits = {};
@@ -591,18 +599,21 @@ async function outages() {
     await check('hundreds of images: a bounded list, in time', async () => {
       const task = await create('Images', { design: { topic: 'D-001' } });
       const before = fs.readFileSync(file);
-      const context = path.dirname(file);
-      const deep = path.join('i', ...Array(20).fill('d'.repeat(40)));
-      fs.mkdirSync(path.join(context, deep), { recursive: true });
-      for (let i = 0; i < 100; i++) fs.writeFileSync(path.join(context, deep, `${i}.png`), png());
-      fs.writeFileSync(file, `# T\n\n## Screens\n\n${Array.from({ length: 400 }, (_, i) => `### ${'S'.repeat(300)} ${i}\n\n- file: [x](${deep}/${i}.png)`).join('\n\n')}\n`);
-      const { result, took } = await timed(() => claim(task.id, 'patient'));
-      waits['400 images'] = took;
-      const { screens, warnings } = result.assignment.design;
-      assert.ok(took < SOON, `${took} ms`);
-      assert.ok(screens.length > 0 && JSON.stringify(screens).length < 25000, `${screens.length} images, ${JSON.stringify(screens).length} characters`);
-      assert.ok(has(warnings, new RegExp(`${400 - screens.length} more images are not listed`)) && warnings.length <= LIMITS.notices + 1);
-      fs.writeFileSync(file, before);
+      try {
+        fs.writeFileSync(file, manyImages(path.dirname(file)));
+        const { result, took } = await timed(() => claim(task.id, 'patient'));
+        waits['400 images'] = took;
+        const { screens, warnings } = result.assignment.design;
+        assert.ok(took < SOON, `${took} ms`);
+        // How far it gets in this time depends on the machine, and the answer says how far;
+        // see failures() for the list without a time limit.
+        assert.ok(JSON.stringify(screens).length < 25000, `${screens.length} images, ${JSON.stringify(screens).length} characters`);
+        const isInterpreted = !has(warnings, /not interpreted/);
+        assert.ok(isInterpreted ? has(warnings, new RegExp(`${400 - screens.length} more images are not listed`)) : !screens.length, warnings.join(' | '));
+        assert.ok(warnings.length <= LIMITS.notices + 1);
+      } finally {
+        fs.writeFileSync(file, before);
+      }
       await app.topic('D-001');
     });
     await check('the version cannot be written: taken over, and the answer says it is not held', async () => {
@@ -678,9 +689,9 @@ async function failures() {
     const reference = { topic: 'D-001', version: 1, pinned: false };
     const store = new Map([['T-1', { id: 'T-1', parentId: null, design: reference }]]);
     const updates = [];
-    const take = async ({ reader = {}, versions = {}, databases = () => [app.db], hold = true } = {}) => {
+    const take = async ({ reader = {}, versions = {}, databases = () => [app.db], hold = true, limits } = {}) => {
       const parts = createDesignAssignment({
-        reader: { ...app.reader, ...reader }, versions: { ...app.versions, ...versions }, projectFound: () => true, apiBase: 'http://x',
+        reader: { ...app.reader, ...reader }, versions: { ...app.versions, ...versions }, projectFound: () => true, apiBase: 'http://x', limits,
         tasks: { get: (_, id) => structuredClone(store.get(id)), databases, update: (_, id, change) => { updates.push(change); Object.assign(store.get(id), change); } },
       });
       await parts.ready();
@@ -753,6 +764,17 @@ async function failures() {
       assert.ok(has(design.warnings, new RegExp(`^${count - listed} more images are not listed`)), design.warnings.join(' | '));
       assert.equal(most, 1, `${most} searches without a pause`);
     }, { onResolve });
+  });
+  await check('hundreds of images, with time enough for all: the list is bounded by its length, and the rest counted', async () => {
+    const enough = 5 * 60 * 1000;
+    await withParts(async ({ take, context, write }) => {
+      write('D-001-x.md', manyImages(context));
+      const { design: { screens, warnings } } = await (await take({ limits: { imageMs: enough, deliverMs: enough } })).addTo(noAssignment);
+      const [length, one] = [screens, screens.slice(0, 1)].map(list => list.flatMap(Object.values).join('').length);
+      assert.ok(length <= LIMITS.screenChars && length + one > LIMITS.screenChars, `${screens.length} images, ${length} characters: as many as fit`);
+      assert.ok(has(warnings, new RegExp(`^${400 - screens.length} more images are not listed`)), warnings.join(' | '));
+      assert.ok(warnings.length <= LIMITS.notices + 1);
+    }, { limits: { settleMs: 0, parseMs: enough, waitMs: enough, imageMs: enough } });
   });
   await check('mistakes in the format are named, after everything else and within the limit', () => withParts(async ({ take, write }) => {
     const wrong = '# T\n\n## Screens\n\n### List\n\n- file: [x](a.png) shows the list\n\n![x](a.png)\n\n- file: [y](gone.png)\n';

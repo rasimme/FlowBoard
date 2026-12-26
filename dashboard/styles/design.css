@@ -345,7 +345,7 @@
 .design-plan-running ul { display: grid; gap: 4px; list-style: none; }
 .design-plan-running strong { font-weight: 500; }
 
-@container (max-width: 940px) {
+@container (max-width: 900px) {
   .design-overview { grid-template-columns: minmax(0, 1fr); }
   /* What needs somebody comes before the cards. */
   .design-aside { order: -1; }

@@ -403,6 +403,43 @@ async function walk(page, view, outside) {
     await page.setViewport(WIDE);
     await page.evaluate(() => document.querySelector('#app').classList.remove('sidebar-collapsed'));
   });
+  await step(`${view}: at 1200 pixels, the width of the design, what needs a look stands beside list and text, and nothing is squeezed`, async () => {
+    const beside = (main, side) => page.evaluate((a, b) => {
+      const [left, right] = [a, b].map(selector => document.querySelector(selector).getBoundingClientRect());
+      return { beside: right.left >= left.right && Math.abs(right.top - left.top) < 40, widths: [left.width, right.width].map(Math.round) };
+    }, main, side);
+    // The project list was opened just now and takes its room over 200 ms.
+    await page.waitForFunction(() => document.querySelector('.app').getAnimations().length === 0, WAIT);
+    for (const [width, expected] of [[1200, true], [1180, true], [1150, false]]) {
+      await page.setViewport({ width, height: 900 });
+      await d.list();
+      const list = await beside('.design-overview > :not(.design-aside)', '.design-aside');
+      await d.noOverflow();
+      await d.topic('D-002');
+      const topic = await beside('.design-sheet', '.design-side');
+      await d.noOverflow();
+      assert.deepEqual([list.beside, topic.beside], [expected, expected], `${width} pixels: ${JSON.stringify([list, topic])}`);
+      if (expected) assert.ok(list.widths[0] >= 540 && topic.widths[0] >= 540 && list.widths[1] >= 220 && topic.widths[1] >= 220, `${width} pixels: ${JSON.stringify([list, topic])}`);
+      await d.list();
+    }
+    await page.setViewport(WIDE);
+  });
+  await step(`${view}: where the project list lies over the page, nothing shows through it`, async () => {
+    for (const width of [375, 900, 901]) {
+      await page.setViewport({ ...PHONE, width });
+      const [lies, alpha, same] = await page.evaluate(() => {
+        const list = document.querySelector('#sidebar');
+        const { position, backgroundColor } = getComputedStyle(list);
+        const canvas = document.createElement('canvas').getContext('2d');
+        canvas.fillStyle = backgroundColor;
+        canvas.fillRect(0, 0, 1, 1);
+        return [position === 'fixed', canvas.getImageData(0, 0, 1, 1).data[3], backgroundColor === getComputedStyle(document.body).backgroundColor];
+      });
+      assert.equal(lies, width <= 900, `${width} pixels`);
+      if (lies) assert.deepEqual([alpha, same], [255, true], `${width} pixels: the background of the page, and opaque`);
+    }
+    await page.setViewport(WIDE);
+  });
   await step(`${view}: without topics the area opens the ideas; Topics says how to start one`, async () => {
     await d.project('empty');
     await page.waitForSelector('[data-react-canvas] .note', WAIT);

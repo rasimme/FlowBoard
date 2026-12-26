@@ -14,6 +14,7 @@ const r = reporter('T-468-7 project bundle UI E2E');
 
 function jsonFile(name, value) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-bundle-ui-'));
+  process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, name);
   fs.writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value), 'utf8');
   return file;

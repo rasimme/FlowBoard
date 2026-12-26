@@ -478,7 +478,9 @@ created→completed over the most recent 30. These match the task-stats widget e
 ### GET /api/projects/:name/questions
 Query: `limit` (default 20). Open agent questions — comment events with
 `kind: "question"` that no `kind: "answer"` comment references via
-`questionId`. Answering through the comment endpoint resolves a question;
+`questionId`. Answering through the comment endpoint resolves a question,
+except a deviation from a design topic, which needs a decision (see
+[Design result](tasks.md#design-result));
 everything stays append-only on the task's activity feed.
 **200** `{ ok, questions: [{ id, taskId, title, author, message, timestamp, design? }] }`.
 `design` is there for a deviation from a design topic, see

@@ -674,6 +674,23 @@ async function projects({ api, base, projectsDir, dbPath }) {
     assert.deepEqual([topic.content, topic.version], ['# Old two\n', 2]);
     assert.equal(await exists('copy', '/D-001?version=1'), 404);
   });
+  await check('tables that cannot be used do not keep a project without topics from being created or imported', async () => {
+    const db = new DatabaseSync(dbPath);
+    try {
+      for (const table of ['design_versions', 'design_images', 'design_answers', 'design_plans']) db.exec(`DROP TABLE IF EXISTS ${table}; CREATE TABLE ${table} (something TEXT)`);
+    } finally { db.close(); }
+    const created = await api('POST', '/projects', { name: 'plain' });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    assert.ok((await api('POST', '/projects/plain/tasks', { title: 'A task' })).status < 300);
+    const plain = await (await fetch(`${base}/api/projects/plain/export`)).text();
+    const response = await fetch(`${base}/api/projects/import?targetName=plain-too`, { method: 'POST', headers: { 'Content-Type': 'application/vnd.flowboard.project+json' }, body: plain });
+    assert.equal(response.status, 201, await response.text());
+    assert.deepEqual((await api('GET', '/projects/plain-too/tasks')).body.tasks.map(({ title }) => title), ['A task']);
+    // With a topic it is still refused: its version could not be kept.
+    const refused = await importAs('with-topic');
+    assert.deepEqual([refused.status, refused.body.code], [503, 'VERSIONS_UNAVAILABLE'], JSON.stringify(refused.body));
+    assert.ok(!fs.existsSync(path.join(projectsDir, 'with-topic')), 'and nothing of it is there');
+  });
 }
 
 process.exitCode = 1; // until the end is reached: a promise that never settles ends the process

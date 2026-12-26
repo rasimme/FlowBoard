@@ -95,7 +95,8 @@ function runningNotice(task, version) {
   const { id, title, status, agent } = task;
   return {
     id, title, status, agent: isTaken(task) ? agent : null, version: has,
-    message: `${id} is in progress already. It stays on version ${has}; ${isTaken(task) && agent ? agent : 'whoever works on it'} gets the difference with the assignment.`,
+    // Whoever holds the task has the assignment already, and does not get it anew by itself.
+    message: `${id} is in progress already. It stays on version ${has}; the next claim delivers the difference, also if ${isTaken(task) && agent ? agent : 'somebody'} holds the task and claims it again.`,
   };
 }
 

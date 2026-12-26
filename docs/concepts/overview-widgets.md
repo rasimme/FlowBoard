@@ -75,7 +75,9 @@ Two overview features deliberately have **no data model of their own**:
   removing one just removes the tag. One source of truth: the task.
 - **Agent questions** are comment events with `kind: "question"`; a
   comment with `kind: "answer"` + `questionId` resolves one. Append-only
-  — the pairing *is* the resolution, no flags to mutate.
+  — the pairing *is* the resolution, no flags to mutate. A deviation from a
+  design topic is the exception: words alone leave it open, a decision
+  under Design settles it.
 
 ## Practical consequences
 

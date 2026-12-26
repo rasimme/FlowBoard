@@ -22,6 +22,12 @@ The built-in CodeMirror editor opens on a file's preview. A few rules:
 - **Save** with `Cmd/Ctrl+S`, cancel with `Esc`. You can also download a file.
 - **Spec files are not hand-written** — they're created by the Specify flow / the API (`POST /api/projects/:name/specs/:taskId`), which names and links them. Edit an existing spec's prose freely; just don't create specs by hand.
 
+### Only wording: correct the language of a design topic
+
+A change of a [design topic](read-design-topics.md) is a new version: a topic that was checked says that it has changed since, and tasks show the difference. For a typing error or a clearer sentence that is too much. Tick **Only wording** above the editor before you save. The text of the current version is replaced then, so nobody is told of a change. It is off each time you open the editor. If the meaning changes, leave it off: an agent at work would not learn of it.
+
+It replaces only the version you started from, too.
+
 ### If somebody else changed the file
 
 Agents and other programs write the same files. **Save** only replaces the version you started from. If the file is another one by now, nothing is written and your text stays in the editor. The banner offers:

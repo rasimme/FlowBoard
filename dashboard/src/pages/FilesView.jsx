@@ -16,6 +16,7 @@ import {
   getFileVersion,
 } from '../utils/fileRuntime.mjs';
 import { createFileTargetRuntime } from '../utils/fileTargetRuntime.mjs';
+import { saveWording, topicOfFile } from '../utils/topicWording.mjs';
 import { hasTopics, imagesOfTopics, imageVersion, isImageName, linkedImage, withImageTotals, withTopicImages } from '../utils/designImages.mjs';
 
 const MarkdownEditor = lazy(() => import('../components/MarkdownEditor.jsx'));
@@ -178,7 +179,8 @@ function FilePreview({
   const haptic = useHaptic();
   // T-543-10: the text in the editor and the file it was made from, always set
   // together. `fileData` can be a newer file by the time somebody types.
-  const [draft, setDraft] = useState(null); // { text, base }
+  // `wording`: it only corrects the language of a design topic (T-543-16).
+  const [draft, setDraft] = useState(null); // { text, base, wording }
   const editing = draft !== null;
   const draftRef = useRef(null);
   draftRef.current = draft; // what counts at once, before the next render
@@ -260,10 +262,13 @@ function FilePreview({
     if (isCurrentFileTarget && !isCurrentFileTarget(operationTarget)) return;
     setSaving(true);
     try {
-      const saved = await onSaveFile?.(operationTarget, draft.text, over === undefined ? draft.base.version : over);
+      // To replace the text of somebody else is more than wording.
+      const wordingOf = draft.wording && over === undefined ? draft.base.content : undefined;
+      const saved = await onSaveFile?.(operationTarget, draft.text, over === undefined ? draft.base.version : over, { wordingOf });
       if (!saved || (isCurrentFileTarget && !isCurrentFileTarget(operationTarget))) return;
       if (saved.refused) {
         haptic.error();
+        setDraft(before => before && { ...before, wording: false });
         onSaveRefused?.(saved.refused);
         return;
       }
@@ -402,6 +407,12 @@ function FilePreview({
             : <button className="btn btn-sm" onClick={onKeepLocalChanges}>Keep editing</button>}
         </div>
       )}
+      {editing && topicOfFile(filePath) && (
+        <label className="file-wording">
+          <input type="checkbox" checked={Boolean(draft.wording)} disabled={saving} onChange={event => setDraft(before => before && { ...before, wording: event.target.checked })} />
+          <span><strong>Only wording</strong> The meaning stays, so this is no new version, and no task or check is told of a change.</span>
+        </label>
+      )}
       <div className={`file-preview-body${editing ? '' : ''}`} ref={editing ? undefined : previewScrollRef}>
         {image ? (
           <Suspense fallback={<div className="file-preview-loading">Loading image...</div>}>
@@ -416,7 +427,7 @@ function FilePreview({
               value={draft.text}
               readOnly={saving}
               autoFocus={!document.activeElement?.matches('input, textarea')}
-              onChange={text => setDraft(before => before && { text, base: draft.base })}
+              onChange={text => setDraft(before => before && { ...before, text, base: draft.base })}
               onSave={() => handleSave()}
               onCancel={handleCancel}
             />
@@ -886,7 +897,7 @@ export default function FilesView() {
     }
   }, [captureTarget, clearLastOpenedFile, fileTargetRuntime, imagesOf, sayMissing, setLastOpenedFile, viewedProject, showHidden]);
 
-  const runFileMutation = useCallback(async ({ operationTarget, method, content, expectedVersion, parseJson = false }) => {
+  const runFileMutation = useCallback(async ({ operationTarget, method, content, expectedVersion, wordingOf, parseJson = false }) => {
     if (!operationTarget?.project || !operationTarget.path
       || operationTarget.project !== viewedProject
       || selectedFileRef.current !== operationTarget.path) return null;
@@ -899,6 +910,10 @@ export default function FilesView() {
       && treeTargetRef.current.generation === target.generation
       && selectedFileRef.current === operationTarget.path;
     try {
+      if (wordingOf !== undefined) {
+        const saved = await saveWording({ ...operationTarget, content, base: wordingOf, signal: active.controller.signal });
+        return isCurrentMutation() ? saved : null;
+      }
       const res = await apiFetch(`/api/projects/${operationTarget.project}/files/${operationTarget.path}`, {
         method,
         headers: content === undefined ? undefined : { 'Content-Type': 'application/json' },
@@ -923,8 +938,8 @@ export default function FilesView() {
     }
   }, [captureTarget, fileTargetRuntime, showHidden, viewedProject]);
 
-  const saveFile = useCallback((operationTarget, content, expectedVersion) => (
-    runFileMutation({ operationTarget, method: 'PUT', content, expectedVersion, parseJson: true })
+  const saveFile = useCallback((operationTarget, content, expectedVersion, { wordingOf } = {}) => (
+    runFileMutation({ operationTarget, method: 'PUT', content, expectedVersion, wordingOf, parseJson: true })
   ), [runFileMutation]);
 
   const deleteFile = useCallback((operationTarget) => (

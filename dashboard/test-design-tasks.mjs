@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import { placeOf } from './src/state/pageHistory.mjs'
 import {
-  checkSentence, countsByTopic, countSentence, currentVersion, isBehind, lastChecked, progressOf, openWithoutTopic, tasksOfTopic, versionSentence,
+  checkSentence, countsByTopic, countSentence, currentVersion, inheritorsOf, isBehind, isOnlyCheck, lastChecked, progressOf, openWithoutTopic, tasksOfTopic, versionSentence,
 } from './src/utils/designTasks.mjs'
 import { diffLines, diffWords, foldSame } from './src/utils/textDiff.mjs'
 
@@ -31,6 +31,15 @@ const tasks = [
 
 check('a topic has the tasks that refer to it, also by their parent, but none from the trash; what is going on comes first', () => {
   assert.deepEqual(tasksOfTopic(tasks, 'D-001').map(({ id }) => id), ['T-4', 'T-3', 'T-5-1', 'T-5', 'T-10', 'T-2'])
+})
+check('what goes with the topic of a task: the one its subtasks have from it, and the only check of the whole topic', () => {
+  const below = (id, more = {}) => task(id, 'open', 'D-001', { design: { topic: 'D-001', version: 1, inheritedFrom: 'T-1' }, ...more })
+  assert.deepEqual(inheritorsOf([task('T-1', 'open', 'D-001'), below('T-1-1'), task('T-1-2', 'open', 'D-001'), below('T-1-3', { trashedAt: '2026-03-01T00:00:00.000Z' })], 'T-1').map(({ id }) => id), ['T-1-1'])
+  const checked = (id, topic, more = {}) => task(id, 'done', topic, { designCheck: { result: 'matches', version: 1, scope: 'topic', ...more } })
+  const own = checked('T-1', 'D-001')
+  assert.equal(isOnlyCheck(own, [own, checked('T-2', 'D-002'), checked('T-3', 'D-001', { scope: 'task' }), checked('T-4', 'D-001', { result: 'deviates' }), task('T-5', 'done', 'D-001')]), true)
+  assert.equal(isOnlyCheck(own, [own, checked('T-2', 'D-001')]), false)
+  for (const other of [checked('T-1', 'D-001', { scope: 'task' }), checked('T-1', 'D-001', { result: 'deviates' }), task('T-1', 'open', 'D-001'), task('T-1', 'open')]) assert.equal(isOnlyCheck(other, [other]), false)
 })
 check('done, in progress and open are counted for each topic', () => {
   const counts = countsByTopic(tasks)

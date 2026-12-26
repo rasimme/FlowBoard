@@ -12,10 +12,10 @@ const { spawn } = require('child_process');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
-const { closeBrowser, stopProcessTree } = require('./test-support/browser-harness.js');
+const { closeBrowser, stopProcessTree, waitForServer } = require('./test-support/browser-harness.js');
+const { reservePort } = require('./test-support/server-harness.js');
 
 const ROOT = __dirname;
-const PORT = 18836;
 const PROJECT = 'shell-e2e';
 const EDGE = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 
@@ -27,15 +27,6 @@ async function fetchJson(base, method, urlPath, body) {
   const res = await fetch(base + urlPath, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
   let json = null; try { json = await res.json(); } catch {}
   return { status: res.status, body: json };
-}
-async function waitForServer(base, child) {
-  const t = Date.now();
-  while (Date.now() - t < 10000) {
-    if (child.exitCode !== null) throw new Error(`dashboard exited early with ${child.exitCode}`);
-    try { if ((await fetch(base + '/api/health', { signal: AbortSignal.timeout(300) })).ok) return; } catch {}
-    await new Promise(r => setTimeout(r, 100));
-  }
-  throw new Error('dashboard did not become ready');
 }
 async function waitFor(fn, label, timeout = 8000) {
   const t = Date.now();
@@ -71,6 +62,17 @@ async function switchTab(page, tabId, timeout = 8000) {
   throw new Error(`timeout: switching to tab "${tabId}" (last seen currentTab=${lastSeen})`);
 }
 
+// Open or close the project list and wait until everything stands still. Meanwhile the
+// tabs slide by its width, 220 pixels in 200 ms, and page.click() presses where the
+// tab was when it looked: with a busy browser that was the tab beside it.
+async function setSidebar(page, open) {
+  await waitFor(() => page.evaluate((on) => {
+    const app = document.querySelector('.app');
+    app.classList.toggle('sidebar-collapsed', !on);
+    return [app, document.querySelector('.sidebar')].every(node => node.getAnimations().length === 0);
+  }, open), `project list ${open ? 'opened' : 'closed'}`);
+}
+
 async function run() {
   console.log('# Dashboard shell E2E (T-356-1)');
   if (!fs.existsSync(EDGE)) { console.log('  skip - Edge not found'); return; }
@@ -79,10 +81,11 @@ async function run() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-shell-'));
   fs.mkdirSync(path.join(tmp, 'workspace/projects'), { recursive: true });
   fs.mkdirSync(path.join(tmp, 'projects'), { recursive: true });
-  const base = `http://127.0.0.1:${PORT}`;
+  const port = await reservePort();
+  const base = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, ['server.js'], {
     cwd: ROOT,
-    env: { ...process.env, FLOWBOARD_PORT: String(PORT), FLOWBOARD_HOST: '127.0.0.1', OPENCLAW_WORKSPACE: path.join(tmp, 'workspace'), FLOWBOARD_PROJECTS_DIR: path.join(tmp, 'projects'), HZL_DB_PATH: path.join(tmp, 'fb.db'), NODE_ENV: 'test', TELEGRAM_BOT_TOKEN: '', TELEGRAM_BOT_TOKENS: '' },
+    env: { ...process.env, FLOWBOARD_PORT: String(port), FLOWBOARD_HOST: '127.0.0.1', OPENCLAW_WORKSPACE: path.join(tmp, 'workspace'), FLOWBOARD_PROJECTS_DIR: path.join(tmp, 'projects'), HZL_DB_PATH: path.join(tmp, 'fb.db'), NODE_ENV: 'test', TELEGRAM_BOT_TOKEN: '', TELEGRAM_BOT_TOKENS: '' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let browser = null;
@@ -471,7 +474,7 @@ async function run() {
     await page.setViewport({ width: 375, height: 720 });
     // At 375px the project list overlays the tab bar; close it first, as a user
     // would. Older Puppeteer clicked the covering project item by coordinates.
-    await page.evaluate(() => document.querySelector('.app')?.classList.add('sidebar-collapsed'));
+    await setSidebar(page, false);
     await page.click('#tabBar .tab[data-tab="overview"]');
     const hasWidgets = await waitFor(() => page.$('.ov-cell'), 'overview renders widgets', 4000).catch(() => null);
     if (!hasWidgets) { ok(true, 'overview has no widgets in test env — overflow check skipped'); }
@@ -501,7 +504,7 @@ async function run() {
       if (hit) hit.click();
     }, PROJECT);
     await waitFor(() => page.evaluate((p) => window.appState?.viewedProject === p, PROJECT), 'seeded project re-selected', 4000).catch(() => {});
-    await page.evaluate(() => document.querySelector('.app')?.classList.add('sidebar-collapsed'));
+    await setSidebar(page, false);
     await page.click('#tabBar .tab[data-tab="files"]');
     await waitFor(() => page.$('.file-explorer'), 'files explorer mounts', 5000);
     await waitFor(() => page.$('.tree-item:not(.directory)'), 'a file appears in the tree', 5000);
@@ -526,7 +529,7 @@ async function run() {
     // PointerEvents on it directly — exercising the same pointer-drag path touch
     // uses. Create 3 'open' tasks, drag the last to the top, assert it persisted.
     await page.setViewport({ width: 1400, height: 900 });
-    await page.evaluate(() => document.querySelector('.app')?.classList.remove('sidebar-collapsed'));
+    await setSidebar(page, true);
     await page.click('#tabBar .tab[data-tab="tasks"]');
     await waitFor(() => page.$('.kanban'), 'kanban for pointer-drag', 5000);
     const pd = [];
@@ -561,7 +564,7 @@ async function run() {
     ok(pdPersisted, 'pointer/touch drag via the handle reorders + persists (T-367-4)');
 
     // --- Flow 20 (T-367-5): sidebar project reorder via the grip (pointer drag) ---
-    await page.evaluate(() => document.querySelector('.app')?.classList.remove('sidebar-collapsed'));
+    await setSidebar(page, true);
     await waitFor(() => page.$('.project-item[data-project="zzz-bbb"]'), 'seeded projects in sidebar', 5000);
     const sbBefore = await page.evaluate(() => [...document.querySelectorAll('.project-item')].map(e => e.dataset.project).filter(n => n && n.startsWith('zzz-')));
     const sbDrag = await page.evaluate(() => {
@@ -591,7 +594,7 @@ async function run() {
     // resolves by silently reloading the page (see switchTab() comment) —
     // wait the reload out, then (re)switch to the tasks tab on the fresh boot.
     await page.setViewport({ width: 390, height: 760, isMobile: true, hasTouch: true });
-    await page.evaluate(() => document.querySelector('.app')?.classList.add('sidebar-collapsed'));
+    await setSidebar(page, false);
     await switchTab(page, 'tasks');
     await waitFor(() => page.$('.kanban'), 'kanban ready for mobile drag (T-368-1)', 8000);
     await waitFor(() => page.$('.kanban [data-task-id] .card-drag-handle'), 'mobile handles present', 8000);
@@ -618,7 +621,7 @@ async function run() {
     // Same story going back to desktop: isMobile/hasTouch flip off → another
     // implicit reload, so re-confirm the tab switch rather than assume it held.
     await page.setViewport({ width: 1400, height: 900 });
-    await page.evaluate(() => document.querySelector('.app')?.classList.remove('sidebar-collapsed'));
+    await setSidebar(page, true);
     await switchTab(page, 'tasks');
     await waitFor(() => page.$('.kanban'), 'kanban for keyboard reorder', 8000);
     const kb = [];
@@ -648,7 +651,7 @@ async function run() {
     ok(droppedMsg, 'drop is announced to screen readers (T-370)');
 
     // --- Flow 23 (T-378): keyboard reorder of sidebar projects ---
-    await page.evaluate(() => document.querySelector('.app')?.classList.remove('sidebar-collapsed'));
+    await setSidebar(page, true);
     await waitFor(() => page.$('.project-item[data-project="zzz-aaa"]'), 'sidebar projects present for keyboard', 5000);
     await page.focus('.project-item[data-project="zzz-aaa"]');
     await page.keyboard.press(' '); // pick up
@@ -676,7 +679,7 @@ async function run() {
       delete ov.source;
       lw.props = { links: [{ label: 'Alpha', url: 'https://alpha.example' }, { label: 'Beta', url: 'https://beta.example' }] };
       await fetchJson(base, 'PUT', `/api/projects/${PROJECT}/overview`, ov);
-      await page.evaluate(() => document.querySelector('.app')?.classList.remove('sidebar-collapsed'));
+      await setSidebar(page, true);
       await page.click('#tabBar .tab[data-tab="overview"]');
       await waitFor(() => page.$('.lk-row'), 'links widget rows render', 5000);
       const before = await page.evaluate(() => ({

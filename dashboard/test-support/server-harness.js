@@ -26,7 +26,8 @@ function reservePort(host = '127.0.0.1') {
   });
 }
 
-async function waitForServer(base, child, readLogs, timeoutMs = 10000) {
+// The limit only ends a run that hangs, see waitForServer in browser-harness.js.
+async function waitForServer(base, child, readLogs, timeoutMs = 120000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (child.exitCode !== null) {
@@ -34,7 +35,7 @@ async function waitForServer(base, child, readLogs, timeoutMs = 10000) {
     }
     try {
       const response = await fetch(`${base}/api/health`, {
-        signal: AbortSignal.timeout(300),
+        signal: AbortSignal.timeout(10000),
       });
       if (response.ok) return;
     } catch {}

@@ -22,6 +22,7 @@ const PORT = 18861;
 // Hermetic per-run workspace — shared test-workspace state leaks across
 // tests via the m004 projects-dir import (T-291 finding).
 const WORKDIR = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-specify-next-'));
+process.on('exit', () => fs.rmSync(WORKDIR, { recursive: true, force: true }));
 const PROJECTS_DIR = path.join(WORKDIR, 'projects');
 fs.mkdirSync(PROJECTS_DIR, { recursive: true });
 const HZL_DB_PATH = path.join(WORKDIR, 'flowboard.db');

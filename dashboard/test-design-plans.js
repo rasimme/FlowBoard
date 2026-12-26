@@ -236,14 +236,14 @@ async function answers() {
   });
   await check('tasks somebody works on are named with the difference their agent gets', () => {
     const { running } = read([], [task('T-1', { status: 'in-progress', claimedAt: 'x', agent: 'worker', design: { topic: 'D-001', version: 2 } }), task('T-2', { status: 'in-progress', claimedAt: 'x', agent: 'worker' }), task('T-3', { status: 'in-progress', subtaskIds: ['T-3-1'], design: { topic: 'D-001', version: 2 } }), task('T-4', { design: { topic: 'D-001', version: 2 } })]);
-    assert.deepEqual(running, [{ id: 'T-1', title: 'Task T-1', status: 'in-progress', agent: 'worker', version: 2, message: 'T-1 is in progress already. It stays on version 2; worker gets the difference with the assignment.' }]);
+    assert.deepEqual(running, [{ id: 'T-1', title: 'Task T-1', status: 'in-progress', agent: 'worker', version: 2, message: 'T-1 is in progress already. It stays on version 2; the next claim delivers the difference, also if worker holds the task and claims it again.' }]);
   });
 }
 
 // ---------------------------------------------------------------------------
 let installs = 0;
 /** A dashboard with project `p`, its topic D-001, and an agent that answers `reply()`. */
-async function withPlans(fn, { settings = {}, env = {}, faultFile, restartFrom, keep } = {}) {
+async function withPlans(fn, { settings = {}, env = {}, faultFile, restartFrom, beforeStart, keep } = {}) {
   const fake = installFakeOpenClaw(path.join(root, `cli-${++installs}`), { reply: JSON.stringify(reply(entry())), ...settings });
   await withIsolatedDashboard(async (server) => {
     const { api, projectsDir } = server;
@@ -289,7 +289,10 @@ async function withPlans(fn, { settings = {}, env = {}, faultFile, restartFrom, 
   }, {
     prefix: 'flowboard-plans-',
     env: { NODE_ENV: 'production', SPECIFY_WORKER_DISABLED: '', SPECIFY_OPENCLAW_CLI: fake.cli, ...(faultFile ? { NODE_OPTIONS: `--import ${preload}`, FLOWBOARD_TEST_FAULT_FILE: faultFile } : {}), ...env },
-    prepare: ({ tempRoot }) => { if (restartFrom) fs.cpSync(restartFrom, tempRoot, { recursive: true }); },
+    prepare: ({ tempRoot }) => {
+      if (restartFrom) fs.cpSync(restartFrom, tempRoot, { recursive: true });
+      beforeStart?.(tempRoot);
+    },
   });
 }
 
@@ -773,6 +776,46 @@ async function interrupted() {
       assert.doesNotMatch(app.readLogs(), /was completed from its events/);
     });
   }, { restartFrom: whole });
+  // Only flowboard.db is put back to an older state, and the next plan is interrupted.
+  const [older, newer] = ['older', 'newer'].map(name => path.join(root, name));
+  await withPlans(async (app) => { await app.add(); }, { keep: older });
+  await withPlans(async (app) => {
+    const { id } = await app.add({ title: 'Lost' });
+    for (let i = 0; i < 40; i++) await app.edit(id, { title: `Lost ${i}` });
+    assert.equal((await app.confirm(await app.plan())).status, 200);
+  }, { restartFrom: older, keep: newer });
+  for (const end of ['', '-wal', '-shm']) {
+    fs.rmSync(path.join(newer, `flowboard.db${end}`), { force: true });
+    if (fs.existsSync(path.join(older, `flowboard.db${end}`))) fs.copyFileSync(path.join(older, `flowboard.db${end}`), path.join(newer, `flowboard.db${end}`));
+  }
+  let after = null;
+  await withPlans(async (app) => {
+    app.answers(entry({ title: 'After the restore' }));
+    after = await app.plan();
+    fs.writeFileSync(faultFile, 'crash:commit:2');
+    await assert.rejects(app.confirm(after));
+  }, { restartFrom: newer, faultFile, keep: `${newer}-crashed` });
+  await withPlans(async (app) => {
+    await check('only flowboard.db was put back: a plan that is interrupted afterwards is completed all the same', async () => {
+      const { status, body } = await app.confirm(after);
+      assert.deepEqual([status, body.repeated, body.created[0].task?.title], [200, true, 'After the restore']);
+      assert.equal((await app.tasks()).filter(({ title }) => title === 'After the restore').length, 1);
+    });
+  }, { restartFrom: `${newer}-crashed` });
+  for (const file of ['flowboard-cache.db', 'flowboard.db']) {
+    let other = null;
+    try {
+      await withPlans(async (app) => {
+        await check(`that is no reason not to start, also while ${file} is locked, and it is made up for afterwards`, async () => {
+          assert.equal(/confirmed plans not checked/.test(app.readLogs()), file === 'flowboard-cache.db', 'the mark is in this one');
+          other.exec('ROLLBACK');
+          app.answers(entry({ title: 'Once it is free' }));
+          assert.equal((await app.confirm(await app.plan())).status, 200);
+          assert.match(app.readLogs(), /flowboard\.db is older than flowboard-cache\.db/);
+        });
+      }, { restartFrom: newer, beforeStart: (files) => { other = new Database(path.join(files, file)); other.exec('BEGIN IMMEDIATE'); } });
+    } finally { other?.close(); }
+  }
   const firstOne = path.join(root, 'first-one');
   let only = null;
   await withPlans(async (app) => {

@@ -79,14 +79,25 @@ function createPlanStore({ database: { withDb, rows }, databases, applyEvents, r
    * Do what the second database missed. The mark is there from the first start on. A
    * database without it is not the one the plans were written to: what they made is a
    * small part of what it lacks, so nothing is put in, and it counts from here on.
+   *
+   * A mark beyond the last event is that of a newer flowboard.db, which was put back to
+   * an older state without the other file. The next plans get numbers below it, so it is
+   * lowered first, or they would never be completed.
    */
   function finish() {
-    const [, tasks] = databases();
+    const [events, tasks] = databases();
+    const lastPlanned = () => Number(withDb(true, db => rows(db, 'SELECT MAX(last_event) AS id FROM design_plans')[0]?.id) || 0);
     if (markOf(tasks) === undefined) {
-      const last = withDb(true, db => rows(db, 'SELECT MAX(last_event) AS id FROM design_plans')[0]?.id);
+      const last = lastPlanned();
       if (last) console.warn('[design] the tasks of confirmed plans are not completed: flowboard-cache.db is new or from before them, see docs/project-mode/hzl.md');
-      inOneStep([tasks], WRITE_WAIT_MS, () => setMark(tasks, Number(last || 0)));
+      inOneStep([tasks], WRITE_WAIT_MS, () => setMark(tasks, last));
       return;
+    }
+    // Events can also be missing because their tasks were removed for good. Then the plans still know them.
+    if (Number(markOf(tasks)) > lastEvent(events) && Number(markOf(tasks)) > lastPlanned()) {
+      const highest = Math.max(lastEvent(events), lastPlanned());
+      inOneStep([tasks], WRITE_WAIT_MS, () => setMark(tasks, highest));
+      console.warn(`[design] flowboard.db is older than flowboard-cache.db; plans count from event ${highest} on, see docs/project-mode/hzl.md`);
     }
     const missing = withDb(true, db => rows(db, 'SELECT first_event, last_event FROM design_plans WHERE last_event > ? ORDER BY last_event', Number(markOf(tasks))));
     for (const { first_event: first, last_event: last } of missing) {

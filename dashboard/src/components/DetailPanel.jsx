@@ -1611,6 +1611,7 @@ export default function DetailPanel() {
                 key={opened.key}
                 project={project}
                 task={task}
+                tasks={getTasks()}
                 parentDesign={(task.parentId && getTasks().find(t => t.id === task.parentId)?.design) || null}
                 dialogOpen={designDialogOpen}
                 onOpenTopic={unlessUnsaved(openTopic)}
