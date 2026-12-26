@@ -1473,7 +1473,10 @@ function _purgeTaskForCreationRollback(project, task) {
     }).immediate();
   }
 
-  const parentId = task.parentId || null;
+  _forgetTask(project, flowboardId, ulid, task.parentId);
+}
+
+function _forgetTask(project, flowboardId, ulid, parentId) {
   const parent = parentId ? _cache.get(`${project}:${parentId}`) : null;
   if (parent?.subtaskIds) {
     parent.subtaskIds = parent.subtaskIds.filter(id => id !== flowboardId);
@@ -1484,6 +1487,45 @@ function _purgeTaskForCreationRollback(project, task) {
   // Unlike a user-requested hard delete, this ID was never a durable task and
   // must not be retained as an anti-reuse tombstone.
   _fbToUlid.delete(`${project}:${flowboardId}`);
+}
+
+/**
+ * T-543-15: a transaction that created or changed these tasks was taken back. What is
+ * kept in memory follows the database again.
+ */
+function rereadTasks(project, flowboardIds) {
+  for (const id of flowboardIds) {
+    const ulid = _fbToUlid.get(`${project}:${id}`);
+    const stored = ulid && _taskService.getTaskById(ulid);
+    if (stored) {
+      _indexReference(stored);
+      _resyncCachedTask(ulid);
+    } else if (ulid) _forgetTask(project, id, ulid, _cache.get(`${project}:${id}`)?.parentId);
+  }
+}
+
+/**
+ * T-543-15: put the events `first` to `last` of a confirmed plan into the tasks; see
+ * design-plan-store.js. A task can have changed since, and what is newer counts. Of
+ * a task that was there the plan wrote fields only, so the later changes of fields are
+ * applied once more; everything else, such as status, claim, project and comments, was
+ * not touched. What a claim holds beside the events stays, too.
+ */
+function applyEvents(first, last) {
+  const events = _eventStore.getEvents({ afterId: first - 1, limit: last - first + 1 }).filter(event => event.rowid <= last);
+  const row = _cacheDb.prepare('SELECT updated_at, last_event_id FROM tasks_current WHERE task_id = ?');
+  const ulids = [...new Set(events.map(event => event.task_id))];
+  const before = new Map(ulids.map(ulid => [ulid, row.all(ulid)[0]]));
+  for (const event of events) _projectionEngine.applyEvent(event);
+  for (const ulid of ulids) {
+    for (const event of getAllTaskEvents(ulid)) {
+      if (event.rowid > last && event.type === _EventType.TaskUpdated) _projectionEngine.applyEvent(event);
+    }
+    const was = before.get(ulid);
+    if (was?.last_event_id > last) {
+      _cacheDb.prepare('UPDATE tasks_current SET updated_at = ?, last_event_id = ? WHERE task_id = ?').run(was.updated_at, was.last_event_id, ulid);
+    }
+  }
 }
 
 /**
@@ -5799,6 +5841,8 @@ module.exports = {
   // Batch creation uses this only to undo tasks from a request that failed
   // after an earlier item had already been persisted.
   purgeTaskForCreationRollback: _purgeTaskForCreationRollback,
+  rereadTasks,
+  applyEvents,
   createTaskForMigration,
   withMigrationHooksSuppressed,
   createTask,

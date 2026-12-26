@@ -3217,6 +3217,40 @@ function getProjectDiscipline(projectName) {
   return taskDiscipline.normalize(config.taskDiscipline);
 }
 
+/**
+ * Retire structure-review reasons an update just fixed — e.g. a task flagged
+ * `missing_description` that now has one, or a stub title that was renamed.
+ * Retiring only, never marking: this must never add a reason or create a
+ * structureReview that was not already there — marking happens only at creation
+ * (POST /tasks, the batch endpoint and a confirmed plan of a design topic).
+ * hzlService.resolveStructureReason() owns every read and write of the marker
+ * itself, including its guard that a 'reviewed' record (a human's accepted
+ * deviation) is immutable — this never touches structureReview directly, it only
+ * decides which already-pending reasons the task's new form no longer produces.
+ * Returns the task as it is afterwards.
+ */
+function retireStructureReasons(projectName, task) {
+  const pendingReview = task.structureReview;
+  if (pendingReview?.status !== 'pending') return task;
+  const discipline = getProjectDiscipline(projectName);
+  // A `list` project never marks in the first place; a pending review left over
+  // from before the project switched to `list` is not re-evaluated either —
+  // reasonsFor() always returns [] for `list`, which would otherwise look like
+  // every reason's cause was fixed and clear a review that nothing about the task
+  // actually changed.
+  if (discipline === 'list') return task;
+  const stillReasons = new Set(taskDiscipline.reasonsFor({ discipline, title: task.title, description: task.description }));
+  let current = task;
+  for (const reason of pendingReview.reasons) {
+    if (stillReasons.has(reason)) continue;
+    // task.id, not an id from the request: PUT accepts a ULID as well as a
+    // FlowBoard ID, and resolveStructureReason resolves only the latter —
+    // addressed by ULID it would find nothing and skip the retiring silently.
+    current = hzlService.resolveStructureReason(projectName, task.id, reason) || current;
+  }
+  return current;
+}
+
 // T-543-4: reads `design` before the two routes below start; see fromBody in
 // design-references.js. The topics are registered further down.
 const taskDesign = currentOf => (req, res, next) => designRequests.fromBody(currentOf)(req, res, next);
@@ -3590,43 +3624,9 @@ app.put('/api/projects/:name/tasks/:id', taskDesign(req => hzlService.getTask(re
       } catch (e) { console.warn('[recalcParent]', e); }
     }
 
-    // Retire structure-review reasons this update just fixed — e.g. a task
-    // flagged `missing_description` that now has one, or a stub title that
-    // was renamed. Retiring only, never marking: this must never add a
-    // reason or create a structureReview that was not already there —
-    // marking happens only at creation (POST /tasks and the batch endpoint
-    // above). hzlService.resolveStructureReason() owns every read and write
-    // of the marker itself, including its guard that a 'reviewed' record (a
-    // human's accepted deviation) is immutable — this block never touches
-    // structureReview directly, it only decides which already-pending
-    // reasons the task's new form no longer produces.
     let finalTask = updatedTask;
     try {
-      const pendingReview = updatedTask.structureReview;
-      if (pendingReview && pendingReview.status === 'pending') {
-        const discipline = getProjectDiscipline(req.params.name);
-        // A `list` project never marks in the first place; a pending review
-        // left over from before the project switched to `list` is not
-        // re-evaluated either — reasonsFor() always returns [] for `list`,
-        // which would otherwise look like every reason's cause was fixed
-        // and clear a review that nothing about the task actually changed.
-        if (discipline !== 'list') {
-          const stillReasons = new Set(taskDiscipline.reasonsFor({
-            discipline,
-            title: updatedTask.title,
-            description: updatedTask.description,
-          }));
-          for (const reason of pendingReview.reasons) {
-            if (stillReasons.has(reason)) continue;
-            // updatedTask.id, not req.params.id: this route accepts a ULID as
-            // well as a FlowBoard ID, and resolveStructureReason resolves only
-            // the latter — addressed by ULID it would find nothing and skip the
-            // retiring silently.
-            const retired = hzlService.resolveStructureReason(req.params.name, updatedTask.id, reason);
-            if (retired) finalTask = retired;
-          }
-        }
-      }
+      finalTask = retireStructureReasons(req.params.name, updatedTask);
     } catch (e) {
       // The update is the user's request; the marker is bookkeeping. A
       // failure here must never fail the update it rides along with.
@@ -3983,6 +3983,7 @@ hzlService.setSpecFileAccess({
 });
 
 // /api/projects/:name/design[/:topicId[/changes]] — design topics (T-543-2, T-543-3)
+// and the plans made from them, /design/:topicId/plans (T-543-15)
 const designTopics = registerDesignRoutes(app, {
   projectsDir: PROJECTS_DIR,
   // The versions of a deleted project wait for its restore: a directory made by
@@ -4004,6 +4005,31 @@ const designTopics = registerDesignRoutes(app, {
     renewWrites: hzlService.renewEventWrites,
     databases: () => [hzlService.getEventsDb(), hzlService.getCacheDb()],
     parentOf: recalcParentForResponse,
+  },
+  // T-543-15: planning tasks from a topic.
+  principalOf: governance.resolvePrincipal,
+  planTasks: {
+    list: project => hzlService.listTasks(project, { includeArchived: true }),
+    get: (project, id) => hzlService.getTask(project, id, { includeArchived: true }),
+    key: hzlService.getTaskUlid,
+    sharesId(project, id) {
+      try { hzlService.assertOwnId(project, id); return false; } catch { return true; }
+    },
+    create: (project, build, principal) => createTasksWithSpecs(project, [], (create) => {
+      const discipline = getProjectDiscipline(project);
+      build((task) => {
+        const reasons = taskDiscipline.reasonsFor({ discipline, ...task });
+        return create({ ...task, ...(reasons.length ? { structureReview: taskDiscipline.review(reasons) } : {}) },
+          { origin: 'tasks-api', principal, governanceMode: 'compat', taskDiscipline: discipline });
+      });
+    }),
+    update: (project, id, updates) => retireStructureReasons(project, hzlService.updateTask(project, id, updates)),
+    reread: hzlService.rereadTasks,
+    // It does not yield, so the tasks are read when this returns.
+    reload: () => { hzlService.rebuildCache().catch(e => console.error('[design] tasks not read again:', e.message)); },
+    applyEvents: hzlService.applyEvents,
+    renewWrites: hzlService.renewEventWrites,
+    databases: () => [hzlService.getEventsDb(), hzlService.getCacheDb()],
   },
 });
 const designRequests = createReferenceRequests(designTopics);
@@ -6267,6 +6293,7 @@ async function startServer() {
   console.log('[hzl-service] Initializing...');
   await hzlService.init(HZL_DB_PATH);
   console.log('[hzl-service] Ready.');
+  try { designTopics.plans.finish(); } catch (e) { console.warn('[design] confirmed plans not checked:', e.message); }
 
     // Boot-time integrity check — detects filesystem-level rollback of the
     // events table that the events_no_update / events_no_delete triggers

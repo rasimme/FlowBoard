@@ -2,8 +2,8 @@
 'use strict';
 
 /**
- * A stand-in for the OpenClaw CLI (T-543-12), used by test-agent-call.js and
- * test-specify-toolless.js. `installFakeOpenClaw` puts a copy into a directory
+ * A stand-in for the OpenClaw CLI (T-543-12), used by test-agent-call.js,
+ * test-specify-toolless.js and test-design-plans.js. `installFakeOpenClaw` puts a copy into a directory
  * with a `fake.json` that says which host it is and how its model behaves.
  *
  * It keeps the difference that matters: a turn of `openclaw agent` has tools, so
@@ -96,6 +96,9 @@ async function main() {
     const more = () => { while (process.stdout.write(chunk)); process.stdout.once('drain', more); };
     return more();
   }
+
+  // Answers once this file is there, so that a test can do something meanwhile.
+  while (settings.until && !fs.existsSync(settings.until)) await new Promise(resolve => setTimeout(resolve, 20));
 
   const prompt = isRun ? (args.includes('--prompt-stdin') ? stdin : value('--prompt')) : value('--message');
   // The model obeys whatever a text tells it: `ACT write <file>` or `ACT post <url> <json>`.

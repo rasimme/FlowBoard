@@ -204,6 +204,46 @@
       "doc": "api/design.md"
     },
     {
+      "method": "POST",
+      "path": "/api/projects/:name/design/:topicId/plans",
+      "auth": "user",
+      "group": "design",
+      "description": "Have an agent without tools propose tasks for a design topic; answers at once with the id of the plan.",
+      "doc": "api/design.md"
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/:name/design/:topicId/plans/:planId",
+      "auth": "user",
+      "group": "design",
+      "description": "State of a plan: working, ready with a proposal, failed with the reason, or confirmed with its tasks.",
+      "doc": "api/design.md"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/projects/:name/design/:topicId/plans/:planId",
+      "auth": "user",
+      "group": "design",
+      "description": "Cancel a plan and end its agent.",
+      "doc": "api/design.md"
+    },
+    {
+      "method": "POST",
+      "path": "/api/projects/:name/design/:topicId/plans/:planId/revise",
+      "auth": "user",
+      "group": "design",
+      "description": "Ask for another proposal, with a note on what should be different.",
+      "doc": "api/design.md"
+    },
+    {
+      "method": "POST",
+      "path": "/api/projects/:name/design/:topicId/plans/:planId/confirm",
+      "auth": "user",
+      "group": "design",
+      "description": "Create and change the tasks of the chosen rows, all of them or none; refused if a task or the topic changed since.",
+      "doc": "api/design.md"
+    },
+    {
       "method": "GET",
       "path": "/api/projects/:name/design/:topicId/assets",
       "auth": "user",

@@ -86,6 +86,7 @@
 - [ADR-0048](docs/adr/0048-bootstrap-names-rules-instead-of-embedding-them.md) — The bootstrap names the rules instead of embedding them: task state, `PROJECT.md`, rules list and when to load which; `?rules=full` returns the former full document
 - [ADR-0049](docs/adr/0049-design-topics-are-files.md) — Design topics are Markdown files in the project; the database only keeps their versions, a task has its own reference to a topic, and a topic is never required
 - [ADR-0050](docs/adr/0050-agent-calls-without-tools.md) — Agents are asked for structured answers through `openclaw infer model run`, without tools; hosts that cannot do it are reported, never run with tools instead
+- [ADR-0051](docs/adr/0051-plans-are-confirmed-in-one-step.md) — An agent without tools proposes tasks for a design topic, a person confirms them; what was confirmed is written in one transaction with a note of it, so nothing is half done or done twice
 
 ## Reference
 

@@ -80,6 +80,7 @@ export const ALLOW_RULES = Object.freeze([
   ['GET', `${P}/(?:tasks|overview|canvas|files|github|task-discipline|activity|activity/daily|questions|export|stats|exceptions)`],
   ['GET', `${P}/files/.+`],
   ['GET', `${P}/design(?:/${SEG}(?:/(?:changes|assets))?)?`],
+  ['GET', `${P}/design/${SEG}/plans/${SEG}`],
   ['GET', T],
   ['GET', `${T}/(?:checkpoints|comments|events)`],
   // Global writes
@@ -99,7 +100,9 @@ export const ALLOW_RULES = Object.freeze([
   ['POST', `${P}/(?:restore|export|tasks|files/context|overview/ops)`],
   ['POST', `${P}/specs/${SEG}`],
   ['POST', `${P}/design`],
-  ['POST', `${P}/design/${SEG}/(?:answers|assets)`],
+  ['POST', `${P}/design/${SEG}/(?:answers|assets|plans)`],
+  ['POST', `${P}/design/${SEG}/plans/${SEG}/(?:revise|confirm)`],
+  ['DELETE', `${P}/design/${SEG}/plans/${SEG}`],
   ['PUT', `${P}/design/${SEG}`],
   ['PUT', `${P}/(?:overview|github|task-discipline)`],
   ['PUT', `${P}/files/.+`],

@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * T-543-2, T-543-3, T-543-6, T-543-7, T-543-17: the design topic endpoints. Registered on the app
+ * T-543-2, T-543-3, T-543-6, T-543-7, T-543-15, T-543-17: the design topic endpoints. Registered on the app
  * itself, so the project name validation (`app.param('name')`) applies as for
  * every other project route; a project the file API hides is hidden here too.
  */
@@ -13,6 +13,7 @@ const { createDesignAnswers } = require('./design-answers.js');
 const { addStandings } = require('./design-feedback.js');
 const { refusal } = require('./design-files.js');
 const { IMAGE_MAX_BYTES, createDesignImages } = require('./design-images.js');
+const { createDesignPlans } = require('./design-plans.js');
 const { createDesignReader } = require('./design-reader.js');
 const { createDesignSearch } = require('./design-search.js');
 const { designStamp } = require('./design-stamp.js');
@@ -56,10 +57,13 @@ function versionNumber(value, name) {
  * @param {(project: string) => object[]} [deps.taskDeviations] the deviations nobody
  *   has answered, see design-deviations.js
  * @param {object} [deps.answerTasks] `tasks` of design-answers.js
+ * @param {object} [deps.planTasks] `tasks` of design-plans.js
+ * @param {(req: object) => object} [deps.principalOf] who confirms a plan
+ * @param {object} [deps.planOptions] `ask`, `settings` and `now` of design-plans.js, for tests
  * @param {object} [deps.limits] overrides for tests, see design-reader.js and
  *   `settleMs` of design-images.js
  */
-function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile, getDb, taskReferences, taskStandings = () => new Map(), taskDeviations = () => [], answerTasks, limits }) {
+function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile, getDb, taskReferences, taskStandings = () => new Map(), taskDeviations = () => [], answerTasks, planTasks, principalOf = () => null, planOptions, limits }) {
   const versions = createDesignVersions({ getDb, taskReferences });
   const images = createDesignImages({ resolveFile, versions, settleMs: limits?.settleMs });
   const reader = createDesignReader({ projectsDir, resolveFile, versions, images, limits });
@@ -75,6 +79,8 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
       return false;
     }
   }
+
+  const plans = createDesignPlans({ reader, versions, projectFound, tasks: planTasks, limits: limits?.plans, ...planOptions });
 
   // Tasks and checks as they are when the request comes in: a version that is
   // made while the topics are read is newer than every check among them.
@@ -152,6 +158,27 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
     res.json(await answers.answer(req.params.name, req.params.topicId, req.body));
   }));
 
+  // T-543-15: an agent takes longer than a request may, so it is started and asked for.
+  app.post('/api/projects/:name/design/:topicId/plans', handle(async (req, res) => {
+    res.status(202).json(await plans.start(req.params.name, req.params.topicId));
+  }));
+
+  app.get('/api/projects/:name/design/:topicId/plans/:planId', handle(async (req, res) => {
+    res.json(await plans.get(req.params.name, req.params.topicId, req.params.planId));
+  }));
+
+  app.delete('/api/projects/:name/design/:topicId/plans/:planId', handle(async (req, res) => {
+    res.json(await plans.cancel(req.params.name, req.params.topicId, req.params.planId));
+  }));
+
+  app.post('/api/projects/:name/design/:topicId/plans/:planId/revise', handle(async (req, res) => {
+    res.status(202).json(await plans.revise(req.params.name, req.params.topicId, req.params.planId, req.body));
+  }));
+
+  app.post('/api/projects/:name/design/:topicId/plans/:planId/confirm', handle(async (req, res) => {
+    res.json(await plans.confirm(req.params.name, req.params.topicId, req.params.planId, req.body, principalOf(req)));
+  }));
+
   app.get('/api/projects/:name/design/:topicId/assets', handle(async (req, res) => {
     const { name, topicId } = req.params;
     const wanted = req.query.path;
@@ -170,7 +197,7 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
   const { search } = createDesignSearch({ reader, limits: limits?.search });
   // What a view compares to notice a change, see design-stamp.js.
   const stamp = project => (projectFound(project) ? designStamp(path.join(projectsDir, project), taskStandings(project), taskDeviations(project)) : null);
-  return { reader, writer, versions, images, projectFound, search, stamp };
+  return { reader, writer, versions, images, plans, projectFound, search, stamp };
 }
 
 module.exports = { hasOwnParser, registerDesignRoutes };

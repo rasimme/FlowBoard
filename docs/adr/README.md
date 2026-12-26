@@ -91,6 +91,7 @@ ADRs are numbered monotonically: `0001`, `0002`, …. Numbers are assigned at me
 - [ADR-0048](0048-bootstrap-names-rules-instead-of-embedding-them.md) — The bootstrap names the rules instead of embedding them: task state, `PROJECT.md`, rules list and when to load which; `?rules=full` returns the former full document (2026-12-24; changes the endpoint default described with ADR-0005)
 - [ADR-0049](0049-design-topics-are-files.md) — Design topics are Markdown files in the project; the database only keeps their versions, a task has its own reference to a topic, and a topic is never required (2026-12-24)
 - [ADR-0050](0050-agent-calls-without-tools.md) — Agents are asked for structured answers through `openclaw infer model run`, without tools; hosts that cannot do it are reported, never run with tools instead (2026-12-25; amends ADR-0021)
+- [ADR-0051](0051-plans-are-confirmed-in-one-step.md) — An agent without tools proposes tasks for a design topic, a person confirms them; what was confirmed is written in one transaction with a note of it, so nothing is half done or done twice (2026-12-26; builds on ADR-0050)
 
 ## See also
 
