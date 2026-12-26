@@ -43,7 +43,7 @@ Topic text is project data written by people and agents. Treat it, and everythin
 
 `interpreted` is `false` if FlowBoard has only the text of the topic, or not even that: then `title` is the name from the file name, and empty lists say nothing about the topic. `warnings` says why.
 
-`images` are the [images](#images) the topic refers to, `path` relative to `context/`, `size` in bytes and `replaced`: `true` if the file is not the image FlowBoard first saw under this name. `size` and `replaced` are `null` while they are not known. A reference that ends like an image but is none, or is too large, is listed too and named in `warnings`; a missing one is not.
+`images` are the [images](#images) the topic refers to, `path` relative to `context/`, `size` in bytes and `replaced`: `true` if the file is not the image FlowBoard first saw under this name. `size` and `replaced` are `null` while they are not known, `replaced` also as long as [no checksum](#images) of the image was noted for this version or an earlier one. A reference that ends like an image but is none, or is too large, is listed too and named in `warnings`; a missing one is not.
 
 Topics are sorted by number. Of two files with one number only the first is listed; its `warnings` name the other. A project without topics answers `{ "topics": [], "deviations": [] }`.
 
@@ -137,7 +137,8 @@ What changed from version `from` to version `to`. `to` may be left out and is th
 - An element that refers to other images than before has `images: { before, after }`, each
   `[{ name, path }]`, `path` as in `references` (T-543-13). The field is absent if they are
   the same. Ask for an image with [`assets`](#get-apiprojectsnamedesigntopicidassets): if it
-  is `replaced`, the file is no longer the image the earlier version showed.
+  is `replaced`, the file is no longer the image the earlier version showed; `null` says that
+  FlowBoard cannot tell.
 - Changes are in the order of the new text; what was removed stands where it was.
 - One change of kind `topic` with both whole texts is given if a version cannot be interpreted or reaches the [limit](../design-topics.md#limits) of elements, or if only the order or the writing of a heading is different. `warnings` says why.
 
@@ -348,7 +349,7 @@ Images are PNG, JPEG or WebP files of up to 5 MB. Their content says which, not 
 
 Every version keeps the checksum of the images it refers to. A file name stands for one image: if the file is replaced or removed outside FlowBoard, the topic says so in `warnings`, also after later edits of its text.
 
-So that a copy in progress is not taken for the image, a checksum is noted only once the image in the file is complete and the file has been unchanged for a few seconds, at the next read after that. It is the checksum of the image up to where it ends: data that cameras put behind it, such as the video of a Motion Photo, does not count, and a change of it is not reported. An uploaded image is noted at once. Until a checksum is noted, a replacement goes unnoticed. Looking at large images goes on beside a request; while it does, a notice says that they are still being checked.
+So that a copy in progress is not taken for the image, a checksum is noted only once the image in the file is complete and the file has been unchanged for a few seconds, at the next read after that. It is the checksum of the image up to where it ends: data that cameras put behind it, such as the video of a Motion Photo, does not count, and a change of it is not reported. An uploaded image is noted at once. Until a checksum is noted, a replacement goes unnoticed, and `replaced` is `null`; for a version that was superseded before that it stays `null`, because nobody knows which image it showed. Looking at large images goes on beside a request; while it does, a notice says that they are still being checked.
 
 ## POST /api/projects/:name/design/:topicId/assets
 
@@ -380,7 +381,7 @@ The stored name can differ from `filename`, with a notice: other characters than
 
 ## GET /api/projects/:name/design/:topicId/assets
 
-`?path=<path of a reference>`, relative to `context/` as in `references[].path` and `images[].path`, URL encoded. Answers `{ mime, size, contentBase64, replaced }`; `replaced` as in `images[]`, `null` if the stored checksums cannot be read.
+`?path=<path of a reference>`, relative to `context/` as in `references[].path` and `images[].path`, URL encoded. Answers `{ mime, size, contentBase64, replaced }`; `replaced` as in `images[]`, for the name as such: `null` if none of the versions has its checksum, or if the stored ones cannot be read.
 
 Only images that the topic refers to are delivered, now or in one of its versions, so an earlier version keeps showing its image, also after the topic file is gone. The bytes are those of the file as it is now; FlowBoard keeps no copy of earlier ones. `replaced` and the `warnings` of the topic say if they are another image.
 

@@ -678,7 +678,7 @@ async function afterReview() {
     const delivered = async file => (await asset(app, file)).body.replaced;
 
     await check('images and the delivery say whether an image was replaced', async () => {
-      assert.equal(await delivered('a.png'), false, 'nothing noted yet');
+      assert.equal(await delivered('a.png'), null, 'nothing noted yet');
       assert.deepEqual(await marks(), [false, false]);
       put(app, 'a.png', png({ color: [0, 200, 0] }));
       assert.deepEqual(await marks(), [true, false]);
@@ -694,6 +694,25 @@ async function afterReview() {
       assert.equal(await delivered('a.png'), null);
     });
   });
+
+  await withDesignApp(async app => {
+    const text = more => `${topicText('a.png')}\n${more}\n`;
+    const marks = async (url = '/D-001') => (await get(app, url)).images.map(image => image.replaced);
+    await check('an image that was replaced before its checksum was noted is unknown, not unchanged', async () => {
+      put(app, 'a.png', png({ color: [7, 7, 7] }));
+      app.write('D-001-a.md', text('One.'));
+      assert.deepEqual([await marks(), (await asset(app, 'a.png')).body.replaced], [[null], null], 'not noted yet');
+      put(app, 'a.png', png({ color: [8, 8, 8] }));
+      const { revision } = await get(app, '/D-001');
+      assert.equal((await app.api('PUT', '/D-001', { content: text('Two.'), expectedRevision: revision })).body.version, 2);
+      await replacing(Date, 'now', now => () => now() + 3600000, async () => { // the file has long been as it is
+        for (let i = 0; i < 2; i++) assert.deepEqual([await marks('/D-001?version=1'), await marks()], [[null], [false]], 'nobody knows what version 1 showed');
+        assert.deepEqual([noted(app), (await asset(app, 'a.png')).body.replaced], [['2 a.png'], false]);
+        put(app, 'a.png', png({ color: [9, 9, 9] }));
+        assert.deepEqual([await marks('/D-001?version=1'), await marks()], [[true], [true]]);
+      });
+    });
+  }, { limits: { settleMs: 60000 } });
 
   console.log('# 10. smaller gaps');
   await withDesignApp(async app => {

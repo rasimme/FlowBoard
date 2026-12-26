@@ -8,7 +8,8 @@
  *
  * A file name stands for one image: a new state gets a new name. The checksum
  * of a name is therefore the first one its topic ever saw, and every later
- * version that refers to the name keeps that one.
+ * version that refers to the name keeps that one. Of a version that was superseded
+ * before its image was noted nobody knows which one it showed, and so it stays.
  *
  * A file that was copied only halfway must not count as that image. A checksum
  * is therefore noted only once the image in the file is complete and the file
@@ -234,13 +235,13 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
     return value && { ...value, settled, whole: entry.trusted || value.whole };
   }
 
-  // The checksum every image name of a topic stands for: that of its first version.
-  function checksums(project, topic, { patient = false } = {}) {
-    return withDb(patient, db => new Map(rows(db,
-      'SELECT path, sha256 FROM design_images WHERE project = ? AND topic = ? ORDER BY version DESC', project, topic)
-      .map(row => [row.path, row.sha256])));
-  }
+  // The checksum every image name of a topic stands for: that of its first version, `{ sha, version }`.
+  const firstOnes = (db, project, topic) => new Map(rows(db,
+    'SELECT path, sha256, version FROM design_images WHERE project = ? AND topic = ? ORDER BY version DESC', project, topic)
+    .map(row => [row.path, { sha: row.sha256, version: row.version }]));
+  const checksums = (project, topic, { patient = false } = {}) => withDb(patient, db => firstOnes(db, project, topic));
 
+  // An earlier version only gets the checksum its image had by then, if there is one.
   function record({ projectName, topicId, version, revision }, found) {
     withDb(false, db => {
       const kept = new Map(rows(db, 'SELECT path, revision FROM design_images WHERE project = ? AND topic = ? AND version = ?',
@@ -251,12 +252,13 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
       inTransaction(db, () => {
         db.exec(SCHEMA);
         // All at once: one search per image would take the square of their number.
-        const first = new Map(rows(db, 'SELECT path, sha256 FROM design_images WHERE project = ? AND topic = ? ORDER BY version DESC', projectName, topicId)
-          .map(row => [row.path, row.sha256]));
+        const first = firstOnes(db, projectName, topicId);
+        const isLatest = !rows(db, 'SELECT 1 FROM design_versions WHERE project = ? AND topic = ? AND version > ? LIMIT 1', projectName, topicId, version).length;
         const insert = db.prepare(`INSERT INTO design_images (project, topic, version, path, sha256, revision) VALUES (?, ?, ?, ?, ?, ?)
           ON CONFLICT (project, topic, version, path) DO UPDATE SET revision = excluded.revision`);
         for (const image of missing) {
-          insert.run(projectName, topicId, version, image.path, first.get(image.path) ?? image.sha, revision);
+          const known = first.get(image.path);
+          if (isLatest || known?.version <= version) insert.run(projectName, topicId, version, image.path, known?.sha ?? image.sha, revision);
         }
       });
     });
@@ -279,7 +281,10 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
       before = checksums(state.projectName, state.topicId);
       const allowed = found.filter(image => shown(image) && image.file.whole && image.file.settled)
         .map(image => ({ path: image.path, sha: image.file.sha }));
-      if (state.version && allowed.length) record(state, allowed);
+      if (state.version && allowed.length) {
+        record(state, allowed);
+        before = checksums(state.projectName, state.topicId);
+      }
     } catch (error) {
       if (error.code !== 'VERSIONS_UNAVAILABLE') throw error;
       if (found.some(shown)) notices.push('The images of this topic cannot be compared with earlier ones at the moment.');
@@ -294,7 +299,9 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
         continue;
       }
       const { file } = image;
-      const replaced = !file || !before ? null : !!known && (!shown(image) || file.sha !== known);
+      let replaced = null; // also as long as nothing was noted up to this version
+      if (file && known && (!shown(image) || file.sha !== known.sha)) replaced = true;
+      else if (file && known?.version <= (state.version ?? Infinity)) replaced = false;
       if (image.kind === 'image' || file?.mime) images.push({ path: image.path, size: file?.size ?? null, replaced });
       if (!file) {
         if (image.kind === 'image') notices.push(`The image ${name} cannot be read at the moment.`);
@@ -322,7 +329,8 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
    * @param {{ path: string, kind: string, state: string }[]} references files
    *   the text refers to, `path` relative to context/
    * @returns {Promise<{ images: { path: string, size: number|null, replaced: boolean|null }[], notices: string[] }>}
-   *   `size` and `replaced` are null while they are not known
+   *   `size` and `replaced` are null while they are not known, `replaced` also if
+   *   no checksum was noted up to this version
    */
   async function check(state, references, quote, waitMs) {
     if (!references.length) return { images: [], notices: [] };
@@ -351,11 +359,11 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
       .map(row => ({ revision: row.revision, bytes: Buffer.from(row.content) })));
   }
 
-  // Is `bytes` another image than the one the topic first saw under `relative`?
+  // Is `bytes` another image than the one the topic first saw under `relative`? Null if that is not known.
   function isReplaced(project, topic, relative, bytes, mime) {
     try {
       const known = checksums(project, topic).get(relative);
-      return !!known && checksumOf(bytes, mime) !== known;
+      return known ? checksumOf(bytes, mime) !== known.sha : null;
     } catch (error) {
       if (error.code !== 'VERSIONS_UNAVAILABLE') throw error;
       return null;
@@ -415,7 +423,7 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
       if (!safe?.ok) throw refusal(403, 'ASSET_NOT_WRITABLE', `context/${folder}/ does not lie in context/ or cannot be written`);
       return safe.resolved;
     };
-    const taken = name => (known.has(`${folder}/${name}`) && known.get(`${folder}/${name}`) !== sha)
+    const taken = name => (known.has(`${folder}/${name}`) && known.get(`${folder}/${name}`).sha !== sha)
       || fs.lstatSync(target(name), { throwIfNoEntry: false }) !== undefined;
     const exists = name => {
       let number = 2;

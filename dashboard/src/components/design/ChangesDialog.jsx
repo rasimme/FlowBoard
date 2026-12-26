@@ -33,7 +33,7 @@ function ChangedImage({ project, topic, image, version, old, title }) {
     <div className="design-image" ref={ref}>
       <div className="design-image-frame">{content}</div>
       {!old && shown.src && shown.replaced && <p className="design-image-hint is-warn">{REPLACED}</p>}
-      {shown.src && shown.replaced === null && <p className="design-image-hint is-warn">FlowBoard cannot check at the moment whether this is still the image of version {version}.</p>}
+      {shown.src && shown.replaced === null && <p className="design-image-hint is-warn">FlowBoard cannot tell whether this is still the image of version {version}.</p>}
     </div>
   );
 }
