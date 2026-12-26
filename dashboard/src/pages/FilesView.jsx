@@ -180,7 +180,8 @@ function FilePreview({
   // T-543-10: the text in the editor and the file it was made from, always set
   // together. `fileData` can be a newer file by the time somebody types.
   // `wording`: it only corrects the language of a design topic (T-543-16).
-  const [draft, setDraft] = useState(null); // { text, base, wording }
+  // `unknown`: what to say if nobody knows whether it was saved (T-543-20).
+  const [draft, setDraft] = useState(null); // { text, base, wording, unknown }
   const editing = draft !== null;
   const draftRef = useRef(null);
   draftRef.current = draft; // what counts at once, before the next render
@@ -261,6 +262,7 @@ function FilePreview({
     const operationTarget = { project: projectName, path: filePath };
     if (isCurrentFileTarget && !isCurrentFileTarget(operationTarget)) return;
     setSaving(true);
+    setDraft(before => before && { ...before, unknown: null });
     try {
       // To replace the text of somebody else is more than wording.
       const wordingOf = draft.wording && over === undefined ? draft.base.content : undefined;
@@ -282,7 +284,9 @@ function FilePreview({
       if (isCurrentFileTarget && !isCurrentFileTarget(operationTarget)) return;
       console.warn('[file-save]', err);
       haptic.error();
-      if (window.showToast) window.showToast(err.message || 'Save failed', 'error');
+      // It has to be read, so it stays until the text is saved again.
+      if (err.unknown) setDraft(before => before && { ...before, unknown: err.message });
+      else if (window.showToast) window.showToast(err.message || 'Save failed', 'error');
     } finally {
       if (!isCurrentFileTarget || isCurrentFileTarget(operationTarget)) setSaving(false);
     }
@@ -394,7 +398,8 @@ function FilePreview({
           )}
         </div>
       </div>
-      {conflict && editing && (
+      {editing && draft.unknown && !conflict?.refused && <div className="file-conflict-banner" role="alert"><span>{draft.unknown}</span></div>}
+      {conflict && editing && !(draft.unknown && !conflict.refused) && (
         <div className="file-conflict-banner" role="alert">
           <span>
             {conflict.refused && <strong>Not saved. </strong>}

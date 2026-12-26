@@ -339,6 +339,30 @@ async function main() {
         await saved();
         assert.match(onDisk(), /mine/);
       });
+      await step('an answer that cannot be read: it says that nobody knows, the text stays, and saving again ends it (T-543-20)', async () => {
+        for (const arrives of [true, false]) {
+          const words = arrives ? 'Arrived.' : 'Lost.';
+          await edited(arrives ? 'First of all.' : 'Second of all.', words);
+          const { version } = await topic();
+          await page.click(wording);
+          const writing = hold('PUT', '/design/D-001');
+          await save();
+          const request = await writing;
+          if (arrives) assert.equal((await api('PUT', '/projects/p/design/D-001', JSON.parse(request.postData()))).status, 200);
+          request.respond({ status: 502, contentType: 'text/html', body: '<h1>Bad gateway</h1>' });
+          await banner('It is not known whether your text was saved');
+          await banner('Save again');
+          await has('.cm-content', words);
+          assert.equal(await page.$$eval('.toast, .file-conflict-banner', nodes => nodes.some(node => /not saved/i.test(node.textContent))), false);
+          assert.equal(onDisk().includes(words), arrives);
+          assert.equal(await page.$eval(wording, node => node.checked), true);
+          await save();
+          await saved();
+          assert.equal(await page.$('.file-conflict-banner'), null);
+          const now = await topic();
+          assert.deepEqual([now.version, now.content, now.content.split(words).length], [version, onDisk(), 2], 'once, and no new version');
+        }
+      });
       await step('while a text is being saved it cannot be changed or thrown away', async () => {
         const writing = hold('PUT', '/D-001-loans.md');
         await edit('sent');
