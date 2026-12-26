@@ -57,11 +57,15 @@ function browserAvailable() {
   return fs.existsSync(EDGE) && fs.existsSync(path.join(ROOT, 'dist', 'index.html'));
 }
 
-async function _waitForServer(base, child, timeoutMs = 10000) {
+// A server that fails ends, and that is noticed at once. So the limit only ends a run
+// that hangs, and is no measure of the computer: with many tests at the same time a
+// start that takes 0.3 seconds alone was seen to take over 7. For the same reason an
+// answer is not given up after a moment, or a busy server never gets to give one.
+async function waitForServer(base, child, timeoutMs = 120000) {
   const t = Date.now();
   while (Date.now() - t < timeoutMs) {
-    if (child.exitCode !== null) throw new Error(`dashboard server exited early (${child.exitCode})`);
-    try { if ((await fetch(base + '/api/health', { signal: AbortSignal.timeout(300) })).ok) return; } catch {}
+    if (child.exitCode !== null || child.signalCode !== null) throw new Error(`dashboard server exited early (${child.exitCode ?? child.signalCode})`);
+    try { if ((await fetch(base + '/api/health', { signal: AbortSignal.timeout(10000) })).ok) return; } catch {}
     await new Promise(r => setTimeout(r, 100));
   }
   throw new Error('dashboard server did not become ready');
@@ -207,7 +211,7 @@ async function withDashboard(fn, opts = {}) {
     await stopProcessTree(child);
     await whileDown?.({ dbPath: path.join(tmp, 'fb.db') });
     child = spawnServer();
-    await _waitForServer(base, child);
+    await waitForServer(base, child);
   };
 
   const api = async (m, p, b) => {
@@ -218,7 +222,7 @@ async function withDashboard(fn, opts = {}) {
 
   let browser = null;
   try {
-    await _waitForServer(base, child);
+    await waitForServer(base, child);
     const puppeteer = require('puppeteer-core');
     browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', args: ['--no-sandbox'] });
     const page = await browser.newPage();
@@ -238,6 +242,7 @@ module.exports = {
   browserAvailable,
   closeBrowser,
   stopProcessTree,
+  waitForServer,
   EDGE,
   ROOT,
 };
