@@ -8,6 +8,7 @@ const widths = {
   sm: 'max-w-sm',
   md: 'max-w-md',
   lg: 'max-w-2xl',
+  xl: 'max-w-3xl',
   full: 'max-w-[1400px]',
 };
 
@@ -20,7 +21,7 @@ const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select
  * @param {boolean} open - Whether the modal is visible
  * @param {function} onClose - Called on overlay click, Escape key, or close button
  * @param {string} [title] - Header title (also labels the dialog for screen readers)
- * @param {'sm'|'md'|'lg'|'full'} [size='md'] - Dialog max width (384/448/672/1400px)
+ * @param {'sm'|'md'|'lg'|'xl'|'full'} [size='md'] - Dialog max width (384/448/672/768/1400px)
  * @param {boolean} [dismissible=true] - Allow overlay/Escape/close-button dismissal
  * @param {boolean} [showClose=false] - Render an X close button in the header
  * @param {ReactNode} [actions] - Footer action buttons
@@ -130,7 +131,7 @@ export default function Modal({
           {children}
         </div>
         {actions && (
-          <div className="flex justify-end gap-2 px-5 pb-4">
+          <div className="flex flex-wrap justify-end gap-2 px-5 pb-4">
             {actions}
           </div>
         )}
