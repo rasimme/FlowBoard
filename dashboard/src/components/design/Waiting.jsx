@@ -1,35 +1,67 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ageOf, topicsOf, waitingIn } from '../../utils/designPoints.mjs';
+import { ArrowDown, ChevronRight } from 'lucide-react';
+import { ageOf, waitingIn, waitingSentence } from '../../utils/designPoints.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
-import { LeftAnswers, PointDialog, useSettled } from './Points.jsx';
+import { LeftAnswers, OfTopic, PointDialog, useLeftAnswers, useSettled } from './Points.jsx';
 
 const AT_FIRST = 5;
 const MORE = 100;
 
-function Row({ title, about, onOpen, ...rest }) {
+const NOTHING = 'Nothing is waiting for you.';
+
+/**
+ * What waits in all topics of a project, for `Waiting` and `WaitingHint`. `data` is the
+ * answer of the design list. `sentence` is empty if nothing waits.
+ */
+export function useWaiting(project, data) {
+  const { needs, assumed } = useMemo(() => waitingIn(data || {}), [data]);
+  const isThere = useCallback((topic, key) => {
+    const found = (data?.topics || []).find(({ id }) => id === topic);
+    if (!data || (found && !found.interpreted)) return null;
+    return [...needs, ...assumed].some(point => point.topic === topic && point.key === key);
+  }, [data, needs, assumed]);
+  const left = useLeftAnswers(project, isThere).length;
+  return { needs, assumed, isThere, sentence: waitingSentence({ needs, assumed, left }) };
+}
+
+/** On a narrow window the topics come first: this says above them what waits, and leads there. */
+export function WaitingHint({ sentence, onGo }) {
+  if (!sentence) return <p className="design-waits">{NOTHING}</p>;
+  return (
+    <button type="button" className="design-waits" onClick={onGo}>
+      <span><strong>Waiting for you:</strong> {sentence}</span>
+      <ArrowDown size={16} aria-hidden="true" />
+    </button>
+  );
+}
+
+function Row({ title, points, age, onOpen, ...rest }) {
   return (
     <li>
       <button type="button" className="design-waiting" aria-haspopup="dialog" onClick={onOpen} {...rest}>
         <span className="design-waiting-title">{title}</span>
-        <span className="design-hint">{about}</span>
+        <OfTopic points={points}>{age && ` · ${age}`}</OfTopic>
+        <ChevronRight size={16} aria-hidden="true" />
       </button>
     </li>
   );
 }
 
 /**
- * What waits for the user in all topics of a project (T-543-17), beside the list:
- * "Needs you" and "Assumed by agents". `data` is the answer of the design list.
+ * What waits for the user in all topics of a project (T-543-17), beside the list or, on a
+ * narrow window, below it: "Needs you" and "Assumed by agents". `waiting` is from useWaiting.
  */
-export default function Waiting({ project, data, onChanged, onOpenTopic, onOpenTask }) {
-  const { needs, assumed } = useMemo(() => waitingIn(data), [data]);
+export default function Waiting({ project, waiting, onChanged, onOpenTopic, onOpenTask }) {
+  const { needs, assumed, isThere, sentence } = waiting;
   const [shown, setShown] = useState(AT_FIRST);
   const [chosen, setChosen] = useState(null);
   const headingRef = useRef(null);
   const close = useCallback(() => setChosen(null), []);
   const settledHere = useRef(false);
+  const [answered, setAnswered] = useState(false);
   useSettled(project, () => {
     settledHere.current = true;
+    setAnswered(true);
     onChanged();
   });
   // The row of what was settled is gone with the next answer, and the focus with it. A
@@ -38,21 +70,16 @@ export default function Waiting({ project, data, onChanged, onOpenTopic, onOpenT
     if (chosen || !settledHere.current || document.activeElement !== document.body) return;
     settledHere.current = false;
     headingRef.current.focus({ preventScroll: true });
-  }, [data, chosen]);
-
-  const isThere = useCallback((topic, key) => {
-    const found = (data?.topics || []).find(({ id }) => id === topic);
-    if (found && !found.interpreted) return null;
-    return [...needs, ...assumed].some(point => point.topic === topic && point.key === key);
-  }, [data, needs, assumed]);
+  }, [needs, assumed, chosen]);
 
   const left = needs.length - shown;
   return (
     <>
-      <section className="design-aside-part" aria-label="Needs you">
+      {/* On a narrow window the hint says already that nothing waits, unless somebody has just settled it here. */}
+      <section className={`design-aside-part${sentence || answered ? '' : ' is-said-above'}`} aria-label="Needs you">
         <h2 ref={headingRef} tabIndex={-1}>Needs you</h2>
         <LeftAnswers project={project} isThere={isThere} heading="h3" />
-        {!needs.length && <p className="design-hint">Nothing is waiting for you.</p>}
+        {!needs.length && <p className="design-hint">{sentence ? 'No deviations and no questions.' : NOTHING}</p>}
         {needs.length > 0 && (
           <ul className="design-waiting-list">
             {needs.slice(0, shown).map(point => (
@@ -60,7 +87,8 @@ export default function Waiting({ project, data, onChanged, onOpenTopic, onOpenT
                 key={`${point.topic} ${point.key}`}
                 data-waiting={point.key}
                 title={point.type === 'deviation' ? `${point.about} from the design` : point.about}
-                about={[point.topicTitle || `${point.topic}, its file is gone`, point.deviation && ageOf(point.deviation.at)].filter(Boolean).join(' · ')}
+                points={[point]}
+                age={point.deviation && ageOf(point.deviation.at)}
                 onOpen={() => setChosen(point)}
               />
             ))}
@@ -75,9 +103,9 @@ export default function Waiting({ project, data, onChanged, onOpenTopic, onOpenT
       </section>
       {assumed.length > 0 && (
         <section className="design-aside-part" aria-label="Assumed by agents">
-          <h2>Assumed by agents</h2>
+          <h2 tabIndex={-1}>Assumed by agents</h2>
           <ul className="design-waiting-list">
-            <Row data-waiting="assumed" title={`${countOf(assumed.length, 'assumption')} to confirm`} about={topicsOf(assumed).join(', ')} onOpen={() => setChosen('assumed')} />
+            <Row data-waiting="assumed" title={`${countOf(assumed.length, 'assumption')} to confirm`} points={assumed} onOpen={() => setChosen('assumed')} />
           </ul>
         </section>
       )}

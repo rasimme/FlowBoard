@@ -14,7 +14,7 @@ export const MAX_RENDERED = 100 * 1000;
 const STATES = {
   changed: 'Changed since last check',
   building: 'Building',
-  draft: 'Draft',
+  draft: 'No tasks linked', // not "draft": it may have been built long ago
   checked: 'Checked',
 };
 const STATE_ORDER = Object.keys(STATES);
@@ -93,7 +93,7 @@ const EXPLANATIONS = {
 };
 
 /**
- * T-543-14: the sections of a page, and for a draft an `explanation` in the place
+ * T-543-14: the sections of a page, and for a topic without tasks an `explanation` in the place
  * of each one that is not written yet. An earlier text or one FlowBoard could not
  * read has none, and neither has a topic that tasks refer to.
  */

@@ -2,7 +2,7 @@ import { Component } from 'react';
 
 // Lines of text. The heading of a section is none: beside its text it is as tall.
 const TEXT = 'h1, .design-goal, .design-element > h3, .design-assumptions > li, .design-plain,'
-  + ' .md-content > :not(ul, ol), .md-content li, .md-content tr, .md-raw';
+  + ' .md-content > :not(ul, ol), .md-content li, .md-content tr, .md-raw, .design-waiting';
 const PARTS = '[data-design-element], [data-design-section], [data-topic]';
 
 const idOf = ({ dataset }) => dataset.designElement ?? dataset.designSection ?? dataset.topic;

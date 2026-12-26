@@ -153,7 +153,7 @@ async function creating(d, view, seeded, h) {
     await page.keyboard.press('Enter');
     await d.title('Opening hours');
     await h.noDialog();
-    await d.has('.design-state', 'Draft');
+    await d.has('.design-state', 'No tasks linked');
     await d.addressIs({ project: seeded.name, topic: 'D-003' });
     await page.waitForFunction(() => document.activeElement?.tagName === 'H1', WAIT);
   });

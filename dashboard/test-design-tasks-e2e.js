@@ -525,16 +525,17 @@ async function inTheList(v, view, { name, ids, P, api }) {
   await step(`${view}: the list says for each topic how many tasks are done, in progress and open`, async () => {
     await v.list(name);
     const foot = id => page.$eval(`[data-topic="${id}"] .design-card-foot`, node => node.textContent.replace(/\s+/g, ' '));
-    assert.equal(await foot('D-001'), '0 of 6 tasks: 0 done, 5 in progress, 1 open1 deviationNo open questions');
-    assert.equal(await foot('D-002'), '0 of 2 tasks: 0 done, 0 in progress, 2 openNo open questions');
-    assert.equal(await foot('D-004'), '20 tasks: 0 done, 0 in progress, 20 openNo open questions');
-    assert.equal(await foot('D-005'), 'No tasks yetNo open questions');
+    assert.equal(await foot('D-001'), '0 of 6 tasks: 0 done, 5 in progress, 1 open1 deviationNo open questionsRead topic');
+    assert.equal(await foot('D-002'), '0 of 2 tasks: 0 done, 0 in progress, 2 openNo open questionsRead topic');
+    assert.equal(await foot('D-004'), '20 tasks: 0 done, 0 in progress, 20 openNo open questionsRead topic');
+    assert.equal(await foot('D-005'), 'No open questionsRead topic', 'the state says already that there are none');
+    assert.equal(await v.text('[data-topic="D-005"] .design-state'), 'No tasks linked');
     assert.deepEqual(await page.$$eval('[data-topic="D-001"] .design-mark', nodes => nodes.map(node => node.className.split('is-')[1])), ['active', 'active', 'active', 'active', 'active', 'open']);
   });
   await step(`${view}: "Without a topic" is a number and opens exactly these tasks`, async () => {
-    assert.equal(await v.text('[aria-label="Without a topic"]'), 'Without a topic2 open tasksFine for small fixes. Nothing to do here.');
+    assert.equal(await v.text('[aria-label="Without a topic"]'), '2 open tasks without a topic. Fine for small fixes. Show tasks');
     assert.equal(await page.$('[aria-label="Without a topic"] :is([role="alert"], .is-warn)'), null);
-    await v.click('.design-aside button', '2 open tasks');
+    await v.click('.design-aside button', 'Show tasks');
     await v.isTab('tasks');
     await v.has('[data-task-filter]', '2 open tasks without a topic');
     assert.deepEqual((await page.$$eval('.task-card', nodes => nodes.map(node => node.dataset.taskId))).sort(), [ids.free, ids.busy].sort());
@@ -571,7 +572,7 @@ async function inTheList(v, view, { name, ids, P, api }) {
     await v.click('[data-task-filter] button', 'Show all tasks');
     await page.waitForFunction(() => !document.querySelector('[data-task-filter]') && document.querySelectorAll('.task-card').length > 20, WAIT);
     await v.tab('ideas');
-    await v.click('.design-aside button', '2 open tasks');
+    await v.click('.design-aside button', 'Show tasks');
     await v.click('[data-task-filter] button', 'Back to Design');
     await page.waitForSelector('.design-aside', WAIT);
     await v.tab('tasks');
@@ -1113,7 +1114,7 @@ async function looks(v, view, { name, ids }) {
         await v.fits('.design-view');
         await readable('page', '.design-view');
         await v.click('.design-crumbs button', 'All topics');
-        await v.click('.design-aside button', 'open task');
+        await v.click('.design-aside button', 'Show tasks');
         await page.waitForSelector('[data-task-filter]', WAIT);
         await v.fits('[data-task-filter]');
       } finally {

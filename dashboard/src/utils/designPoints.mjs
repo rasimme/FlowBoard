@@ -1,7 +1,7 @@
 // T-543-17: what waits for the user on design topics, as the design API lists it:
 // deviations and open questions, which need an answer, and assumptions of agents.
 // Pure, without a browser. Nothing is counted or found in a second way here.
-import { dateOf } from './designTopics.mjs';
+import { countOf, dateOf } from './designTopics.mjs';
 
 /** How a deviation names its task. One whose id is shared has only its title. */
 const taskName = ({ id, title, sharesId }) => (sharesId ? `“${title}”` : id);
@@ -65,7 +65,21 @@ export function waitingIn({ topics = [], deviations: without = [] } = {}) {
 }
 
 /** The titles of the topics some points are about, each once. */
-export const topicsOf = points => [...new Set(points.map(({ topic, topicTitle }) => topicTitle || topic))];
+export const topicsOf = points => [...new Set(points.map(({ topic, topicTitle }) => topicTitle || `${topic}, its file is gone`))];
+
+/**
+ * How many of each kind wait, in words: "1 deviation, 2 questions, 3 assumptions", empty
+ * if nothing does. `left` is the number of answers that were typed and are not settled.
+ */
+export function waitingSentence({ needs, assumed, left = 0 }) {
+  const deviations = needs.filter(({ type }) => type === 'deviation').length;
+  return [
+    [left, 'answer not settled', 'answers not settled'],
+    [deviations, 'deviation'],
+    [needs.length - deviations, 'question'],
+    [assumed.length, 'assumption'],
+  ].filter(([number]) => number > 0).map(words => countOf(...words).replaceAll(' ', '\u00a0')).join(', '); // a line breaks between two kinds
+}
 
 const REASON = { trash: 'is in the trash', archive: 'is archived together with its parent task' };
 

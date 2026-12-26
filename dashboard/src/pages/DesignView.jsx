@@ -8,7 +8,6 @@ import '../../styles/design.css';
 
 const CanvasView = lazy(() => import('./CanvasView.jsx'));
 const TopicList = lazy(() => import('../components/design/TopicList.jsx'));
-const MarkLegend = lazy(() => import('../components/design/TaskMarks.jsx').then(({ MarkLegend: legend }) => ({ default: legend })));
 const NewTopicDialog = lazy(() => import('../components/design/NewTopicDialog.jsx'));
 const TopicPage = lazy(() => import('../components/design/TopicPage.jsx'));
 
@@ -125,10 +124,7 @@ export default function DesignView() {
             {tab('ideas', view === 'topics' && ideas ? <>Ideas <span className="design-switch-count">{ideas}</span></> : 'Ideas')}
           </div>
           {view === 'topics' && topics?.length > 0 && (
-            <>
-              <Suspense fallback={null}><MarkLegend /></Suspense>
-              <Button className="design-outline design-bar-action" variant="secondary" onClick={onNewTopic}>New topic</Button>
-            </>
+            <Button className="design-outline design-bar-action" variant="secondary" onClick={onNewTopic}>New topic</Button>
           )}
         </div>
       )}

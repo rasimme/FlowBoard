@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
+import { ChevronRight } from 'lucide-react';
 import Alert from '../Alert.jsx';
 import Button from '../Button.jsx';
 import MarkdownPreview from '../MarkdownPreview.jsx';
@@ -9,8 +10,8 @@ import { countsByTopic, openWithoutTopic } from '../../utils/designTasks.mjs';
 import { countOf, sortTopics, stateLabel } from '../../utils/designTopics.mjs';
 import KeepPlace from './KeepPlace.jsx';
 import StateMark from './StateMark.jsx';
-import TaskMarks from './TaskMarks.jsx';
-import Waiting from './Waiting.jsx';
+import TaskMarks, { MarkLegend } from './TaskMarks.jsx';
+import Waiting, { useWaiting, WaitingHint } from './Waiting.jsx';
 
 // A card shows a few lines; the rest of a long goal is on the page.
 const GOAL_ON_CARD = 600;
@@ -31,12 +32,15 @@ function TopicCard({ topic, counts, onOpen }) {
         </div>
       )}
       <div className="design-card-foot">
-        {counts?.total > 0 ? <TaskMarks counts={counts} /> : <span>{counts ? 'Only archived tasks' : 'No tasks yet'}</span>}
+        {counts?.total > 0 && <TaskMarks counts={counts} />}
+        {/* The state says it already if no task was ever linked. */}
+        {!counts?.total && (counts || state !== 'draft') && <span>{counts ? 'Only archived tasks' : stateLabel('draft')}</span>}
         {deviations.length > 0 && <span>{countOf(deviations.length, 'deviation')}</span>}
         <span>
           {!interpreted && 'Not interpreted; open it to see why'}
           {interpreted && (questions ? countOf(questions, 'open question') : 'No open questions')}
         </span>
+        <span className="design-card-go" aria-hidden="true">Read topic<ChevronRight size={15} /></span>
       </div>
     </li>
   );
@@ -62,16 +66,25 @@ function NoTopics({ onNewTopic, onOpenFiles }) {
   );
 }
 
-/** Tasks without a topic are normal: a number to look at, nothing to do. */
+/** Tasks without a topic are normal: a line to know, nothing to do. */
 function WithoutTopic({ count, onOpen }) {
+  if (!count) return null;
   return (
-    <section className="design-aside-part" aria-label="Without a topic">
-      <h2>Without a topic</h2>
-      {count > 0
-        ? <button type="button" className="design-link is-quiet" onClick={onOpen}>{countOf(count, 'open task')}</button>
-        : <p>No open tasks</p>}
-      <p className="design-hint">Fine for small fixes. Nothing to do here.</p>
+    <section className="design-without" aria-label="Without a topic">
+      {countOf(count, 'open task')} without a topic. Fine for small fixes.{' '}
+      <button type="button" className="design-link" onClick={onOpen}>Show tasks</button>
     </section>
+  );
+}
+
+/** What the cards below are, for somebody who sees them for the first time. */
+function TopicsHead({ marks }) {
+  return (
+    <header className="design-topics-head">
+      <h2>Topics</h2>
+      {marks && <MarkLegend />}
+      <p>Each topic says what one part of this project should be in the end. Read it, discuss it with an agent, or plan tasks for it.</p>
+    </header>
   );
 }
 
@@ -82,6 +95,16 @@ export default function TopicList({ project, list, returnTo, onOpenTopic, onNewT
   const { tasks } = useAppState().state;
   const counts = useMemo(() => countsByTopic(tasks || []), [tasks]);
   const without = useMemo(() => openWithoutTopic(tasks || []).length, [tasks]);
+  const waiting = useWaiting(project, data);
+  const asideRef = useRef(null);
+  const goToWaiting = () => {
+    const part = [...asideRef.current.querySelectorAll('.design-aside-part')].find(node => node.querySelector('.design-waiting, .design-left'));
+    part.scrollIntoView({ block: 'start' });
+    part.querySelector('h2').focus({ preventScroll: true });
+    // At the end of a short page nothing may have moved: say where it is.
+    part.classList.add('is-target');
+    setTimeout(() => part.classList.remove('is-target'), 2500);
+  };
   useScrollMemory(scrollRef, `${project}/`, topics.length > 0);
 
   // Back from a topic, the keyboard goes on at its card.
@@ -105,18 +128,24 @@ export default function TopicList({ project, list, returnTo, onOpenTopic, onNewT
       <KeepPlace page={scrollRef} content={[topics, error]} />
       {error && <Alert variant="warn" title="This list may be out of date" action={retry} className="mb-3">{error.message}</Alert>}
       {topics.length || data.deviations?.length ? (
-        <div className="design-overview">
-          {topics.length ? (
-            <ul className={`design-cards${topics.length < 5 ? ' is-few' : ''}`} aria-label="Topics">
-              {topics.map(topic => <TopicCard key={topic.id} topic={topic} counts={counts.get(topic.id)} onOpen={onOpenTopic} />)}
-            </ul>
-          ) : <NoTopics onNewTopic={onNewTopic} onOpenFiles={onOpenFiles} />}
-          <aside className="design-aside">
-            {/* The key: what is open here belongs to this project and to no other. */}
-            <Waiting key={project} project={project} data={data} onChanged={reload} onOpenTopic={onOpenTopic} onOpenTask={onOpenTask} />
-            <WithoutTopic count={without} onOpen={onOpenWithoutTopic} />
-          </aside>
-        </div>
+        <>
+          <WaitingHint sentence={waiting.sentence} onGo={goToWaiting} />
+          <div className="design-overview">
+            {topics.length ? (
+              <section className="design-topics">
+                <TopicsHead marks={topics.some(({ id }) => counts.get(id)?.total > 0)} />
+                <ul className={`design-cards${topics.length < 5 ? ' is-few' : ''}`} aria-label="Topics">
+                  {topics.map(topic => <TopicCard key={topic.id} topic={topic} counts={counts.get(topic.id)} onOpen={onOpenTopic} />)}
+                </ul>
+              </section>
+            ) : <NoTopics onNewTopic={onNewTopic} onOpenFiles={onOpenFiles} />}
+            <aside className="design-aside" ref={asideRef}>
+              {/* The key: what is open here belongs to this project and to no other. */}
+              <Waiting key={project} project={project} waiting={waiting} onChanged={reload} onOpenTopic={onOpenTopic} onOpenTask={onOpenTask} />
+              <WithoutTopic count={without} onOpen={onOpenWithoutTopic} />
+            </aside>
+          </div>
+        </>
       ) : <NoTopics onNewTopic={onNewTopic} onOpenFiles={onOpenFiles} />}
     </ScrollArea>
   );

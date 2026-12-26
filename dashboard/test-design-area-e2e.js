@@ -231,10 +231,10 @@ async function walk(page, view, outside) {
   });
   await step(`${view}: the list says goal, state and number of open questions, what needs a look first`, async () => {
     assert.deepEqual(await page.$$eval('.design-card', cards => cards.map(card => card.dataset.topic)), ['D-002', 'D-004', 'D-003', 'D-001']);
-    assert.deepEqual(await d.texts('[data-topic="D-002"] > *'), ['Loans Changed since last check'.replace(' C', 'C'), 'Volunteers see at any time which tool is out.', '0 of 1 task: 0 done, 1 in progress, 0 open2 open questions']);
+    assert.deepEqual(await d.texts('[data-topic="D-002"] > *'), ['Loans Changed since last check'.replace(' C', 'C'), 'Volunteers see at any time which tool is out.', '0 of 1 task: 0 done, 1 in progress, 0 open2 open questionsRead topic']);
     assert.match((await d.texts('[data-topic="D-001"]'))[0], /Checked.*Everybody is in a List<String>\..*No open questions/);
     assert.match((await d.texts('[data-topic="D-004"]'))[0], /^Bare titleBuilding/);
-    assert.match((await d.texts('[data-topic="D-003"]'))[0], /Draft.*Not interpreted/);
+    assert.match((await d.texts('[data-topic="D-003"]'))[0], /No tasks linked.*Not interpreted/);
   });
   await step(`${view}: buttons of later parts are not there yet`, async () => {
     const words = /Show on map/;
