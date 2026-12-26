@@ -525,12 +525,22 @@ async function projectList(browser, view, address, dashboard) {
       await list(true);
       assert.equal(await veil(), false);
     });
-    await step(`${view}: the button opens and closes it, a tap beside it closes it`, async () => {
+    await step(`${view}: the button opens it, a tap beside it closes it; the open list covers the button, which the keyboard still reaches`, async () => {
       await load(PHONE);
       await list(false);
       await page.click(button);
       await list(true);
       assert.equal(await veil(), true);
+      const covered = await page.$eval(button, (node) => {
+        const { x, y, width, height } = node.getBoundingClientRect();
+        return Boolean(document.elementFromPoint(x + width / 2, y + height / 2).closest('#sidebar'));
+      });
+      assert.equal(covered, true, 'so the guide names only the tap beside it');
+      await page.focus(button);
+      await page.keyboard.press('Enter');
+      await list(false);
+      await page.click(button);
+      await list(true);
       await page.mouse.click(340, 400);
       await list(false);
       assert.equal(await veil(), false);
@@ -541,6 +551,24 @@ async function projectList(browser, view, address, dashboard) {
       await list(true); // as before: it stays until it is closed
       await page.mouse.click(340, 400);
       await list(false);
+    });
+    await step(`${view}: with the Tab key nobody gets into the closed list, only into the open one`, async () => {
+      await load(PHONE);
+      const reached = async () => {
+        await page.focus(button);
+        // Forward to the end of the page and round: the list comes before the tabs or after them.
+        const inside = [];
+        for (let i = 0; i < 40; i++) {
+          await page.keyboard.press('Tab');
+          inside.push(await page.evaluate(() => Boolean(document.activeElement.closest('#sidebar'))));
+        }
+        return inside.includes(true);
+      };
+      await list(false);
+      assert.equal(await reached(), false);
+      await page.click(button);
+      await list(true);
+      assert.equal(await reached(), true);
     });
     await step(`${view}: another width of the window never opens it over the page, and leaves it beside the page as it was`, async () => {
       await load(WIDE);

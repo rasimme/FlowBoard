@@ -4,7 +4,7 @@ The dashboard is touch- and phone-friendly. The same URL adapts to small screens
 
 ## Choose a project
 
-Up to a width of 900 pixels the project list lies over the page, so it is closed when you open FlowBoard. The menu button at the top left opens it; the same button or a tap beside the list closes it. Without a chosen project the page has the button **Show projects** as well. In a wider window the list stands beside the page and is open.
+Up to a width of 900 pixels the project list lies over the page, so it is closed when you open FlowBoard. The menu button at the top left opens it. The open list covers that button: a tap beside the list closes it. Without a chosen project the page has the button **Show projects** as well. In a wider window the list stands beside the page and is open.
 
 ## Touch gestures on the board
 
