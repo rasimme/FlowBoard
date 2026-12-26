@@ -688,6 +688,17 @@ async function checking() {
         assert.notEqual((await topic()).lastCheck?.task, id, way);
       }
     });
+    await check('a task that is archived without ever being completed is no check and changes no state (T-543-13)', async () => {
+      const before = [(await topic()).state, (await topic()).lastCheck];
+      const { id } = await app.create('Never begun');
+      await put(id, { status: 'archived' });
+      assert.deepEqual([(await topic()).state, (await topic()).lastCheck], before);
+      const second = await app.create('Never begun', { design: { topic: 'D-002' } });
+      const open = await app.topic('D-002');
+      await put(second.id, { status: 'archived' });
+      const archived = await app.topic('D-002');
+      assert.deepEqual([archived.state, archived.lastCheck], [open.state, null], 'it refers to the topic as before, and is no check');
+    });
     await check('approved, archived, restored as done, back to review: it stays', async () => {
       const { id } = await finish(whole('matches'));
       await act(id, 'approve', { actor: 'user' });

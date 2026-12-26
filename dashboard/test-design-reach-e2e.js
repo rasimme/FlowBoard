@@ -429,7 +429,7 @@ async function panelAndProjects(d, view, { name, task, api }, other) {
   const field = '[data-detail-panel] textarea[placeholder="Write a comment..."]';
   const text = () => page.$eval(field, node => node.value);
   for (const typed of [false, true]) {
-    await step(`${view}: a comment whose answer comes after closing ${typed ? 'does not take away what was typed since' : 'is not left for the next task'}`, async () => {
+    await step(`${view}: a comment is never at the next task, also before its answer${typed ? ', which does not take away what was typed there' : ''}`, async () => {
       await d.open({ project: name, task });
       await d.panel(mine);
       const held = d.holdChange(name, task);
@@ -440,6 +440,7 @@ async function panelAndProjects(d, view, { name, task, api }, other) {
       await d.closePanel();
       await d.go({ project: other.name, task });
       await d.panel(theirs);
+      assert.equal(await text(), '');
       if (typed) {
         await page.focus(field);
         await page.keyboard.type('More: ');
@@ -447,7 +448,7 @@ async function panelAndProjects(d, view, { name, task, api }, other) {
       request.continue();
       await d.toast('Comment sent');
       await d.frames();
-      assert.equal(await text(), typed ? 'More: Once only' : '');
+      assert.equal(await text(), typed ? 'More: ' : '');
     });
   }
   await step(`${view}: a description whose answer comes after the task was opened again is shown`, async () => {

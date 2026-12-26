@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import { placeOf } from './src/state/pageHistory.mjs'
 import {
-  checkSentence, countsByTopic, countSentence, lastChecked, openWithoutTopic, tasksOfTopic, versionSentence,
+  checkSentence, countsByTopic, countSentence, currentVersion, isBehind, lastChecked, progressOf, openWithoutTopic, tasksOfTopic, versionSentence,
 } from './src/utils/designTasks.mjs'
 import { diffLines, diffWords, foldSame } from './src/utils/textDiff.mjs'
 
@@ -34,9 +34,20 @@ check('a topic has the tasks that refer to it, also by their parent, but none fr
 })
 check('done, in progress and open are counted for each topic', () => {
   const counts = countsByTopic(tasks)
-  assert.deepEqual(counts.get('D-001'), { done: 2, active: 2, open: 2, total: 6 })
+  assert.deepEqual(counts.get('D-001'), { done: 1, active: 2, open: 2, total: 5 }, 'nothing says whether an archived task was done')
   assert.deepEqual(counts.get('D-002'), { done: 0, active: 0, open: 1, total: 1 })
   assert.equal(counts.size, 2)
+})
+check('an archived task is neither done nor behind, and a topic with nothing else has no tasks to count', () => {
+  assert.equal(progressOf({ status: 'archived' }), 'archived')
+  assert.equal(countsByTopic([task('T-1', 'archived', 'D-001')]).get('D-001').total, 0)
+  assert.deepEqual(['in-progress', 'review', 'backlog', 'done', 'archived'].map(status => isBehind(task('T-1', status, 'D-001'), 2)), [true, true, true, false, false])
+})
+check('an older version is never called the current one', () => {
+  assert.equal(currentVersion(2, 1, undefined, null), 2)
+  assert.equal(currentVersion(1, 2), null, 'the task knows a newer one')
+  assert.equal(currentVersion(1, 1, 2), null, 'its result does')
+  assert.equal(currentVersion(null, 1), null)
 })
 check('the numbers are complete in words, for few and for many', () => {
   assert.deepEqual(countSentence({ done: 3, active: 1, open: 1, total: 5 }), { text: '3 of 5 tasks', spoken: ': 3 done, 1 in progress, 1 open' })

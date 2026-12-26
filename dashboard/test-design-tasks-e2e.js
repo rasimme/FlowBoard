@@ -139,7 +139,22 @@ async function seed(api, projects, name, outside) {
   ids.busy = await create('Without a topic, in work');
   await take(ids.busy);
   for (let i = 0; i < 20; i++) await create(`Many ${i + 1}`, { topic: 'D-004' });
-  return { name, P, api, context, write, create, ids };
+  /** A topic of its own for one step, with one version. */
+  const topic = async (title) => {
+    const { status, body: made } = await api('POST', `${P}/design`, { title, content: `# ${title}\n\nFirst goal.\n\n## Behavior\n\n- One.\n` });
+    assert.equal(status, 201);
+    return {
+      id: made.id,
+      file: path.join(projects, name, made.file),
+      change: async (from, to, more = {}) => {
+        const { content, revision } = (await api('GET', `${P}/design/${made.id}`)).body;
+        const saved = await api('PUT', `${P}/design/${made.id}`, { content: content.replace(from, to), expectedRevision: revision, ...more });
+        assert.equal(saved.status, 200);
+        return saved.body.version;
+      },
+    };
+  };
+  return { name, P, api, context, write, create, take, complete, topic, ids };
 }
 
 /** Steps on the parts of this task, on top of the shared driver. */
@@ -722,6 +737,270 @@ async function lateAnswers(v, view, { name, ids, P, api }, other) {
   });
 }
 
+/** What changes under an open dialog, and what one has typed. */
+async function meanwhile(v, view, { name, ids, P, api, create, take, complete, topic }, other) {
+  const { page } = v;
+  await step(`${view}: a task that was never begun and is archived is listed as that, and counts as nothing`, async () => {
+    const { id: about } = await topic('Put away');
+    const id = await create('Never begun', { topic: about });
+    await v.open({ project: name, topic: about });
+    await v.has('.is-tasks', '0 of 1 done.');
+    await v.row(id);
+    await page.waitForSelector(DESIGN, WAIT);
+    await page.evaluate(() => document.querySelector('[data-detail-panel] [aria-label="Archive task"]').click());
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-detail-panel] button')].some(node => node.textContent === 'Archive'), WAIT);
+    await page.evaluate(() => [...document.querySelectorAll('[data-detail-panel] button')].find(node => node.textContent === 'Archive').click());
+    await v.has(`[data-topic-task="${id}"]`, 'Archived');
+    assert.match(await v.text('.is-tasks'), /^TasksOnly archived tasks\./);
+    assert.equal(await page.$('.is-tasks .is-done'), null);
+    await v.noPanel();
+    await v.click('.design-crumbs button', 'All topics');
+    await v.has(`[data-topic="${about}"] .design-card-foot`, 'Only archived tasks');
+    assert.equal(await page.$(`[data-topic="${about}"] .design-mark`), null);
+  });
+  await step(`${view}: changes that are over close, Escape is for the panel again, and they do not come back by themselves`, async () => {
+    const about = await topic('Compared');
+    const another = await topic('Another one');
+    await another.change('One.', 'Two.');
+    const id = await create('Compares', { topic: about.id });
+    await about.change('One.', 'Two.');
+    await v.open({ project: name });
+    await v.section(id);
+    await v.says('now version 2');
+    await v.changes();
+    const text = fs.readFileSync(about.file);
+    fs.rmSync(about.file);
+    await v.look();
+    await v.noDialog();
+    await v.says('deleted or renamed');
+    fs.writeFileSync(about.file, text);
+    await v.look();
+    await v.says('now version 2');
+    await v.frames();
+    assert.equal(await page.$(DIALOG), null);
+
+    await v.changes();
+    await api('PUT', `${P}/tasks/${id}`, { design: { topic: about.id, version: 2 } });
+    await v.look();
+    await v.noDialog(); // and no "Version 2 → version 2"
+    await v.says('Planned for version 2, the current one');
+    await api('PUT', `${P}/tasks/${id}`, { design: { topic: about.id, version: 1 } });
+    await v.look();
+    await v.says('now version 2');
+    await v.changes();
+    await api('PUT', `${P}/tasks/${id}`, { design: { topic: another.id, version: 1 } });
+    await v.look();
+    await v.says('Another one');
+    await v.noDialog(); // the changes of another topic were not asked for
+    await v.says('now version 2');
+    await page.keyboard.press('Escape');
+    await v.noPanel();
+  });
+  await step(`${view}: the comparison on the page closes with a newer check, and does not come back with the next change`, async () => {
+    const about = await topic('Checked twice');
+    const check = async (version) => {
+      const id = await create(`Check ${version}`, { topic: about.id });
+      await take(id);
+      await complete(id, { result: 'matches', version, scope: 'topic', note: 'Compared.' });
+    };
+    await check(1);
+    await about.change('One.', 'Two.');
+    await v.open({ project: name, topic: about.id });
+    await v.click('.design-meta button', 'Compare with version 1');
+    await page.waitForSelector('.design-change', WAIT);
+    await check(2);
+    await v.look();
+    await v.noDialog();
+    await about.change('Two.', 'Three.');
+    await v.look();
+    await v.has('.design-meta button', 'Compare with version 2');
+    await v.frames();
+    assert.equal(await page.$(DIALOG), null);
+  });
+  await step(`${view}: a task that knows a newer version than the panel has read does not make the older one the current one`, async () => {
+    const about = await topic('Overtaken');
+    const id = await create('Overtakes', { topic: about.id });
+    await v.open({ project: name });
+    await v.section(id);
+    await v.says('Planned for version 1, the current one');
+    v.answer = v.isSnapshot; // nobody says yet that the topic has changed
+    await about.change('One.', 'Two.');
+    await take(id);
+    await v.click(`${PANEL} button`, '+ Add tag');
+    await page.waitForFunction(() => document.activeElement?.placeholder?.startsWith('tag or'), WAIT);
+    await page.keyboard.type('late');
+    await page.keyboard.press('Enter');
+    await v.says('Held at version 2');
+    await v.says('The current version is not known at the moment.');
+    assert.doesNotMatch(await v.design(), /now version|current one/);
+    v.answer = null;
+    await v.look();
+    await v.says('Held at version 2, the current one');
+  });
+  await step(`${view}: a change of the text shows in the open panel and in the open changes, also under the same number`, async () => {
+    const about = await topic('Corrected');
+    const id = await create('Watches', { topic: about.id });
+    await about.change('One.', 'Two.');
+    await v.open({ project: name });
+    await v.section(id);
+    await v.says('now version 2');
+    assert.equal(await about.change('First goal.', 'Corrected goal.', { editorial: true }), 2);
+    await v.look();
+    await v.says('Corrected goal.');
+    await v.changes();
+    assert.equal(await about.change('Two.', 'Twice.', { editorial: true }), 2);
+    await v.look();
+    await v.has('.design-change ins', 'Twice.');
+  });
+  await step(`${view}: with a topic in the panel the dashboard goes on looking at least every 10 seconds, on the board too`, async () => {
+    await v.open({ project: name });
+    await v.section(ids.first);
+    await v.settled();
+    // Unchanged answers make the time between two looks longer, elsewhere up to 30 seconds.
+    await page.evaluate(() => { window.hurry = [5000, 10000]; });
+    await v.look();
+    const slow = () => page.evaluate(() => [...window.timers.values()].filter(ms => ms === 20000 || ms === 30000));
+    for (let i = 0; i < 6; i++) {
+      await page.waitForResponse(response => v.isSnapshot(response.request()), WAIT);
+      await v.frames();
+      assert.deepEqual(await slow(), []);
+    }
+    await page.evaluate(() => { window.hurry = null; });
+  });
+  await step(`${view}: a choice that succeeds closes only its own dialog`, async () => {
+    const about = await topic('Shared');
+    const parent = await create('Shares', { topic: about.id });
+    const sub = await create('Shared with', null, { parentId: parent });
+    await about.change('One.', 'Two.');
+    await v.open({ project: name });
+    await v.section(sub);
+    await v.says('now version 2');
+    const held = v.holdChange(name, sub);
+    await v.pick(about.id); // the same topic, as its own
+    const request = await held;
+    await page.keyboard.press('Escape');
+    await v.noDialog();
+    await v.changes();
+    request.continue();
+    await v.says('Chosen for this task itself.');
+    await v.frames();
+    assert.ok(await page.$('.design-change'));
+    await page.keyboard.press('Escape');
+    await v.noDialog();
+    await v.frames();
+    assert.ok(await page.$(DESIGN), 'Escape was still for the dialog');
+  });
+  await step(`${view}: before a change of the topic it is said what is lost, and only that`, async () => {
+    const loses = async (id) => {
+      await v.section(id);
+      await v.click('.design-task-head button');
+      await page.waitForSelector('[data-choice="D-002"]', WAIT);
+      const said = await page.$$eval('[data-loses]', nodes => nodes.map(node => node.textContent));
+      await page.keyboard.press('Escape');
+      await v.noDialog();
+      return said;
+    };
+    await v.open({ project: name });
+    await v.known(name);
+    assert.deepEqual(await loses(ids.held), [
+      'This task is held at version 1 of D-001. That ends with another topic or none, also if you choose D-001 again later.',
+      'The task is about the part “shelf”. That is lost with it.',
+    ]);
+    assert.deepEqual(await loses(ids.first), ['The task is about the part “loan”. That is lost with it.']);
+    assert.deepEqual(await loses(ids.matches), ['This task is held at version 2 of D-001. That ends with another topic or none, also if you choose D-001 again later.']);
+    assert.deepEqual(await loses(ids.sub), []);
+    assert.deepEqual(await loses(ids.free), []);
+  });
+  await step(`${view}: right after a change of the project a topic can be chosen, and the dashboard asks no more often than before`, async () => {
+    await v.open({ project: 'plain' });
+    await v.known('plain');
+    await page.evaluate(() => { for (const [id, ms] of window.timers) if (ms >= 5000) clearTimeout(id); }); // no look by itself
+    await v.project(name);
+    await v.known(name);
+    await v.section(ids.free);
+    await v.says('Choose a topic');
+    await page.waitForFunction(() => [...window.timers.values()].filter(ms => ms >= 5000 && ms % 5000 === 0).length === 1, WAIT);
+  });
+  const editor = '[data-detail-panel] textarea[placeholder="Describe what this task is about"]';
+  await step(`${view}: back does not lose a description that is not saved; screen, address and history stay together`, async () => {
+    try {
+      await v.open({ project: name, topic: 'D-002' });
+      await v.title('Members');
+      await v.go({ project: name, topic: 'D-001' });
+      await v.title('Loans of');
+      await v.section(ids.first);
+      await v.click(`${PANEL} [title="Click to edit"]`, 'Text.');
+      await page.waitForFunction(selector => document.activeElement?.matches(selector), WAIT, editor);
+      await page.keyboard.type('Typed. ');
+      const typed = await page.$eval(editor, node => node.value);
+      assert.match(typed, /Typed\. /);
+      await v.back();
+      await v.title('Members');
+      await v.addressIs({ project: name, topic: 'D-002' });
+      await v.frames();
+      assert.equal(await page.$eval(editor, node => node.value), typed);
+      await v.forward();
+      await v.title('Loans of');
+      await v.addressIs({ project: name, topic: 'D-001' });
+      assert.equal(await page.$eval(editor, node => node.value), typed);
+      await v.click(`${PANEL} button`, 'Save');
+      await page.waitForFunction(selector => !document.querySelector(selector), WAIT, editor);
+      await v.has(`${PANEL} [title="Click to edit"]`, 'Typed.');
+      await v.closePanel();
+      await v.back();
+      await v.title('Members');
+      await v.panel(`First of ${name}`); // it was open there when one went forward
+    } finally {
+      await api('PUT', `${P}/tasks/${ids.first}`, { description: 'Text.' });
+    }
+  });
+  await step(`${view}: a title that is not saved keeps its panel open where another task was, and says so; another project closes it`, async () => {
+    await v.open({ project: name });
+    await v.section(ids.held);
+    await v.click('.design-task-open');
+    await v.title('Loans of');
+    await v.section(ids.first);
+    await v.click(`${PANEL} h2`, `First of ${name}`);
+    await page.waitForFunction(selector => document.activeElement?.matches(`${selector} textarea`), WAIT, PANEL);
+    await page.keyboard.type('Half a ti');
+    await v.back();
+    await v.toast(`${ids.first} stays open: it has text that is not saved.`);
+    await page.waitForFunction(() => !document.querySelector('.design-topic'), WAIT);
+    await v.addressIs({ project: name });
+    assert.equal(await page.$eval(`${PANEL} textarea`, node => node.value), 'Half a ti');
+    await v.go({ project: other.name, topic: 'D-001' });
+    await v.title(`Loans of`);
+    await v.noPanel();
+    assert.equal((await api('GET', `${P}/tasks/${ids.first}`)).body.task.title, `First of ${name}`);
+  });
+  await step(`${view}: going back to where no task was open closes the panel`, async () => {
+    await v.open({ project: name, topic: 'D-002' });
+    await v.title('Members');
+    await v.go({ project: name, topic: 'D-001' });
+    await v.title('Loans of');
+    await v.section(ids.first);
+    await v.back();
+    await v.title('Members');
+    await v.noPanel();
+  });
+  await step(`${view}: a comment that is not sent waits at its task and is never at another one`, async () => {
+    const field = `${PANEL} textarea[placeholder="Write a comment..."]`;
+    const comment = () => page.$eval(field, node => node.value);
+    await v.open({ project: name });
+    await v.section(ids.first);
+    await page.focus(field);
+    await page.keyboard.type('For this one');
+    await v.section(ids.held);
+    assert.equal(await comment(), '');
+    await v.go({ project: other.name, task: ids.first });
+    await v.panel(`First of ${other.name}`);
+    assert.equal(await comment(), '');
+    await v.go({ project: name, task: ids.first });
+    await v.panel(`First of ${name}`);
+    assert.equal(await comment(), 'For this one');
+  });
+}
+
 /** Every text stands out, and nothing is wider than the window. */
 async function looks(v, view, { name, ids }) {
   const { page } = v;
@@ -828,6 +1107,7 @@ async function main() {
           await whatChanged(v, view, library, outside);
           await theWayBack(v, view, library);
           await lateAnswers(v, view, library, other);
+          await meanwhile(v, view, library, other);
           await looks(v, view, library);
           await v.page.close();
         }

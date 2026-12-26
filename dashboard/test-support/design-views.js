@@ -15,10 +15,10 @@ const PHONE = { width: 375, height: 760 };
 /** Timers of the page, and the visibility it believes in. */
 const instrument = page => page.evaluateOnNewDocument(() => {
   window.timers = new Map();
-  window.hurry = null; // timers of this many milliseconds run at once
+  window.hurry = null; // timers of this many milliseconds, or of these, run at once
   const { setTimeout: set, clearTimeout: clear } = window;
   window.setTimeout = (fn, ms, ...rest) => {
-    const id = set(() => { window.timers.delete(id); fn(...rest); }, ms === window.hurry ? 5 : ms);
+    const id = set(() => { window.timers.delete(id); fn(...rest); }, [window.hurry].flat().includes(ms) ? 5 : ms);
     window.timers.set(id, ms);
     return id;
   };
