@@ -171,7 +171,7 @@ async function creating(d, view, seeded, h) {
     d.answer = null;
   });
   await step(`${view}: a topic tasks refer to explains nothing`, async () => {
-    const { task } = (await seeded.api('POST', `/projects/${seeded.name}/tasks`, { title: 'Lend a tool', design: { topic: 'D-002' } })).body;
+    const { task } = (await seeded.api('POST', `/projects/${seeded.name}/tasks`, { title: 'Lend a tool', description: 'One step.', design: { topic: 'D-002' } })).body;
     assert.equal(task.design.topic, 'D-002');
     seeded.task = task.id;
     await h.page();
@@ -339,6 +339,10 @@ async function creating(d, view, seeded, h) {
       await d.addressIs(elsewhere);
       assert.equal(await page.evaluate(() => window.appState.viewedProject), elsewhere.project);
       assert.deepEqual([(await h.titled(title)).length, (await seeded.topics(seeded.empty)).length], [1, 0]);
+      if (!elsewhere.topic) continue;
+      await d.click('.design-crumbs button', 'All topics');
+      await d.has('.design-card', title);
+      assert.equal(await page.$(DIALOG), null, 'the dialog does not come back by itself');
     }
   });
   await step(`${view}: a project without topics starts with New topic as well`, async () => {
@@ -483,7 +487,7 @@ async function talking(d, view, seeded, h) {
     assert.deepEqual(await h.drafts(), []);
   });
   await step(`${view}: while a task is open nothing is left: the dialog has the text and the way to the conversation`, async () => {
-    const TITLE_FIELD = `${PANEL} textarea`;
+    const field = `${PANEL} textarea:not([placeholder="Write a comment..."])`;
     await h.page();
     await holdChat();
     await d.click(DISCUSS);
@@ -496,24 +500,27 @@ async function talking(d, view, seeded, h) {
     await page.keyboard.press('Escape');
     await h.noDialog();
     assert.equal(await page.$eval(COMMENT, node => node.value), 'In the middle of a', 'Escape closes the dialog alone');
-    // A title that is not saved is only on this page.
+    // A description that is not saved is only on this page.
     await d.closePanel();
     await page.evaluate(() => { window.answerChat = null; });
     await d.click(DISCUSS, 'Discuss with agent');
     await answered();
     await h.comment();
-    await page.evaluate(panel => [...document.querySelectorAll(`${panel} *`)].find(node => node.childElementCount === 0 && node.textContent === 'Lend a tool').click(), PANEL);
-    await page.waitForFunction(selector => document.activeElement?.matches(selector), WAIT, TITLE_FIELD);
-    await page.keyboard.type(' or two');
+    await d.click(`${PANEL} [title="Click to edit"]`, 'One step.');
+    await page.waitForSelector(field, WAIT);
+    await page.type(field, 'Two steps. ');
     await page.waitForFunction(() => window.appState.openTask?.unsaved, WAIT);
-    const typed = await page.$eval(TITLE_FIELD, node => node.value);
+    const typed = await page.$eval(field, node => node.value);
     await page.evaluate(key => window.answerChat(key), KEY);
     await d.has('.design-discuss', 'has text that is not saved');
     assert.equal(await page.$$eval(`${DIALOG} button`, nodes => nodes.find(node => node.textContent === 'Open the conversation').disabled), true);
     await page.keyboard.press('Escape');
     await h.noDialog();
-    assert.equal(await page.$eval(TITLE_FIELD, node => node.value), typed);
+    assert.equal(await page.$eval(field, node => node.value), typed);
     await stillHere();
+    const asked = new Promise((resolve) => { page.once('dialog', dialog => resolve(dialog.type())); });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    assert.equal(await Promise.race([asked, d.title('Loans').then(() => 'left without a question')]), 'beforeunload');
     await page.evaluate(() => sessionStorage.clear());
   });
   await step(`${view}: a dialog that was opened meanwhile is not taken away either`, async () => {
