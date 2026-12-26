@@ -144,6 +144,8 @@ async function creating(d, view, seeded, h) {
     await page.keyboard.press('Enter');
     await page.waitForFunction(selector => document.activeElement?.matches(selector), WAIT, TITLE);
     assert.deepEqual(await page.$$eval(`${DIALOG} :is(input, textarea, select)`, nodes => nodes.map(node => document.querySelector(`label[for="${node.id}"]`).textContent.trim())), ['Title', 'Goal']);
+    assert.equal(await d.text(`${DIALOG} [role="status"]`), `It is created in ${seeded.name}. The rest can come later.`);
+    assert.doesNotMatch(await d.text(DIALOG), /draft/i, 'nothing calls it unfinished (T-543-19)');
     await page.keyboard.type('Opening hours');
     await page.keyboard.press('Tab');
     await page.keyboard.type('Everybody knows when the shed is open.');

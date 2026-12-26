@@ -117,7 +117,7 @@ export default function NewTopicDialog({ project, known, onCreated, onClose }) {
         <FormGroup label="Goal" htmlFor="design-new-goal">
           <Textarea id="design-new-goal" rows={4} value={goal} onChange={type('goal', setGoal)} disabled={waiting} placeholder="One or two sentences: what should be true in the end" />
         </FormGroup>
-        <p className="design-hint" role="status">{waiting ? 'Creating the topic…' : `It starts as a draft in ${project}. The rest can come later.`}</p>
+        <p className="design-hint" role="status">{waiting ? 'Creating the topic…' : `It is created in ${project}. The rest can come later.`}</p>
       </form>
     </Modal>
   );
