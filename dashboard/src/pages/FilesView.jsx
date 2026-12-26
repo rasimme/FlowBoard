@@ -16,6 +16,7 @@ import {
   getFileVersion,
 } from '../utils/fileRuntime.mjs';
 import { createFileTargetRuntime } from '../utils/fileTargetRuntime.mjs';
+import NoProject from '../components/NoProject.jsx';
 import { saveWording, topicOfFile } from '../utils/topicWording.mjs';
 import { hasTopics, imagesOfTopics, imageVersion, isImageName, linkedImage, withImageTotals, withTopicImages } from '../utils/designImages.mjs';
 
@@ -1210,9 +1211,7 @@ export default function FilesView() {
 
   if (!viewedProject) {
     return (
-      <div className="file-preview-empty" data-react-files>
-        Select a project to view files
-      </div>
+      <NoProject className="file-preview-empty" data-react-files>Select a project to view files</NoProject>
     );
   }
 

@@ -42,6 +42,7 @@ const PICKER_CLUSTERS = [
 ];
 import Button from '../components/Button.jsx';
 import Modal from '../components/Modal.jsx';
+import NoProject from '../components/NoProject.jsx';
 import { useAppState } from '../context/AppStateContext.jsx';
 import { WIDGET_REGISTRY } from '../components/overview/registry.js';
 import { apiFetch } from '../utils/apiFetch.js';
@@ -241,9 +242,7 @@ export default function OverviewView() {
 
   if (!project) {
     return (
-      <div className="flex items-center justify-center h-full text-sm text-muted">
-        Select a project to see its overview.
-      </div>
+      <NoProject>Select a project to see its overview.</NoProject>
     );
   }
   if (error) {

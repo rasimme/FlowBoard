@@ -62,11 +62,7 @@ function driver(page, { base, prefix, asked, theme }) {
   };
   const d = {
     page, has, click, asked, prefix,
-    // The project list lies over a narrow window until somebody closes it.
-    phone: async (narrow) => {
-      await page.setViewport(narrow ? PHONE : WIDE);
-      await page.evaluate(on => document.querySelector('#app').classList.toggle('sidebar-collapsed', on), narrow);
-    },
+    phone: narrow => page.setViewport(narrow ? PHONE : WIDE),
     text: selector => page.$eval(selector, node => node.textContent),
     open: async (params, { keep = false } = {}) => {
       if (!keep) d.answer = null; // left over if the step before failed

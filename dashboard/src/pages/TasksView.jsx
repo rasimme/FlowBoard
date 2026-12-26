@@ -9,6 +9,7 @@ import AgentChip, { agentColor } from '../components/AgentChip.jsx';
 import LeaseIndicator from '../components/LeaseIndicator.jsx';
 import BlockedChip from '../components/BlockedChip.jsx';
 import { TaskCardStateChip, hasCardStateContent } from '../components/WorkStateChip.jsx';
+import NoProject from '../components/NoProject.jsx';
 import UndoToast from '../components/UndoToast.jsx';
 import TrashPanel from '../components/TrashPanel.jsx';
 import { useHaptic } from '../hooks/useHaptic.js';
@@ -1736,11 +1737,11 @@ export default function TasksView() {
 
   if (!viewedProject) {
     return (
-      <div className="flex items-center justify-center h-full text-muted text-sm" data-react-tasks>
+      <NoProject data-react-tasks>
         {(state?.projects?.length === 0)
           ? 'No projects found. Create a new project via chat.'
           : 'Select a project from the sidebar'}
-      </div>
+      </NoProject>
     );
   }
 

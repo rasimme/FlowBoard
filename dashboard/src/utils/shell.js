@@ -27,6 +27,27 @@ export function shellQuery(selector) {
   return (shellRoot?.isConnected ? shellRoot : document).querySelector(selector);
 }
 
+/** Where dashboard.css lays the project list over the page. */
+export const LIST_OVER_PAGE = '(max-width: 900px)';
+
+/**
+ * Open or close the project list. Beside the page it is open until somebody closes it,
+ * over the page it is closed until somebody opens it (T-543-20). These are two classes,
+ * so that CSS alone decides what is there at first, and neither width changes the other.
+ */
+export function toggleProjectList() {
+  const over = window.matchMedia(LIST_OVER_PAGE).matches;
+  shellQuery('#app')?.classList.toggle(over ? 'sidebar-open' : 'sidebar-collapsed');
+}
+
+/** Closes a list that lies over the page when the window gets wider, until the returned function is called. */
+export function closeListWhenWider() {
+  const media = window.matchMedia(LIST_OVER_PAGE);
+  const close = () => shellQuery('#app')?.classList.remove('sidebar-open');
+  media.addEventListener('change', close);
+  return () => media.removeEventListener('change', close);
+}
+
 /** The static frame, shared by index.html's markup and a host mount. */
 export function buildShell(root, { header = true } = {}) {
   root.innerHTML = `

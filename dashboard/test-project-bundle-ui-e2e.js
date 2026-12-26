@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createBundle } = require('./project-bundle-schema.js');
-const { withDashboard, reporter } = require('./test-support/browser-harness.js');
+const { openProjectList, withDashboard, reporter } = require('./test-support/browser-harness.js');
 
 const r = reporter('T-468-7 project bundle UI E2E');
 
@@ -336,6 +336,7 @@ async function dragBundle(page, body, filename) {
     // Mobile dialog is almost fullscreen and keeps a large action target.
     await page.evaluate(() => [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Done')?.click());
     await page.setViewport({ width: 390, height: 844 });
+    await openProjectList(page);
     await page.click('.sidebar-new');
     await page.evaluate(() => [...document.querySelectorAll('button')].find((button) => button.textContent.includes('Import project'))?.click());
     const modalHeight = await page.$eval('#modalRoot [role="dialog"]', (dialog) => dialog.getBoundingClientRect().height);

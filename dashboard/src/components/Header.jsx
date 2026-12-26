@@ -2,6 +2,7 @@ import { useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Menu } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext.jsx';
+import { useDashboard } from '../context/DashboardContext.jsx';
 import { formatDisplayName } from '../utils/formatting.js';
 import SnippetUpgrade from './SnippetUpgrade.jsx';
 import SearchButton from './SearchButton.jsx';
@@ -10,6 +11,7 @@ import { shellQuery } from '../utils/shell.js';
 
 export default function Header() {
   const { state } = useAppState();
+  const { toggleSidebar } = useDashboard();
   const [container, setContainer] = useState(null);
 
   useLayoutEffect(() => {
@@ -28,10 +30,7 @@ export default function Header() {
         <button
           className="w-9 h-9 flex items-center justify-center border-none bg-transparent text-muted cursor-pointer rounded-[6px] transition-all duration-normal text-lg hover:text-text hover:bg-bg-hover"
           title="Toggle sidebar"
-          onClick={() => {
-            shellQuery('#app')?.classList.toggle('sidebar-collapsed');
-            window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('light');
-          }}
+          onClick={toggleSidebar}
         >
           <Menu size={18} />
         </button>

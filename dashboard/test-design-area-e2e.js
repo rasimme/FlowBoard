@@ -393,7 +393,6 @@ async function walk(page, view, outside) {
   });
   await step(`${view}: at 375 pixels list and page fit`, async () => {
     await page.setViewport(PHONE);
-    await page.evaluate(() => document.querySelector('#app').classList.add('sidebar-collapsed'));
     await page.waitForFunction(() => getComputedStyle(document.querySelector('.design-section')).gridTemplateColumns.split(' ').length === 1, WAIT);
     await d.noOverflow();
     assert.ok(await page.evaluate(() => document.querySelector('.design-side').getBoundingClientRect().top < document.querySelector('.design-sheet').getBoundingClientRect().top), 'notices come before the text');
@@ -401,14 +400,13 @@ async function walk(page, view, outside) {
     await d.noOverflow();
     await page.waitForFunction(() => [...document.querySelectorAll('#tabBar > *')].every(node => node.getBoundingClientRect().right <= window.innerWidth), WAIT);
     await page.setViewport(WIDE);
-    await page.evaluate(() => document.querySelector('#app').classList.remove('sidebar-collapsed'));
   });
   await step(`${view}: at 1200 pixels, the width of the design, what needs a look stands beside list and text, and nothing is squeezed`, async () => {
     const beside = (main, side) => page.evaluate((a, b) => {
       const [left, right] = [a, b].map(selector => document.querySelector(selector).getBoundingClientRect());
       return { beside: right.left >= left.right && Math.abs(right.top - left.top) < 40, widths: [left.width, right.width].map(Math.round) };
     }, main, side);
-    // The project list was opened just now and takes its room over 200 ms.
+    // The project list may still be taking its room, over 200 ms.
     await page.waitForFunction(() => document.querySelector('.app').getAnimations().length === 0, WAIT);
     for (const [width, expected] of [[1200, true], [1180, true], [1150, false]]) {
       await page.setViewport({ width, height: 900 });
@@ -453,6 +451,143 @@ async function walk(page, view, outside) {
     await d.click('.design-switch button', 'Ideas');
     await page.waitForSelector('[data-react-canvas] .note', WAIT);
   });
+}
+
+/**
+ * T-543-20: where the project list lies over the page it is closed until somebody opens
+ * it. `address` is the page, `dashboard` where the answers come from.
+ */
+async function projectList(browser, view, address, dashboard) {
+  const page = await browser.newPage();
+  const d = driver(page);
+  let shown = null; // `{ data }`: the next snapshots have these projects, and none is chosen
+  await page.setRequestInterception(true);
+  page.on('request', async (request) => {
+    const { pathname, search } = new URL(request.url());
+    const gateway = pathname === '/gateway';
+    const asked = gateway ? JSON.parse(request.postData() || '{}').params?.path || '' : pathname + search;
+    if (!shown || !asked.startsWith('/api/dashboard/snapshot')) { request.continue().catch(() => {}); return; }
+    const { data = [] } = shown;
+    const snapshot = await (await fetch(`${dashboard}/api/dashboard/snapshot/v1?agentId=e2e`)).json();
+    Object.assign(snapshot, { projects: data, viewedProject: null, activeProject: null, tasks: [] });
+    snapshot.sections.projects.data = data;
+    snapshot.sections.tasks.data = [];
+    const text = JSON.stringify(snapshot);
+    request.respond({ status: 200, contentType: 'application/json', body: gateway ? JSON.stringify({ status: 200, headers: { 'content-type': 'application/json' }, body: text }) : text }).catch(() => {});
+  });
+  // What was seen of the list, frame by frame from the start of the page.
+  await page.evaluateOnNewDocument(() => {
+    window.frames = { all: 0, list: 0, veil: 0 };
+    window.veil = () => { // over the page; in a wide window it is an empty line of nothing
+      const { display, position } = getComputedStyle(document.querySelector('.sidebar-backdrop'));
+      return display !== 'none' && position === 'fixed';
+    };
+    const look = () => {
+      const list = document.querySelector('#sidebar');
+      if (list) {
+        window.frames.all += 1;
+        if (getComputedStyle(list).visibility === 'visible' && list.getBoundingClientRect().right > 0) window.frames.list += 1;
+        if (window.veil()) window.frames.veil += 1;
+      }
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  const load = async (size) => {
+    await page.setViewport(size);
+    await page.goto(address, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#tabBar .tab.active', WAIT);
+    await page.waitForFunction(() => document.querySelector('.sidebar-new') && window.frames.all > 10, WAIT);
+  };
+  const frames = () => page.evaluate(() => { const seen = window.frames; window.frames = { all: 0, list: 0, veil: 0 }; return seen; });
+  // Whether it is there, once nothing moves any more: seen, and what a finger would meet at its place.
+  const list = async (open) => {
+    await page.waitForFunction((wanted) => {
+      const node = document.querySelector('#sidebar');
+      if ([node, document.querySelector('.app')].some(part => part.getAnimations().length)) return false;
+      const box = node.getBoundingClientRect();
+      const seen = getComputedStyle(node).visibility === 'visible' && getComputedStyle(node).opacity === '1' && box.width > 100 && box.left >= 0;
+      return seen === wanted && Boolean(document.elementFromPoint(100, 300).closest('#sidebar')) === wanted;
+    }, WAIT, open);
+  };
+  const veil = () => page.evaluate(() => window.veil());
+  const button = 'button[title="Toggle sidebar"], button[title="Toggle project list"]';
+  try {
+    await step(`${view}: in a narrow window the project list is closed from the first frame on; in a wide one it is open`, async () => {
+      for (const width of [375, 900]) {
+        await load({ ...PHONE, width });
+        await list(false);
+        const { all, ...seen } = await frames();
+        assert.ok(all > 10);
+        assert.deepEqual(seen, { list: 0, veil: 0 }, `${width} pixels`);
+      }
+      await load({ ...WIDE, width: 901 });
+      await list(true);
+      assert.equal(await veil(), false);
+    });
+    await step(`${view}: the button opens and closes it, a tap beside it closes it`, async () => {
+      await load(PHONE);
+      await list(false);
+      await page.click(button);
+      await list(true);
+      assert.equal(await veil(), true);
+      await page.mouse.click(340, 400);
+      await list(false);
+      assert.equal(await veil(), false);
+      await page.click(button);
+      await list(true);
+      await page.click('[data-project="empty"]');
+      await page.waitForFunction(() => window.appState?.viewedProject === 'empty', WAIT);
+      await list(true); // as before: it stays until it is closed
+      await page.mouse.click(340, 400);
+      await list(false);
+    });
+    await step(`${view}: another width of the window never opens it over the page, and leaves it beside the page as it was`, async () => {
+      await load(WIDE);
+      for (const open of [true, false]) {
+        await list(open);
+        await page.setViewport(PHONE);
+        await list(false);
+        assert.equal(await veil(), false);
+        await page.click(button);
+        await list(true);
+        await page.setViewport(WIDE);
+        await list(open);
+        assert.equal(await veil(), false);
+        await page.setViewport(PHONE);
+        await list(false);
+        await page.setViewport(WIDE);
+        await list(open);
+        if (open) await page.click(button);
+      }
+      await page.click(button);
+      await list(true);
+    });
+    await step(`${view}: without a chosen project, or without any, every view leads to the list`, async () => {
+      const { projects } = await (await fetch(`${dashboard}/api/projects`)).json();
+      const offer = '.no-project-open';
+      for (const data of [projects, []]) {
+        shown = { data };
+        await load(PHONE);
+        await list(false);
+        for (const id of ['overview', 'ideas', 'tasks', 'files']) {
+          await d.tab(id);
+          await page.waitForSelector(`#tabBar .tab.active[data-tab="${id}"]`, WAIT);
+          await page.waitForSelector(offer, { ...WAIT, visible: true });
+          await page.click(offer);
+          await list(true);
+          await d.has('#sidebar', data.length ? 'library' : 'No projects');
+          await page.mouse.click(340, 400);
+          await list(false);
+        }
+        await page.setViewport(WIDE);
+        await list(true);
+        assert.equal(await page.$eval(offer, node => getComputedStyle(node).display), 'none', 'the list is there already');
+      }
+    });
+  } finally {
+    await page.close();
+  }
 }
 
 /** Ways into the ideas that existed before, in a project with topics. */
@@ -667,6 +802,7 @@ async function main() {
       page.on('pageerror', error => errors.push(error.message));
       await page.goto(`${base}/?agentId=e2e`, { waitUntil: 'networkidle2' });
       await walk(page, 'dashboard', outside);
+      await projectList(page.browser(), 'dashboard', `${base}/?agentId=e2e`, base);
 
       const dir = bundleDir();
       if (dir) {
@@ -681,6 +817,7 @@ async function main() {
             await walk(native, `Control UI page, ${theme}`, outside);
             await native.close();
           }
+          await projectList(page.browser(), 'Control UI page', `http://127.0.0.1:${host.address().port}/?agentId=e2e`, base);
         } finally {
           await close(host);
         }

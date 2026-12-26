@@ -115,7 +115,8 @@ The page is the dashboard, so the dashboard's own documentation applies:
 [how-to guides](how-to/). What differs inside the Control UI:
 
 - **No FlowBoard header.** The Control UI already has one. Search moves to the
-  tab bar; the project list stays on the left.
+  tab bar; the project list stays on the left. In a
+  narrow window it lies over the page and is closed until you open it.
 - **The theme is OpenClaw's.** Colours, borders and radii come from the
   Control UI theme. FlowBoard keeps its own colours only where they carry
   meaning: task status, note colours and charts.

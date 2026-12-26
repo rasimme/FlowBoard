@@ -12,7 +12,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { withDashboard, reporter } = require('./test-support/browser-harness.js');
+const { openProjectList, withDashboard, reporter } = require('./test-support/browser-harness.js');
 const { png } = require('./test-support/images.js');
 
 process.exitCode = 1;
@@ -72,6 +72,7 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-bundle-design-'));
     const openImport = async (file) => {
       await page.goto(`${base}/?agentId=bundle-design`, { waitUntil: 'networkidle2' });
       await page.waitForSelector('.sidebar-new');
+      if (page.viewport().width <= 900) await openProjectList(page);
       await page.click('.sidebar-new');
       await press('Import project');
       await page.waitForSelector('#project-bundle-file');
