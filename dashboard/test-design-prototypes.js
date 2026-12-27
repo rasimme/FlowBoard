@@ -173,6 +173,8 @@ async function framePage() {
     const sources = ['prototype-frame.mjs', 'src/components/design/TopicPrototype.jsx', 'src/hooks/usePrototype.js', 'src/utils/prototype.mjs'].map(file => fs.readFileSync(path.join(__dirname, file), 'utf8')).join('\n');
     const granted = [...sources.matchAll(/sandbox(?:=|', )["']([^"']*)["']/g)].map(match => match[1]);
     assert.deepEqual([...new Set(granted)], ['allow-scripts']);
+    const allowed = [...sources.matchAll(/\ballow(?:=|', ?)(["'{][^"'}]*)/g)].map(match => match[1]);
+    assert.deepEqual(allowed, ['"'], 'the frame passes no permission on');
     assert.doesNotMatch(sources, /userAgent/i, 'the browser is not guessed by its name');
   });
   await check('inside OpenClaw the plugin serves the same page, only to the Control UI', async () => {
@@ -207,8 +209,26 @@ async function framePage() {
 async function agents() {
   console.log('# 3. agents get a link, never the HTML');
   await check('an HTML document is recognized by its name, or by how it begins', () => {
-    for (const [name, text] of [['a.html', ''], ['a.HTM', ''], ['a.xhtml', ''], ['a.md', '<!DOCTYPE html>'], ['a.md', '\uFEFF\n <html lang="en">'], ['a.md', '<!-- x -->\n<!doctype html>'], ['a.txt', '<?xml version="1.0"?><html>']]) assert.ok(isHtml([name], text), name + text);
-    for (const [name, text] of [['a.md', '# Goal\n\n<html>'], ['a.md', '<details>'], ['html.md', 'x'], ['a.md', `<!--${'<!--'.repeat(1000)}`]]) assert.ok(!isHtml([name], text), name + text);
+    for (const [name, text] of [['a.html', ''], ['a.HTM', ''], ['a.xhtml', ''], ['a.shtml', ''], ['a.html.txt', ''], ['a.mht', ''], ['a.mhtml', ''],
+      ['a.md', '<!DOCTYPE html>'], ['a.md', '\uFEFF\n <html lang="en">'], ['a.md', '<!-- x -->\n<!doctype html>'], ['a.txt', '<?xml version="1.0"?><html>'],
+      ['a.md', '<head><title>x</title>'], ['a.md', '<BODY class="x">Loans'], ['a.md', '<style>\nh1 { color: red }\n</style>'], ['a.md', '<script> run() </script>'], ['a.md', '<script/src=x>'], ['a.md', '<meta charset="utf-8">'],
+      ['a.md', `<!-- ${'x'.repeat(50000)} -->\n<!-- y -->\n<?xml version="1.0"?>\n<!-->\n<html>`]]) assert.ok(isHtml([name], text), name + text.slice(0, 80));
+    for (const mark of ['', '\uFEFF']) {
+      const bytes = Buffer.from(`${mark}<!doctype html><title>Größe</title>`, 'utf16le');
+      for (const encoded of [bytes, Buffer.from(bytes).swap16()]) assert.ok(isHtml(['a.md'], encoded.toString('utf8')), 'UTF-16');
+    }
+  });
+  await check('Markdown is not taken for HTML, however it begins', () => {
+    for (const text of ['# Goal\n\n<html>', '<details>\n<summary>More</summary>\n\ntext\n</details>', '<!-- planned by team -->\n\n# Goal\n\n<body>', '<!-- never closed\n<html>', '```html\n<!doctype html>\n<html></html>\n```',
+      '<header>Goal</header>', '<metadata>', '<p align="center">Goal</p>\n\n# Goal', '<!doctype html> is missing in the export.', '<head> needs a title, <body> does not.', '<https://example.org>', '---\ntitle: x\n---\n<html>', '', Buffer.from('\uFEFF# Goal\n\n<html>', 'utf16le').toString('utf8')]) assert.ok(!isHtml(['a.md'], text), text);
+    for (const name of ['html.md', 'html/a.md', 'a.html.md', 'whtml', 'a.txt']) assert.ok(!isHtml([name], 'x'), name);
+  });
+  await check('and that takes no time that grows faster than the file', () => {
+    const size = 4 * 1024 * 1024;
+    const started = performance.now();
+    for (const part of ['<!--', '<!-- -->', '<?', '<?>', ' ', '-', '\0', '<!doctype ', '<html ', '\uFFFD']) for (const start of ['', '<!--', '<html', '<!doctype ']) isHtml(['a.md'], start + part.repeat(size / part.length));
+    const took = performance.now() - started;
+    assert.ok(took < 20000, `${Math.round(took)} ms for 40 files of 4 MB`); // about 2 seconds; one step that looks back would take hours
   });
   await withIsolatedDashboard(async ({ api, base, projectsDir }) => {
     const ok = async (...request) => { const { status, body } = await api(...request); assert.ok(status < 300, `${request[1]}: ${JSON.stringify(body).slice(0, 400)}`); return body; };
@@ -219,13 +239,19 @@ async function agents() {
     await send('prototypes', 'list.html', HTML);
     await send('assets', 'list.png', png());
     const write = (file, content) => { const target = path.join(projectsDir, 'p', file); fs.mkdirSync(path.dirname(target), { recursive: true }); fs.writeFileSync(target, content); };
-    write('context/page.html', HTML);
-    write('specs/draft.md', HTML);
+    const specs = {
+      'context/page.html': HTML,
+      'specs/draft.md': HTML,
+      'specs/part.md': `<style>p{color:red}</style><p>${MARK}</p>`,
+      'specs/comment.md': `<!-- ${'x'.repeat(3000)} -->${HTML}`,
+      'specs/utf16.md': Buffer.from(`\uFEFF${HTML}`, 'utf16le'),
+    };
+    for (const [file, content] of Object.entries(specs)) write(file, content);
     fs.symlinkSync('page.html', path.join(projectsDir, 'p/context/named.md'));
     const task = async (title, more) => (await ok('POST', '/projects/p/tasks', { title, status: 'open', ...more })).task;
     const withTopic = await task('With a topic', { design: { topic: 'D-001' } });
     const linked = [];
-    for (const file of ['context/page.html', 'specs/draft.md', 'context/named.md']) {
+    for (const file of [...Object.keys(specs), 'context/named.md']) {
       const { id } = await task(`Linked to ${file}`);
       await ok('PUT', `/projects/p/tasks/${id}`, { specFile: file });
       linked.push({ id, file });
@@ -245,8 +271,8 @@ async function agents() {
       for (const { id, file } of linked) {
         const { assignment, context } = JSON.parse(await text(`/projects/p/tasks/${id}/handoff?format=json`));
         const { spec } = assignment;
-        assert.deepEqual([spec.file, spec.html, spec.truncated, spec.size], [file, true, false, HTML.length]);
-        assert.match(spec.content, /this spec is an HTML file of 1 KB and is not included\. Search .* for single places/);
+        assert.deepEqual([spec.file, spec.html, spec.truncated, spec.size], [file, true, false, Buffer.byteLength(specs[file] ?? HTML)]);
+        assert.match(spec.content, /this spec is an HTML file of \d KB and is not included\. Search .* for single places/);
         assert.ok(!JSON.stringify(context ?? '').includes(MARK));
       }
       const { spec } = JSON.parse(await text(`/projects/p/tasks/${child.id}/handoff?format=json`)).assignment.parent;
@@ -264,7 +290,7 @@ async function agents() {
       }
       for (const url of ['/projects/p/design', '/projects/p/design/D-001', '/projects/p/design/D-001?version=1', '/projects/p/design/D-001/changes?from=1', '/projects/p/bootstrap', '/projects/p/bootstrap?rules=full',
         '/projects/p/rules/design', '/projects/p/tasks', '/projects/p/files', '/projects/p/files?includeHidden=true', `/search?q=${MARK.slice(0, 12)}`, '/projects/p/questions', '/dashboard/snapshot/v1?project=p']) answers[url] = await text(url).catch(error => { if (url.includes('snapshot')) return ''; throw error; });
-      for (const [name, answer] of Object.entries(answers)) assert.ok(!answer.includes(MARK) && !answer.includes(Buffer.from(HTML).toString('base64').slice(0, 60)), name);
+      for (const [name, answer] of Object.entries(answers)) assert.ok(!answer.replaceAll(/\\u0000|\0/g, '').includes(MARK) && !answer.includes(Buffer.from(HTML).toString('base64').slice(0, 60)), name);
       assert.match(answers[`handoff ${withTopic.id}`], /### Prototypes\nHTML files, here only as links\. Text and images count\.[\s\S]*> {3}path: .*list\.html\n> {3}size: \d+ bytes/);
     });
     await check('a deleted project keeps its prototypes in the trash, and has them again when it is restored', async () => {

@@ -45,12 +45,37 @@ function acceptPrototype(bytes) {
   return { bytes, mime: PROTOTYPE_TYPE };
 }
 
+/** Where the first tag of a document can stand: after white space, a mark of the encoding, `<?xml …>` and comments. */
+function firstTagAt(text) {
+  const before = /[\s\uFFFD]+|<\?[^>]*>|<!--/y;
+  const commentEnd = /--!?>/g;
+  for (let at = 0; ; at = before.lastIndex) {
+    before.lastIndex = at;
+    const [found] = before.exec(text) || [];
+    if (!found) return at;
+    if (found !== '<!--') continue;
+    commentEnd.lastIndex = before.lastIndex - 2; // `<!-->` is a whole comment
+    if (!commentEnd.test(text)) return text.length;
+    before.lastIndex = commentEnd.lastIndex;
+  }
+}
+
 /**
  * Whether a file somebody linked as the spec of a task is an HTML document. By its
- * name, or by how it begins, because a name can say something else.
+ * name, or by how it begins, because a name can say something else. Markdown may begin with
+ * HTML too, such as a comment or `<details>`, or with a sentence about a tag. `text` was
+ * read as UTF-8, so UTF-16 has a zero in every other place. Every step looks at each
+ * character once, because the file can have 15 MB.
  */
-const isHtml = (names, text) => names.some(name => /\.x?html?$/i.test(name))
-  || /^\uFEFF?\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]{0,2000}?-->\s*)?<(?:!doctype\s+html|html[\s>])/i.test(text.slice(0, 4096));
+function isHtml(names, text) {
+  if (names.some(name => /\.(?:[xs]?html?|mht(?:ml)?)(?:\.txt)?$/i.test(name))) return true;
+  const plain = text.includes('\0') ? text.replaceAll('\0', '') : text;
+  const at = firstTagAt(plain);
+  const beginsWith = pattern => { pattern.lastIndex = at; return pattern.test(plain); };
+  if (!beginsWith(/<(?:!doctype\s+html[\s>]|(?:html|head|body|style|script)[\s>/]|meta[\s/])/iy)) return false;
+  const isSentence = beginsWith(/<[^>]*>[ \t]+\p{L}/uy) && !plain.includes('</');
+  return !isSentence;
+}
 
 module.exports = {
   NOT_HTML, PROTOTYPE_MAX_BYTES, PROTOTYPE_TYPE, TOO_LARGE_ADVICE,
