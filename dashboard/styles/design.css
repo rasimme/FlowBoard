@@ -267,7 +267,7 @@
 .design-compare label { justify-self: start; align-items: flex-start; font-size: 13px; }
 .design-compare label > span:first-child { flex: none; margin-top: 2px; border-color: var(--muted); }
 .design-compare label:has(input:checked) > span:first-child { border-color: transparent; }
-.design-compare label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+.design-compare label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 3px; }
 .design-compare .design-sides { display: none; }
 .design-sides { margin-bottom: 10px; border-color: var(--border-strong); }
 .design-compare .design-sides { justify-self: start; margin: 0; }
