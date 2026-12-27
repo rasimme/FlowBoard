@@ -143,13 +143,13 @@ export function PointForm({ project, point, open = null, gone = false }) {
           {what === 'question' && <Button {...outline} onClick={() => choose('answer')}>Answer</Button>}
         </div>
       )}
+      {what === 'deviation' && accept && !gone && waits.length > 0 && <p className={waits.length > 1 ? 'design-image-hint is-warn' : 'design-hint'} role="status" data-waits>{waits.join(' ')}</p>}
       {what === 'deviation' && !gone && (
         <ul className="design-answers">
           {accept && <li><strong>Update design</strong>: what the task built becomes a decision in the topic, the rest of its text stays as it is for now.{taken && ` ${taken}`}</li>}
           {reopen && <li><strong>Keep design</strong>: {working ? 'whoever works on the task gets your reason.' : 'the task goes back to work with your reason.'}</li>}
         </ul>
       )}
-      {what === 'deviation' && accept && !gone && waits.length > 0 && <p className={waits.length > 1 ? 'design-image-hint is-warn' : 'design-hint'} role="status" data-waits>{waits.join(' ')}</p>}
       {what === 'deviation' && limitOf(point) && <p className="design-hint">{limitOf(point)}</p>}
       {what === 'deviation' && reopen && working && <p className="design-hint">{deviation.task.sharesId ? 'The task' : deviation.task.id} is open again already.</p>}
       {problem && !gone && !(outdated && problem.type === 'changed') && (
