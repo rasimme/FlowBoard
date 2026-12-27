@@ -667,6 +667,7 @@ export function ImportProjectModal({ open, onClose, onImported, onOpenProject })
   const targetFocusNeeded = useRef(false);
 
   const reset = useCallback(() => {
+    previewRequest.current += 1; // an answer that is still under way is about the file of before (T-543-31)
     setStage('select');
     setFile(null);
     setRawBody('');

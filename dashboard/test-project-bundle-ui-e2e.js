@@ -224,6 +224,32 @@ async function dragBundle(page, body, filename) {
     await (await page.$('#project-bundle-file')).uploadFile(historyFile);
     await page.waitForSelector('#import-target');
     r.ok((await text(page)).includes('Task comments and checkpoints'), 'history-enabled import review shows history scope');
+
+    // T-543-31: closing takes the focus from the name, which asks for the preview once more. Its
+    // answer comes when the dialog is open again, and must not bring the file of before back.
+    await page.waitForFunction(() => document.activeElement?.id === 'import-target');
+    let late = null;
+    await page.setRequestInterception(true);
+    const holdPreview = (request) => {
+      if (!late && new URL(request.url()).pathname === '/api/projects/import/preview') late = request;
+      else request.continue().catch(() => {});
+    };
+    page.on('request', holdPreview);
+    await page.click('button[aria-label="Close"]');
+    for (const end = Date.now() + 5000; !late && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 10));
+    r.ok(late !== null, 'closing asks for the preview once more');
+    await page.click('.sidebar-new');
+    await page.evaluate(() => [...document.querySelectorAll('button')].find((button) => button.textContent.includes('Import project'))?.click());
+    await page.waitForSelector('#project-bundle-file');
+    if (late) {
+      const answered = page.waitForResponse((response) => response.request() === late);
+      await late.continue();
+      await (await answered).text();
+      await page.evaluate(async () => { for (let i = 0; i < 20; i++) await new Promise(requestAnimationFrame); });
+    }
+    r.ok(await page.evaluate(() => Boolean(document.querySelector('#project-bundle-file')) && !document.querySelector('#import-target')), 'opened again, the dialog asks for a file and stays there');
+    page.off('request', holdPreview);
+    await page.setRequestInterception(false);
     await page.click('button[aria-label="Close"]');
 
     // Invalid local file is actionable without reaching the server.
