@@ -24,6 +24,7 @@ export const LIMITS = Object.freeze({
   questions: 64 * 1024, // and below all questions of a topic
   images: 12, // that are named for one question or assumption
   imageNames: 16 * 1024, // characters of paths and titles for all of them in a topic
+  imagePath: 1024, // of one of them: a longer one is only counted
 })
 
 const SECTIONS = ['Why', 'Behavior', 'Limits', 'What goes away', 'Screens', 'Parts', 'Decisions', 'Assumptions', 'Open questions']
@@ -622,6 +623,11 @@ export function parseTopic(text) {
         if (addLinked(above.assumption, node, linked)) above.links.push(node)
       } else if (above && IMAGE_PATH.test(decodePercent(linked.url.split('#')[0]))) {
         note(node, 'An image below an assumption is kept as text; put it in an element under Screens and write "- shows: [name](#element)" here.')
+      } else if (!above && leadsToElement(linked.url)) {
+        // Easily written at the left edge by mistake (T-543-26). It stays what it is: somebody may have settled it.
+        note(node, direct
+          ? 'This link is read as an assumption of its own; if it belongs to the one above, indent it by two spaces.'
+          : 'This link is kept as text; to belong to an assumption, it has to be an item right below it.')
       }
     } else if (linked && !inElement) {
       note(node, 'This looks like a relation or reference but is not inside an element; it is kept as text.')
@@ -766,7 +772,9 @@ export function resolveTopic(parsed, { id, elementsOf, file, topicAt }) {
       const { first, count } = picturesOf(element)
       more += count - first.length
       for (const reference of first) {
-        const { path } = room > 0 ? file(reference.path) : reference
+        if (reference.path.length > LIMITS.imagePath) { more += 1; continue }
+        // Only one that can be named is looked for: nobody else gets an answer while that goes on.
+        const { path } = room > 0 && found.size < LIMITS.images ? file(reference.path) : reference
         const key = `${topic}/${path}`
         if (!found.has(key)) found.set(key, { topic, path, title: shortened(titleOf(reference, count), 200) })
       }

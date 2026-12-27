@@ -143,7 +143,7 @@ The dashboard shows these images with the question or the assumption. The rule i
 
 - Images are references of kind [`image`](#references). They are named by the heading of their element, one of the question itself by its name, with the label before it unless that is `file`.
 - Below an assumption only links to elements count, not files: a `file` item with an image there gets a notice. Put the image in an element under Screens and link to that.
-- A link below an assumption stays part of its text and so of its id.
+- A link below an assumption stays part of its text and so of its id. It has to be indented, one level and no more. At the left edge it is read as an assumption of its own, with a notice.
 
 ## Elements
 
@@ -353,6 +353,6 @@ A topic is meant to be short. These bounds keep a very large or unusual file fro
 | Interpreting | 512 KB, a few seconds and a bounded amount of memory | Text only, with a notice: the title comes from the file name, there is no goal, element, question or assumption, and links into this topic lead to the whole topic, with a notice. |
 | Elements | 5000 per topic | The first ones are interpreted, with a notice. |
 | Relations, references and assumptions | 10000 per topic | The first ones are interpreted, with a notice. |
-| Images named for a question or an assumption | 12 each, and 16 KB of paths and titles per topic | The number of the others is given. |
+| Images named for a question or an assumption | 12 each, and 16 KB of paths and titles per topic, without paths of over 1024 characters | The number of the others is given. |
 | Notices | 100 per topic | The number of the others is given. |
 | Listing all topics | about 8 seconds per request | The remaining topics are listed by number and file, with a notice; a later request continues. |
