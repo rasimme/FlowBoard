@@ -267,6 +267,22 @@
     },
     {
       "method": "GET",
+      "path": "/api/projects/:name/design/:topicId/prototypes",
+      "auth": "user",
+      "group": "design",
+      "description": "One HTML prototype a design topic or a version of it refers to, as base64 in JSON; for the dashboard, which runs it isolated. Agents search the file instead.",
+      "doc": "api/design.md"
+    },
+    {
+      "method": "POST",
+      "path": "/api/projects/:name/design/:topicId/prototypes",
+      "auth": "user",
+      "group": "design",
+      "description": "Store an HTML prototype of up to 5 MB for a design topic; never overwrites a file.",
+      "doc": "api/design.md"
+    },
+    {
+      "method": "GET",
       "path": "/api/projects/:name/files",
       "auth": "user",
       "group": "files",

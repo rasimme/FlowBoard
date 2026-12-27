@@ -15,7 +15,8 @@ const { refusal } = require('./design-files.js');
 const PROTOTYPE_MAX_BYTES = 5 * 1024 * 1024;
 const PROTOTYPE_TYPE = 'text/html';
 
-const inMb = bytes => `${Math.round(bytes / 1024 / 1024 * 10) / 10} MB`;
+// Rounded up, so that nothing over the limit looks like it.
+const inMb = bytes => `${Math.ceil(bytes / 1024 / 1024 * 10) / 10} MB`;
 const TOO_LARGE_ADVICE = `Prototypes can have up to ${inMb(PROTOTYPE_MAX_BYTES)}. Link the original instead and add images of its most important screens`;
 const NOT_HTML = 'is no HTML file in UTF-8';
 
