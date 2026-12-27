@@ -67,13 +67,53 @@ jobs:
         env:
           FLOWBOARD_PROJECTS_DIR: /tmp/flowboard-ci-projects
           FLOWBOARD_REPO: ${{ github.workspace }}
-      - name: Dashboard tests
+      # The browser tests need the plugin build, which needs Node 24. They are
+      # left out here on purpose and say so; the `browser` job runs them. What
+      # they check without a browser still runs here.
+      - name: Dashboard tests (browser tests left out, see the browser job)
         run: npm test
         working-directory: dashboard
         env:
+          FLOWBOARD_TEST_BROWSER: none
           FLOWBOARD_PROJECTS_DIR: /tmp/flowboard-ci-projects
           FLOWBOARD_API: http://localhost:18700
           FLOWBOARD_REPO: ${{ github.workspace }}
+
+  # The browser tests of `npm test`, in the Microsoft Edge of the runner image
+  # (T-543-31). Without it, without a build, or with an Edge that does not
+  # isolate prototypes (ADR-0052), they fail. `test-browser-harness.js` in the
+  # job above proves that the parts together run every browser test.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            dashboard/package-lock.json
+      - name: Install plugin toolchain
+        run: npm ci
+      - name: Install dashboard dependencies
+        run: npm ci
+        working-directory: dashboard
+      - name: Dashboard build
+        run: npm run build
+        working-directory: dashboard
+      - name: Build plugin metadata and Control UI bundle
+        run: npm run build:plugin
+      - name: Browser tests, part ${{ matrix.part }} of 3
+        run: npm run test:browser -- --shard=${{ matrix.part }}/3
+        working-directory: dashboard
+        env:
+          FLOWBOARD_TEST_BROWSER: /usr/bin/microsoft-edge
 
   # Feature-plugin host. `openclaw plugins build` / `validate` and the native
   # Control UI bundle only exist from 2026.9.2, and that CLI refuses Node
