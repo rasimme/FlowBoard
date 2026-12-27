@@ -308,6 +308,19 @@ async function dragging(root, name, address, listener) {
       assert.equal(await refuses(page), 'false,false');
       assert.equal(await page.evaluate(() => window.dropped), 2);
     });
+    await step(`${name}: with another topic, an open prototype goes, and dropping works there as before (T-543-26)`, async () => {
+      await place.open('swipe');
+      assert.equal(await refuses(page), 'true,true');
+      await page.evaluate(() => {
+        const params = { project: 'shots', topic: 'D-002' };
+        if (window.hostPage) { window.hostPage.open(params); return; }
+        history.pushState(null, '', `?${new URLSearchParams(params)}`);
+        dispatchEvent(new PopStateEvent('popstate'));
+      });
+      await page.waitForFunction(() => document.querySelector('.design-topic h1')?.textContent.includes('Elsewhere') && !document.querySelector('[data-modal]'), WAIT);
+      assert.equal(await refuses(page), 'false,false');
+      await place.load();
+    });
     if (await page.evaluate(() => Boolean(window.hostPage))) {
       await step(`${name}: the Control UI can be used while the page is off the screen with an open prototype`, async () => {
         await place.open('swipe');
@@ -428,13 +441,14 @@ async function main() {
         title: 'Gestures', content: `# Gestures\n\n## Screens\n\n${Object.keys(all).map(name => `### ${name}\n\n- file: [${name}](assets/D-001/${name}.html)\n`).join('\n')}`,
       });
       assert.equal(created.status, 201, JSON.stringify(created.body));
+      assert.equal((await api('POST', '/projects/shots/design', { title: 'Elsewhere' })).status, 201);
 
       const own = `${base}/?project=shots&topic=D-001`;
       await dragging(root, 'dashboard', own, listener);
       await beforeAndStuck(root, 'dashboard', own, listener);
       await links(root, 'dashboard', own, listener);
-      const dir = bundleDir();
-      if (!dir) { console.log('  skip - inside OpenClaw: not built (npm run build:plugin)'); return; }
+      const dir = bundleDir(r);
+      if (!dir) return;
       const host = await pageHost(dir, base, { headers: CONTROL_UI_HEADERS });
       try {
         const inside = `http://127.0.0.1:${host.address().port}/?p.project=shots&p.topic=D-001`;

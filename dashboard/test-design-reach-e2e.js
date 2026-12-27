@@ -765,10 +765,9 @@ async function main() {
       const errors = [];
       const views = [{ view: 'dashboard', base, prefix: '', library: await seed(api, projects, 'library') }];
       const other = await seed(api, projects, 'garden');
-      const dir = bundleDir();
+      const dir = bundleDir(r);
       const host = dir ? await pageHost(dir, base) : null;
       if (host) views.push({ view: 'Control UI page', base: `http://127.0.0.1:${host.address().port}`, prefix: 'p.', library: await seed(api, projects, 'archive-2') });
-      else console.log('  skip - Control UI page: not built (npm run build:plugin)');
       try {
         for (const { view, base: at, prefix, library } of views) {
           const page = await first.browser().newPage();

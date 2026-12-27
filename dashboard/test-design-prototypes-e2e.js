@@ -94,6 +94,9 @@ const fits = (page, selector) => page.$eval(selector, (node) => {
   return width > 0 && left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight;
 });
 
+/** Whether a page keeps something from being dropped on it now. */
+const refuses = page => page.evaluate(() => ['dragover', 'drop'].map(type => !document.body.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true }))).join());
+
 /** @param {{ requests: string[], strip: string|null, slow: number }} front what stands before FlowBoard, see main */
 async function walk(page, view, address, front) {
   await page.evaluateOnNewDocument(() => { addEventListener('message', ({ data }) => { if (data?.ran) window.ran = true; }); });
@@ -201,7 +204,10 @@ async function walk(page, view, address, front) {
         assert.equal(await page.$('iframe'), null);
         assert.equal(await page.evaluate(() => window.ran), undefined, 'a script ran');
         assert.ok(await fits(page, '[data-modal]'), 'the dialog leaves the window');
+        // Nothing runs that something could be dragged out of (T-543-26).
+        assert.equal(await refuses(page), 'false,false', 'with the preview image open');
         await closeDialog(page);
+        assert.equal(await refuses(page), 'false,false', 'and closed');
         await (await card(page, 'no-image', '.design-prototype-line button')).click();
         await says(page, '[data-modal]', 'no preview image yet');
         await says(page, '[data-modal]', 'on a computer in Microsoft Edge');
@@ -302,8 +308,8 @@ async function main() {
       });
       await walk(page, 'dashboard', `${front.url}/?project=shots&topic=D-001`, front);
 
-      const dir = bundleDir();
-      if (!dir) { console.log('  skip - inside OpenClaw: not built (npm run build:plugin)'); return; }
+      const dir = bundleDir(r);
+      if (!dir) return;
       const behind = await start(base);
       const host = await pageHost(dir, behind.url, { headers: CONTROL_UI_HEADERS });
       open.push({ close: () => close(host) });

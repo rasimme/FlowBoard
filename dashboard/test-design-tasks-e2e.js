@@ -1150,10 +1150,9 @@ async function main() {
       await api('POST', '/projects/plain/tasks', { title: 'Plain task', description: 'x' });
       const other = await seed(api, projects, 'garden', external);
       const all = [{ view: 'dashboard', base, prefix: '', library: await seed(api, projects, 'library', external) }];
-      const dir = bundleDir();
+      const dir = bundleDir(r);
       const host = dir ? await pageHost(dir, base) : null;
       if (host) all.push({ view: 'Control UI page', base: `http://127.0.0.1:${host.address().port}`, prefix: 'p.', library: await seed(api, projects, 'archive-2', external) });
-      else console.log('  skip - Control UI page: not built (npm run build:plugin)');
       const open = async ({ view, base: at, prefix, theme }) => {
         const page = await first.browser().newPage();
         await page.setViewport(WIDE);

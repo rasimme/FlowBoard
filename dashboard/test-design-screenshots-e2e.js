@@ -1079,13 +1079,13 @@ async function main() {
     const result = await withDashboard(async ({ api, page: first, base }) => {
       const errors = [];
       const views = [{ view: 'dashboard', base, prefix: '', name: 'library' }];
-      const dir = bundleDir();
+      const dir = bundleDir(r);
       const host = dir ? await pageHost(dir, base) : null;
       if (host) {
         const at = `http://127.0.0.1:${host.address().port}`;
         views.push({ view: 'Control UI page', base: at, prefix: 'p.', name: 'archive' });
         views.push({ view: 'light Control UI page', base: at, prefix: 'p.', name: 'garden', theme: 'light' });
-      } else console.log('  skip - Control UI page: not built (npm run build:plugin)');
+      }
       try {
         for (const { view, name, ...where } of views) {
           const s = await seed(api, projects, name);
