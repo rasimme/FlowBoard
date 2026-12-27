@@ -143,6 +143,11 @@ function textsStayTrue() {
     says('design', /single places/i, never, /read it whole/i),
     saysInBlock('design', /HTML prototype/i, /\/prototypes/, /first image/i, /preview/i, /too large/i, /link the original/i),
     !/GET[^`]*\/prototypes/.test(read(rulePath('design'))));
+  // T-543-25: a .pen file has megabytes as well, and a topic is about single frames of it.
+  guard('design: of a .pen file only the named frame is read, and the image counts',
+    says('design', /\.pen/, /only a link/i, /frame at `?source`?/, never, /read it whole/i),
+    saysInBlock('design', /\.pen/, /differs/i, /image counts/i, /\bask\b/i, /missing/i, /say so/i),
+    saysInBlock('design', /\.pen/, /one per frame/i, /source:/, /page/, /\bid\b/, /date/));
   guard('design: addresses and fields are written so that they can be used as they are',
     says('design', /POST (?:…|\/api\/projects\/:name)\/tasks\/:id\/deviation\/screenshots/),
     says('design', /`?assignment\.parent\.design`?/));

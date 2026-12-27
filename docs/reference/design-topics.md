@@ -244,6 +244,7 @@ A sentence with a link and no colon before it is ordinary text. In the element o
 | `- shows: [Loan](#loan)` with an item nested in it | text | yes |
 | `- see [Loan](#loan) for more` | text | no |
 | `- source: [Manual](https://example.org)` | text | no |
+| ``- source: `app.pen`, page “Phone”, frame “Settings”, `q7XbT`, 2026-03-02`` | text | no |
 | `- file: [List](assets/D-002/loan-list.png)` | reference, `image` | no |
 | `- file: [Topic](D-001-members.md#member)` | reference, `file` | yes, a topic is linked as `D-001#member` |
 | `- file: ![List](assets/D-002/loan-list.png)` | text | yes |
@@ -287,6 +288,22 @@ What a volunteer fills in when a tool comes back.
 - Nothing is loaded from elsewhere: fonts, images and scripts have to be in the file. Storage and cookies are refused, links to other pages do nothing, forms are not sent and call no `submit`. Several screens in one file work with `#…` or with scripts.
 
 Where it runs, and why not everywhere, is in [ADR-0052](../adr/0052-prototypes-run-only-with-proven-isolation.md).
+
+### Frames of a `.pen` file
+
+A `.pen` file has several pages and a large canvas, and a topic is about single frames of it (T-543-25). So the topic gets an image of each frame that matters, one per screen or state, and below the image where it is from:
+
+```markdown
+### Settings, dark
+
+- file: [Settings, dark](assets/D-002/settings-dark.png)
+- source: `~/repos/app/design/app.pen`, page “Phone”, frame “Settings / Dark”, `q7XbT`, commit `1a2b3c4`
+```
+
+- The line names file, page, name and `id` of the frame, and the state of the file the image shows: a commit or a date. It is text, not a reference, so the file can lie anywhere, also in another repository or on a network drive. It stays where it is and is never copied to `design/`.
+- **Agents read only this frame**, for distances, colors and texts, never the whole file: `jq 'first(.. | objects | select(.id? == "q7XbT"))' app.pen`. A frame can be large as well; then ask for single properties.
+- The image counts. If the frame says something else, that is a question. If the file cannot be reached, the image is enough, and the agent says so.
+- FlowBoard does not show `.pen` files and does not notice when one changes. A new state gets a new image with a new file name and a new line.
 
 ### Places in the code
 

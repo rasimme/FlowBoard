@@ -64,6 +64,7 @@ The page has a fixed order, whatever the order in the file: Why, Screens, Behavi
 - Underlined names lead to that part, also in another topic.
 - Select an image to see it large. Images from the internet are named, not loaded.
 - An image marked **Prototype** opens a clickable draft, see [below](#try-a-prototype).
+- A line **source** below an image says which frame of which `.pen` file it shows, and from when. The image counts; FlowBoard does not notice when the file changes.
 - Markdown files of the project, in `design/`, `context/` and `specs/`, open under Files, with a way back. FlowBoard cannot show other HTML files, `.pen` files and places in the code: copy their path and open them in the program they belong to.
 - Below the goal are state, version and the date of the version. **Open file** shows the topic under Files, where you can [edit it](browse-and-edit-files.md#edit).
 
