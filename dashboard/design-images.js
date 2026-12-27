@@ -104,9 +104,9 @@ function imageEnd(bytes, mime) {
   return null;
 }
 
-const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+const digestOf = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 /** The checksum of an image; of the whole file while its end is not there. */
-const checksumOf = (bytes, mime) => sha256(bytes.subarray(0, imageEnd(bytes, mime) ?? bytes.length));
+const checksumOf = (bytes, mime) => digestOf(bytes.subarray(0, imageEnd(bytes, mime) ?? bytes.length));
 const stampOf = stat => `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
 
 // Runs at most `size` jobs at a time.
@@ -156,7 +156,7 @@ async function readImage(file, stamp) {
     // A file that is being written would give the checksum of half an image.
     if (stampOf(await handle.stat({ bigint: true })) !== stamp) return null;
     const end = imageEnd(bytes, mime);
-    return { size, mime, sha: sha256(bytes.subarray(0, end ?? size)), whole: end !== null };
+    return { size, mime, sha: digestOf(bytes.subarray(0, end ?? size)), whole: end !== null };
   } catch {
     return null;
   } finally {
@@ -414,7 +414,8 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
         length += bytesRead;
       }
       const bytes = buffer.subarray(0, length);
-      return { mime, size: length, contentBase64: bytes.toString('base64'), replaced: sha ? checksumOf(bytes, mime) !== sha : isReplaced(project, topic, relative, bytes, mime) };
+      const sha256 = checksumOf(bytes, mime);
+      return { mime, size: length, contentBase64: bytes.toString('base64'), sha256, replaced: sha ? sha256 !== sha : isReplaced(project, topic, relative, bytes, mime) };
     } catch (error) {
       if (error.details) throw error;
       console.warn('[design] image not read:', error.message);

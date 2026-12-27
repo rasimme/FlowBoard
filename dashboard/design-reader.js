@@ -57,16 +57,23 @@ const breathe = () => new Promise(resolve => setImmediate(resolve));
 const filesOf = parsed => parsed.elements.flatMap(element => element.references).filter(reference => reference.kind !== 'code');
 
 /**
- * The images in design/ a parsed text refers to: path → the title of the first element
- * that does (T-543-23). `kind` is `file` where only the content can say it is an image.
+ * The images in design/ a parsed text refers to: path → `{ title, kind, places }` (T-543-23).
+ * `kind` is `file` where only the content can say it is an image. `places` are the titles of
+ * the elements that do, without decisions; `title` is the first of them, or that of a decision.
  */
 function imagesShownIn(parsed) {
   const shown = new Map();
-  for (const { title, references } of parsed.elements) {
+  for (const { title, kind: elementKind, references } of parsed.elements) {
+    const inElement = new Set();
     for (const { kind, path: written } of references) {
       const file = kind === 'code' ? null : topicPath(written);
-      if (file === null || !isInDesign(file) || shown.has(file) || (kind === 'file' && /\.md$/i.test(file))) continue;
-      shown.set(file, { title, kind });
+      if (file === null || !isInDesign(file) || inElement.has(file) || (kind === 'file' && /\.md$/i.test(file))) continue;
+      inElement.add(file);
+      if (!shown.has(file)) shown.set(file, { title, kind, places: [] });
+      if (elementKind === 'decision') continue;
+      const image = shown.get(file);
+      if (!image.places.length) image.title = title;
+      image.places.push(title);
     }
   }
   return shown;

@@ -20,6 +20,29 @@ const listeners = new Set();
 const settled = new Set();
 const shown = new Map(); // id -> how many forms show it now
 
+// T-543-23: only an image somebody has seen takes the place of one of the design. Project,
+// topic and path of a screenshot -> the checksum of what is on screen, null if it cannot be shown.
+const seen = new Map();
+const imageId = (project, topic, path) => JSON.stringify([project, topic, path]);
+/** A screenshot is on screen now, or cannot be: then `sha256` is null. */
+export function sawImage(project, topic, path, sha256) {
+  const id = imageId(project, topic, path);
+  if (seen.has(id) && seen.get(id) === sha256) return;
+  seen.set(id, sha256);
+  listeners.forEach(listener => listener());
+}
+/** The point as somebody sees it: a screenshot that cannot be shown cannot be chosen. */
+export function asSeen(project, point) {
+  const { deviation, topic } = point;
+  if (!deviation?.screenshots?.some(({ path }) => seen.get(imageId(project, topic, path)) === null)) return point;
+  return { ...point, deviation: { ...deviation, screenshots: deviation.screenshots.map(shot => (seen.get(imageId(project, topic, shot.path)) === null ? { ...shot, usable: false } : shot)) } };
+}
+/** What is chosen, with the checksum of what was seen, undefined while it is not on screen yet. */
+const chosenNow = (project, point) => chosenImages(asSeen(project, point), answerOf(answerId(project, point)).images)
+  .map(({ of, path }) => ({ of, path, sha256: seen.get(imageId(project, point.topic, path)) }));
+/** Are there chosen screenshots nobody can have seen yet? */
+export const waitsForImages = (project, point) => chosenNow(project, point).some(({ sha256 }) => !sha256);
+
 export const answerId = (project, { topic, key }) => `${project}/${topic}/${key}`;
 
 /** Hears of every change of a form. */
@@ -141,6 +164,7 @@ function told(project, { about }, { kind, task, reopened, decision, images = [] 
 }
 
 const inOrder = images => JSON.stringify((images || []).map(({ of, path }) => [of, path]).sort());
+const inOrderAsSeen = images => JSON.stringify((images || []).map(({ of, path, sha256 }) => [of, path, sha256]).sort());
 
 const NOT_SAVED = 'Your answer was not saved';
 const SAID = { unknown: 'Nobody knows whether your answer was saved', first: 'Your last answer was not saved, and nobody knows whether an earlier one was', unfinished: 'Your answer is not finished yet' };
@@ -197,8 +221,9 @@ export async function sendAnswer(project, point, kind) {
   if (WITH_TEXT.has(kind) && isOutdated(form, point)) return;
   const text = WITH_TEXT.has(kind) ? typed.trim() : undefined;
   if (sending || text === '') return;
-  const chosen = kind === 'accept' ? chosenImages(point, form.images).map(({ of, path }) => ({ of, path })) : [];
-  await send(project, point, open.find(request => request.kind === kind && request.text === text && inOrder(request.images) === inOrder(chosen))
+  const chosen = kind === 'accept' ? chosenNow(project, point) : [];
+  if (chosen.some(({ sha256 }) => !sha256)) return;
+  await send(project, point, open.find(request => request.kind === kind && request.text === text && inOrderAsSeen(request.images) === inOrderAsSeen(chosen))
     || { kind, target: point.target, text, expectedRevision: point.revision ?? undefined, ...(chosen.length ? { images: chosen } : {}) });
 }
 

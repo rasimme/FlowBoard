@@ -191,16 +191,17 @@ const baseName = path => path.split('/').pop()
 const asDestination = path => path.split('/').map(part => encodeURIComponent(part).replace(/[()'*!~]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)).join('/')
 
 /**
- * The text in which the references for which `newPath` gives another path lead there.
+ * The text in which the references for which `newPath` gives another path lead there. A
+ * decision keeps its images: it says what was agreed when it was made.
  * The words of a link stay, unless they are the name of the old file.
  * @param {(path: string) => string|undefined} newPath by the path as it is written
  */
 export function withImages(parsed, content, newPath) {
   let result = ''
   let done = 0
-  for (const { path, name, title, from, to, words } of [...parsed.places.files].sort((a, b) => a.from - b.from)) {
+  for (const { path, name, title, from, to, words, inDecision } of [...parsed.places.files].sort((a, b) => a.from - b.from)) {
     const next = newPath(path)
-    if (next === undefined) continue
+    if (next === undefined || inDecision) continue
     const shown = name === baseName(path) ? plainInline(baseName(next)) : words
     const about = title === null ? '' : ` "${title.replace(/["\\&]/g, '\\$&')}"`
     result += `${content.slice(done, from)}[${shown}](${asDestination(next)}${about})`
@@ -215,9 +216,19 @@ export function withImages(parsed, content, newPath) {
  */
 export function onlyImages(before, after, newPath) {
   const nextOf = ({ kind, path }) => (kind === 'code' ? undefined : newPath(path))
-  const moves = element => element.references.some(reference => nextOf(reference) !== undefined)
-  // The words of such a link can be other ones, there and in the text.
-  const wordless = ({ text: _text, references, ...element }) => withoutPlace({ ...element, references: references.map(({ name: _name, ...reference }) => reference) })
+  const moves = element => element.kind !== 'decision' && element.references.some(reference => nextOf(reference) !== undefined)
+  // The words of such a link can be other ones. In the text it stands in an item that is
+  // also given as data, so the rest of the text has to be the same.
+  const beside = ({ text, listed }) => {
+    let rest = ''
+    let done = 0
+    for (const [from, to] of listed) {
+      rest += `${text.slice(done, from)}\0`
+      done = to
+    }
+    return rest + text.slice(done)
+  }
+  const wordless = ({ references, ...element }) => withoutPlace({ ...element, text: beside(element), references: references.map(({ name: _name, ...reference }) => reference) })
   const moved = element => ({ ...element, references: element.references.map(reference => ({ ...reference, ...(nextOf(reference) === undefined ? {} : { path: nextOf(reference), kind: 'image' }) })) })
   if (before.elements.length !== after.elements.length || !before.elements.some(moves)) return false
   if (!before.elements.every((element, i) => (moves(element)

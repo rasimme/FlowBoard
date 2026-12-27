@@ -459,7 +459,7 @@ export function parseTopic(text) {
   // T-543-17: where in `text` the points are that can be settled, and where a
   // section starts and ends, in UTF-16 units. For whoever changes the text. `files`
   // are the links of the references to files (T-543-23): `words` is what stands between
-  // the brackets.
+  // the brackets, `inDecision` whether the element is one.
   const skipped = text.length - body.length
   const points = Object.create(null)
   const spans = Object.create(null)
@@ -559,7 +559,7 @@ export function parseTopic(text) {
     const path = decodePercent(url.split('#')[0])
     if (!keep(target.references, { label, name, path, kind: IMAGE_PATH.test(path) ? 'image' : 'file', line })) return false
     const last = link.children[link.children.length - 1]
-    files.push({ path, name, title: link.title || null, from: startOf(link) + skipped, to: endOf(link) + skipped, words: body.slice(startOf(link) + 1, last ? endOf(last) : startOf(link) + 1) })
+    files.push({ path, name, title: link.title || null, from: startOf(link) + skipped, to: endOf(link) + skipped, inDecision: target.kind === 'decision', words: body.slice(startOf(link) + 1, last ? endOf(last) : startOf(link) + 1) })
     return true
   }
 

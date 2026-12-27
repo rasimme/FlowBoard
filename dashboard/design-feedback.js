@@ -158,6 +158,8 @@ function noteIn(message) {
  * @param {() => object[]} deps.tasks.databases the connections `comment` writes with
  * @param {(project: string, id: number) => object|null} [deps.tasks.deviation] an open
  *   one with all its screenshots
+ * @param {(project: string, topic: string, path: string) => string|null} [deps.tasks.screenshotChecksum]
+ *   that of the image reported first under this name
  * @param {object} [deps.screenshots] from createDesignScreenshots; without it none are taken
  * @param {object} [deps.limits] overrides for tests
  */
@@ -266,6 +268,8 @@ function createDesignFeedback({ versions, reader, projectFound, tasks, screensho
     ...(note ? quoted(note).map(line => `  ${defuseMarker(line)}`) : []),
   ]);
 
+  const checksumOf = (project, topic) => path => tasks.screenshotChecksum?.(project, topic, path) ?? null;
+
   // Looked at for this very result? The task can have changed meanwhile.
   function settleScreenshots(project, task, check, given, prepared, warn) {
     if (given === undefined || given === null) return [];
@@ -277,8 +281,9 @@ function createDesignFeedback({ versions, reader, projectFound, tasks, screensho
       warn(`design.screenshots could not be looked at. Add them while the question is open: ${requestFor(project, task.id)}.`);
       return [];
     }
-    prepared.warnings.forEach(warn);
-    return prepared.screenshots;
+    const { screenshots, warnings } = prepared.settle({ checksumOf: checksumOf(project, check.topic) });
+    warnings.forEach(warn);
+    return screenshots;
   }
 
   /** Note and question as text. A note is not trusted: every line is a quotation. */
@@ -409,20 +414,21 @@ function createDesignFeedback({ versions, reader, projectFound, tasks, screensho
 
     /**
      * T-543-23: add screenshots to the open deviation of a task, in whatever status it is.
-     * A file that is named again gets the image and the note it is named with now. The
-     * question stays the one there is. Rejects with a refusal if nothing could be added.
+     * A file that is named again gets the image of the design and the note it is named with
+     * now, and `warnings` say what they were. The question stays the one there is. Rejects with a refusal if nothing could be added.
      */
     async addScreenshots(project, taskId, given, agent) {
       const asked = () => tasks.openDeviations(project, taskId).map(({ id }) => tasks.deviation(project, id)).filter(Boolean).at(-1) || null;
       const none = () => refusal(409, 'NO_OPEN_DEVIATION', `${taskId} has no open deviation from a design topic: screenshots go with design.screenshots when it is completed with "deviates"`);
       const found = asked();
       if (!found) throw none();
-      const { screenshots, warnings } = await shots.look(project, found.topic, found.version, given);
-      if (!screenshots.length) throw refusal(400, 'SCREENSHOTS_NOT_USED', warnings[0] || 'screenshots (a list of { path, of, note }) is required', { warnings });
-      // It took a moment: the question can be answered by now.
+      const { settle } = await shots.look(project, found.topic, found.version, given);
+      // It took a moment: the question can be answered by now, or have other screenshots.
       const open = asked();
       if (open?.id !== found.id) throw none();
-      const news = screenshots.filter(shot => !open.screenshots.some(known => JSON.stringify(known) === JSON.stringify(shot)));
+      const { screenshots, warnings } = settle({ known: open.screenshots, checksumOf: checksumOf(project, open.topic) });
+      if (!screenshots.length) throw refusal(400, 'SCREENSHOTS_NOT_USED', warnings[0] || 'screenshots (a list of { path, of, note }) is required', { warnings });
+      const news = screenshots.filter(({ path, of, note }) => !open.screenshots.some(known => known.path === path && known.of === of && known.note === note));
       const room = SCREENSHOT_LIMITS.screenshots - open.screenshots.length;
       const added = news.filter(({ path }) => !open.screenshots.some(known => known.path === path)).slice(Math.max(0, room));
       if (added.length) {

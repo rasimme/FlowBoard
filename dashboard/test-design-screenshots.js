@@ -10,6 +10,7 @@
  */
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -59,9 +60,16 @@ One tool, one member.
 ### Counter only
 
 2026-03-02, library team. No loans by mail.
+
+### This drawing
+
+2026-03-03, library team. We chose this one.
+
+- drawing: [list.png](assets/D-001/list.png)
 `;
 const RED = png({ color: [200, 40, 40] });
 const BLUE = png({ color: [40, 40, 200] });
+const sha256 = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const GREEN = png({ color: [40, 160, 40], width: 30, height: 90 });
 const preload = pathToFileURL(path.join(__dirname, 'test-support', 'hzl-fault-preload.mjs')).href;
 
@@ -101,7 +109,9 @@ async function withProject(fn, { restartFrom, faultFile } = {}) {
       deviations: async () => (await app.topic()).deviations,
       deviation: async question => (await app.deviations()).find(({ id }) => id === question),
       send: body => api('POST', '/projects/p/design/D-001/answers', body),
-      accept: async (question, images, more = {}) => app.send({ kind: 'accept', target: question, expectedRevision: (await app.topic()).revision, ...(images ? { images } : {}), ...more }),
+      accept: async (question, images, more = {}) => app.send({ kind: 'accept', target: question, expectedRevision: (await app.topic()).revision, ...(images ? { images: Array.isArray(images) ? app.seen(images) : images } : {}), ...more }),
+      // What a dialog sends: the checksum of the file as it is, unless a test says another one.
+      seen: images => images.map(image => (image?.path && image.sha256 === undefined && fs.existsSync(path.join(design, image.path)) ? { ...image, sha256: sha256(fs.readFileSync(path.join(design, image.path))) } : image)),
       // Everything as at the beginning: one version more, no task and no screenshot.
       fresh: async () => {
         for (const { id } of (await ok('GET', tasks)).tasks) await ok('PUT', `${tasks}/${id}`, { trashedAt: new Date().toISOString() });
@@ -140,8 +150,8 @@ async function sending() {
       ]);
       assert.deepEqual(warnings, []);
       assert.deepEqual((await deviation(question)).screenshots, [
-        { path: a, of: LIST, title: 'List', note: 'Names come first: they are looked for most.', changed: false, usable: true },
-        { path: b, of: PAGE, title: 'Page of a loan', note: 'One column.', changed: false, usable: true },
+        { path: a, of: LIST, title: 'List', note: 'Names come first: they are looked for most.', agent: AGENT, changed: false, places: ['List', 'Loan'], usable: true },
+        { path: b, of: PAGE, title: 'Page of a loan', note: 'One column.', agent: AGENT, changed: false, places: ['Page of a loan'], usable: true },
       ]);
       const { topics: [listed] } = await ok('GET', '/projects/p/design');
       assert.deepEqual(listed.deviations, (await app.topic()).deviations, 'the list says the same');
@@ -207,9 +217,16 @@ async function sending() {
       assert.equal((await task(id)).status, 'done');
       const again = await add(id, [{ path: late, of: LIST, note: 'Sent later.' }]);
       assert.equal(again.body.repeated, true);
-      await add(id, [{ path: late, of: PAGE, note: 'It is the page.' }]);
-      const [{ screenshots }, ...others] = await app.deviations();
-      assert.deepEqual([screenshots.map(({ of, note }) => [of, note]), others], [[[PAGE, 'It is the page.']], []], 'named again, it is corrected');
+      const { body: corrected } = await add(id, [{ path: late, of: PAGE, note: 'It is the page.' }], 'other-agent');
+      assert.equal(corrected.warnings.length, 2);
+      has(corrected.warnings, /belonged to .*list\.png.* before, from .*worker.*, and belongs to .*loan page\.png.* now/);
+      has(corrected.warnings, /^The note of .*late\.png.* was replaced\. Before, from .*worker.*, it was: Sent later\.$/);
+      const kept = await add(id, [{ path: late }]);
+      assert.deepEqual([kept.body.repeated, kept.body.warnings], [true, []], 'what is not said again stays');
+      const wrong = await add(id, [{ path: late, of: 'assets/D-001/nothing.png' }]);
+      has(wrong.body.warnings, /nothing\.png.* is no image of version .* stays beside .*loan page\.png/);
+      const [{ agent, screenshots }, ...others] = await app.deviations();
+      assert.deepEqual([agent, screenshots.map(shot => [shot.of, shot.note, shot.agent]), others], [AGENT, [[PAGE, 'It is the page.', 'other-agent']], []], 'named again, it is corrected, and it says by whom');
       const said = await comments(id);
       assert.deepEqual([said.filter(({ kind }) => kind === 'question').length, said.filter(({ message }) => /^Screenshots of what was built/.test(message)).length], [1, 2]);
       assert.equal((await ok('GET', '/projects/p/questions')).questions.length, 1);
@@ -227,6 +244,32 @@ async function sending() {
       const late = await add(id, [{ path: shot, of: LIST, note: 'x' }]);
       assert.deepEqual([late.status, late.body.code], [409, 'NO_OPEN_DEVIATION']);
     });
+    await check('a name stands for one image: with another one it is not accepted, neither later nor with a new completion', async () => {
+      await fresh();
+      const shot = await upload('one-image.png');
+      const { id, question, version } = await deviate([{ path: shot, of: LIST, note: 'x' }]);
+      fs.writeFileSync(path.join(app.design, shot), GREEN);
+      const again = await add(id, [{ path: shot, of: LIST, note: 'x' }], 'stranger');
+      assert.deepEqual([again.status, again.body.code], [400, 'SCREENSHOTS_NOT_USED']);
+      assert.match(again.body.error, /another image was reported under this name before, and a name stands for one image\. Upload the new one under a new name/);
+      const [{ screenshots: [still] }] = await app.deviations();
+      assert.deepEqual([still.usable, still.agent, (await image(shot)).body.replaced], [false, AGENT, true]);
+      const other = await upload('one-image-new.png', GREEN);
+      const both = await add(id, [{ path: shot, of: LIST, note: 'x' }, { path: other, of: LIST, note: 'y' }]);
+      assert.deepEqual([both.status, both.body.warnings.length, both.body.screenshots.map(({ path: file }) => file)], [200, 1, [shot, other]]);
+      // Completed again while the question is open, and once more when the name is on no open question any more.
+      for (const status of ['open', 'settled']) {
+        await ok('PUT', `${tasks}/${id}`, { status: 'in-progress' });
+        await act(id, 'claim');
+        const done = await act(id, 'complete', { design: { result: 'deviates', version, note: 'Again.', screenshots: [{ path: shot, of: LIST, note: 'x' }] } });
+        has(done.warnings, /another image was reported under this name before/);
+        assert.notEqual(done.question.id, question);
+        assert.deepEqual([done.task.status, (await deviation(done.question.id)).screenshots], ['review', []], status);
+      }
+      assert.equal((await add(id, [{ path: shot, of: LIST, note: 'x' }])).status, 400);
+      fs.writeFileSync(path.join(app.design, shot), BLUE);
+      assert.equal((await add(id, [{ path: shot, of: LIST, note: 'x' }])).status, 200, 'the image it stood for is welcome');
+    });
     await check('up to 20 of them, and none gets lost without a word', async () => {
       const { id, question } = await deviate(undefined);
       const paths = [];
@@ -242,9 +285,12 @@ async function sending() {
       await fresh();
       const shot = await upload('shown.png');
       assert.equal((await image(shot)).body.code, 'ASSET_NOT_FOUND', 'uploaded alone is not enough');
+      const { id: other } = await ok('POST', '/projects/p/design', { title: 'Members', goal: 'Who may borrow.' });
+      const elsewhere = async () => (await app.api('GET', `/projects/p/design/${other}/assets?path=${encodeURIComponent(shot)}`)).body.code;
       const { question } = await deviate([{ path: shot, of: 'secret.png', note: 'x' }]);
       const shown = await image(shot);
-      assert.deepEqual([shown.status, shown.body.mime, shown.body.replaced, shown.body.contentBase64], [200, 'image/png', false, BLUE.toString('base64')]);
+      assert.deepEqual([shown.status, shown.body.mime, shown.body.replaced, shown.body.contentBase64, shown.body.sha256], [200, 'image/png', false, BLUE.toString('base64'), sha256(BLUE)]);
+      assert.equal(await elsewhere(), 'ASSET_NOT_FOUND', 'and only by the topic of the deviation');
       assert.equal((await image('secret.png')).body.code, 'ASSET_NOT_FOUND', 'naming an image as `of` opens nothing');
       fs.writeFileSync(path.join(app.design, shot), GREEN);
       assert.equal((await image(shot)).body.replaced, true);
@@ -266,7 +312,7 @@ async function sending() {
       const { revision, content } = await app.topic();
       await ok('PUT', '/projects/p/design/D-001', { content: content.replaceAll('assets/D-001/list.png', newer), expectedRevision: revision });
       const [{ screenshots: [seen] }] = await app.deviations();
-      assert.deepEqual([seen.of, seen.title, seen.changed, seen.usable], [LIST, 'List', true, false]);
+      assert.deepEqual([seen.of, seen.title, seen.changed, seen.places, seen.usable], [LIST, 'List', true, [], false]);
       assert.equal((await image(LIST)).body.contentBase64, RED.toString('base64'));
       const refused = await app.accept(question, [{ of: LIST, path: shot }]);
       assert.deepEqual([refused.status, refused.body.code], [409, 'SCREENSHOT_NOT_USABLE']);
@@ -298,7 +344,7 @@ async function taking() {
       assert.equal(`${head}\n`, swapped(LIST, shot)(LOANS));
       assert.match(decision, new RegExp(`### Accepted as built in ${id}: Lend a tool\\n\\n\\d{4}-\\d\\d-\\d\\d, user\\. What ${id} built counts`));
       const page = await topic();
-      assert.deepEqual([page.version, page.deviations, page.images.map(entry => entry.path), page.warnings], [version + 1, [], [shot, PAGE], []]);
+      assert.deepEqual([page.version, page.deviations, page.images.map(entry => entry.path), page.warnings], [version + 1, [], [shot, PAGE, LIST], []]);
       assert.equal(fs.readFileSync(path.join(app.design, LIST)).equals(RED), true, 'the old file stays');
       const old = await topic(`?version=${version}`);
       assert.deepEqual([old.content, old.images.map(entry => [entry.path, entry.replaced])], [LOANS, [[LIST, false], [PAGE, null]]]);
@@ -308,6 +354,42 @@ async function taking() {
       const said = (await comments(id)).filter(({ kind }) => kind === 'answer');
       assert.equal(said.length, 1);
       assert.ok(said[0].message.includes(`In the place of the image ${LIST} it has the screenshot ${shot}.`));
+    });
+    await check('decisions keep the image they were made about, and if only they show it there is nothing to take', async () => {
+      await fresh();
+      const shot = await upload('kept-decision.png');
+      const { question } = await deviate([{ path: shot, of: LIST, note: 'x' }]);
+      assert.equal((await accept(question, [{ of: LIST, path: shot }])).status, 200);
+      assert.ok(text().includes('We chose this one.\n\n- drawing: [list.png](assets/D-001/list.png)\n'), text());
+      const page = await topic();
+      const imagesOf = wanted => page.elements.find(({ id }) => id === wanted).references.map(reference => reference.path);
+      assert.deepEqual([imagesOf('list'), imagesOf('loan'), imagesOf('this-drawing')], [[shot], [shot], [LIST]]);
+      // The next result is compared with the image that only the decision shows now.
+      const { question: next } = await deviate([{ path: await upload('kept-decision-2.png', GREEN), of: LIST, note: 'x' }]);
+      const [{ screenshots: [seen] }] = await app.deviations();
+      assert.deepEqual([seen.title, seen.changed, seen.places, seen.usable], ['This drawing', false, [], false]);
+      const refused = await accept(next, [{ of: LIST, path: seen.path }]);
+      assert.deepEqual([refused.status, refused.body.code], [409, 'SCREENSHOT_NOT_USABLE']);
+      assert.match(refused.body.error, /Only decisions of the topic still show the image/);
+    });
+    await check('nothing but the links may be different: every other difference is noticed', async () => {
+      const [{ parseTopic }, { onlyImages, withImages }] = await Promise.all([import('./design-format.mjs'), import('./design-entries.mjs')]);
+      const whole = `${LOANS}\n## Assumptions\n\n- 2026-03-10, planner: One each.\n`;
+      const newPath = written => ({ [LIST]: 'assets/D-001/x.png', [`./${LIST}`]: 'assets/D-001/x.png' })[written];
+      const before = parseTopic(whole);
+      const swappedText = withImages(before, whole, newPath);
+      const says = changed => onlyImages(before, parseTopic(changed), newPath);
+      assert.equal(says(swappedText), true);
+      for (const [from, to] of [
+        ['# Loans', '# Loan'], ['which tool is out', 'which tool is in'], ['## Decisions', '## Limits'], ['### Counter only', '### Counter'],
+        ['No loans by mail', 'Loans by mail'], ['One tool, one member', 'Two tools'], ['One each', 'Two each'], ['[Loan](#loan)', '[Loan](#list)'],
+        ['screens/loan page.png', 'screens/other.png'], ['- drawing: [x.png](assets/D-001/x.png)', ''], ['- drawing: [list.png]', '- picture: [list.png]'],
+        ['We chose this one.\n\n- drawing: [list.png](assets/D-001/list.png)', 'We chose this one.\n\n- drawing: [x.png](assets/D-001/x.png)'], ['One tool', '![a](b.png) One tool'],
+      ]) {
+        assert.ok(swappedText.includes(from), from);
+        assert.equal(says(swappedText.replace(from, to)), false, `${from} -> ${to}`);
+      }
+      assert.equal(says(whole), false, 'nothing was replaced');
     });
     await check('without a choice it is what it was: only the decision', async () => {
       await fresh();
@@ -329,7 +411,7 @@ async function taking() {
       const answer = await accept(question, [{ of: PAGE, path: odd }, { of: LIST, path: shot }]);
       assert.equal(answer.status, 200, JSON.stringify(answer.body));
       assert.ok(text().includes('- file: [the page, *drawn*](assets/D-001/page%20%2850%25%29%20%C3%A9.png "As agreed")'), text());
-      assert.deepEqual((await topic()).images.map(entry => entry.path), [shot, odd]);
+      assert.deepEqual((await topic()).images.map(entry => entry.path), [shot, odd, LIST]);
     });
     await check('CRLF, a byte order mark and everything beside the link stay as they are', async () => {
       await fresh();
@@ -346,10 +428,11 @@ async function taking() {
       const [shot, other] = [await upload('sense.png'), await upload('else.png')];
       const { question } = await deviate([{ path: shot, of: LIST, note: 'x' }]);
       const before = text();
-      const pair = { of: LIST, path: shot };
+      const pair = { of: LIST, path: shot, sha256: sha256(BLUE) };
       for (const [images, status, code] of [
         ['x', 400, 'ANSWER_INVALID'], [[null], 400, 'ANSWER_INVALID'], [[{ of: LIST }], 400, 'ANSWER_INVALID'], [[pair, { of: LIST, path: other }], 400, 'ANSWER_INVALID'],
-        [[{ of: LIST, path: other }], 409, 'SCREENSHOT_NOT_USABLE'], [[{ of: PAGE, path: shot }], 409, 'SCREENSHOT_NOT_USABLE'], [[{ of: LIST, path: '../../x.png' }], 409, 'SCREENSHOT_NOT_USABLE'],
+        [[{ of: LIST, path: other }], 409, 'SCREENSHOT_NOT_USABLE'], [[{ of: PAGE, path: shot }], 409, 'SCREENSHOT_NOT_USABLE'], [[{ of: LIST, path: '../../x.png', sha256: sha256(BLUE) }], 409, 'SCREENSHOT_NOT_USABLE'],
+        [[{ of: LIST, path: shot, sha256: '' }], 400, 'ANSWER_INVALID'], [[{ of: LIST, path: shot, sha256: sha256(GREEN) }], 409, 'SCREENSHOT_NOT_USABLE'],
       ]) {
         const answer = await accept(question, images);
         assert.deepEqual([answer.status, answer.body.code], [status, code], JSON.stringify(images));
@@ -376,13 +459,14 @@ async function once() {
     await check('sent again, also at the same time and with the old revision, nothing is entered twice', async () => {
       const shot = await upload('again.png');
       const { question } = await deviate([{ path: shot, of: LIST, note: 'x' }]);
-      const request = { kind: 'accept', target: question, expectedRevision: (await topic()).revision, images: [{ of: LIST, path: shot }] };
+      const images = [{ of: LIST, path: shot }];
+      const request = { kind: 'accept', target: question, expectedRevision: (await topic()).revision, images: app.seen(images) };
       const answers = await Promise.all([send(request), send(request), send(request)]);
-      assert.deepEqual(answers.map(({ status, body }) => [status, body.images, body.warnings]), Array(3).fill([200, request.images, []]));
+      assert.deepEqual(answers.map(({ status, body }) => [status, body.images, body.warnings]), Array(3).fill([200, images, []]));
       assert.equal(new Set(answers.map(({ body }) => body.version)).size, 1);
       assert.deepEqual([count(/### Accepted as built/g), count(/again\.png\)/g)], [1, 2], 'one decision, and the two references of the old image');
       const asked = await send({ ...request, ask: true });
-      assert.deepEqual([asked.status, asked.body.images], [200, request.images]);
+      assert.deepEqual([asked.status, asked.body.images], [200, images]);
     });
     await check('two windows: the first choice counts, and the second one is told so', async () => {
       await fresh();
@@ -405,10 +489,10 @@ async function once() {
       const { question } = await deviate([{ path: shot, of: LIST, note: 'x' }]);
       const { revision } = await topic();
       fs.writeFileSync(app.file, `${LOANS}\nOne more line.\n`);
-      const answer = await send({ kind: 'accept', target: question, expectedRevision: revision, images: [{ of: LIST, path: shot }] });
+      const answer = await send({ kind: 'accept', target: question, expectedRevision: revision, images: app.seen([{ of: LIST, path: shot }]) });
       assert.deepEqual([answer.status, answer.body.code], [409, 'TOPIC_REVISION_CONFLICT']);
       assert.equal(text(), `${LOANS}\nOne more line.\n`);
-      const asked = await send({ kind: 'accept', target: question, images: [{ of: LIST, path: shot }], ask: true });
+      const asked = await send({ kind: 'accept', target: question, images: app.seen([{ of: LIST, path: shot }]), ask: true });
       assert.equal(asked.body.code, 'NOT_ENTERED');
     });
     await check('a table of answers from before is extended, and its answers still count', async () => {
@@ -530,6 +614,7 @@ async function keeping() {
       const copy = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'flowboard-shot-restart-'));
       fs.cpSync(path.dirname(app.projectsDir), copy, { recursive: true });
       const before = await deviation(question);
+      assert.deepEqual(before.screenshots?.map(({ path: file, agent }) => [file, agent]), [['assets/D-001/kept.png', AGENT], ['assets/D-001/kept-later.png', AGENT]]);
       try {
         await withProject(async next => assert.deepEqual(await next.deviation(question), before), { restartFrom: copy });
       } finally { fs.rmSync(copy, { recursive: true, force: true }); }

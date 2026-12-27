@@ -13,6 +13,8 @@
  * T-543-23: with a deviation that is accepted, screenshots can take the place of images
  * of the design. The references lead to them then, in the same text and the same step as
  * the decision; no image file is changed. Which ones were taken is kept with the request.
+ * Decisions keep the images they have. The request says by checksum which image was on
+ * screen, and no other one is taken.
  *
  * Sending a task back changes no file. The task is opened first and the answer with
  * the reason written after it, without anything in between. Should only the second
@@ -68,6 +70,7 @@ function createTable(db) {
 
 // Which images were asked for, or taken, in an order of their own.
 const inOrder = images => images.map(({ of, path }) => ({ of, path })).sort((a, b) => (a.of < b.of ? -1 : 1));
+const seenOf = images => new Map(images.map(({ path, sha256 }) => [path, sha256]));
 const sameImages = (a, b) => JSON.stringify(inOrder(a)) === JSON.stringify(inOrder(b));
 
 const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
@@ -157,18 +160,21 @@ function createDesignAnswers({ reader, versions, writer, screenshots, tasks, now
    * The text in which the chosen screenshots take the place of images of the design, and
    * what it says: `{ content, parsed }`. All of them or none.
    */
-  async function exchange(project, topic, { content, parsed, deadline }, chosen, shots) {
+  async function exchange(project, topic, { content, parsed, deadline }, chosen, seen, shots) {
     const unusable = why => refusal(409, 'SCREENSHOT_NOT_USABLE', `${why}. Nothing was changed; look at the screenshots again`);
     const next = new Map(chosen.map(({ of, path }) => [of, path]));
     const newPath = written => next.get(topicPath(written) ?? '');
-    const inText = new Set(parsed.places.files.map(({ path }) => topicPath(path)));
+    const shownIn = files => new Set(files.map(({ path }) => topicPath(path)));
+    const [anywhere, inText] = [shownIn(parsed.places.files), shownIn(parsed.places.files.filter(({ inDecision }) => !inDecision))];
     for (const { of, path } of chosen) {
       const shot = shots.find(known => known.path === path && known.of === of);
       if (!shot) throw unusable(`${path} is no screenshot of this deviation for the image ${of}, or not any more`);
-      if (!inText.has(of)) throw unusable(`The topic does not show the image ${of} any more`);
+      if (!anywhere.has(of)) throw unusable(`The topic does not show the image ${of} any more`);
+      if (!inText.has(of)) throw unusable(`Only decisions of the topic still show the image ${of}, and they keep it`);
       const { problem, sha } = await screenshots.examine(project, path);
       if (problem) throw unusable(`The screenshot ${path} cannot be used: ${problem}`);
       if (shot.sha && sha !== shot.sha) throw unusable(`The file ${path} was replaced since the agent sent it`);
+      if (sha !== seen.get(path)) throw unusable(`The file ${path} is not the image that was on screen`);
     }
     const { withImages, onlyImages } = await entries();
     const text = withImages(parsed, content, newPath);
@@ -193,7 +199,7 @@ function createDesignAnswers({ reader, versions, writer, screenshots, tasks, now
       throw refusal(409, 'TOPIC_NOT_TEXT', 'The file is not valid UTF-8, so FlowBoard cannot change it without changing the rest. Correct it first');
     }
     if (state.bytes.length > TOPIC_MAX_BYTES) throw refusal(413, TOO_LARGE.code, TOO_LARGE.message);
-    if (answer.images?.length) ({ content, parsed } = await exchange(project, topic, { content, parsed, deadline }, answer.images, answer.screenshots));
+    if (answer.images?.length) ({ content, parsed } = await exchange(project, topic, { content, parsed, deadline }, answer.images, answer.seen, answer.screenshots));
     const entry = entryFor(parsed, content, { ...answer, date: new Date(now()).toISOString().slice(0, 10) }, /\r\n|\n|\r/.exec(content)?.[0]);
     if (!entry) throw refusal(404, 'POINT_NOT_FOUND', 'This point is not in the topic any more; read it again');
     for (const text of textsWith(parsed, content, entry)) {
@@ -277,7 +283,7 @@ function createDesignAnswers({ reader, versions, writer, screenshots, tasks, now
     return { ...answer, images: taken, warnings: [...answer.warnings, ...other] };
   }
 
-  async function accept(project, topicId, { target, expectedRevision, ask, images }) {
+  async function accept(project, topicId, { target, expectedRevision, ask, images, seen }) {
     const { deviation, design } = questionFor(project, topicId, { kind: 'accept', target });
     if (!deviation) {
       const { parsed, state } = await read(project, topicId);
@@ -287,6 +293,7 @@ function createDesignAnswers({ reader, versions, writer, screenshots, tasks, now
     const entered = await enter(project, topicId, requestOf(target), {
       kind: 'accept',
       images,
+      seen,
       screenshots: deviation.screenshots,
       deviation: { task: task.sharesId ? null : task.id, title: task.title, version, element: scope === 'task' ? element : null, note: report },
     }, { expectedRevision, ask }, () => questionFor(project, topicId, { kind: 'accept', target }));
@@ -358,7 +365,7 @@ function createDesignAnswers({ reader, versions, writer, screenshots, tasks, now
 
   // --- Requests ---------------------------------------------------------------
   const areImages = value => Array.isArray(value) && value.length <= IMAGES_MAX
-    && value.every(entry => entry && ['of', 'path'].every(name => typeof entry[name] === 'string' && entry[name] !== '') && entry.of !== entry.path)
+    && value.every(entry => entry && ['of', 'path'].every(name => typeof entry[name] === 'string' && entry[name] !== '') && entry.of !== entry.path && /^[0-9a-f]{64}$/.test(entry.sha256))
     && ['of', 'path'].every(name => new Set(value.map(entry => entry[name])).size === value.length);
 
   async function understand(body) {
@@ -369,11 +376,11 @@ function createDesignAnswers({ reader, versions, writer, screenshots, tasks, now
       throw invalid('ANSWER_INVALID', onTask ? 'target must be the id of a deviation, a number' : 'target must be the id of a question or an assumption');
     }
     if (typeof ask !== 'boolean') throw invalid('ANSWER_INVALID', 'ask must be true or false');
-    if (images !== null && !areImages(images)) throw invalid('ANSWER_INVALID', `images must be a list of up to ${IMAGES_MAX} { of, path }: the image of the design, each named once, and the screenshot that takes its place`);
+    if (images !== null && !areImages(images)) throw invalid('ANSWER_INVALID', `images must be a list of up to ${IMAGES_MAX} { of, path, sha256 }: the image of the design, each named once, the screenshot that takes its place, and the checksum GET …/assets gave for the one that was looked at`);
     if (images?.length && kind !== 'accept') throw invalid('ANSWER_INVALID', `${kind} takes no images; they would be lost`);
     if (!needsText) {
       if (text !== undefined && text !== null && text !== '') throw invalid('ANSWER_INVALID', `${kind} takes no text; it would be lost`);
-      return { kind, target, expectedRevision, ask, images: inOrder(images || []) };
+      return { kind, target, expectedRevision, ask, images: inOrder(images || []), seen: seenOf(images || []) };
     }
     const { saysSomething } = await entries();
     if (!saysSomething(text)) throw invalid('ANSWER_TEXT_REQUIRED', `text is required: ${kind === 'reopen' ? 'the reason, for whoever works on the task next' : 'what was decided'}`);

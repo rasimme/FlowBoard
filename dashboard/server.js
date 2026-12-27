@@ -4065,6 +4065,7 @@ const designFeedback = createDesignFeedback({
     get: (project, id) => hzlService.getTask(project, id, { includeArchived: true }),
     openDeviations: hzlService.getOpenDeviations,
     deviation: hzlService.designDeviations.find,
+    screenshotChecksum: hzlService.designDeviations.checksumOf,
     unasked: hzlService.getUnaskedDeviations,
     isSaved: hzlService.isCommentSaved,
     comments: hzlService.getComments,

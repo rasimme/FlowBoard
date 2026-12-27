@@ -5,12 +5,12 @@ import MarkdownPreview from '../MarkdownPreview.jsx';
 import Modal from '../Modal.jsx';
 import ScrollArea from '../ScrollArea.jsx';
 import Textarea from '../Textarea.jsx';
-import { answerId, answerNewText, answerOf, askAgain, closeAnswer, dropAnswer, isOutdated, leftAnswers, onAnswers, onSettled, openAnswer, sendAnswer, showAnswer, startOver, typeAnswer } from '../../utils/designAnswers.mjs';
+import { answerId, answerNewText, answerOf, askAgain, closeAnswer, dropAnswer, isOutdated, leftAnswers, onAnswers, onSettled, openAnswer, sendAnswer, showAnswer, startOver, typeAnswer, waitsForImages } from '../../utils/designAnswers.mjs';
 import { imagesSentence, limitOf, reportedBy, topicsOf } from '../../utils/designPoints.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
 import { copyText } from '../../utils/clipboard.js';
 import { showToast } from '../../utils/toast.js';
-import Comparisons, { NoScreenshot } from './Comparison.jsx';
+import Comparisons, { NoScreenshot, useSeen } from './Comparison.jsx';
 
 /** Which topic some points are about, said wherever one is shown outside its topic. */
 export function OfTopic({ points, onOpen, children }) {
@@ -73,6 +73,8 @@ export function PointForm({ project, point, open = null, gone = false }) {
   const form = useAnswer(id);
   const { kind: chosen, text, open: unknown, sending, problem, images } = form;
   const waiting = Boolean(sending);
+  const taken = imagesSentence(useSeen(project, point), images);
+  const loading = useSyncExternalStore(onAnswers, () => waitsForImages(project, point));
   const outdated = !gone && !waiting && isOutdated(form, point);
   const kind = FIELDS[chosen] ? chosen : open;
   const fieldId = useId();
@@ -126,7 +128,7 @@ export function PointForm({ project, point, open = null, gone = false }) {
     <div className="design-point-form" data-point={point.key}>
       {(!kind || what === 'deviation' || what === 'assumption') && !(open && kind === open) && (
         <div className="design-actions" ref={actionsRef}>
-          {what === 'deviation' && accept && <Button {...outline} title="Enter what was built as a decision of this topic" onClick={() => direct('accept')}>{sending === 'accept' ? 'Saving…' : 'Update design'}</Button>}
+          {what === 'deviation' && accept && <Button {...outline} disabled={outline.disabled || loading} title="Enter what was built as a decision of this topic" onClick={() => direct('accept')}>{sending === 'accept' ? 'Saving…' : 'Update design'}</Button>}
           {what === 'deviation' && reopen && <Button {...outline} aria-expanded={kind === 'reopen'} onClick={() => choose('reopen')}>{working ? 'Keep design' : 'Keep design, reopen task'}</Button>}
           {what === 'assumption' && <Button {...outline} onClick={() => direct('confirm')}>{sending === 'confirm' ? 'Saving…' : 'Confirm'}</Button>}
           {what === 'assumption' && <Button {...outline} aria-expanded={kind === 'decide'} onClick={() => choose('decide')}>Decide differently</Button>}
@@ -135,10 +137,11 @@ export function PointForm({ project, point, open = null, gone = false }) {
       )}
       {what === 'deviation' && !gone && (
         <ul className="design-answers">
-          {accept && <li><strong>Update design</strong>: what the task built becomes a decision in the topic, the rest of its text stays as it is for now.{imagesSentence(point, images) && ` ${imagesSentence(point, images)}`}</li>}
+          {accept && <li><strong>Update design</strong>: what the task built becomes a decision in the topic, the rest of its text stays as it is for now.{taken && ` ${taken}`}</li>}
           {reopen && <li><strong>Keep design</strong>: {working ? 'whoever works on the task gets your reason.' : 'the task goes back to work with your reason.'}</li>}
         </ul>
       )}
+      {what === 'deviation' && accept && !gone && loading && <p className="design-hint" role="status">The screenshots are still loading. You can update the design once you see them, or take their marks away.</p>}
       {what === 'deviation' && limitOf(point) && <p className="design-hint">{limitOf(point)}</p>}
       {what === 'deviation' && reopen && working && <p className="design-hint">{deviation.task.sharesId ? 'The task' : deviation.task.id} is open again already.</p>}
       {problem && !gone && !(outdated && problem.type === 'changed') && (

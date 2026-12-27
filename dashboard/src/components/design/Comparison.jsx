@@ -1,8 +1,8 @@
-import { useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Maximize2 } from 'lucide-react';
 import Checkbox from '../Checkbox.jsx';
 import { useDesignImage } from '../../hooks/useDesignImage.js';
-import { answerId, answerOf, chooseImage, onAnswers } from '../../utils/designAnswers.mjs';
+import { answerId, answerOf, asSeen, chooseImage, onAnswers, sawImage } from '../../utils/designAnswers.mjs';
 import { chosenImages } from '../../utils/designPoints.mjs';
 import { ImageDialog, isLong, SideSwitch, useNear } from './TopicImage.jsx';
 
@@ -10,12 +10,14 @@ const DESIGN = 0;
 const BUILT = 1;
 
 /** One of the two images. Only the server's words and the names of files say what is wrong with it. */
-function Side({ project, topic, side, near, isShown, onOpen, onRatio }) {
+function Side({ project, topic, side, near, isShown, onOpen, onRatio, onSeen }) {
   const { label, path, name, gone } = side;
-  const { src, replaced, problem, onDamaged } = useDesignImage(project, { topic, path, size: null, replaced: null }, near);
+  const { src, replaced, sha256, problem, onDamaged } = useDesignImage(project, { topic, path, size: null, replaced: null }, near);
   const [long, setLong] = useState(false);
   const lost = Boolean(gone && src && replaced);
   const file = path.split('/').pop();
+  // One that cannot be shown, or is not the one that was sent, is nothing to choose.
+  useEffect(() => { if (problem || (src && replaced)) onSeen?.(null); }, [problem, src, replaced]);
   return (
     <figure className={`design-compare-side${isShown ? ' is-shown' : ''}`} data-side={gone ? 'design' : 'built'}>
       <figcaption>{label}</figcaption>
@@ -25,7 +27,7 @@ function Side({ project, topic, side, near, isShown, onOpen, onRatio }) {
             <img
               src={src}
               alt={`${name}, ${label}`}
-              onLoad={({ currentTarget }) => { setLong(isLong(currentTarget)); onRatio(currentTarget.naturalWidth / currentTarget.naturalHeight); }}
+              onLoad={({ currentTarget }) => { setLong(isLong(currentTarget)); onRatio(currentTarget.naturalWidth / currentTarget.naturalHeight); if (!replaced) onSeen?.(sha256 || null); }}
               onError={onDamaged}
             />
             <span className="design-compare-open"><Maximize2 size={14} aria-hidden="true" /></span>
@@ -41,14 +43,17 @@ function Side({ project, topic, side, near, isShown, onOpen, onRatio }) {
 /**
  * One screenshot of what was built beside the image of the design it belongs to, and below
  * them what is different. Side by side where there is room, else one at a time in the same
- * place. `choice` is what was chosen for this image, null if nothing can be chosen.
+ * place. `choice` is what was chosen for this image, null if nothing can be chosen. The
+ * screenshots of a deviation are loaded together (`wanted`, `onNear`), because all of them
+ * have to be on screen before they can be taken.
  */
-function Compared({ project, deviation, shot, choice, disabled, onChoose }) {
+function Compared({ project, deviation, shot, choice, disabled, wanted, onNear, onChoose }) {
   const [ref, near] = useNear();
+  useEffect(() => { if (near) onNear(); }, [near]);
   const [side, setSide] = useState(BUILT);
   const [large, setLarge] = useState(null);
   const [ratios, setRatios] = useState({});
-  const { path, of, title, note, changed } = shot;
+  const { path, of, title, note, changed, places, agent } = shot;
   const { topic, version } = deviation;
   const name = title || 'Result';
   const sides = [
@@ -62,7 +67,7 @@ function Compared({ project, deviation, shot, choice, disabled, onChoose }) {
   const known = Object.values(ratios);
   const frame = known.length ? { '--ratio': Math.min(2.4, Math.max(0.55, Math.min(...known))) } : undefined;
   const show = index => (
-    <Side project={project} topic={topic} side={sides[index]} near={near} isShown={!of || side === index} onOpen={() => setLarge(index)} onRatio={ratio => setRatios(before => ({ ...before, [index]: ratio }))} />
+    <Side project={project} topic={topic} side={sides[index]} near={near || (index === BUILT && wanted)} onSeen={index === sides.length - 1 ? sha256 => sawImage(project, topic, path, sha256) : undefined} isShown={!of || side === index} onOpen={() => setLarge(index)} onRatio={ratio => setRatios(before => ({ ...before, [index]: ratio }))} />
   );
   return (
     <section className="design-compare" ref={ref} aria-label={`Design and result: ${name}`} data-screenshot={path} style={frame}>
@@ -73,8 +78,10 @@ function Compared({ project, deviation, shot, choice, disabled, onChoose }) {
         {show(BUILT)}
       </div>
       <p className={note ? 'design-compare-note' : 'design-hint'}>{note || 'The agent did not say what is different here.'}</p>
-      {!of && <p className="design-hint">The agent did not say which image of the design this belongs to.</p>}
+      {!of && <p className="design-hint">It is not known which image of the design this belongs to.</p>}
       {of && changed && <p className="design-image-hint is-warn">The design has changed since: it does not show this image any more. So the screenshot cannot take its place.</p>}
+      {of && changed === false && places?.length === 0 && <p className="design-hint">Only decisions of the topic still show this image. They keep it, because they say what was agreed then. So the screenshot cannot take its place.</p>}
+      {agent && deviation.agent && agent !== deviation.agent && <p className="design-hint" data-sent-by>Last sent by {agent}. The deviation was reported by {deviation.agent}.</p>}
       {choice !== null && (
         <Checkbox checked={choice} disabled={disabled} onChange={event => onChoose(event.target.checked)} label="When you update the design, use this screenshot as its new image" />
       )}
@@ -98,12 +105,20 @@ export function NoScreenshot({ point: { deviation, hasImages } }) {
   return <p className="design-hint" data-no-screenshot>There is no screenshot of the result. If the difference is one you can see, ask the agent for one before you decide.</p>;
 }
 
+/** The point as asSeen of designAnswers.mjs has it, which changes when an image comes on screen or cannot. */
+export function useSeen(project, point) {
+  useSyncExternalStore(onAnswers, () => asSeen(project, point).deviation?.screenshots?.map(({ usable }) => Number(usable)).join() ?? '');
+  return asSeen(project, point);
+}
+
 /** What was built and what the design shows, for a deviation (T-543-23). `gone`: nothing can be chosen any more. */
 export default function Comparisons({ project, point, gone }) {
-  const { deviation } = point;
+  const [wanted, setWanted] = useState(false);
   const { images, sending } = useSyncExternalStore(onAnswers, () => answerOf(answerId(project, point)));
+  const seen = useSeen(project, point);
+  const { deviation } = seen;
   const shots = deviation.screenshots || [];
-  const chosen = new Set(chosenImages(point, images).map(({ path }) => path));
+  const chosen = new Set(chosenImages(seen, images).map(({ path }) => path));
   return shots.map(shot => (
     <Compared
       key={shot.path}
@@ -112,6 +127,8 @@ export default function Comparisons({ project, point, gone }) {
       shot={shot}
       choice={shot.usable && point.accept && !gone ? chosen.has(shot.path) : null}
       disabled={Boolean(sending)}
+      wanted={wanted}
+      onNear={() => setWanted(true)}
       onChoose={wanted => chooseImage(project, point, shot.of, wanted ? shot.path : null)}
     />
   ));

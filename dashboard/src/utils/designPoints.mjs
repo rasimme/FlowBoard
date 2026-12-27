@@ -89,29 +89,36 @@ export function waitingSentence({ needs, assumed, left = 0 }) {
 
 /**
  * T-543-23: the screenshots that take the place of images of the design when a deviation is
- * accepted, `[{ of, path, title }]`. `choice` is what somebody chose, by the image of the
+ * accepted, `[{ of, path, places }]`. `choice` is what somebody chose, by the image of the
  * design: a screenshot, or null to keep that image. For every other image it is the first
  * screenshot the agent sent for it.
  */
 export function chosenImages({ deviation, accept }, choice = {}) {
   const first = new Map();
   const usable = accept ? (deviation?.screenshots || []).filter(shot => shot.usable) : [];
-  for (const { of, path, title } of usable) {
+  for (const { of, path, title, places } of usable) {
     const wanted = Object.hasOwn(choice, of) ? choice[of] : undefined;
-    if (wanted === undefined ? !first.has(of) : wanted === path) first.set(of, { of, path, title });
+    if (wanted === undefined ? !first.has(of) : wanted === path) first.set(of, { of, path, places: places || [title] });
   }
   return [...first.values()];
 }
 
-/** What becomes of the images of the design when this is accepted, or '' if none is concerned. */
+const PLACES_NAMED = 5;
+
+/**
+ * What becomes of the images of the design when this is accepted, or '' if none is concerned.
+ * It names every place in the topic that changes, up to a number.
+ */
 export function imagesSentence(point, choice) {
   const chosen = chosenImages(point, choice);
   const possible = new Set((point.accept ? point.deviation.screenshots || [] : []).filter(({ usable }) => usable).map(({ of }) => of)).size;
   if (!possible) return '';
   if (!chosen.length) return possible === 1 ? 'Its image stays.' : 'Its images stay.';
-  const names = chosen.map(({ title, of }) => `“${title || of.split('/').pop()}”`);
-  const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
-  return `${list} ${names.length > 1 ? 'get the screenshots as their new images' : 'gets the screenshot as its new image'}. Earlier versions keep the old ${names.length > 1 ? 'ones' : 'one'}.`;
+  const places = [...new Set(chosen.flatMap(image => image.places.map(title => `“${title || 'Untitled'}”`)))];
+  const named = places.length > PLACES_NAMED ? [...places.slice(0, PLACES_NAMED), countOf(places.length - PLACES_NAMED, 'more place')] : places;
+  const list = named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named.at(-1)}` : named[0];
+  const several = chosen.length > 1;
+  return `${list} ${places.length > 1 ? 'get' : 'gets'} the ${several ? 'screenshots' : 'screenshot'} as ${places.length > 1 ? 'their' : 'its'} new ${several ? 'images' : 'image'}. Earlier versions keep the old ${several ? 'ones' : 'one'}.`;
 }
 
 const REASON = { trash: 'is in the trash', archive: 'is archived together with its parent task' };
