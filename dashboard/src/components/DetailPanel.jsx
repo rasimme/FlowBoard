@@ -16,6 +16,7 @@ import LeaseIndicator from './LeaseIndicator.jsx';
 import Tooltip from './Tooltip.jsx';
 import WorkStateChip from './WorkStateChip.jsx';
 import WorkStatePopover from './WorkStatePopover.jsx';
+import WaitsFor from './WaitsFor.jsx';
 import AttentionWarning from './AttentionWarning.jsx';
 import useTaskActions from '../hooks/useTaskActions.jsx';
 import { isActivelyClaimed, ownerLabel } from '../utils/formatting.js';
@@ -33,6 +34,7 @@ import {
   buildStuckIndicatorActionRequest,
   normalizeTaskWorkState,
 } from '../utils/workState.js';
+import { waitsFor } from '../utils/waitsFor.mjs';
 import { getOverlayRoot, getPortalRoot } from '../utils/portalRoot.js';
 import { shellQuery } from '../utils/shell.js';
 
@@ -656,9 +658,9 @@ export default function DetailPanel() {
   };
 
   // The topic opens where the panel was; the back button leads to both again.
-  function openTopic(topic, element) {
+  function openTopic(topic, element, options) {
     returnFocusRef.current = null;
-    showTopic(opened.project, topic, element);
+    showTopic(opened.project, topic, element, options);
     close();
   }
 
@@ -1093,6 +1095,12 @@ export default function DetailPanel() {
     if (id && window.openTaskDetail) window.openTaskDetail(id);
   }
 
+  // The row that was selected goes with the task: the keyboard goes on in the panel.
+  function openWaitedFor(id) {
+    navigateToTask(id);
+    panelRef.current?.focus({ preventScroll: true });
+  }
+
   // --- Render ---
   if (!isOpen) return null;
 
@@ -1115,6 +1123,11 @@ export default function DetailPanel() {
     : workState === 'blocked' || workState === 'paused'
       ? normalizedWork?.workStateDetails?.reason
       : null;
+
+  // T-543-29: tasks it waits for are one line to unfold. A text that names none stays as it is.
+  const waits = workState === 'waiting'
+    ? waitsFor(workStateDetailText, getTasks(), { project, projects: (state?.projects || []).map(({ name }) => name) })
+    : null;
 
   return createPortal(
     <>
@@ -1265,7 +1278,8 @@ export default function DetailPanel() {
               `working`. Editing happens via the WorkStatePopover opened from
               the chip's state half — one question for waiting/blocked, no
               question for paused/active (T-452-2/T-452-3). */}
-          {workStateDetailText && (
+          {waits && <WaitsFor key={opened?.key} waits={waits} text={workStateDetailText} labels={{ ...STATUS_LABELS, archived: 'Archived' }} onOpenTask={unlessUnsaved(openWaitedFor)} />}
+          {workStateDetailText && !waits && (
             <div className="mt-1.5 text-[11px] text-muted truncate" title={workStateDetailText}>
               {workStateDetailText}
             </div>
@@ -1615,7 +1629,6 @@ export default function DetailPanel() {
                 parentDesign={(task.parentId && getTasks().find(t => t.id === task.parentId)?.design) || null}
                 dialogOpen={designDialogOpen}
                 onOpenTopic={unlessUnsaved(openTopic)}
-                onOpenTask={unlessUnsaved(navigateToTask)}
                 onSave={saveDesign}
               />
             </Suspense>

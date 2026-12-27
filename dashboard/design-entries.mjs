@@ -117,7 +117,8 @@ const BY = 'user'
 /**
  * What to enter: `{ name, bodies, taken, relations }`. `name` is the heading as
  * Markdown, `bodies` the text below it, the one to be preferred first, and `taken`
- * the id of the point that goes. Null if the text has no such point.
+ * the id of the point that goes. `relations` is how many the entry has then, or a list of
+ * the numbers it can have, depending on the body. Null if the text has no such point.
  *
  * @param {object} parsed result of parseTopic
  * @param {string} content the text it is from
@@ -162,7 +163,9 @@ export function entryFor(parsed, content, { kind, target, text, date, deviation 
   }
   const assumption = parsed.assumptions.find(({ id }) => id === target)
   if (!assumption) return null
-  const all = words(assumption.text.slice(0, LOOKED_AT))
+  // Its links to elements are no part of what it says (T-543-28).
+  const links = assumption.relations.length
+  const all = words((assumption.said ?? assumption.text).slice(0, LOOKED_AT))
   const said = all.replace(SIGNED, '') || all
   if (kind === 'confirm') {
     const plain = plainText(assumption.text, eol)
@@ -171,7 +174,7 @@ export function entryFor(parsed, content, { kind, target, text, date, deviation 
       // Its own Markdown, if that means the same outside the list.
       bodies: [assumption.text, plain].map(body => paragraphs(`${signed} This was an assumption, now it is decided:`, body)),
       taken: target,
-      relations: 0,
+      relations: links ? [links, 0] : 0,
     }
   }
   return {
@@ -325,7 +328,7 @@ const withoutPlace = ({ listed: _listed, ...element }) => JSON.stringify(element
 export function onlyThat(before, after, { id, taken, relations, references = 0 }) {
   const entry = after.elements.find(element => element.id === id)
   if (!entry || entry.kind !== 'decision') return false
-  if (entry.relations.length !== relations || entry.references.length !== references) return false
+  if (![relations].flat().includes(entry.relations.length) || entry.references.length !== references) return false
   if (before.title !== after.title || before.goal !== after.goal || before.outside !== after.outside) return false
 
   const others = (parsed, gone) => parsed.elements.filter(element => element.id !== gone).map(withoutPlace)

@@ -42,16 +42,31 @@ const textPoint = (type, { id, text }, { id: topic, title, revision }) => ({
   type, key: `${type}:${id}`, target: id, topic, topicTitle: title, revision, about: text || 'Untitled', text,
 });
 
+/**
+ * T-543-28: the images a question or an assumption is about, as the API names them: its own
+ * and those of the elements it links to. What is known of a file comes from the same answer.
+ */
+const imagesFor = ({ images = [], moreImages = 0 }, topic) => ({
+  images: images.map(image => ({ ...image, ...(image.topic === topic.id ? topic.images?.find(({ path }) => path === image.path) : null) })),
+  moreImages,
+});
+/** Stands for what somebody has before them while they type: the words, and which images. */
+const basisOf = (words, { images = [] }) => (images.length ? `${words}|${images.map(({ topic, path }) => `${topic}/${path}`).join('|')}` : words);
+/** Has the text changed between two of them, or only the images? */
+export const isNewText = (before, now) => before.split('|')[0] !== now.split('|')[0];
+
 /** What waits on one topic, as the list or the page has it. */
 export function pointsOf(topic) {
   return {
     deviations: (topic.deviations || []).map(deviation => deviationPoint(deviation, topic)),
     // What explains a question comes with it: the text belongs to the revision that is answered.
-    // `basis` stands for this text. An assumption with another text is another one, by its id.
+    // `basis` stands for this text and its images. An assumption with another text is another
+    // one, by its id, so only its images can change.
     questions: topic.openQuestions.map(question => ({
-      ...textPoint('question', question, topic), details: question.details, recommended: question.recommended || null, cut: Boolean(question.cut), basis: question.checksum || null,
+      ...textPoint('question', question, topic), details: question.details, recommended: question.recommended || null, cut: Boolean(question.cut), basis: question.checksum ? basisOf(question.checksum, question) : null,
+      ...imagesFor(question, topic),
     })),
-    assumptions: topic.assumptions.map(assumption => textPoint('assumption', assumption, topic)),
+    assumptions: topic.assumptions.map(assumption => ({ ...textPoint('assumption', assumption, topic), said: assumption.said ?? assumption.text, basis: basisOf('same', assumption), ...imagesFor(assumption, topic) })),
   };
 }
 

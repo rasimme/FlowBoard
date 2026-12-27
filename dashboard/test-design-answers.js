@@ -882,11 +882,18 @@ async function forms() {
     await check('an assumption with Markdown keeps it where it means the same, and is text where it does not', async () => {
       const kept = await settle('# T\n\n## Assumptions\n\n- 2026-01-02, a: **Two** kinds:\n  - small, `x`\n  - large\n- Other\n', first('confirm'));
       assert.match(kept.after.toString(), /\*\*Two\*\* kinds:\n- small, `x`\n- large\n/);
-      for (const text of ['- One\n\n  ### Not a heading here\n', '- One\n\n  - shows: [Gone](#gone)\n']) {
+      for (const text of ['- One\n\n  ### Not a heading here\n', '- One\n\n  - file: [gone](gone.txt)\n']) {
         const { status, page, was } = await settle(`# T\n\n## Assumptions\n\n${text}`, first('confirm'));
         assert.equal(status, 200);
         assert.deepEqual([page.elements.length, page.elements[0].relations, page.warnings], [1, [], was.warnings]);
       }
+    });
+    await check('a confirmed assumption keeps its links as those of the decision, and its heading is without them (T-543-28)', async () => {
+      const text = '# T\n\n## Screens\n\n### List\n\n- file: [list.png](list.png)\n\n## Assumptions\n\n- 2026-01-02, a: Rows, not cards\n  - shows: [List](#list)\n- Other\n';
+      const { status, page } = await settle(text, first('confirm'));
+      const decision = page.elements.find(({ kind }) => kind === 'decision');
+      assert.deepEqual([status, decision.title, decision.relations], [200, 'Rows, not cards', [{ label: 'shows', name: 'List', target: '#list' }]]);
+      assert.equal((await settle(text, first('decide'))).page.elements.find(({ kind }) => kind === 'decision').title, 'Instead of “Rows, not cards”');
     });
     await check('what cannot be entered without changing more is refused, and nothing is changed', async () => {
       const cases = [

@@ -22,6 +22,8 @@ export const LIMITS = Object.freeze({
   definitions: 64 * 1024, // characters of link definitions repeated in texts
   question: 4000, // characters of the text below one question, where the questions are listed
   questions: 64 * 1024, // and below all questions of a topic
+  images: 12, // that are named for one question or assumption
+  imageNames: 16 * 1024, // characters of paths and titles for all of them in a topic
 })
 
 const SECTIONS = ['Why', 'Behavior', 'Limits', 'What goes away', 'Screens', 'Parts', 'Decisions', 'Assumptions', 'Open questions']
@@ -187,6 +189,7 @@ function without(text, places = []) {
 
 /** Up to `most` characters, to the end of a word if there is one near, and never half a character. */
 function shortened(text, most) {
+  if (text.length <= most) return text
   let end = most
   for (let at = most; at > Math.max(0, most - 100); at--) {
     if (/\s/.test(text[at])) return text.slice(0, at).trimEnd()
@@ -480,6 +483,7 @@ export function parseTopic(text) {
   const links = []
   const assumptions = []
   const assumptionIds = new Map()
+  const assumptionOf = new Map() // list item -> the assumption it is
   let entries = 0
   let droppedEntries = 0
   const keep = (list, value) => {
@@ -492,30 +496,37 @@ export function parseTopic(text) {
     return false
   }
   // An item whose content is given as data: a view need not show it twice.
-  const related = new Map() // question -> where its relations are
+  const asData = new Map() // question -> where its relations and images are
   const relationItems = new Set()
-  const listIn = (element, item, isRelation = false) => {
+  const listIn = (element, item, { isRelation = false, isImage = false } = {}) => {
     const start = startOfText.get(element)
     if (start === undefined) return
     const place = [startOf(item) - start, endOf(item) - start]
     element.listed.push(place)
-    if (!isRelation || element.kind !== 'question') return
-    if (!related.has(element)) related.set(element, [])
-    related.get(element).push(place)
-    relationItems.add(item)
+    if (element.kind !== 'question' || !(isRelation || isImage)) return
+    if (!asData.has(element)) asData.set(element, [])
+    asData.get(element).push(place)
+    if (isRelation) relationItems.add(item)
   }
 
   const addAssumption = (item, part) => {
     if (!item.children.length) return
     const first = item.children[0]
     const indent = new RegExp(`(\\r\\n|\\n|\\r)[ \\t]{0,${first.position.start.column - 1}}`, 'g')
-    const source = stripBlankLines(body.slice(startOf(first), endOf(item))).replace(indent, '$1')
+    const cutOut = string => stripBlankLines(string).replace(indent, '$1')
+    const source = cutOut(body.slice(startOf(first), endOf(item)))
     if (!source) return
     const base = `assumption-${checksum(source.normalize('NFC').replace(/\s+/g, ' '))}`
     const count = assumptionIds.get(base) || 0
     assumptionIds.set(base, count + 1)
     const id = count ? `${base}-${count}` : base
-    if (!keep(assumptions, { id, text: source })) return
+    const assumption = { id, text: source, relations: [] }
+    if (!keep(assumptions, assumption)) return
+    // What it says without its links, for whoever shows them in another way.
+    const from = startOf(first)
+    const links = []
+    const withoutLinks = () => cutOut(without(body.slice(from, endOf(item)), links.map(link => [startOf(link) - from, endOf(link) - from])))
+    assumptionOf.set(item, { assumption, links, withoutLinks })
     part.listed.push([startOf(item), endOf(item)])
     points[id] = [startOf(item) + skipped, endOf(item) + skipped]
   }
@@ -542,6 +553,7 @@ export function parseTopic(text) {
     return paragraph?.type === 'paragraph' && paragraph.children[0]?.type === 'text' && /^code\s*:/i.test(paragraph.children[0].value)
   }
 
+  const leadsToElement = url => url.startsWith('#') || TOPIC_TARGET.test(url)
   const addLinked = (target, node, { label, name, url, link }) => {
     const line = lineOf(node) + lineOffset
     const topic = TOPIC_TARGET.exec(url)
@@ -591,28 +603,41 @@ export function parseTopic(text) {
     if (linked && WEB_ADDRESS.test(linked.url)) continue
     const code = linked ? null : exactCode(node)
     if (linked && direct && inElement) {
-      const { relations } = place.element
+      const { relations, references } = place.element
       const before = relations.length
-      if (addLinked(place.element, node, linked)) listIn(place.element, node, relations.length > before)
+      if (addLinked(place.element, node, linked)) {
+        const isRelation = relations.length > before
+        // An image is shown beside the text, unless it is what is recommended.
+        listIn(place.element, node, { isRelation, isImage: !isRelation && references.at(-1).kind === 'image' && !/^recommended$/i.test(linked.label) })
+      }
     } else if (code && direct && inElement) {
       const kept = code.filter(path => keep(place.element.references, { label: 'code', path, kind: 'code' }))
       if (kept.length === code.length) listIn(place.element, node)
     } else if (code || (startsWithCode(node) && !facts[i].hasLink)) {
       note(node, 'This "code:" item is kept as text; write "- code: `a`, `b`" as a top-level item inside an element.')
+    } else if (linked && assumptionArea) {
+      // T-543-28: a link right below an assumption is a relation of it. It stays in its text.
+      const above = assumptionOf.get(all[all[parent].parent].node)
+      if (above && leadsToElement(linked.url)) {
+        if (addLinked(above.assumption, node, linked)) above.links.push(node)
+      } else if (above && IMAGE_PATH.test(decodePercent(linked.url.split('#')[0]))) {
+        note(node, 'An image below an assumption is kept as text; put it in an element under Screens and write "- shows: [name](#element)" here.')
+      }
     } else if (linked && !inElement) {
-      if (!assumptionArea) note(node, 'This looks like a relation or reference but is not inside an element; it is kept as text.')
+      note(node, 'This looks like a relation or reference but is not inside an element; it is kept as text.')
     } else if (inElement && facts[i].report) {
       note(node, 'This list item is close to a relation or reference and is kept as text; write "- label: [name](target)" as a top-level item with nothing else.')
     }
   }
+  for (const { assumption, links, withoutLinks } of assumptionOf.values()) if (links.length) assumption.said = withoutLinks()
   if (droppedEntries) notices.add(1, `Only the first ${LIMITS.entries} relations, references and assumptions are interpreted; ${droppedEntries} more are in the text.`)
 
   // T-543-22: what has to be read before a question can be answered: the text below it
-  // without its relations. Where it is too long for a list, `cut` says so. `checksum` tells
+  // without its relations and images, which are given as data (T-543-28, see imagesFor). Where it is too long for a list, `cut` says so. `checksum` tells
   // whether somebody still sees the text an answer was written for.
   let questionRoom = LIMITS.questions
   const withText = (question) => {
-    const whole = stripBlankLines(without(question.text, related.get(question)))
+    const whole = stripBlankLines(without(question.text, asData.get(question)))
     const most = Math.min(LIMITS.question, questionRoom)
     const cut = whole.length > most
     const details = cut ? shortened(whole, most) : whole
@@ -665,18 +690,20 @@ export function parseTopic(text) {
  * @param {object} parsed result of parseTopic
  * @param {object} context
  * @param {string} context.id id of this topic
- * @param {(id: string) => (Set<string>|null|undefined)} context.elementIdsOf
- *   element ids of another topic; undefined: no such topic; null: not interpreted
+ * @param {(id: string) => (Map<string, object>|null|undefined)} context.elementsOf
+ *   elements of another topic by id, as parseTopic has them; undefined: no such
+ *   topic; null: not interpreted
  * @param {(path: string) => { state: 'ok'|'missing'|'outside', path: string }} context.file
  *   where a reference path, relative to design/, leads
  * @param {(path: string) => (string|null)} context.topicAt id of the topic whose
  *   file a link path names, or null
- * @returns {{ elements: object[], notices: ReturnType<typeof noticeList> }}
+ * @returns {{ elements: object[], openQuestions: object[], assumptions: object[],
+ *   notices: ReturnType<typeof noticeList> }}
  */
-export function resolveTopic(parsed, { id, elementIdsOf, file, topicAt }) {
+export function resolveTopic(parsed, { id, elementsOf, file, topicAt }) {
   const notices = noticeList()
   notices.merge(parsed.notices)
-  const own = new Set(parsed.elements.map(element => element.id))
+  const own = new Map(parsed.elements.map(element => [element.id, element]))
 
   const target = ({ topic, anchor, written, line }) => {
     const none = (result, why) => {
@@ -687,7 +714,7 @@ export function resolveTopic(parsed, { id, elementIdsOf, file, topicAt }) {
       if (anchor === null) return none(id, 'names no element.')
       return own.has(anchor) ? `#${anchor}` : none(null, 'leads to no element of this topic.')
     }
-    const ids = elementIdsOf(topic)
+    const ids = elementsOf(topic)
     if (ids === undefined) return none(null, `leads nowhere: there is no topic ${topic}.`)
     if (anchor === null) return none(topic, 'names no element.')
     if (ids === null) return none(topic, `cannot be checked: ${topic} is not interpreted.`)
@@ -716,5 +743,59 @@ export function resolveTopic(parsed, { id, elementIdsOf, file, topicAt }) {
     const topic = topicAt(link.path)
     if (topic) notices.add(link.line, `The link to ${quote(link.path)} names the file of a topic; link it as ${topic}#element.`)
   }
-  return { elements, notices }
+
+  // T-543-28: the images a question or an assumption is about: its own ones, and those of
+  // the elements it links to itself, whatever the label. One step and no further: what is
+  // linked from there, or links there too, is not meant by it.
+  // Many can name an element with many images, so no more of them are looked at than shown.
+  let room = LIMITS.imageNames
+  const nameOf = ({ name, path }) => name || path.split('/').pop()
+  const pictures = new Map()
+  const picturesOf = (element) => {
+    if (!pictures.has(element)) {
+      const byPath = new Map()
+      for (const reference of element.references) if (reference.kind === 'image' && !byPath.has(reference.path)) byPath.set(reference.path, reference)
+      pictures.set(element, { first: [...byPath.values()].slice(0, LIMITS.images), count: byPath.size })
+    }
+    return pictures.get(element)
+  }
+  const imagesFor = (relations, question = null) => {
+    const found = new Map()
+    let more = 0
+    const add = (topic, element, titleOf) => {
+      const { first, count } = picturesOf(element)
+      more += count - first.length
+      for (const reference of first) {
+        const { path } = room > 0 ? file(reference.path) : reference
+        const key = `${topic}/${path}`
+        if (!found.has(key)) found.set(key, { topic, path, title: shortened(titleOf(reference, count), 200) })
+      }
+    }
+    if (question) add(id, question, image => (/^file$/i.test(image.label) ? nameOf(image) : `${image.label}: ${nameOf(image)}`))
+    const linked = new Set([question])
+    for (const { topic, anchor } of relations) {
+      const from = topic || id
+      const element = anchor === null ? null : (from === id ? own : elementsOf(from))?.get(anchor)
+      if (!element || linked.has(element)) continue
+      linked.add(element)
+      add(from, element, (image, count) => (count > 1 && element.title ? `${element.title}: ${nameOf(image)}` : element.title || nameOf(image)))
+    }
+    const images = []
+    for (const image of found.values()) {
+      if (images.length === LIMITS.images) break
+      room -= image.path.length + image.title.length
+      if (room < 0) break
+      images.push(image)
+    }
+    more += found.size - images.length
+    // Most have none, and nothing is said about it then: the list of topics has all of them.
+    return { ...(images.length ? { images } : {}), ...(more ? { moreImages: more } : {}) }
+  }
+  for (const { relations } of parsed.assumptions) relations.forEach(target)
+  return {
+    elements,
+    openQuestions: parsed.openQuestions.map(question => ({ ...question, ...imagesFor(own.get(question.id).relations, own.get(question.id)) })),
+    assumptions: parsed.assumptions.map(({ relations, ...assumption }) => ({ ...assumption, ...imagesFor(relations) })),
+    notices,
+  }
 }

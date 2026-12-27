@@ -177,6 +177,8 @@ async function served({ api }) {
     'only what the user has to decide becomes a question, and only what the user would notice an assumption (T-543-22)');
   ok(says(asking, /without background/, /everyday words/, /two or three answers/, /what follows/, /Recommended:/) && /### Who may extend[^#]*\n- [^\n]+: [^\n]+\n- [^\n]+: [^\n]+\n\nRecommended: /.test(rule),
     'a question is understood without background, and the example shows how (T-543-22)');
+  ok(says(asking, /question about the look links its images/, /- shows: \[Name\]\(#screen\) or - file: \[name\]\(path\)/, /below an assumption only an indented - shows:/) && says(asking, /without background or the rest of the page/, /never "above" or "below"/),
+    'a question about the look links its images, and nobody needs the rest of the page to understand it (T-543-28)');
   ok(says(asking, /raise/i, /affect your work/, /in the chat/, /not as a bare list/, /asks back, explain/, /only the outcome/, /No answer: go on/)
     && says(part(rule, 'Change'), /never the decision, unless it is a question/, /answer it in the chat/, /open question again/, /background/) && says(part(rule, 'Change'), /also from the chat/, /under Decisions with date and name/, /same write/, /remove/, /adjust the rest/),
     'open questions are raised in the chat, and an answer there is entered in one write (T-543-22)');

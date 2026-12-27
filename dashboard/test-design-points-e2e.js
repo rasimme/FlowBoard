@@ -367,7 +367,7 @@ const USE = 'Use recommendation';
 /** T-543-22: a question is understood before it is answered. */
 async function understanding(d, view, s, h) {
   const { page } = d;
-  const buttons = where => page.$$eval(`${where} .design-point-form button`, nodes => nodes.map(node => node.textContent));
+  const buttons = where => page.$$eval(`${where} .design-point-form button:not(.design-link)`, nodes => nodes.map(node => node.textContent));
   const still = () => page.waitForFunction(selector => document.querySelector(selector)?.getAnimations({ subtree: true }).length === 0, WAIT, DIALOG);
   for (const phone of [false, true]) {
     const at = `${view}, ${phone ? 375 : 1280} pixels`;

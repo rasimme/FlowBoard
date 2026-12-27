@@ -76,9 +76,10 @@ function PlainText({ content }) {
  * One topic to read. `element` is where to start, if it was asked for;
  * `onElementShown` hears of every place in the topic somebody goes to, and
  * `onElementMissing` if there is none. Another `stamp`: read the topic again.
- * `opened` is another object each time somebody opens the topic, also this one.
+ * `opened` is another object each time somebody opens the topic, also this one. `kept`: they
+ * asked for the last version of one whose file is gone.
  */
-export default function TopicPage({ project, topicId, element: wantedElement, stamp, opened, onElementShown, onElementMissing, onAllTopics, onOpenTopic, onOpenFile }) {
+export default function TopicPage({ project, topicId, element: wantedElement, stamp, kept, opened, onElementShown, onElementMissing, onAllTopics, onOpenTopic, onOpenFile }) {
   const [version, setVersion] = useState(null);
   const { data: topic, error, loading, reload } = useDesignData(
     `/api/projects/${project}/design/${encodeURIComponent(topicId)}${version ? `?version=${version}` : ''}`, { unfinished: imagesPending, stamp });
@@ -148,6 +149,11 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
     if (loading && !sectionWith(wantedElement)) return;
     goTo(wantedElement, true);
   }, [ready, loading, sectionWith, wantedElement, goTo]);
+
+  const last = error?.code === 'TOPIC_NOT_FOUND' ? error.version : null;
+  useEffect(() => {
+    if (kept && last) setVersion(last);
+  }, [kept, last, opened]);
 
   // The file is there again: its text counts, not the stored one shown meanwhile.
   useEffect(() => {

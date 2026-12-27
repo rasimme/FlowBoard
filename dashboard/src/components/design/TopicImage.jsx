@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Maximize2 } from 'lucide-react';
 import Button from '../Button.jsx';
 import Modal from '../Modal.jsx';
 import { REPLACED } from '../DesignImagePreview.jsx';
@@ -13,30 +14,36 @@ export function useNear() {
     if (near || !ref.current) return undefined;
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) setNear(true);
-    }, { root: ref.current.closest('.design-scroll-inner'), rootMargin: '400px' });
+    }, { root: ref.current.closest('.design-scroll-inner, .design-points-inner'), rootMargin: '400px' });
     observer.observe(ref.current);
     return () => observer.disconnect();
   }, [near]);
   return [ref, near];
 }
 
-/** An image in the page. `image` is its entry in the topic, if it has one. */
-export function TopicImage({ project, topic, path, name, image, onShow }) {
+/**
+ * An image in the page. `image` is its entry in the topic, if it has one. A `preview` is
+ * small: it has its name below, and of an image that is very long it shows the top.
+ */
+export function TopicImage({ project, topic, path, name, image, onShow, preview = false }) {
   const [ref, near] = useNear();
+  const [long, setLong] = useState(false);
   const { size = null, replaced = null } = image || {};
   const shown = useDesignImage(project, { topic, path, size, replaced }, near);
   let content = <span className="design-image-note" role="status">Loading image…</span>;
   if (shown.problem) content = <span className="design-image-note" role="status"><strong>{path.split('/').pop()}</strong>{shown.problem}</span>;
   else if (shown.src) {
     content = (
-      <button type="button" className="design-image-open" onClick={() => onShow({ path, name })} aria-label={`Show ${name} large`}>
-        <img src={shown.src} alt={name} onError={shown.onDamaged} />
+      <button type="button" className={`design-image-open${preview && long ? ' is-long' : ''}`} onClick={() => onShow({ path, name })} aria-label={`Show ${name} large`}>
+        <img src={shown.src} alt={name} onLoad={({ currentTarget }) => setLong(isLong(currentTarget))} onError={shown.onDamaged} />
+        {preview && <span className="design-compare-open"><Maximize2 size={14} aria-hidden="true" /></span>}
       </button>
     );
   }
   return (
     <div className="design-image" ref={ref}>
       <div className="design-image-frame">{content}</div>
+      {preview && <p className="design-shown-name">{name}{long && !shown.problem && <span className="design-hint"> · only the top</span>}</p>}
       {shown.replaced && <p className="design-image-hint is-warn">{REPLACED}</p>}
       {image && isPending(image) && !shown.problem && <p className="design-image-hint">FlowBoard is still checking this image.</p>}
     </div>

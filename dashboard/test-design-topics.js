@@ -104,6 +104,12 @@ async function relationRows() {
   for (const [markdown, readAs, notice] of table) {
     await check(`${markdown} → ${readAs}; notice: ${notice}`, async () => {
       const { code: item, rest: how } = codeCell(markdown);
+      if (how === 'nested in an assumption') {
+        const { assumptions: [assumption], warnings } = await read(`# Probe\n\n## Screens\n\n### Loan\n\n- file: [a.png](a.png)\n\n## Assumptions\n\n- One.\n  ${item}\n`, { 'a.png': image });
+        assert.deepEqual([readAs, notice], ['relation of the assumption to `#loan`', 'no']);
+        assert.deepEqual([assumption.said, assumption.images.map(({ title }) => title), warnings], ['One.', ['Loan'], []]);
+        return;
+      }
       const variants = {
         '': [item, ''],
         'without such a topic': [item, ''],
@@ -283,7 +289,97 @@ async function sectionsAndTexts() {
     // What starts with the word counts, wherever it stands on the first level, and nothing else.
     const says = async (...texts) => (await questions(...texts)).map(({ recommended }) => recommended);
     assert.deepEqual(await says('- A\n- **Recommended:** A', 'recommended: A\n\nRecommended: B', 'Not Recommended: A', 'Recommended:', '```\nRecommended: A\n```', '> Recommended: A'), ['A', 'A', null, null, null, null]);
-    assert.equal((await questions('- file: [a.png](a.png)'))[0].details, '- file: [a.png](a.png)', 'an image is part of the explanation');
+    assert.equal((await questions('- file: [a.txt](a.txt)'))[0].details, '- file: [a.txt](a.txt)', 'a file is part of the explanation');
+  });
+  await check('a question and an assumption name the images they link to themselves, one step and no further (T-543-28)', async () => {
+    const topic = await read(`# T
+
+## Screens
+
+### List
+
+- file: [list.png](list.png)
+- shows: [Loan](#loan)
+
+### Two
+
+- file: [a.png](a.png)
+- file: [b.png](b.png)
+- file: [b again](b.png)
+- file: [draft.html](draft.html)
+
+## Parts
+
+### Loan
+
+- shown in: [List](#list)
+
+## Assumptions
+
+- 2026-03-10, planner: Rows, not cards.
+  - shows: [List](#list)
+- 2026-03-10, planner: Fourteen days.
+
+## Open questions
+
+### Like this?
+
+Is it right?
+
+- shows: [List](#list)
+- concerns: [Two](#two)
+- shows: [List again](#list)
+
+### Which one?
+
+- file: [new.png](new.png)
+- Small: [small.png](small.png)
+
+### How long?
+
+- concerns: [Loan](#loan)
+
+### And this?
+
+- shows: [Gone](#gone)
+- Recommended: [new.png](new.png)
+`);
+    const image = (file, title) => ({ topic: topic.id, path: file, title });
+    const [like, which, long, gone] = topic.openQuestions;
+    assert.deepEqual(like.images, [image('list.png', 'List'), image('a.png', 'Two: a.png'), image('b.png', 'Two: b.png')]);
+    assert.deepEqual([which.images, which.details], [[image('new.png', 'new.png'), image('small.png', 'Small: small.png')], ''], 'what is given as data is not in the text too');
+    assert.deepEqual([Object.hasOwn(long, 'images'), Object.hasOwn(long, 'moreImages')], [false, false], 'the screens that show a part are not meant by whoever names the part');
+    assert.deepEqual([gone.images, gone.details], [[image('new.png', 'Recommended: new.png')], '- Recommended: [new.png](new.png)']);
+    assert.deepEqual(topic.assumptions.map(({ images }) => images), [[image('list.png', 'List')], undefined]);
+    assert.deepEqual([topic.assumptions[0].said, Object.keys(topic.assumptions[1])], ['2026-03-10, planner: Rows, not cards.', ['id', 'text']]);
+    assert.ok(topic.assumptions[0].text.endsWith('\n- shows: [List](#list)'), 'the text stays as it is, and so does its id');
+  });
+  await check('a link below an assumption that shows nothing is named in a notice (T-543-28)', async () => {
+    const { warnings, assumptions } = await read('# T\n\n## Assumptions\n\n- One.\n  - shows: [Gone](#gone)\n- Two.\n  - file: [a.png](a.png)\n- Three.\n  - more: [B](b.txt)\n');
+    assert.equal(warnings.length, 2, warnings.join(' '));
+    assert.match(warnings[0], /^Line 6: The link to "#gone" leads to no element/);
+    assert.match(warnings[1], /^Line 8: An image below an assumption is kept as text; put it in an element under Screens/);
+    assert.ok(assumptions.every(assumption => !assumption.images));
+  });
+  await check('an image of another topic comes with that topic, and very many are counted, not listed (T-543-28)', async () => {
+    const { parseTopic, resolveTopic } = await import('./design-format.mjs');
+    const resolve = (text, others = {}) => {
+      const parsed = Object.fromEntries(Object.entries(others).map(([id, other]) => [id, new Map(parseTopic(other).elements.map(element => [element.id, element]))]));
+      return resolveTopic(parseTopic(text), { id: 'D-001', elementsOf: id => parsed[id], file: written => ({ state: 'ok', path: written }), topicAt: () => null });
+    };
+    const { openQuestions: [elsewhere] } = resolve('# T\n\n## Open questions\n\n### Q?\n\n- shows: [List](D-002#list)\n', { 'D-002': '# U\n\n## Screens\n\n### List\n\n- file: [l.png](l.png)\n' });
+    assert.deepEqual(elsewhere.images, [{ topic: 'D-002', path: 'l.png', title: 'List' }]);
+    const files = (count, length = 1) => Array.from({ length: count }, (_, i) => `- file: [f](${'x'.repeat(length)}${i}.png)`).join('\n');
+    const { openQuestions: [many] } = resolve(`# T\n\n## Open questions\n\n### Q?\n\n${files(30)}\n`);
+    assert.deepEqual([many.images.length, many.moreImages], [12, 18]);
+    // One element with very many images, named by very many questions.
+    const started = performance.now();
+    const text = `# T\n\n## Screens\n\n### All\n\n${files(4000, 60)}\n\n## Open questions\n\n${Array.from({ length: 4000 }, (_, i) => `### Q${i}?\n\n- shows: [All](#all)`).join('\n\n')}\n`;
+    const { openQuestions } = resolve(text);
+    const listed = openQuestions.flatMap(({ images = [] }) => images);
+    assert.ok(listed.reduce((sum, { path: file, title }) => sum + file.length + title.length, 0) <= 16 * 1024 && listed.length > 100);
+    assert.equal(openQuestions.at(-1).moreImages, 4000);
+    assert.ok(performance.now() - started < 5000);
   });
   await check('an item that is a relation recommends nothing: only what can be read is offered (T-543-22)', async () => {
     const { openQuestions: [relation, both, file] } = await read('# T\n\n## Parts\n\n### Loan\n\n## Open questions\n\n### A?\n\n- Recommended: [Loan](#loan)\n\n### B?\n\n- Recommended: [Loan](#loan)\n- Recommended: Both\n\n### C?\n\n- Recommended: [a.png](a.png)\n');
@@ -297,6 +393,7 @@ async function sectionsAndTexts() {
     assert.match(first, /^[0-9a-f]{12}$/);
     assert.deepEqual(await Promise.all([of('One.\n\n\nRecommended:  A'), of('One.\n\nRecommended: A', 'A goal.\n\n'), of('One.\n\nRecommended: A\n\n- concerns: [Loan](#loan)')]), [first, first, first]);
     assert.notEqual(await of('One.\n\nRecommended: B'), first);
+    assert.equal(await of('One.\n\nRecommended: A\n\n- file: [a.png](a.png)'), first, 'its images are named beside it');
     const long = 'word '.repeat(2000);
     assert.notEqual(await of(`${long}A`), await of(`${long}B`), 'also behind the place where the text is cut');
   });
@@ -381,7 +478,7 @@ async function sectionsAndTexts() {
     const { parseTopic, resolveTopic } = await import('./design-format.mjs');
     const parsed = parseTopic(`# T\n\n## Parts\n\n### A\n\n${'- on: [a](#a)\n'.repeat(10003)}`);
     assert.equal(parsed.elements[0].relations.length, 10000);
-    const { notices } = resolveTopic(parsed, { id: 'D-001', elementIdsOf: () => undefined, file: () => ({ state: 'ok', path: '' }), topicAt: () => null });
+    const { notices } = resolveTopic(parsed, { id: 'D-001', elementsOf: () => undefined, file: () => ({ state: 'ok', path: '' }), topicAt: () => null });
     assert.ok(notices.strings().some(w => /first 10000 .*3 more/.test(w)), notices.strings().join(' | '));
   });
 }

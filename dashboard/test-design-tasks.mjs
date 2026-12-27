@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict'
 import { placeOf } from './src/state/pageHistory.mjs'
 import {
-  checkSentence, countsByTopic, countSentence, currentVersion, inheritorsOf, isBehind, isOnlyCheck, lastChecked, progressOf, openWithoutTopic, tasksOfTopic, versionSentence,
+  checkSentence, comparedFrom, countsByTopic, countSentence, currentVersion, designNotice, inheritorsOf, isBehind, isOnlyCheck, lastChecked, progressOf, openWithoutTopic, tasksOfTopic, versionSentence,
 } from './src/utils/designTasks.mjs'
 import { diffLines, diffWords, foldSame } from './src/utils/textDiff.mjs'
 
@@ -85,6 +85,45 @@ check('a result only looks good if it matches the version the topic has now', ()
   assert.match(said({ scope: 'topic' }).text, /^The whole topic was checked/)
   assert.equal(checkSentence({ topic: 'D-001', result: 'unchecked', version: null, scope: 'task', agent: null, at: null }, 4).by, '')
   assert.equal(checkSentence(null, 4), null)
+})
+check('of what there is to know about the design of a task only the most urgent is said (T-543-29)', () => {
+  const at = (design, designCheck, known) => designNotice({ design: { topic: 'D-001', version: 1, pinned: true, ...design }, designCheck: designCheck && { version: 1, ...designCheck } }, { current: 1, ...known })
+  const said = (...args) => { const { text, action, tone } = at(...args) || {}; return text ? [text, action, tone] : null }
+  const deviates = { result: 'deviates' }
+  const matches = { result: 'matches' }
+  const everything = { gone: true, kept: 3, failed: true, waits: true, current: 3, lostPart: 'x' }
+  // From the most urgent one down, each time without the one before.
+  assert.deepEqual(said({}, deviates, everything), ['Design file is missing', 'Last version', 'warn'])
+  assert.deepEqual(said({}, deviates, { ...everything, gone: false }), ['Built differently', 'Compare', 'warn'])
+  assert.deepEqual(said({}, matches, { ...everything, gone: false, waits: false }), ['Design may be out of date', 'Try again', 'warn'])
+  assert.deepEqual(said({}, matches, { current: 3, lostPart: 'x' }), ['Design changed since start', 'See changes', 'warn'])
+  assert.deepEqual(said({}, matches, { lostPart: 'x' }), ['“x” is no longer in the design', null, 'warn'])
+  assert.deepEqual(said({}, matches), ['Matches the design', null, 'ok'])
+  assert.deepEqual(said({}, { result: 'unchecked', version: null }), ['Not checked against the design', null, 'open'])
+  assert.equal(said({}, null), null)
+})
+check('nothing is said about the design that is not known, or that does not matter yet', () => {
+  const at = (design, designCheck, known) => designNotice({ design: { topic: 'D-001', version: 1, pinned: true, ...design }, designCheck: designCheck && { version: 1, ...designCheck } }, { current: 1, ...known })?.text ?? null
+  assert.equal(at({ pinned: false }, null, { current: 3 }), null, 'nobody has taken it, and whoever does gets the newest version')
+  assert.equal(at({}, null, { current: null }), null)
+  assert.equal(at({}, { result: 'matches' }, { current: null }), 'Matched the design when it was checked')
+  assert.equal(at({ pinned: false }, { result: 'matches' }, { current: 2 }), 'Matched the design when it was checked')
+  const later = (status, designCheck) => designNotice({ status, design: { topic: 'D-001', version: 1, pinned: true }, designCheck }, { current: 3 })?.text ?? null
+  assert.deepEqual(['in-progress', 'review', 'done'].map(status => later(status, { version: 1, result: 'matches' })), ['Design changed since start', 'Design changed since start', 'Matched the design when it was checked'])
+  assert.equal(later('archived', { version: 1, result: 'matches' }), 'Matched the design when it was checked')
+  assert.deepEqual(['done', 'archived'].map(status => later(status, null)), [null, null], 'what is over has nothing to say about a later version')
+  assert.equal(at({}, { result: 'matches', version: null }), 'Matched the design when it was checked')
+  assert.equal(at({}, { result: 'matches', version: 2 }, { current: 2 }), 'Matches the design', 'also if the task holds an earlier one')
+  assert.equal(comparedFrom({ design: { version: 1 }, designCheck: { result: 'matches', version: 2 } }), 2)
+  assert.equal(at({}, null, { gone: true }), 'Design file is missing')
+  assert.equal(designNotice({ design: { version: 1 }, designCheck: null }, { gone: true }).action, null, 'no version was kept')
+  assert.equal(at({}, { result: 'deviates' }, { failed: true, read: false, waits: null }), 'Design cannot be loaded')
+})
+check('a deviation is said as long as it waits, also at a task that is open again; one that was decided asks for nothing', () => {
+  const at = (designCheck, known) => { const { text, action } = designNotice({ design: { topic: 'D-001', version: 1, pinned: true }, designCheck }, { current: 2, ...known }) || {}; return [text, action] }
+  assert.deepEqual(at(null, { waits: true }), ['Built differently', 'Compare'])
+  assert.deepEqual(at({ result: 'deviates', version: 1 }, { waits: null }), ['Built differently', 'Compare'], 'not known: rather once too often')
+  assert.deepEqual(at({ result: 'deviates', version: 1 }, { waits: false }), ['Built differently, already decided', null])
 })
 check('a topic is compared with the version that was checked last, never with one nobody checked', () => {
   const topic = { state: 'changed', version: 4, lastCheck: { result: 'matches', version: 3 } }

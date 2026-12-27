@@ -27,6 +27,8 @@ const r = reporter('Design topics and tasks (T-543-13)');
 const PANEL = '[data-detail-panel]';
 const DESIGN = '[data-detail-panel] .design-task';
 const DIALOG = '[role="dialog"]';
+const MENU = '.design-menu';
+const NOTICE = '[data-design-notice]';
 
 async function step(message, fn) {
   try {
@@ -170,14 +172,32 @@ function views(d) {
     section: async (id) => { await v.task(id); await page.waitForSelector(DESIGN, WAIT); },
     // The server has said which version is the current one, and the panel stands still:
     // while it slides in, a click with the mouse can miss a short link.
-    settled: () => page.waitForFunction((selector, panel) => /current one|, now version/.test(document.querySelector(selector)?.textContent)
-      && !document.querySelector(panel).getAnimations().length, WAIT, DESIGN, PANEL),
+    settled: async () => {
+      await page.waitForFunction(panel => !document.querySelector(panel).getAnimations().length, WAIT, PANEL);
+      await v.tells(/the current one|, now version|, last known version/);
+    },
     says: text => d.has(DESIGN, text),
+    // What the line leaves out stands in its menu (T-543-29).
+    menu: async () => { await d.click('.design-task-more'); await page.waitForSelector(MENU, WAIT); },
+    noMenu: () => page.waitForFunction(selector => !document.querySelector(selector), WAIT, MENU),
+    tells: async (wanted) => {
+      await page.waitForSelector('.design-task-more', WAIT);
+      if (!await page.$(MENU)) await v.menu();
+      const [source, flags] = wanted instanceof RegExp ? [wanted.source, wanted.flags] : [wanted.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), ''];
+      await page.waitForFunction((selector, text, how) => new RegExp(text, how).test(document.querySelector(selector)?.textContent), WAIT, MENU, source, flags);
+      const all = await d.text(MENU);
+      await page.keyboard.press('Escape');
+      await v.noMenu();
+      return all;
+    },
+    change: async () => {
+      if (await page.$('.design-task-more')) { await v.menu(); await d.click(`${MENU} button`, 'Change topic'); } else await d.click('.design-task-head button');
+    },
     design: () => page.$eval(DESIGN, node => node.textContent.replace(/\s+/g, ' ')),
-    changes: async () => { await d.click(`${DESIGN} button`, 'Show changes'); await page.waitForSelector('.design-change', WAIT); },
+    changes: async () => { await d.click(`${NOTICE} button`, 'See changes'); await page.waitForSelector('.design-change', WAIT); },
     noDialog: () => page.waitForFunction(() => !document.querySelector('[role="dialog"]'), WAIT),
     pick: async (id) => {
-      await d.click('.design-task-head button');
+      await v.change();
       await page.waitForSelector(`[data-choice="${id}"]`, WAIT);
       await page.evaluate(name => document.querySelector(`[data-choice="${name}"]`).click(), id);
     },
@@ -195,18 +215,18 @@ function views(d) {
 
 async function inThePanel(v, view, { name, ids, P, api }) {
   const { page } = v;
-  await step(`${view}: the panel names topic, goal, planned and current version and the part`, async () => {
+  await step(`${view}: the panel names topic and part, and the menu the planned and the current version`, async () => {
     await v.open({ project: name });
     await v.section(ids.first);
-    await v.says('now version 2');
-    assert.match(await v.design(), /^DesignChange topicLoans of \w+[-\w]*Volunteers see at any time <b>which<\/b> tool is out .*Planned for version 1, now version 2Show changesPart: Loan$/);
+    await v.tells('Planned for version 1, now version 2.');
+    assert.match(await v.design(), /^DesignLoans of \w+[-\w]* \/ Loan$/);
     assert.equal(await page.$(`${DESIGN} b, ${DESIGN} img`), null, 'text of a topic is only text');
   });
-  await step(`${view}: a version an agent holds is told from a planned one, and a part that is gone is named and leads to the topic`, async () => {
+  await step(`${view}: a version an agent holds is told from a planned one, and a part that is gone leads to the topic`, async () => {
     await v.section(ids.held);
-    await v.says('Held at version 1, now version 2');
-    await v.says('The part “shelf” is not in version 2.');
-    await v.click(`${DESIGN} button`, 'Open the whole topic');
+    await v.tells('Held at version 1, now version 2.');
+    assert.equal(await v.text(NOTICE), 'Design changed since startSee changes');
+    await v.click('.design-task-open');
     await v.title('Loans of');
     await v.noPanel();
     await v.addressIs({ project: name, topic: 'D-001' });
@@ -216,32 +236,26 @@ async function inThePanel(v, view, { name, ids, P, api }) {
     for (const id of ['checked', 'deviates', 'matches', 'unchecked', 'first']) {
       await v.section(ids[id]);
       await v.settled();
-      found[id] = await page.evaluate((selector) => {
-        const node = document.querySelector(`${selector} [data-check]`);
-        return node && [node.dataset.check, node.textContent];
-      }, DESIGN);
+      found[id] = [await page.$eval(NOTICE, node => node.dataset.designNotice).catch(() => null), await v.tells('ersion')];
     }
-    assert.equal(found.first, null);
-    assert.deepEqual([found.checked[0], found.deviates[0], found.matches[0], found.unchecked[0]], ['none', 'warn', 'ok', 'none']);
-    assert.match(found.checked[1], /^The whole topic was checked: the result matches version 1\. It was not compared with version 2Reported by builder, /);
-    assert.match(found.deviates[1], /^The result deviates from version 2Reported by builder/);
-    assert.match(found.matches[1], /^The result matches version 2Reported by builder/);
-    assert.match(found.unchecked[1], /^The result was not compared with the design/);
+    assert.deepEqual(Object.values(found).map(([kind]) => kind), ['changed', 'deviates', 'matches', 'unchecked', null]);
+    assert.match(found.checked[1], /The whole topic was checked: the result matches version 1\. It was not compared with version 2\. Reported by builder, /);
+    assert.match(found.deviates[1], /The result deviates from version 2\. Reported by builder/);
+    assert.match(found.matches[1], /The result matches version 2\. Reported by builder/);
+    assert.match(found.unchecked[1], /The result was not compared with the design\./);
+    assert.doesNotMatch(found.first[1], /result/);
   });
   await step(`${view}: a topic from the parent is marked as such, an own one replaces it, and the way back is there`, async () => {
     await v.section(ids.sub);
-    await v.says(`Taken over from the parent task ${ids.parent}`);
+    await v.tells(`This topic comes from the parent task ${ids.parent}.`);
     await v.pick('D-001');
-    await v.says(`Chosen for this task itself. Its parent ${ids.parent} has D-002.`);
     await v.says('Loans of');
-    assert.equal(await page.$('[data-inherited-from]'), null);
+    assert.doesNotMatch(await v.tells(`Chosen for this task itself. Its parent ${ids.parent} has D-002.`), /comes from/);
     assert.equal((await api('GET', `${P}/tasks/${ids.sub}`)).body.task.design.inheritedFrom, undefined);
-    await v.click('.design-task-head button');
+    await v.change();
     await v.click(`${DIALOG} button`, `Use the topic of ${ids.parent}`);
-    await page.waitForSelector(`[data-inherited-from="${ids.parent}"]`, WAIT);
-    await v.click('[data-inherited-from] button');
-    await v.panel('Parent');
     await v.says('Members');
+    await v.tells(`This topic comes from the parent task ${ids.parent}.`);
   });
   await step(`${view}: a topic of the parent that is changed shows at its subtask at once`, async () => {
     await v.section(ids.parent);
@@ -258,10 +272,10 @@ async function inThePanel(v, view, { name, ids, P, api }) {
     await v.section(ids.free);
     assert.equal(await v.design(), 'DesignChoose a topicNo topic.');
     await v.pick('D-002');
-    await v.says('Everybody has a card.');
+    await v.says('Members');
     await v.noDialog();
     assert.deepEqual((await api('GET', `${P}/tasks/${ids.free}`)).body.task.design, { topic: 'D-002', version: 1, pinned: false });
-    await v.click('.design-task-head button');
+    await v.change();
     await v.click(`${DIALOG} button`, 'Remove topic');
     await v.says('No topic.');
     assert.equal((await api('GET', `${P}/tasks/${ids.free}`)).body.task.design, null);
@@ -282,13 +296,13 @@ async function inThePanel(v, view, { name, ids, P, api }) {
     answer(200, { ok: true, task: { ...task, design: { topic: 'D-002', version: null, pinned: false } }, warnings: ['The version of D-002 is not known at the moment.'] });
     await v.pick('D-002');
     await v.has(`${DESIGN} [role="alert"]`, 'Saved, with a noticeThe version of D-002 is not known at the moment.');
-    await v.says('Planned without a version');
+    await v.tells('Planned without a version');
   });
   await step(`${view}: a refusal that comes after the choice was closed is said in the panel`, async () => {
     await v.open({ project: name });
-    await v.section(ids.first);
+    await v.section(ids.held);
     await v.settled();
-    const held = v.holdChange(name, ids.first);
+    const held = v.holdChange(name, ids.held);
     await v.pick('D-002');
     const request = await held;
     await page.keyboard.press('Escape');
@@ -304,66 +318,68 @@ async function inThePanel(v, view, { name, ids, P, api }) {
     await v.open({ project: name });
     v.answer = (request, url) => url.endsWith('/design/D-001') && v.reply(request, 200, { ...body, version: null, versionAt: null, interpreted: false, elements: [] });
     await v.section(ids.held);
-    await v.says('Held at version 1');
-    await v.says('The current version is not known at the moment.');
-    await v.says('Whether the part “shelf” is in this text cannot be checked');
-    assert.doesNotMatch(await v.design(), /now version|current one|is not in/);
+    await v.tells('Held at version 1.');
+    await v.tells('The current version is not known at the moment.');
+    assert.doesNotMatch(await v.tells('Whether the part “shelf” is in this text cannot be checked'), /now version|current one/);
+    assert.equal(await page.$(NOTICE), null);
     v.answer = null;
   });
   await step(`${view}: a claim that holds on to a newer version, and another topic, show in the open panel`, async () => {
     const id = await api('POST', `${P}/tasks`, { title: 'To be taken', description: 'x', design: { topic: 'D-001', version: 1 } }).then(({ body }) => body.task.id);
     await v.open({ project: name });
     await v.section(id);
-    await v.says('Planned for version 1, now version 2');
+    await v.tells('Planned for version 1, now version 2');
     await api('POST', `${P}/tasks/${id}/claim`, { agent: 'builder' });
     await v.look();
-    await v.says('Held at version 2, the current one');
+    await v.tells('Held at version 2, the current one');
     await api('PUT', `${P}/tasks/${id}`, { design: { topic: 'D-002' } }); // nothing else of the task changes
     await v.look();
-    await v.says('Everybody has a card.');
+    await v.says('Members');
     await api('DELETE', `${P}/tasks/${id}`);
   });
   await step(`${view}: a topic that is gone, one that cannot be read, and one that still loads are told apart`, async () => {
     await v.section(ids.gone);
-    await v.says('The file of this topic was deleted or renamed. FlowBoard kept the text of its versions.');
-    await v.says('Planned for version 1, last known version 1');
+    await v.has(NOTICE, 'Design file is missing');
+    await v.says('Gone soon');
+    await v.tells(/last known version 1\..*The file of this topic was deleted or renamed\. FlowBoard kept the text of its versions\./);
     await v.open({ project: name });
     let failing = true;
     v.answer = (request, url) => failing && url.endsWith('/design/D-001') && v.reply(request, 500, { error: 'Not now' });
     await v.section(ids.first);
-    await v.says('The topic cannot be shown: Not now');
-    assert.doesNotMatch(await v.design(), /now version|current one/);
+    await v.has(NOTICE, 'Design cannot be loaded');
+    assert.doesNotMatch(await v.tells('The topic cannot be shown: Not now'), /now version|current one/);
     failing = false;
-    await v.click(`${DESIGN} button`, 'Try again');
-    await v.says('now version 2');
+    await v.click(`${NOTICE} button`, 'Try again');
+    await v.tells('now version 2');
     v.answer = null;
     await v.open({ project: name });
     const held = v.hold('/design/D-001');
     await v.section(ids.first);
     const release = await held;
-    await v.says('Loading the topic…');
-    assert.doesNotMatch(await v.design(), /now version|current one|is not in/);
+    await v.says('Loading…');
+    assert.doesNotMatch(await v.tells('Planned for version 1.'), /now version|current one/);
     release();
-    await v.says('now version 2');
+    await v.tells('now version 2');
   });
   await step(`${view}: text from before is not called the current one while a newer one is on its way`, async () => {
     await v.closePanel();
     const held = v.hold('/design/D-001');
-    await v.section(ids.first); // known from the step before
+    await v.section(ids.held); // known from the step before
     const release = await held;
     await v.says('Loans of');
-    assert.doesNotMatch(await v.design(), /current one|now version/);
+    assert.doesNotMatch(await v.tells('Held at version 1.'), /current one|now version/);
+    assert.equal(await page.$(NOTICE), null);
     release();
-    await v.says('now version 2');
+    await v.has(NOTICE, 'Design changed since start');
   });
 }
 
 async function whatChanged(v, view, { name, ids, write }, outside) {
   const { page } = v;
-  await step(`${view}: "Show changes" names each part, marks the words and folds what stayed`, async () => {
+  await step(`${view}: "See changes" names each part, marks the words and folds what stayed`, async () => {
     await v.open({ project: name });
-    await v.section(ids.first);
-    await v.says('now version 2');
+    await v.section(ids.held);
+    await v.has(NOTICE, 'Design changed since start');
     await v.changes();
     await v.has(`${DIALOG} .design-changes-head`, 'Version 1 → version 2, the current one');
     assert.deepEqual(await page.$$eval('.design-change h4', nodes => nodes.map(node => node.textContent.replace(/\s+/g, ' '))),
@@ -410,12 +426,12 @@ async function whatChanged(v, view, { name, ids, write }, outside) {
     await v.noPanel();
   });
   await step(`${view}: Escape right after a dialog has closed belongs to what is there then`, async () => {
-    await v.section(ids.first);
+    await v.section(ids.held);
     const escape = () => page.evaluate(() => new Promise((done) => { // before any timer of the page
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       requestAnimationFrame(() => done(Boolean(document.querySelector('[data-detail-panel]'))));
     }));
-    const pick = () => page.evaluate(() => document.querySelector('.design-task-head button').click());
+    const pick = () => v.change();
     for (let i = 0; i < 3; i++) {
       await pick();
       await page.waitForSelector(DIALOG, WAIT);
@@ -429,8 +445,8 @@ async function whatChanged(v, view, { name, ids, write }, outside) {
     const replace = (file, color) => write(`assets/D-001/${file}.png`, png({ width: 320, height: 200, color }));
     replace('label', [9, 9, 9]);
     replace('label-2', [250, 250, 250]);
-    await v.section(ids.first);
-    await v.says('now version 2');
+    await v.section(ids.held);
+    await v.has(NOTICE, 'Design changed since start');
     await v.changes();
     const old = '.design-change[aria-label="Changed: Old label"]';
     await page.evaluate(selector => document.querySelector(selector).scrollIntoView({ block: 'center' }), old);
@@ -445,8 +461,8 @@ async function whatChanged(v, view, { name, ids, write }, outside) {
     let body = { error: 'The stored versions cannot be reached', code: 'VERSIONS_UNAVAILABLE' };
     let status = 503;
     v.answer = (request, url) => url.includes('/changes') && v.reply(request, status, body);
-    await v.section(ids.first);
-    await v.click(`${DESIGN} button`, 'Show changes');
+    await v.section(ids.held);
+    await v.click(`${NOTICE} button`, 'See changes');
     await v.has(`${DIALOG} [role="alert"]`, 'The changes cannot be shownThe stored versions cannot be reached');
     [status, body] = [404, { error: 'D-001 has no stored version 1', code: 'VERSION_NOT_FOUND', version: 2 }];
     await v.click(`${DIALOG} [role="alert"] button`, 'Try again');
@@ -454,7 +470,7 @@ async function whatChanged(v, view, { name, ids, write }, outside) {
     [status, body] = [200, { topic: 'D-001', from: 1, to: 2, currentVersion: 2, changes: [], warnings: [] }];
     await page.keyboard.press('Escape');
     await v.noDialog();
-    await v.click(`${DESIGN} button`, 'Show changes');
+    await v.click(`${NOTICE} button`, 'See changes');
     await v.has(DIALOG, 'The text is the same in both versions.');
     v.answer = null;
   });
@@ -464,7 +480,7 @@ async function whatChanged(v, view, { name, ids, write }, outside) {
     const long = `${'A long sentence without an end '.repeat(8000)}ENDS HERE`;
     const changes = [{ kind: 'section', change: 'added', id: 'x', title: 'Wishes', section: null, before: null, after: long }, ...Array.from({ length: 400 }, (_, i) => entry(i))];
     v.answer = (request, url) => url.includes('/changes') && v.reply(request, 200, { topic: 'D-001', from: 1, to: 2, currentVersion: 2, changes, warnings: ['The order of sections or elements has changed too.'] });
-    await v.section(ids.first);
+    await v.section(ids.held);
     await v.changes();
     await v.has(DIALOG, 'The order of sections or elements has changed too.');
     assert.equal((await page.$$('.design-change')).length, 30);
@@ -597,10 +613,10 @@ async function theWayBack(v, view, { name, ids }) {
     await v.open({ project: name, topic: 'D-001' });
     await v.has('.is-tasks', 'of 6 done');
     await v.scroll(300);
-    await page.evaluate(id => document.querySelector(`[data-topic-task="${id}"] button`).focus({ preventScroll: true }), ids.first);
+    await page.evaluate(id => document.querySelector(`[data-topic-task="${id}"] button`).focus({ preventScroll: true }), ids.held);
     await page.keyboard.press('Enter');
     await v.focused(() => document.activeElement?.matches('[data-detail-panel]'));
-    await v.says('now version 2');
+    await v.has(NOTICE, 'Design changed since start');
     const reach = async (text) => {
       for (let i = 0; i < 40; i++) {
         await page.keyboard.press('Tab');
@@ -608,15 +624,15 @@ async function theWayBack(v, view, { name, ids }) {
       }
       assert.fail(`"${text}" is not reached with the keyboard`);
     };
-    await reach('Show changes');
+    await reach('See changes');
     await page.keyboard.press('Enter');
     await page.waitForSelector('.design-change', WAIT);
     await v.focused(() => Boolean(document.activeElement?.closest('[role="dialog"]')));
     await page.keyboard.press('Escape');
-    await v.focused(() => document.activeElement?.textContent === 'Show changes');
+    await v.focused(() => document.activeElement?.textContent === 'See changes');
     await page.keyboard.press('Escape');
     await v.noPanel();
-    assert.equal(await page.evaluate(() => document.activeElement.closest('[data-topic-task]')?.dataset.topicTask), ids.first);
+    assert.equal(await page.evaluate(() => document.activeElement.closest('[data-topic-task]')?.dataset.topicTask), ids.held);
     await v.scrolled(300);
     await v.title('Loans of');
   });
@@ -625,7 +641,7 @@ async function theWayBack(v, view, { name, ids }) {
     await v.row(ids.first);
     await page.waitForSelector(DESIGN, WAIT);
     await v.task(ids.parent);
-    await v.says('Everybody has a card.');
+    await v.says('Members');
     await v.click('.design-task-open');
     await v.title('Members');
     await v.noPanel();
@@ -643,8 +659,8 @@ async function theWayBack(v, view, { name, ids }) {
     await v.closePanel();
     await v.addressIs({ project: name });
     await v.section(ids.first);
-    await v.says('Part: Loan');
-    await page.evaluate(() => [...document.querySelectorAll('[data-detail-panel] .design-link')].find(node => node.textContent === 'Loan').click());
+    await v.says(' / Loan');
+    await v.click('.design-task-open');
     await v.at('loan');
     await v.addressIs({ project: name, topic: 'D-001', element: 'loan' });
     await v.back();
@@ -668,7 +684,7 @@ async function lateAnswers(v, view, { name, ids, P, api }, other) {
       try {
         await v.open({ project: name });
         await v.section(ids.first);
-        await v.says('now version 2');
+        await v.settled();
         const held = v.holdChange(name, ids.first);
         await v.pick('D-002');
         const request = await held;
@@ -695,7 +711,7 @@ async function lateAnswers(v, view, { name, ids, P, api }, other) {
     try {
       await v.open({ project: name });
       await v.section(ids.first);
-      await v.says('now version 2');
+      await v.settled();
       const held = v.holdChange(name, ids.first);
       await v.pick('D-002');
       const request = await held;
@@ -705,7 +721,7 @@ async function lateAnswers(v, view, { name, ids, P, api }, other) {
       const { task } = (await api('GET', `${P}/tasks/${ids.first}`)).body;
       v.reply(request, 200, { ok: true, task: { ...task, design: { topic: 'D-002', version: 1, pinned: false } }, warnings: ['Something to know.'] });
       await v.toast(`${ids.first} in ${name}: Something to know.`);
-      await v.says('Everybody has a card.');
+      await v.says('Members');
     } finally {
       await api('PUT', `${P}/tasks/${ids.first}`, { design: { topic: 'D-001', version: 1, element: 'loan' } });
     }
@@ -722,13 +738,13 @@ async function lateAnswers(v, view, { name, ids, P, api }, other) {
     await v.frames();
     assert.doesNotMatch(await v.design(), new RegExp(`Loans of ${name}`));
 
-    await v.go({ project: name, task: ids.first });
+    await v.go({ project: name, task: ids.held });
     await v.says(`Loans of ${name}`);
-    await v.says('now version 2');
+    await v.has(NOTICE, 'Design changed since start');
     const changes = v.hold(`/projects/${name}/design/D-001/changes`);
-    await v.click(`${DESIGN} button`, 'Show changes');
+    await v.click(`${NOTICE} button`, 'See changes');
     const letGo = await changes;
-    await v.go({ project: other.name, task: ids.first });
+    await v.go({ project: other.name, task: ids.held });
     await v.says(`Loans of ${other.name}`);
     await v.noDialog();
     letGo();
@@ -766,19 +782,21 @@ async function meanwhile(v, view, { name, ids, P, api, create, take, complete, t
     const another = await topic('Another one');
     await another.change('One.', 'Two.');
     const id = await create('Compares', { topic: about.id });
+    await take(id);
     await about.change('One.', 'Two.');
+    const changed = () => v.has(NOTICE, 'Design changed since start');
     await v.open({ project: name });
     await v.section(id);
-    await v.says('now version 2');
+    await changed();
     await v.changes();
     const text = fs.readFileSync(about.file);
     fs.rmSync(about.file);
     await v.look();
     await v.noDialog();
-    await v.says('deleted or renamed');
+    await v.has(NOTICE, 'Design file is missing');
     fs.writeFileSync(about.file, text);
     await v.look();
-    await v.says('now version 2');
+    await changed();
     await v.frames();
     assert.equal(await page.$(DIALOG), null);
 
@@ -786,16 +804,16 @@ async function meanwhile(v, view, { name, ids, P, api, create, take, complete, t
     await api('PUT', `${P}/tasks/${id}`, { design: { topic: about.id, version: 2 } });
     await v.look();
     await v.noDialog(); // and no "Version 2 → version 2"
-    await v.says('Planned for version 2, the current one');
+    await v.tells('Held at version 2, the current one');
     await api('PUT', `${P}/tasks/${id}`, { design: { topic: about.id, version: 1 } });
     await v.look();
-    await v.says('now version 2');
+    await changed();
     await v.changes();
     await api('PUT', `${P}/tasks/${id}`, { design: { topic: another.id, version: 1 } });
     await v.look();
     await v.says('Another one');
     await v.noDialog(); // the changes of another topic were not asked for
-    await v.says('now version 2');
+    await v.tells('now version 2');
     await page.keyboard.press('Escape');
     await v.noPanel();
   });
@@ -825,7 +843,7 @@ async function meanwhile(v, view, { name, ids, P, api, create, take, complete, t
     const id = await create('Overtakes', { topic: about.id });
     await v.open({ project: name });
     await v.section(id);
-    await v.says('Planned for version 1, the current one');
+    await v.tells('Planned for version 1, the current one');
     v.answer = v.isSnapshot; // nobody says yet that the topic has changed
     await about.change('One.', 'Two.');
     await take(id);
@@ -833,23 +851,23 @@ async function meanwhile(v, view, { name, ids, P, api, create, take, complete, t
     await page.waitForFunction(() => document.activeElement?.placeholder?.startsWith('tag or'), WAIT);
     await page.keyboard.type('late');
     await page.keyboard.press('Enter');
-    await v.says('Held at version 2');
-    await v.says('The current version is not known at the moment.');
-    assert.doesNotMatch(await v.design(), /now version|current one/);
+    await v.tells('Held at version 2.');
+    assert.doesNotMatch(await v.tells('The current version is not known at the moment.'), /now version|current one/);
     v.answer = null;
     await v.look();
-    await v.says('Held at version 2, the current one');
+    await v.tells('Held at version 2, the current one');
   });
   await step(`${view}: a change of the text shows in the open panel and in the open changes, also under the same number`, async () => {
     const about = await topic('Corrected');
     const id = await create('Watches', { topic: about.id });
+    await take(id);
     await about.change('One.', 'Two.');
     await v.open({ project: name });
     await v.section(id);
-    await v.says('now version 2');
-    assert.equal(await about.change('First goal.', 'Corrected goal.', { editorial: true }), 2);
+    await v.has(NOTICE, 'Design changed since start');
+    assert.equal(await about.change('# Corrected', '# Better words', { editorial: true }), 2);
     await v.look();
-    await v.says('Corrected goal.');
+    await v.says('Better words');
     await v.changes();
     assert.equal(await about.change('Two.', 'Twice.', { editorial: true }), 2);
     await v.look();
@@ -875,29 +893,28 @@ async function meanwhile(v, view, { name, ids, P, api, create, take, complete, t
     const about = await topic('Shared');
     const parent = await create('Shares', { topic: about.id });
     const sub = await create('Shared with', null, { parentId: parent });
-    await about.change('One.', 'Two.');
     await v.open({ project: name });
     await v.section(sub);
-    await v.says('now version 2');
+    await v.settled();
     const held = v.holdChange(name, sub);
     await v.pick(about.id); // the same topic, as its own
     const request = await held;
     await page.keyboard.press('Escape');
     await v.noDialog();
-    await v.changes();
+    await v.menu();
     request.continue();
-    await v.says('Chosen for this task itself.');
+    await v.has(MENU, 'Chosen for this task itself.');
     await v.frames();
-    assert.ok(await page.$('.design-change'));
+    assert.ok(await page.$(MENU));
     await page.keyboard.press('Escape');
-    await v.noDialog();
+    await v.noMenu();
     await v.frames();
-    assert.ok(await page.$(DESIGN), 'Escape was still for the dialog');
+    assert.ok(await page.$(DESIGN), 'Escape was still for the menu');
   });
   await step(`${view}: before a change of the topic it is said what is lost, and only that`, async () => {
     const loses = async (id) => {
       await v.section(id);
-      await v.click('.design-task-head button');
+      await v.change();
       await page.waitForSelector('[data-choice="D-002"]', WAIT);
       const said = await page.$$eval('[data-loses]', nodes => nodes.map(node => node.textContent));
       await page.keyboard.press('Escape');
@@ -996,10 +1013,8 @@ async function meanwhile(v, view, { name, ids, P, api, create, take, complete, t
       return '[data-way]';
     };
     const ways = [
-      [ids.first, '.design-task-open', `Loans of ${name}`],
-      [ids.first, '.design-task .design-link', 'Loan'],
-      [ids.held, '.design-task .design-link', 'Open the whole topic'],
-      [ids.sub, '[data-inherited-from] button', ids.parent],
+      [ids.first, '.design-task-open', `DesignLoans of ${name} / Loan`],
+      [ids.gone, `${NOTICE} button`, 'Last version'],
     ];
     for (const [id, selector, text] of ways) {
       await v.open({ project: name });
@@ -1032,8 +1047,7 @@ async function meanwhile(v, view, { name, ids, P, api, create, take, complete, t
       await v.settled();
       // Nothing typed, nothing in the way.
       await v.click(await mark(`${PANEL} ${selector}`, text));
-      if (selector.startsWith('[data-inherited')) await v.panel('Parent');
-      else await page.waitForSelector('.design-topic', WAIT);
+      await page.waitForSelector('.design-topic', WAIT);
       assert.equal(await page.$('.toast'), null);
     }
   });
@@ -1083,21 +1097,19 @@ async function looks(v, view, { name, ids }) {
         for (const id of ['first', 'held', 'deviates', 'sub', 'gone', 'free']) {
           await v.known(name);
           await v.section(ids[id]);
-          if (id !== 'free' && id !== 'gone') await v.settled();
-          if (id === 'gone') await v.says('deleted or renamed');
+          if (id !== 'free') await v.settled();
           await page.waitForFunction(() => document.querySelector('[data-detail-panel]').getAnimations().length === 0, WAIT); // it slides in
           await v.fits(DESIGN);
           await readable(`panel, ${id}`, DESIGN);
         }
-        await v.section(ids.first);
-        await v.says('now version 2');
+        await v.section(ids.held);
         await v.changes();
         await shown();
         await v.fits(DIALOG);
         await readable('changes', DIALOG);
         await page.keyboard.press('Escape');
         await v.noDialog();
-        await v.click('.design-task-head button');
+        await v.change();
         await page.waitForSelector('[data-choice="D-005"]', WAIT);
         await shown();
         await v.fits(DIALOG);

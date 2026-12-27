@@ -432,12 +432,19 @@ Store a prototype for a topic: `{ filename, contentBase64 }`. Works like [upload
 
 A question has the id of its element; `text` is its heading. What somebody has to read before answering comes with it, in the list too, so it always belongs to the `revision` beside it (T-543-22):
 
-- `details` is the Markdown below the heading, without the items that are relations. Empty if the question has no explanation.
+- `details` is the Markdown below the heading, without the items that are relations or images. Empty if the question has no explanation.
 - `cut` is `true` if there is more than that: `details` holds up to 4,000 characters, and those of all questions of a topic up to 64 KB together. The whole text is in `elements` of the topic.
 - `recommended` is what follows `Recommended:` at the start of a paragraph or of an item of a list, as plain text on one line; the first one counts. `null` if there is none, or if the text was cut.
-- `checksum` stands for the whole text, also where it is cut. It changes with the words of this text, not with white space, relations or other parts of the topic. A view can tell by it that somebody is answering a text that is not there any more.
+- `checksum` stands for the whole text, also where it is cut. It changes with the words of this text, not with white space, relations, images or other parts of the topic. A view can tell by it that somebody is answering a text that is not there any more.
 
-Assumptions have no heading: their id is `assumption-` and a short checksum of the text. It stays the same while the text does, also when the order or the line breaks change. The same text twice gets `-1`.
+Assumptions have no heading: their id is `assumption-` and a short checksum of the text. It stays the same while the text does, also when the order or the line breaks change. The same text twice gets `-1`. If it has [links of its own](../design-topics.md#images-of-a-question-or-an-assumption), `said` is the text without them.
+
+Both name the images they are about (T-543-28): their own and those of the elements they link to, see the [rule](../design-topics.md#images-of-a-question-or-an-assumption). Without any, the fields are missing.
+
+- `images` is `[{ topic, path, title }]`, up to 12, without image data. Ask for each with [`GET …/design/:topicId/assets`](#get-apiprojectsnamedesigntopicidassets), with the `topic` named here: an image can belong to another one. `size` and `replaced` are in `images` of that topic. A file that is not there is named all the same, and asking for it says what is wrong.
+- `moreImages` is the number of those that are not listed: over 12, or more than 16 KB of paths and titles in one topic.
+
+The paths belong to the `revision` beside them, like the text. A view that compares them, as it does with `checksum`, notices that somebody answers with other images before them than there are now.
 
 ## Notices
 

@@ -80,7 +80,7 @@ Every section is optional. The names are fixed and English, whatever language th
 
 - An answered question moves to Decisions. So does an assumption once a person confirms it. FlowBoard [does both](api/design.md#post-apiprojectsnamedesigntopicidanswers) when somebody settles them in the dashboard, and leaves the rest of the text to the next agent.
 - Dates are written `YYYY-MM-DD`. An entry without date or name still counts.
-- Assumptions are the one section made of list items. Each top-level item is one assumption, with everything nested in it. Assumptions have no heading and nothing can link to them.
+- Assumptions are the one section made of list items. Each top-level item is one assumption, with everything nested in it. Assumptions have no heading and nothing can link to them, but they can [link to what they show](#images-of-a-question-or-an-assumption).
 - Questions and assumptions are for the person who decides, see [below](#questions-and-assumptions).
 - Only headings under Open questions count as questions. A sentence such as "None at the moment." is plain text.
 - Images decide the look, text decides behavior and limits.
@@ -110,8 +110,40 @@ Recommended: Members too, once per loan. Most tools are free the week after.
 - The heading is a question in everyday words, without names from the code.
 - The text says what it is about, then two or three possible answers, each with what follows from it.
 - A paragraph or a list item that starts with `Recommended:` is the recommendation. The word is fixed and English, like the names of the sections. The dashboard can put this one paragraph in the field for the answer; more of the reasons can follow in another one.
+- It makes sense without the rest of the page. The dashboard shows it on its own, so "the images above" or "see below" lead nowhere there.
 - None of this is required. A question without a text still counts, and the dashboard says that it has no explanation.
 - If a test or the work itself settled a question, the result is confirmed by the person before it becomes a decision. Until then it stands below the question, with the recommendation that follows from it.
+
+#### Images of a question or an assumption
+
+A question about the look names the images it is about, with the links there are for every element: `shows` for an element that has them, `file` for an image of its own.
+
+```markdown
+### Should the counter list look like this?
+
+The list has one row per tool now, and late loans are red. Nothing of it is built yet.
+
+- Yes: the list is built like in the two images.
+- Only the rows: late loans stay as they are.
+
+Recommended: Yes. Late loans are found at once.
+
+- shows: [Counter list](#counter-list)
+- file: [late-loan.png](assets/D-002/late-loan.png)
+```
+
+An assumption has the same link as an item nested in it:
+
+```markdown
+- 2026-03-10, agent planner: The newest loan is at the top of the list.
+  - shows: [Counter list](#counter-list)
+```
+
+The dashboard shows these images with the question or the assumption. The rule is: **its own images, and those of the elements it links to itself.** The label does not matter, and the element can be in another topic. It is one step and no more: if a question concerns a part, the screens that show this part are not taken along, because most questions about a part are not about its look. Link the screens then.
+
+- Images are references of kind [`image`](#references). They are named by the heading of their element, one of the question itself by its name, with the label before it unless that is `file`.
+- Below an assumption only links to elements count, not files: a `file` item with an image there gets a notice. Put the image in an element under Screens and link to that.
+- A link below an assumption stays part of its text and so of its id.
 
 ## Elements
 
@@ -189,7 +221,7 @@ A relation is a list item inside an element, made of a label, a colon and one li
 The form is exact: a top-level item of a list in the element, whatever its marker; a label in plain text without a colon; a colon; one link written `[name](target)`; nothing else. White space around the colon, formatting inside the name and a link title do not matter. An item that comes close is never guessed at. It stays text, with a notice, if
 
 - it is inside an element, has a colon before its first link or image, and at least one of its links or images leads to something other than a web address, or
-- it has the exact form but is not inside an element. Assumptions are excepted: there a colon follows the name.
+- it has the exact form but is not inside an element. Assumptions are excepted: there a colon follows the name, and an item right below one is [its link](#images-of-a-question-or-an-assumption).
 
 A sentence with a link and no colon before it is ordinary text. In the element of a topic `D-002` that contains `#loan` and `#tool`:
 
@@ -208,6 +240,7 @@ A sentence with a link and no colon before it is ordinary text. In the element o
 | `- shows: the [Loan](#loan)` | text | yes |
 | `- shows: [Loan][loan]` with a link definition | text | yes |
 | `- shows: [Loan](#loan)` nested in another item | text | yes |
+| `- shows: [Loan](#loan)` nested in an assumption | relation of the assumption to `#loan` | no |
 | `- shows: [Loan](#loan)` with an item nested in it | text | yes |
 | `- see [Loan](#loan) for more` | text | no |
 | `- source: [Manual](https://example.org)` | text | no |
@@ -303,5 +336,6 @@ A topic is meant to be short. These bounds keep a very large or unusual file fro
 | Interpreting | 512 KB, a few seconds and a bounded amount of memory | Text only, with a notice: the title comes from the file name, there is no goal, element, question or assumption, and links into this topic lead to the whole topic, with a notice. |
 | Elements | 5000 per topic | The first ones are interpreted, with a notice. |
 | Relations, references and assumptions | 10000 per topic | The first ones are interpreted, with a notice. |
+| Images named for a question or an assumption | 12 each, and 16 KB of paths and titles per topic | The number of the others is given. |
 | Notices | 100 per topic | The number of the others is given. |
 | Listing all topics | about 8 seconds per request | The remaining topics are listed by number and file, with a notice; a later request continues. |

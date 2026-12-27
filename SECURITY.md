@@ -391,8 +391,8 @@ of its choice:
 
 - **A click with Alt (⌥) held down, or Alt and Enter: at once and without a warning.** The browser takes it for
   a download and asks neither the allowlist nor the sandbox. FlowBoard cannot prevent
-  this. The click is a known gap that the operator has accepted, with a notice beside every
-  prototype.
+  this. It is a known gap that the operator has accepted for prototypes of the project's own
+  agents, with a notice beside every prototype.
 - **Dragging something out of it** onto the tab bar, the address bar, another window or
   program, or the page around FlowBoard in Telegram. Not measured, but to be expected. Dropping it
   on an error page inside the prototype sends too in a test; whether the browser prevents that
