@@ -394,7 +394,9 @@ of its choice:
   this. The click is a known gap that the operator has accepted, with a notice beside every
   prototype.
 - **Dragging something out of it** onto the tab bar, the address bar, another window or
-  program, or the page around FlowBoard in Telegram. Not measured, but to be expected.
+  program, or the page around FlowBoard in Telegram. Not measured, but to be expected. Dropping it
+  on an error page inside the prototype sends too in a test; whether the browser prevents that
+  for a real mouse, as its source code says, was not checked.
 - **Reloading a tab with an error** that a click with Cmd, Ctrl, Shift or the middle button
   opened. Until then that tab connects to nothing.
 
