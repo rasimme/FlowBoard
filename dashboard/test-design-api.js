@@ -85,7 +85,7 @@ async function run({ api, base, projectsDir, cacheDbPath }) {
     ]);
     for (const topic of topics) assert.deepEqual(Object.keys(topic).sort(), LIST_KEYS);
     assert.equal(topics[0].goal, 'Second goal.');
-    assert.deepEqual(topics[0].openQuestions, [{ id: 'why', text: 'Why?', details: '', recommended: null, cut: false }]);
+    assert.deepEqual(topics[0].openQuestions.map(({ checksum, ...rest }) => [rest, /^[0-9a-f]{12}$/.test(checksum)]), [[{ id: 'why', text: 'Why?', details: '', recommended: null, cut: false }, true]]);
     assert.deepEqual(topics[0].assumptions.map(a => a.text), ['Assumed.']);
     assert.deepEqual(topics[0].warnings, []);
   });

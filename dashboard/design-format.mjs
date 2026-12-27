@@ -172,7 +172,7 @@ const endOf = node => node.position.end.offset
 const lineOf = node => node.position.start.line
 
 const BLANK_LINES = /^(?:[ \t]*(?:\r\n|\n|\r))+/
-const stripBlankLines = text => text.replace(BLANK_LINES, '').replace(/\s+$/, '')
+const stripBlankLines = text => text.replace(BLANK_LINES, '').trimEnd() // a pattern for the end takes quadratic time
 
 /** A text without some places in it, given in their order. */
 function without(text, places = []) {
@@ -185,9 +185,22 @@ function without(text, places = []) {
   return rest + text.slice(at)
 }
 
-/** What a paragraph or list item says after "Recommended:", for one block below a question. */
-function recommendationIn(block) {
-  for (const node of block.type === 'list' ? block.children.map(item => item.children[0]) : [block]) {
+/** Up to `most` characters, to the end of a word if there is one near, and never half a character. */
+function shortened(text, most) {
+  let end = most
+  for (let at = most; at > Math.max(0, most - 100); at--) {
+    if (/\s/.test(text[at])) return text.slice(0, at).trimEnd()
+  }
+  if (/[\uD800-\uDBFF]/.test(text[end - 1] || '')) end -= 1
+  return text.slice(0, end).trimEnd()
+}
+
+/**
+ * What a paragraph or list item says after "Recommended:", for one block below a question.
+ * An item that is a relation is no part of the text, so it recommends nothing.
+ */
+function recommendationIn(block, relations) {
+  for (const node of block.type === 'list' ? block.children.filter(item => !relations.has(item)).map(item => item.children[0]) : [block]) {
     const found = node?.type === 'paragraph' && /^\s*Recommended:([\s\S]*)/i.exec(visibleText(node, true))
     if (found && found[1].trim()) return oneLine(found[1])
   }
@@ -308,7 +321,7 @@ export function parseTopic(text) {
   const sections = new Map()
   const elements = []
   const openQuestions = []
-  const recommended = new Map() // question -> what is recommended there
+  const below = new Map() // question -> the blocks of its text
   const goal = []
   const goalBlocks = []
   const places = [] // for every block: the section and the element it lies in
@@ -455,10 +468,8 @@ export function parseTopic(text) {
       spans[within.title].to = endOf(node) + skipped
     }
     if (inside?.kind !== 'question') continue
-    if (!recommended.has(inside)) {
-      const found = recommendationIn(node)
-      if (found) recommended.set(inside, found)
-    }
+    if (!below.has(inside)) below.set(inside, [])
+    below.get(inside).push(node)
     points[inside.id] ||= [startOf(node) + skipped]
     points[inside.id][1] = endOf(node) + skipped
   }
@@ -479,6 +490,7 @@ export function parseTopic(text) {
   }
   // An item whose content is given as data: a view need not show it twice.
   const related = new Map() // question -> where its relations are
+  const relationItems = new Set()
   const listIn = (element, item, isRelation = false) => {
     const start = startOfText.get(element)
     if (start === undefined) return
@@ -487,6 +499,7 @@ export function parseTopic(text) {
     if (!isRelation || element.kind !== 'question') return
     if (!related.has(element)) related.set(element, [])
     related.get(element).push(place)
+    relationItems.add(item)
   }
 
   const addAssumption = (item, part) => {
@@ -589,15 +602,18 @@ export function parseTopic(text) {
   if (droppedEntries) notices.add(1, `Only the first ${LIMITS.entries} relations, references and assumptions are interpreted; ${droppedEntries} more are in the text.`)
 
   // T-543-22: what has to be read before a question can be answered: the text below it
-  // without its relations. Where it is too long for a list, `cut` says so.
+  // without its relations. Where it is too long for a list, `cut` says so. `checksum` tells
+  // whether somebody still sees the text an answer was written for.
   let questionRoom = LIMITS.questions
   const withText = (question) => {
-    let details = stripBlankLines(without(question.text, related.get(question)))
+    const whole = stripBlankLines(without(question.text, related.get(question)))
     const most = Math.min(LIMITS.question, questionRoom)
-    const cut = details.length > most
-    if (cut) details = details.slice(0, most).replace(/\s*\S*$/, '')
+    const cut = whole.length > most
+    const details = cut ? shortened(whole, most) : whole
     questionRoom -= details.length
-    return { id: question.id, text: question.title, details, recommended: (!cut && recommended.get(question)) || null, cut }
+    let recommended = null
+    for (const block of cut ? [] : below.get(question) || []) recommended ??= recommendationIn(block, relationItems)
+    return { id: question.id, text: question.title, details, recommended, cut, checksum: checksum(oneLine(whole.normalize('NFC'))) }
   }
 
   // The parts of a section as one text, and where its assumptions are in it.

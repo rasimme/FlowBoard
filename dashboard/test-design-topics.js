@@ -192,7 +192,7 @@ async function structureRows() {
     },
     'A list item directly under Open questions': async () => {
       const topic = await read('# T\n\n## Open questions\n\n- really?\n\n### Why so?\n\nText.\n');
-      assert.deepEqual(topic.openQuestions, [{ id: 'why-so', text: 'Why so?', details: 'Text.', recommended: null, cut: false }]);
+      assert.deepEqual(topic.openQuestions.map(({ checksum, ...rest }) => rest), [{ id: 'why-so', text: 'Why so?', details: 'Text.', recommended: null, cut: false }]);
       assert.equal(topic.warnings.length, 1);
     },
     'A YAML header': async () => {
@@ -276,7 +276,7 @@ async function sectionsAndTexts() {
     assert.deepEqual([cut(element(topic, 'b')), cut(element(topic, 'not-one'))], [[], []]);
   });
   await check('a question comes with its text, without its relations, and with what is recommended (T-543-22)', async () => {
-    const questions = async (...texts) => (await read(`# T\n\n## Open questions\n\n${texts.map((text, i) => `### Q${i}?\n\n${text}`).join('\n\n')}\n\n## Parts\n\n### Loan\n`)).openQuestions;
+    const questions = async (...texts) => (await read(`# T\n\n## Open questions\n\n${texts.map((text, i) => `### Q${i}?\n\n${text}`).join('\n\n')}\n\n## Parts\n\n### Loan\n`)).openQuestions.map(({ checksum, ...rest }) => rest);
     const text = 'What it is about.\n\n- A: safe.\n- B: fast.\n\nRecommended: **B**, once\nper `loan`.\n\nWhy: it is fast.';
     assert.deepEqual(await questions(`${text}\n\n- concerns: [Loan](#loan)`), [{ id: 'q0', text: 'Q0?', details: text, recommended: 'B, once per loan.', cut: false }]);
     assert.deepEqual(await questions('- concerns: [Loan](#loan)', ''), [0, 1].map(i => ({ id: `q${i}`, text: `Q${i}?`, details: '', recommended: null, cut: false })), 'a relation explains nothing');
@@ -284,6 +284,40 @@ async function sectionsAndTexts() {
     const says = async (...texts) => (await questions(...texts)).map(({ recommended }) => recommended);
     assert.deepEqual(await says('- A\n- **Recommended:** A', 'recommended: A\n\nRecommended: B', 'Not Recommended: A', 'Recommended:', '```\nRecommended: A\n```', '> Recommended: A'), ['A', 'A', null, null, null, null]);
     assert.equal((await questions('- file: [a.png](a.png)'))[0].details, '- file: [a.png](a.png)', 'an image is part of the explanation');
+  });
+  await check('an item that is a relation recommends nothing: only what can be read is offered (T-543-22)', async () => {
+    const { openQuestions: [relation, both, file] } = await read('# T\n\n## Parts\n\n### Loan\n\n## Open questions\n\n### A?\n\n- Recommended: [Loan](#loan)\n\n### B?\n\n- Recommended: [Loan](#loan)\n- Recommended: Both\n\n### C?\n\n- Recommended: [a.png](a.png)\n');
+    assert.deepEqual([relation.details, relation.recommended], ['', null]);
+    assert.deepEqual([both.details, both.recommended], ['- Recommended: Both', 'Both']);
+    assert.deepEqual([file.details, file.recommended], ['- Recommended: [a.png](a.png)', 'a.png']);
+  });
+  await check('the checksum of a question follows its words, and nothing else (T-543-22)', async () => {
+    const of = async (text, more = '') => (await read(`# T\n\n${more}## Parts\n\n### Loan\n\n## Open questions\n\n### Q?\n\n${text}\n`)).openQuestions[0].checksum;
+    const first = await of('One.\n\nRecommended: A');
+    assert.match(first, /^[0-9a-f]{12}$/);
+    assert.deepEqual(await Promise.all([of('One.\n\n\nRecommended:  A'), of('One.\n\nRecommended: A', 'A goal.\n\n'), of('One.\n\nRecommended: A\n\n- concerns: [Loan](#loan)')]), [first, first, first]);
+    assert.notEqual(await of('One.\n\nRecommended: B'), first);
+    const long = 'word '.repeat(2000);
+    assert.notEqual(await of(`${long}A`), await of(`${long}B`), 'also behind the place where the text is cut');
+  });
+  await check('a text without spaces is cut between two characters, and long white space costs no time (T-543-22)', async () => {
+    const cut = async text => (await read(`# T\n\n## Open questions\n\n### Q?\n\n${text}\n`)).openQuestions[0];
+    for (const text of ['x'.repeat(5000), `Yes: ${'\u6587'.repeat(5000)}`, `x${'\u{1F600}'.repeat(3000)}`]) {
+      const { details, cut: isCut } = await cut(text);
+      assert.ok(isCut && details.length >= 3999 && details.length <= 4000 && text.startsWith(details), String(details.length));
+      assert.ok(details.isWellFormed());
+    }
+    const { parseTopic } = await import('./design-format.mjs');
+    const parse = (length) => {
+      const text = `# T\n\n## Open questions\n\n### Q?\n\nA${' '.repeat(length)}B\n`;
+      const started = performance.now();
+      parseTopic(text);
+      return performance.now() - started;
+    };
+    parse(1000);
+    // Quadratic time would be sixteen times as long, and seconds.
+    const [short, long] = [Math.min(parse(20000), parse(20000)), Math.min(parse(80000), parse(80000))];
+    assert.ok(long < Math.max(200, short * 12), `${Math.round(short)} ms became ${Math.round(long)} ms`);
   });
   await check('a long question is cut and says so, and all questions of a topic have a common limit (T-543-22)', async () => {
     const long = `${'word '.repeat(1000)}\n\nRecommended: yes`;
