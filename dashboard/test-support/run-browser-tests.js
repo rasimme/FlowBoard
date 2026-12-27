@@ -13,6 +13,18 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
+
+/**
+ * Seconds the slow ones took on two cores, only to give the parts about the same length. A test
+ * that is not here counts as a short one and is run all the same.
+ */
+const SLOW = {
+  'test-task-view-e2e.js': 420, 'test-design-plan-dialog-e2e.js': 370, 'test-design-screenshots-e2e.js': 310,
+  'test-files-conflict-e2e.js': 265, 'test-design-question-images-e2e.js': 230, 'test-design-points-e2e.js': 205,
+  'test-design-prototype-isolation-e2e.js': 200, 'test-design-prototype-gestures-e2e.js': 200, 'test-design-reach-e2e.js': 180,
+  'test-design-list-e2e.js': 170, 'test-design-new-topic-e2e.js': 140, 'test-design-tasks-e2e.js': 110,
+  'test-design-prototypes-e2e.js': 110, 'test-design-area-e2e.js': 80, 'test-design-deep-text-e2e.js': 65,
+};
 const usesBrowser = file => /require\('(?:\.\/test-support\/(?:browser-harness|prototype-browser)\.js|puppeteer-core)'\)/.test(fs.readFileSync(path.join(ROOT, file), 'utf8'));
 
 /** The files `npm test` runs, in its order. */
@@ -24,7 +36,16 @@ function allTests() {
 function browserTests(shard = '1/1') {
   const [part, parts] = shard.split('/').map(Number);
   if (!(part >= 1 && part <= parts)) throw new Error(`--shard=${shard}: use 1/3, 2/3 or 3/3 for three parts`);
-  return allTests().filter(usesBrowser).filter((file, index) => index % parts === part - 1);
+  const seconds = file => SLOW[file] || 8;
+  const files = allTests().filter(usesBrowser);
+  const lengths = Array(parts).fill(0);
+  const partOf = new Map();
+  for (const file of [...files].sort((a, b) => seconds(b) - seconds(a))) { // the longest first, each to the shortest part
+    const shortest = lengths.indexOf(Math.min(...lengths));
+    partOf.set(file, shortest + 1);
+    lengths[shortest] += seconds(file);
+  }
+  return files.filter(file => partOf.get(file) === part);
 }
 
 if (require.main === module) {

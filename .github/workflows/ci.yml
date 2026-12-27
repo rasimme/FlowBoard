@@ -89,7 +89,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -109,8 +109,8 @@ jobs:
         working-directory: dashboard
       - name: Build plugin metadata and Control UI bundle
         run: npm run build:plugin
-      - name: Browser tests, part ${{ matrix.part }} of 3
-        run: npm run test:browser -- --shard=${{ matrix.part }}/3
+      - name: Browser tests, part ${{ matrix.part }} of 4
+        run: npm run test:browser -- --shard=${{ matrix.part }}/4
         working-directory: dashboard
         env:
           FLOWBOARD_TEST_BROWSER: /usr/bin/microsoft-edge
