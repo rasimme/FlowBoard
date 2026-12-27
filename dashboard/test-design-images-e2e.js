@@ -175,11 +175,8 @@ async function main() {
         await page.setViewport({ width: 1400, height: 900 });
       });
 
-      const dir = bundleDir();
-      if (!dir) {
-        console.log('  skip - Control UI page: not built (npm run build:plugin)');
-        return;
-      }
+      const dir = bundleDir(r);
+      if (!dir) return;
       const host = await pageHost(dir, dashboard);
       try {
         const nativePage = await page.browser().newPage();

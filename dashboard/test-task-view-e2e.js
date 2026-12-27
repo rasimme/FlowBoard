@@ -149,6 +149,7 @@ async function seed(api, projects, name) {
   t.mixed = await wait('Waits for some that are special', `${t.done}, ${t.binned}, T-999 and plain/T-001`);
   t.words = await wait('Waits for a task and a word', `${t.ready[0]} and a go from the owner`);
   t.person = await wait('Waits for a person', 'Release manager');
+  t.long = await wait('Waits for a long story', `${t.ready.slice(0, 3).join(', ')} and then ${'this and that, '.repeat(200)}`);
   t.later = await wait('Waits until later', t.ready[0], { checkAgainAt: '2031-05-01T10:00:00.000Z' });
   t.due = await wait('Waited long enough', t.ready[0], { checkAgainAt: '2026-01-01T10:00:00.000Z' });
   t.blocked = await create('Is blocked', { status: 'open', workState: 'blocked', workStateDetails: { reason: 'The server is down' } });
@@ -180,6 +181,12 @@ function views(d, at) {
       const text = node => node?.textContent.replace(/\s+/g, ' ').trim();
       return { line: text(document.querySelector(`${selector} .design-task-name`)), more: text(document.querySelector(`${notice} [role="status"]`)) ?? null, action: text(document.querySelector(`${notice} button`)) ?? null, below: document.querySelectorAll(notice).length };
     }, DESIGN, NOTICE),
+    // As it is met there: with a finger, or with the mouse.
+    press: async (selector, down = null) => {
+      const at = await page.$eval(selector, (node, y) => { const { left, top, width, height } = node.getBoundingClientRect(); return [left + width / 2, top + (y ?? height / 2)]; }, down);
+      if (page.viewport().hasTouch) await page.touchscreen.tap(...at);
+      else await page.mouse.click(...at);
+    },
     menu: async () => {
       await page.click(MORE);
       await page.waitForFunction(selector => document.querySelector(selector) && !document.querySelector(selector).parentElement.getAnimations().length, WAIT, MENU); // it fades in
@@ -448,6 +455,53 @@ async function theDeviation(v, at, { name, t, ok, P, create, take, complete, top
     assert.equal(await page.$(ACTION), null);
     await ok('DELETE', `${P}/tasks/${id}`);
   });
+  const onTheLine = () => page.waitForFunction(selector => document.activeElement?.matches(selector), WAIT, `${DESIGN} ${OPEN}`);
+  await step(`${at}: after an answer the line says so without a look for changes, and the keyboard goes on there (T-543-26)`, async () => {
+    const id = await create('Decided from here', { design: { topic: await topic(`Decided, ${at}`) } });
+    await take(id);
+    await complete(id, { result: 'deviates', version: 1, note: 'Bigger.' });
+    await v.open({ project: name });
+    await v.line(id);
+    await v.press(ACTION);
+    await v.has(`${DIALOG} button`, 'Update design');
+    v.answer = request => v.isSnapshot(request); // from now on nobody hears of changes
+    await v.click(`${DIALOG} button`, 'Update design');
+    await v.noDialog();
+    await v.has(NOTICE, 'Built differently, already decided');
+    await onTheLine();
+    v.answer = null;
+    await v.line(t.deviates);
+    await v.press(ACTION);
+    await v.has(DIALOG, 'built something different');
+    await page.keyboard.press('Escape');
+    await v.noDialog();
+    await v.frames();
+    assert.equal(await page.evaluate(selector => document.activeElement?.matches(selector), OPEN), false, 'nothing was answered');
+    await ok('DELETE', `${P}/tasks/${id}`);
+  });
+  await step(`${at}: a deviation that was just reported is not called decided before the topic was read again (T-543-26)`, async () => {
+    const own = await topic(`Reported, ${at}`);
+    const id = await create('Reports while somebody looks', { design: { topic: own } });
+    await take(id);
+    await v.open({ project: name });
+    await v.known(name);
+    await v.line(id);
+    assert.equal((await v.says()).more, null);
+    const held = v.hold(`/design/${own}`);
+    await complete(id, { result: 'deviates', version: 1, note: 'Bigger.' });
+    await page.evaluate(() => window.show(true));
+    const release = await held;
+    await v.has(NOTICE, 'Built differently');
+    await v.frames();
+    assert.deepEqual([(await v.says()).more, (await v.says()).action], ['Built differently', 'Compare']);
+    release();
+    await v.frames();
+    await v.press(ACTION);
+    await v.has(DIALOG, 'built something different');
+    await page.keyboard.press('Escape');
+    await v.noDialog();
+    await ok('DELETE', `${P}/tasks/${id}`);
+  });
 }
 
 async function whatCannotBeRead(v, at, { name, t, ok, P }) {
@@ -553,6 +607,129 @@ async function waiting(v, at, { name, t }) {
   });
 }
 
+async function waitingMore(v, at, { name, t }) {
+  const { page } = v;
+  const toggle = `${WAITS} > button`;
+  await step(`${at}: a very long text unfolds to a part of the panel, and all of it can be scrolled to (T-543-26)`, async () => {
+    await v.open({ project: name });
+    await v.task(t.long);
+    await v.press(toggle);
+    await page.waitForSelector('[data-waits-for-task]', WAIT);
+    const [height, all, panel] = await page.$eval(WAITS, (node, selector) => [node.clientHeight, node.scrollHeight, document.querySelector(selector).clientHeight], PANEL);
+    assert.ok(height <= panel * 0.45 && all > height, `${height} of ${all} pixels, in a panel of ${panel}`);
+    await v.fits(WAITS);
+    await v.picture('waits-long');
+    await page.$eval(WAITS, (node) => { node.scrollTop = node.scrollHeight; });
+    await v.frames();
+    assert.ok(await v.reach('[data-waits-for-task]:last-child button') >= 40);
+    // It can be folded from every line of the text, here from the first one.
+    await page.$eval(WAITS, (node) => { node.scrollTop = 0; });
+    await v.press(toggle, 12);
+    await page.waitForFunction(() => !document.querySelector('[data-waits-for-task]'), WAIT);
+  });
+  await step(`${at}: a task it waits for does not open while there is text that is not saved (T-543-26)`, async () => {
+    await v.open({ project: name });
+    await v.task(t.one);
+    await v.press(toggle);
+    await page.waitForSelector('[data-waits-for-task] button', WAIT);
+    const editor = `${PANEL} textarea[placeholder="Describe what this task is about"]`;
+    await v.click(`${PANEL} [title="Click to edit"]`, 'What there is to do.');
+    await page.waitForFunction(selector => document.activeElement?.matches(selector), WAIT, editor);
+    await page.keyboard.type('Not saved yet. ');
+    const row = async () => {
+      await page.$eval('[data-waits-for-task] button', node => node.scrollIntoView({ block: 'nearest' }));
+      await v.frames();
+      await v.press('[data-waits-for-task] button');
+    };
+    await row();
+    await v.toast(`${t.one} stays open: it has text that is not saved.`);
+    await v.frames();
+    assert.ok((await v.text(PANEL)).includes('Waits for one'));
+    assert.ok((await page.$eval(editor, node => node.value)).includes('Not saved yet.'), 'the text is still there');
+    await v.toastsGone();
+    await v.click(`${PANEL} button`, 'Cancel');
+    await row();
+    await v.panel('Step 1 of the work before this one');
+  });
+}
+
+/** Everything that opens a Popover: another press on it closes it (T-543-26). */
+async function popovers(v, at, { name, t }) {
+  const { page } = v;
+  const POPOVER = '.animate-pop-in';
+  const there = wanted => page.waitForFunction((selector, count) => {
+    const all = [...document.querySelectorAll(selector)];
+    return all.length === count && all.every(node => !node.getAnimations().length);
+  }, WAIT, POPOVER, wanted);
+  const twice = async (opener, before = () => {}) => {
+    for (const round of [1, 2]) {
+      await before();
+      await v.press(opener);
+      await there(1).catch((error) => { throw new Error(`${opener} opens nothing, round ${round}: ${error.message}`); });
+      await v.press(opener);
+      await v.frames();
+      assert.equal((await page.$$(POPOVER)).length, 0, `${opener}: closed, round ${round}`);
+    }
+  };
+  await step(`${at}: a second press on what opened a popover closes it, in the panel, with finger, mouse and keyboard (T-543-26)`, async () => {
+    await v.open({ project: name });
+    await v.line(t.held);
+    const openers = [MORE, `${PANEL} [aria-label="Change status"]`, `${PANEL} button.lowercase`, '[data-work-state-trigger]', `${PANEL} [aria-label="Route to agent"]`];
+    for (const opener of openers) {
+      await twice(opener);
+      assert.ok(await page.$(PANEL), 'the panel stays');
+    }
+    // Another opener closes it and opens its own.
+    await v.press(openers[1]);
+    await there(1);
+    await v.press(openers[2]);
+    await page.waitForFunction(selector => [...document.querySelectorAll(selector)].map(node => node.textContent).join() === 'lowmediumhigh', WAIT, POPOVER);
+    await v.press(openers[2]);
+    await there(0);
+    await page.focus(MORE);
+    await page.keyboard.press('Enter');
+    await there(1);
+    assert.equal(await page.$eval(MORE, node => [node.getAttribute('aria-expanded'), node.hasAttribute('aria-haspopup')].join()), 'true,false', 'it is a group, no menu');
+    await page.focus(MORE);
+    await page.keyboard.press('Enter');
+    await there(0);
+    assert.equal(await page.$eval(MORE, node => node.getAttribute('aria-expanded')), 'false');
+  });
+  await step(`${at}: the same on the board and in the list of projects, and nothing opens behind it (T-543-26)`, async () => {
+    await v.open({ project: name });
+    await v.tab('tasks');
+    const inSight = selector => page.waitForFunction((target) => {
+      const node = [...document.querySelectorAll(target)].find(one => one.getClientRects().length);
+      node?.scrollIntoView({ block: 'center', inline: 'center' });
+      node?.setAttribute('data-press', '');
+      return Boolean(node);
+    }, WAIT, selector);
+    await page.waitForFunction(() => {
+      if (document.querySelector('.subtask-card')) return true;
+      document.querySelector('.subtask-progress')?.click(); // whether it is folded is remembered
+      return false;
+    }, WAIT);
+    const clear = () => page.evaluate(() => document.querySelectorAll('[data-press]').forEach(node => node.removeAttribute('data-press')));
+    for (const opener of ['.priority-pill-wrap button', '.subtask-card .status-dot-wrap']) {
+      await clear();
+      await inSight(opener);
+      await v.frames();
+      await twice('[data-press]');
+      assert.equal(await page.$(PANEL), null, `${opener}: no task opens`);
+    }
+    const project = await page.evaluate(() => window.appState.viewedProject);
+    if (await page.$eval('.sidebar', node => node.getBoundingClientRect().right <= 0 || getComputedStyle(node).opacity === '0')) await page.click('[title="Toggle sidebar"], [title="Toggle project list"]');
+    await page.waitForFunction(() => !document.querySelector('.sidebar').getAnimations().length, WAIT);
+    for (const opener of ['.sidebar-new', `[data-project="${name}"] .row-kebab`]) {
+      await clear();
+      await inSight(opener);
+      await v.frames();
+      await twice('[data-press]');
+      assert.equal(await page.evaluate(() => window.appState.viewedProject), project);
+    }
+  });
+}
+
 async function nothingElse(v, at, { name, t }) {
   const { page } = v;
   await step(`${at}: a task without a topic, and a project without topics, look as before`, async () => {
@@ -580,10 +757,9 @@ async function main() {
       assert.equal((await api('POST', '/projects', { name: 'plain' })).status, 201);
       await api('POST', '/projects/plain/tasks', { title: 'Plain task', description: 'x' });
       const all = [{ view: 'dashboard', base, prefix: '', library: await seed(api, projects, 'library') }];
-      const dir = bundleDir();
+      const dir = bundleDir(r);
       const host = dir ? await pageHost(dir, base) : null;
       if (host) all.push({ view: 'Control UI page', base: `http://127.0.0.1:${host.address().port}`, prefix: 'p.', library: await seed(api, projects, 'archive-2') });
-      else console.log('  skip - Control UI page: not built (npm run build:plugin)');
       try {
         for (const { view, base: from, prefix, library } of all) {
           for (const [width, size] of SIZES) {
@@ -600,7 +776,7 @@ async function main() {
             page.on('request', (request) => { if (!d.answer?.(request, d.pathOf(request))) request.continue().catch(() => {}); });
             page.on('pageerror', error => errors.push(`${at}: ${error.message}`));
             await page.bringToFront();
-            for (const part of [theLine, theMenu, theRest, theDeviation, whatCannotBeRead, attention, waiting, nothingElse]) await part(v, at, library);
+            for (const part of [theLine, theMenu, theRest, theDeviation, whatCannotBeRead, attention, waiting, waitingMore, popovers, nothingElse]) await part(v, at, library);
             await page.close();
           }
         }

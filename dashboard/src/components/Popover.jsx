@@ -5,6 +5,7 @@ import { getOverlayRoot } from '../utils/portalRoot.js';
 /**
  * Popover — Anchored floating panel with animation, viewport clamping, and auto-close.
  * Renders via portal at body level to avoid scroll-container clipping.
+ * Another press on what opened it closes it (T-543-26).
  * @param {boolean} open - Whether the popover is visible
  * @param {function} onClose - Called on click-outside, Escape, or scroll
  * @param {DOMRect} anchorRect - Anchor element's getBoundingClientRect() for positioning
@@ -25,8 +26,23 @@ export default function Popover({ open, onClose, anchorRect, children, width }) 
   useEffect(() => {
     if (!open) return;
 
+    // What opened it is where the anchor is. It would open it again with the click that follows
+    // the press, so that click closes it, and nothing else hears of it. Also from the keyboard.
+    const isOpener = (target) => {
+      for (let node = target; node instanceof Element; node = node.parentElement) {
+        const { left, top, width, height } = node.getBoundingClientRect();
+        if (anchorRect && left === anchorRect.left && top === anchorRect.top && width === anchorRect.width && height === anchorRect.height) return true;
+      }
+      return false;
+    };
     const onClickOutside = (e) => {
-      if (ref.current && !ref.current.contains(e.target)) handleClose();
+      if (ref.current && !ref.current.contains(e.target) && !isOpener(e.target)) handleClose();
+    };
+    const onClickOpener = (e) => {
+      if (!ref.current || ref.current.contains(e.target) || !isOpener(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      handleClose();
     };
     const onEscape = (e) => {
       if (e.key === 'Escape') handleClose();
@@ -34,14 +50,16 @@ export default function Popover({ open, onClose, anchorRect, children, width }) 
     const onScroll = () => handleClose();
 
     document.addEventListener('mousedown', onClickOutside);
+    document.addEventListener('click', onClickOpener, true);
     document.addEventListener('keydown', onEscape);
     window.addEventListener('scroll', onScroll, true);
     return () => {
       document.removeEventListener('mousedown', onClickOutside);
+      document.removeEventListener('click', onClickOpener, true);
       document.removeEventListener('keydown', onEscape);
       window.removeEventListener('scroll', onScroll, true);
     };
-  }, [open, handleClose]);
+  }, [open, handleClose, anchorRect]);
 
   if (!open || !anchorRect) return null;
 

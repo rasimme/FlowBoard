@@ -361,17 +361,41 @@ Is it right?
     assert.match(warnings[1], /^Line 8: An image below an assumption is kept as text; put it in an element under Screens/);
     assert.ok(assumptions.every(assumption => !assumption.images));
   });
+  await check('a link that is not right below its assumption is named in a notice, and stays what it is (T-543-26)', async () => {
+    const { warnings, assumptions } = await read('# T\n\n## Parts\n\n### List\n\n## Assumptions\n\n- One.\n- shows: [List](#list)\n- Two.\n  - Because:\n    - shows: [List](#list)\n- Three, as in [List](#list)\n- more: [B](https://example.org)\n');
+    assert.deepEqual(warnings, [
+      'Line 10: This link is read as an assumption of its own; if it belongs to the one above, indent it by two spaces.',
+      'Line 13: This link is kept as text; to belong to an assumption, it has to be an item right below it.',
+    ]);
+    assert.deepEqual(assumptions.map(({ text }) => text.split('\n')[0]), ['One.', 'shows: [List](#list)', 'Two.', 'Three, as in [List](#list)', 'more: [B](https://example.org)']);
+  });
+  await check('an assumption shows an image of another topic, though nothing else of its own topic leads there (T-543-26)', async () => {
+    const { assumptions, warnings } = await read('# T\n\n## Assumptions\n\n- One.\n  - shows: [List](D-001#list)\n', { 'D-001-other.md': '# U\n\n## Screens\n\n### List\n\n- file: [l.png](l.png)\n', 'l.png': 'x' });
+    assert.deepEqual([assumptions[0].images, warnings], [[{ topic: 'D-001', path: 'l.png', title: 'List' }], []]);
+  });
   await check('an image of another topic comes with that topic, and very many are counted, not listed (T-543-28)', async () => {
     const { parseTopic, resolveTopic } = await import('./design-format.mjs');
+    let looked = [];
     const resolve = (text, others = {}) => {
+      looked = [];
       const parsed = Object.fromEntries(Object.entries(others).map(([id, other]) => [id, new Map(parseTopic(other).elements.map(element => [element.id, element]))]));
-      return resolveTopic(parseTopic(text), { id: 'D-001', elementsOf: id => parsed[id], file: written => ({ state: 'ok', path: written }), topicAt: () => null });
+      return resolveTopic(parseTopic(text), { id: 'D-001', elementsOf: id => parsed[id], file: (written) => { looked.push(written); return { state: 'ok', path: written }; }, topicAt: () => null });
     };
     const { openQuestions: [elsewhere] } = resolve('# T\n\n## Open questions\n\n### Q?\n\n- shows: [List](D-002#list)\n', { 'D-002': '# U\n\n## Screens\n\n### List\n\n- file: [l.png](l.png)\n' });
     assert.deepEqual(elsewhere.images, [{ topic: 'D-002', path: 'l.png', title: 'List' }]);
     const files = (count, length = 1) => Array.from({ length: count }, (_, i) => `- file: [f](${'x'.repeat(length)}${i}.png)`).join('\n');
     const { openQuestions: [many] } = resolve(`# T\n\n## Open questions\n\n### Q?\n\n${files(30)}\n`);
     assert.deepEqual([many.images.length, many.moreImages], [12, 18]);
+    // Also those of many elements together are 12, and no more files are looked for in another topic (T-543-26).
+    const screens = count => Array.from({ length: count }, (_, i) => `### S${i}\n\n- file: [a](a${i}.png)\n- file: [b](b${i}.png)`).join('\n\n');
+    const names = (count, from = '') => Array.from({ length: count }, (_, i) => `- shows: [S](${from}#s${i})`).join('\n');
+    const { openQuestions: [together] } = resolve(`# T\n\n## Screens\n\n${screens(9)}\n\n## Open questions\n\n### Q?\n\n${names(9)}\n`);
+    assert.deepEqual([together.images.length, together.moreImages, together.images.at(-1).path], [12, 6, 'b5.png']);
+    const { openQuestions: [far] } = resolve(`# T\n\n## Open questions\n\n### Q?\n\n${names(400, 'D-002')}\n`, { 'D-002': `# U\n\n## Screens\n\n${screens(400)}\n` });
+    assert.deepEqual([far.images.length, far.moreImages, looked.length], [12, 788, 12]);
+    // A path no file can have takes no room from those that come after it.
+    const { openQuestions: [first, second] } = resolve(`# T\n\n## Open questions\n\n### Q?\n\n- file: [x](${'x'.repeat(20000)}.png)\n- file: [a.png](a.png)\n\n### R?\n\n- file: [b.png](b.png)\n`);
+    assert.deepEqual([first.images.map(({ path: file }) => file), first.moreImages, second.images.map(({ path: file }) => file)], [['a.png'], 1, ['b.png']]);
     // One element with very many images, named by very many questions.
     const started = performance.now();
     const text = `# T\n\n## Screens\n\n### All\n\n${files(4000, 60)}\n\n## Open questions\n\n${Array.from({ length: 4000 }, (_, i) => `### Q${i}?\n\n- shows: [All](#all)`).join('\n\n')}\n`;

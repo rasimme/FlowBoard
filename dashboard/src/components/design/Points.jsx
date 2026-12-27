@@ -153,7 +153,7 @@ export function PointForm({ project, point, open = null, gone = false, children 
   const { chosen: screenshots, opened } = useImages(project, point);
   const said = imagesSaid(point, images, opened);
   const waits = imagesProblem(screenshots);
-  const earlier = earlierAnswers(unknown, { kind: FIELDS[chosen] ? chosen : null, text, chosen: screenshots }, point, opened);
+  const earlier = earlierAnswers(unknown, { kind: FIELDS[chosen] ? chosen : null, text, chosen: screenshots, choice: images }, point, opened);
   const outdated = !gone && !waiting && isOutdated(form, point);
   const outdatedBy = outdated && !isNewText(form.basis, point.basis) ? 'otherImages' : 'outdated';
   const [noticeRef, noticePlace, noticeNode] = usePlace(70);

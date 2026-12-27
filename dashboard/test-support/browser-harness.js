@@ -36,15 +36,27 @@ const CLEANUP_TIMEOUT_MS = 2000;
 function reporter(title) {
   let pass = 0, fail = 0;
   const failures = [];
+  const missing = [];
   return {
     ok(cond, msg) {
       if (cond) { pass++; console.log(`  ok - ${msg}`); }
       else { fail++; failures.push(msg); console.log(`  not ok - ${msg}`); }
     },
+    /**
+     * A part that cannot run here (T-543-26), such as the page inside OpenClaw without its
+     * build. In CI (`CI` is set) that is a failure. Elsewhere the last lines say it, after the
+     * result, so that nobody takes the run for a complete one.
+     */
+    missing(what) {
+      if (process.env.CI) { this.ok(false, `NOT TESTED: ${what}`); return; }
+      missing.push(what);
+      console.log(`  skip - ${what}`);
+    },
     skip(reason) { console.log(`# ${title}\n  skip - ${reason}`); process.exit(0); },
     done() {
       if (fail === 0) console.log(`\n✅ ${title}: all ${pass} checks passed`);
       else { console.log(`\n❌ ${title}: ${fail} failed, ${pass} passed`); failures.forEach(f => console.log(`  - ${f}`)); }
+      for (const what of missing) console.log(`⚠️  NOT TESTED: ${what}`);
       process.exit(fail > 0 ? 1 : 0);
     },
     get pass() { return pass; },

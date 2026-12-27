@@ -38,8 +38,10 @@ function deviationPoint(deviation, topic) {
     working: !finished,
   };
 }
-const textPoint = (type, { id, text }, { id: topic, title, revision }) => ({
-  type, key: `${type}:${id}`, target: id, topic, topicTitle: title, revision, about: text || 'Untitled', text,
+// Of a link in it only the words are said: it is named in a sentence, where nobody can follow one.
+const inWords = text => text.replace(/!?\[([^[\]]*)\]\([^()]*\)/g, '$1');
+const textPoint = (type, { id, text, said = text }, { id: topic, title, revision }) => ({
+  type, key: `${type}:${id}`, target: id, topic, topicTitle: title, revision, about: inWords(said) || 'Untitled', text,
 });
 
 /**
@@ -128,12 +130,15 @@ export function openedImages(point, { first = {}, images = {}, known = [], offer
  * `[{ of, path, title, places, usable, moved }]`. `choice` is what somebody chose, by the image
  * of the design: a screenshot, or null to keep that image. For every other image it is `first`
  * of openedImages. It is chosen until somebody chooses otherwise, whatever happens to it:
- * `moved` says that the agent has assigned it to another image since, to `{ title }`.
+ * `moved` says that the agent has assigned it to another image since, to `{ title }`. Then it is
+ * not chosen beforehand for that one as well.
  */
 export function chosenImages(point, choice = {}, opened = openedImages(point)) {
   if (!point.accept) return [];
   const shots = new Map((point.deviation.screenshots || []).map(shot => [shot.path, shot]));
-  return Object.entries({ ...opened.first, ...choice }).filter(([, path]) => shots.has(path)).map(([of, path]) => {
+  const own = new Set(Object.values(choice));
+  const beforehand = Object.entries(opened.first).filter(([, path]) => !own.has(path));
+  return Object.entries({ ...Object.fromEntries(beforehand), ...choice }).filter(([, path]) => shots.has(path)).map(([of, path]) => {
     const shot = shots.get(path);
     const stays = shot.of === of;
     const { title = null, places = [] } = opened.images[of] || {};
@@ -156,20 +161,50 @@ function placesNamed(titles, name = quoted) {
 }
 
 const withoutScreenshots = count => `Update design without ${count > 1 ? 'screenshots' : 'screenshot'}`;
-const inTopic = (title, path) => (title ? quoted(title) : path.split('/').pop());
+const fileOf = path => path.split('/').pop();
 const TEXT_SHOWN = 60;
-const inShort = (text) => {
-  const line = Array.from(text.replace(/\s+/g, ' ').trim());
-  return `“${line.length > TEXT_SHOWN ? `${line.slice(0, TEXT_SHOWN - 1).join('').trimEnd()}…` : line.join('')}”`;
+const lineOf = text => Array.from(text.replace(/\s+/g, ' ').trim());
+/** The first words of a text, or also those around `at`, if that is what tells it from another one. */
+const inShort = (text, at = 0) => {
+  const line = lineOf(text);
+  if (line.length <= TEXT_SHOWN) return `“${line.join('')}”`;
+  if (at < TEXT_SHOWN - 1) return `“${line.slice(0, TEXT_SHOWN - 1).join('').trimEnd()}…”`;
+  const [start, end] = [at - 10, at + 30];
+  return `“${line.slice(0, 20).join('').trimEnd()}… ${line.slice(start, end).join('').trim()}${line.length > end ? '…' : ''}”`;
+};
+/** How far a text says the same as the one of `others` that is most like it, without being the same. */
+function sameUntil(text, others) {
+  const line = lineOf(text);
+  return Math.max(0, ...others.map(lineOf).filter(other => other.join('') !== line.join('')).map((other) => {
+    const at = line.findIndex((letter, index) => letter !== other[index]);
+    return at === -1 ? line.length : at;
+  }));
+}
+/** The end of the name of a file says as much as its beginning, such as a number. */
+const fileInShort = (path) => {
+  const name = Array.from(fileOf(path));
+  return name.length > TEXT_SHOWN ? `${name.slice(0, 25).join('')}…${name.slice(-30).join('')}` : name.join('');
 };
 
-/** A request as somebody would call it: what they pressed, with what they chose or typed. */
-function answerNamed({ kind, text = '', images = [] }, { deviation }, opened) {
-  if (kind === 'answer') return inShort(text);
-  if (kind === 'decide') return `“Decide differently” with ${inShort(text)}`;
-  if (kind === 'reopen') return `“Keep design” with the reason ${inShort(text)}`;
+/**
+ * A request as somebody would call it: what they pressed, with what they chose or typed. `all`
+ * are the requests that are named with it, which it must not be taken for.
+ */
+function answerNamed({ kind, text = '', images = [] }, { deviation }, opened, all) {
+  const words = inShort(text, sameUntil(text, all.filter(other => other.kind === kind).map(other => other.text || '')));
+  if (kind === 'answer') return words;
+  if (kind === 'decide') return `“Decide differently” with ${words}`;
+  if (kind === 'reopen') return `“Keep design” with the reason ${words}`;
   if (kind === 'confirm') return '“Confirm”';
-  if (images.length) return `“Update design” with the ${images.length > 1 ? 'screenshots' : 'screenshot'} for ${listed(images.map(({ of }) => inTopic(opened.images[of]?.title, of)))}`;
+  if (images.length) {
+    const known = [...deviation?.screenshots || [], ...all.flatMap(other => other.images || [])];
+    const named = ({ of, path }) => {
+      const title = opened.images[of]?.title;
+      const oneOfSeveral = known.some(other => other.of === of && other.path !== path);
+      return `${title ? inShort(title) : fileInShort(of)}${oneOfSeveral ? ` (${fileInShort(path)})` : ''}`;
+    };
+    return `“Update design” with the ${images.length > 1 ? 'screenshots' : 'screenshot'} for ${placesNamed(images, named)}`;
+  }
   const count = deviation?.screenshots?.length;
   return `“${count ? withoutScreenshots(count) : 'Update design'}”`;
 }
@@ -177,21 +212,27 @@ function answerNamed({ kind, text = '', images = [] }, { deviation }, opened) {
 /**
  * The answers nobody knows the outcome of, by name, and whether what somebody has chosen,
  * opened or typed now is another one than the last of them: that one is sent again as it was.
- * `kind` is the answer whose field is open, `chosen` as chosenImages has it.
+ * `kind` is the answer whose field is open, `chosen` as chosenImages has it, `choice` what
+ * somebody chose themselves: the agent can send another screenshot meanwhile as well.
  */
-export function earlierAnswers(open, { kind = null, text = '', chosen = [] }, point, opened = openedImages(point)) {
+export function earlierAnswers(open, { kind = null, text = '', chosen = [], choice = {} }, point, opened = openedImages(point)) {
   const last = open.at(-1);
   if (!last) return { said: '', other: false, does: '' };
-  const names = open.map(request => answerNamed(request, point, opened));
+  const names = open.map(request => answerNamed(request, point, opened, open));
   const typed = text.trim();
   const pairs = images => JSON.stringify(images.map(({ of, path }) => [of, path]).sort());
   const other = (kind !== null && kind !== last.kind) || (typed !== '' && typed !== (last.text ?? ''))
     || (last.kind === 'accept' && pairs(chosen) !== pairs(last.images || []));
+  const sent = last.images || [];
+  const isSent = ({ of, path }) => sent.some(image => image.of === of && image.path === path);
+  const choseSince = (kind !== null && kind !== last.kind) || (last.kind === 'accept'
+    && (sent.some(({ of, path }) => choice[of] !== path) || chosen.some(image => choice[image.of] === image.path && !isSent(image))));
+  const notSent = (typed && ', without what you typed here') || (choseSince ? ', without what you chose since' : ' as it was, whatever is chosen now');
   const which = names.length > 1 ? 'the last one' : 'that one';
   return {
     said: names.length > 1 ? `Your earlier answers were ${names.join(', then ')}.` : `Your earlier answer was ${names[0]}.`,
     other,
-    does: other ? `The button sends ${which} again, without what you ${typed ? 'typed here' : 'chose since'}.` : `Try again sends ${which} once more: nothing is entered twice.`,
+    does: other ? `The button sends ${which} again${notSent}.` : `Try again sends ${which} once more: nothing is entered twice.`,
   };
 }
 
@@ -205,11 +246,12 @@ export function imagesSaid(point, choice, opened = openedImages(point)) {
   // Also one nobody knows the place of: it is on screen, and is not taken.
   const shots = point.accept ? point.deviation?.screenshots?.length : 0;
   const button = shots && !chosen.length ? withoutScreenshots(shots) : 'Update design';
-  const changed = chosen.flatMap(({ places, title }) => (places.length ? places : [title]));
+  const taking = chosen.filter(({ moved }) => !moved);
+  const changed = taking.flatMap(({ places, title }) => (places.length ? places : [title]));
   // An image without a place in the topic is not there any more, so it does not stay either.
   const staying = Object.keys(opened.images).filter(of => !chosen.some(image => image.of === of)).flatMap(of => opened.images[of].places);
   const names = staying.length ? placesNamed(staying, title => `${changed.includes(title) ? 'another ' : ''}${quoted(title)}`) : '';
-  const several = chosen.length > 1;
+  const several = taking.length > 1;
   return {
     button,
     kept: names && `${names[0].toUpperCase()}${names.slice(1)} ${staying.length > 1 ? 'keep their images' : 'keeps its image'}.`,
@@ -225,13 +267,15 @@ export function imagesProblem(chosen) {
   const wrong = {
     failed: ['cannot be shown', 'cannot be shown'],
     replaced: ['was replaced since the agent sent it', 'were replaced since the agent sent them'],
+    unusable: ['is there, but cannot be used for the design at the moment', 'are there, but cannot be used for the design at the moment'],
     'no-place': ['has no place in the design any more', 'have no place in the design any more'],
   };
   const said = Object.entries(wrong).flatMap(([state, [one, many]]) => {
-    const names = chosen.filter(image => image.state === state).map(({ title, path }) => (title ? quoted(title) : path.split('/').pop()));
+    const names = chosen.filter(image => image.state === state).map(({ title, path }) => (title ? quoted(title) : fileOf(path)));
     return names.length ? [`${names.length > 1 ? 'The screenshots' : 'The screenshot'} of ${listed(names)} ${names.length > 1 ? many : one}.`] : [];
   });
-  const moved = chosen.filter(({ state }) => state === 'moved').map(({ title, path, moved: to }) => `The screenshot chosen for ${title ? quoted(title) : path.split('/').pop()} ${to.title ? `belongs to ${quoted(to.title)}` : 'does not belong to it any more'}${to.title ? ' now' : ''}.`);
+  // Opened again, nothing says any more what the image it was chosen for is called.
+  const moved = chosen.filter(({ state }) => state === 'moved').map(({ title, moved: to }) => `The screenshot chosen for ${title ? quoted(title) : 'another image'} ${to.title ? `belongs to ${quoted(to.title)} now` : 'does not belong to it any more'}.`);
   if (moved.length) moved.push(`Take ${moved.length > 1 ? 'their marks' : 'its mark'} away, then choose again.`);
   if (said.length) {
     const again = chosen.some(({ state }) => ['failed', 'replaced'].includes(state));

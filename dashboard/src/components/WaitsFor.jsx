@@ -18,7 +18,9 @@ export default function WaitsFor({ waits: { label, rows }, text, labels, onOpenT
   const [open, setOpen] = useState(false);
   const listId = useId();
   return (
-    <div data-waits-for="true" className={open ? '' : 'last:-mb-3'}>
+    // The header does not scroll, so what is unfolded does: a long text as well as a long list. The room above
+    // is for the focus ring.
+    <div data-waits-for="true" className={open ? '-mx-2 px-2 pt-1 max-h-[min(320px,40dvh)] overflow-y-auto' : 'last:-mb-3'}>
       <button
         type="button"
         aria-expanded={open}
@@ -31,8 +33,7 @@ export default function WaitsFor({ waits: { label, rows }, text, labels, onOpenT
         <ChevronDown size={12} aria-hidden="true" className={`shrink-0 transition-transform duration-fast ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
-        // The header does not scroll, so a long list does.
-        <ul id={listId} aria-label="Waits for" className="m-0 -mx-2 p-0 list-none max-h-[min(280px,35dvh)] overflow-y-auto">
+        <ul id={listId} aria-label="Waits for" className="m-0 -mx-2 p-0 list-none">
           {rows.map((row) => {
             const { id, project, task } = row;
             const content = (

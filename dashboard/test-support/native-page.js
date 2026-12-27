@@ -3,7 +3,8 @@
 /**
  * The built Control UI page in a browser, with a stand-in for its host that
  * sends every request through the Gateway passthrough (T-543-6). Needs
- * `npm run build:plugin` in the repository root; `bundleDir()` is null without.
+ * `npm run build:plugin` in the repository root; `bundleDir(reporter)` is null without, and
+ * has the reporter say what was not tested.
  *
  * `?theme=light` or `?theme=dark` gives the page the colors of a host (T-543-10).
  *
@@ -60,11 +61,13 @@ const listen = handler => new Promise(resolve => {
 });
 const close = server => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
 
-// The built page bundle, or null if the plugin was not built.
-function bundleDir() {
+// The built page bundle, or null if the plugin was not built. That is said by `r`, the reporter.
+function bundleDir(r) {
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'openclaw.plugin.json'), 'utf8'));
   const entry = manifest.controlUi?.entry;
-  return entry && fs.existsSync(path.join(ROOT, entry)) ? path.dirname(path.join(ROOT, entry)) : null;
+  if (entry && fs.existsSync(path.join(ROOT, entry))) return path.dirname(path.join(ROOT, entry));
+  r.missing('the page inside OpenClaw. It is not built, or from another state: run `npm run build:plugin` in the repository root');
+  return null;
 }
 
 /**

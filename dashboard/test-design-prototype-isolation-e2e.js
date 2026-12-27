@@ -215,7 +215,7 @@ async function main() {
       }
 
       const front = async (target) => { const made = await startFront(target); open.push(made); return made; };
-      const dir = bundleDir();
+      const dir = bundleDir(r);
       const host = dir ? await pageHost(dir, base, { headers: CONTROL_UI_HEADERS }) : null;
       if (host) open.push({ close: () => close(host) });
       const gatewayAt = host ? `http://127.0.0.1:${host.address().port}` : base;
@@ -234,7 +234,6 @@ async function main() {
         inFlowBoard(root, 'like Telegram Web', telegram, { address: `http://127.0.0.1:${outerPort}/`, context: page => page.frames().find(frame => frame.url().startsWith(telegram.board.url)), write: writeIn('D-003') }),
       ];
       if (host) runs.push(inFlowBoard(root, 'inside OpenClaw', native, { address: `${native.gateway.url}/?p.project=shots&p.topic=D-002`, context: page => page, write: writeIn('D-002') }));
-      else console.log('  skip - inside OpenClaw: not built (npm run build:plugin)');
       const settled = await Promise.allSettled(runs);
       for (const { reason } of settled) if (reason) r.ok(false, `a run ended early: ${reason.stack}`);
 

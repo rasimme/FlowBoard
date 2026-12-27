@@ -894,7 +894,7 @@ async function main() {
       await walk(page, 'dashboard', outside);
       await projectList(page.browser(), 'dashboard', `${base}/?agentId=e2e`, base);
 
-      const dir = bundleDir();
+      const dir = bundleDir(r);
       if (dir) {
         const host = await pageHost(dir, base);
         try {
@@ -911,7 +911,7 @@ async function main() {
         } finally {
           await close(host);
         }
-      } else console.log('  skip - Control UI page: not built (npm run build:plugin)');
+      }
 
       await page.bringToFront();
       await olderWays(page);

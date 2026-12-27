@@ -5,7 +5,8 @@
  * was left for a conversation, whether or not the browser kept the page. Every
  * change is written at once: nothing says reliably when a page ends.
  *
- * The oldest drafts go once there are too many. Without the storage, or if it is
+ * The oldest drafts go once there are too many, those with `goesFirst` before all others:
+ * nothing somebody typed is lost for them (T-543-26). Without the storage, or if it is
  * full, they last as long as the page.
  */
 const STORED_AS = 'flowboard:drafts';
@@ -55,7 +56,7 @@ export function keepDraft(kind, of, value) {
   if (value) known.set(id, value);
   let text = JSON.stringify([...known]);
   while (known.size > AT_MOST || (text.length > MAX_STORED && known.size > 1)) {
-    known.delete(known.keys().next().value);
+    known.delete([...known].find(([, { goesFirst }]) => goesFirst)?.[0] ?? known.keys().next().value);
     text = JSON.stringify([...known]);
   }
   try {

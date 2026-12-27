@@ -125,7 +125,7 @@ export const comparedFrom = ({ design, designCheck: check }) => Math.max(design.
  * that is not known; `waits` whether a deviation of this task waits for an answer, null where
  * that is not known. `gone`: the file is not there, `kept` its last version. `failed`: the topic
  * could not be read, `read` that an earlier answer is there. `lostPart` is a part the task is
- * about and the topic does not have.
+ * about and the topic does not have; that is no news to a task that is over.
  */
 export function designNotice(task, { current = null, waits = false, gone = false, kept = null, failed = false, read = true, lostPart = null } = {}) {
   const { design, designCheck: check } = task;
@@ -137,9 +137,10 @@ export function designNotice(task, { current = null, waits = false, gone = false
   // Accepting it makes a new version, which is no news to this task.
   if (deviates) return { kind: 'settled', tone: 'none', text: 'Built differently, already decided', action: null };
   const matches = check?.result === 'matches';
+  const over = ['done', 'archived'].includes(task.status);
   // What is over stays as it is: a later version is no news to it, and it would say so for good.
-  if (design.pinned && !['done', 'archived'].includes(task.status) && isEarlier({ version: comparedFrom(task) }, current)) return { kind: 'changed', tone: 'warn', text: 'Design changed since start', action: 'See changes' };
-  if (lostPart) return { kind: 'part', tone: 'warn', text: `“${lostPart}” is no longer in the design`, action: null };
+  if (design.pinned && !over && isEarlier({ version: comparedFrom(task) }, current)) return { kind: 'changed', tone: 'warn', text: 'Design changed since start', action: 'See changes' };
+  if (lostPart && !over) return { kind: 'part', tone: 'warn', text: `“${lostPart}” is no longer in the design`, action: null };
   if (matches) {
     // Only a match with the version there is now looks good.
     return current && check.version === current

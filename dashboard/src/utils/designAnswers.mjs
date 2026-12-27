@@ -73,7 +73,7 @@ export function imagesOf(project, point) {
   opened.set(id, now);
   const chosen = chosenImages(point, answerOf(id).images, now).map((image) => {
     const { sha256, wrong } = onScreen.get(imageId(project, point, image.path)) || {};
-    let state = wrong || (sha256 && image.usable ? 'ready' : 'loading');
+    let state = wrong || (!sha256 && 'loading') || (image.usable ? 'ready' : 'unusable');
     if (image.moved) state = 'moved';
     else if (!image.usable && !image.places.length) state = 'no-place';
     return { ...image, sha256, state };
@@ -122,8 +122,10 @@ function change(id, patch, about) {
   const next = { ...answerOf(id), ...patch };
   forms.set(id, next);
   const known = draftOf(DRAFT, id);
-  keepDraft(DRAFT, id, next.text || next.open.length
-    ? { kind: next.kind, text: next.text, basis: next.basis, open: next.open, savedBefore: next.savedBefore, images: next.images, about: about ?? known?.about ?? null } : null);
+  const isAnswer = Boolean(next.text || next.open.length);
+  // What was only chosen is kept as well (T-543-26).
+  keepDraft(DRAFT, id, isAnswer || Object.keys(next.images).length
+    ? { kind: next.kind, text: next.text, basis: next.basis, open: next.open, savedBefore: next.savedBefore, images: next.images, about: about ?? known?.about ?? null, ...(isAnswer ? {} : { goesFirst: true }) } : null);
   notify();
 }
 
@@ -148,10 +150,13 @@ export const answerNewText = (project, point) => change(answerId(project, point)
 export const closeAnswer = id => change(id, { ...NOTHING, open: answerOf(id).open, images: answerOf(id).images, problem: doubt(answerOf(id).open) });
 /** Shall the screenshot `shot` take the place of its image when the deviation is accepted? */
 export const chooseImage = (project, point, { of, path }, wanted) => {
-  const { chosen } = imagesOf(project, point);
+  const { chosen, opened: { first } } = imagesOf(project, point);
   // Also where it was chosen for the image it belonged to before.
   const images = { ...answerOf(answerId(project, point)).images, ...Object.fromEntries(chosen.filter(image => image.path === path).map(image => [image.of, null])) };
-  change(answerId(project, point), { images: wanted ? { ...images, [of]: path } : images }, aboutOf(point));
+  if (wanted) images[of] = path;
+  // Without its mark it is not chosen beforehand for the image it belongs to now either.
+  else if (first[of] === path) images[of] ??= null;
+  change(answerId(project, point), { images }, aboutOf(point));
 };
 /** Forget everything, also the requests nobody knows the outcome of. */
 export const dropAnswer = id => change(id, NOTHING);
@@ -302,7 +307,7 @@ export async function askAgain(project, point) {
  */
 export function leftAnswers(project, isThere) {
   return draftsOf(DRAFT).flatMap(({ of: id, value }) => {
-    if (!id.startsWith(`${project}/`) || answerOf(id).sending) return [];
+    if (!id.startsWith(`${project}/`) || answerOf(id).sending || !(value.text || value.open?.length)) return [];
     const [topic, key] = [id.slice(project.length + 1).split('/', 1)[0], id.slice(project.length + 1).replace(/^[^/]*\//, '')];
     return isThere(topic, key) === false ? [{ id, topic, key, ...value }] : [];
   });
