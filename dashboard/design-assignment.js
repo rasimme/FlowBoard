@@ -14,7 +14,8 @@
  */
 
 const path = require('node:path');
-const { DESIGN_DIR } = require('./design-files.js');
+const { DESIGN_DIR, topicPath } = require('./design-files.js');
+const { isPrototypePath } = require('./design-prototypes.js');
 
 const LIMITS = Object.freeze({
   deliverMs: 2000,   // for interpreting the texts, from the moment they are taken
@@ -44,6 +45,7 @@ function topicPointer(reference, { project, apiBase, warnings = ['The topic is n
     changes: null,
     content: null,
     screens: [],
+    prototypes: [],
     truncated: false,
     url: `${topicUrl(apiBase, project, topic)}${version ? `?version=${version}` : ''}`,
     ...(inheritedFrom ? { inheritedFrom } : {}),
@@ -179,36 +181,41 @@ function createDesignAssignment({ reader, versions, projectFound, tasks, apiBase
     }
   }
 
+  // The images, and the prototypes: of these only name, place and size, and no address,
+  // because no agent should read one as a whole (T-543-24, ADR-0052).
   async function screensOf(project, { looked, text }, parsed, base, waitMs, warnings) {
     const all = parsed.elements.flatMap(({ title, references }) => references
-      .filter(reference => reference.kind === 'image').map(reference => ({ title, written: reference.path })));
+      .filter(reference => reference.kind === 'image' || (reference.kind === 'file' && isPrototypePath(topicPath(reference.path) || ''))).map(reference => ({ title, written: reference.path })));
     const considered = all.slice(0, limit.screens);
-    if (!considered.length) return [];
+    if (!considered.length) return { screens: [], prototypes: [] };
     const { quote } = await import('./design-format.mjs');
     const { shortTitle } = await import('./design-shorten.mjs');
-    const { files, notices } = await reader.imagesAt(looked, text, considered.map(image => image.written), waitMs);
+    const { files, prototypes: known, notices } = await reader.imagesAt(looked, text, considered.map(image => image.written), waitMs);
     const screens = [];
+    const prototypes = [];
     let chars = 0;
     let more = all.length - files.length; // too many, or no time was left for them
     files.forEach(({ state, path: relative }, i) => {
       const { title, written } = considered[i];
+      const isPrototype = isPrototypePath(relative);
       if (state !== 'ok') {
-        warnings.push(`The image ${quote(written)} of ${quote(title)} ${state === 'outside' ? 'lies outside design/ and is not given' : 'does not exist'}.`);
+        warnings.push(`The ${isPrototype ? 'prototype' : 'image'} ${quote(written)} of ${quote(title)} ${state === 'outside' ? 'lies outside design/ and is not given' : 'does not exist'}.`);
         return;
       }
-      const screen = {
+      const entry = {
         title: shortTitle(title),
         file: `${DESIGN_DIR}/${relative}`,
         path: path.resolve(looked.scanned.projectDir, DESIGN_DIR, relative),
-        url: `${base}/assets?path=${encodeURIComponent(relative)}`,
+        ...(isPrototype ? { size: known.find(prototype => prototype.path === relative)?.size ?? null }
+          : { url: `${base}/assets?path=${encodeURIComponent(relative)}` }),
       };
-      chars += Object.values(screen).join('').length;
+      chars += Object.values(entry).join('').length;
       if (chars > limit.screenChars) more += 1;
-      else screens.push(screen);
+      else (isPrototype ? prototypes : screens).push(entry);
     });
     warnings.push(...notices);
     if (more) warnings.push(`${more} more images are not listed; the elements of the topic name them.`);
-    return screens;
+    return { screens, prototypes };
   }
 
   // T-543-17: the reason is what the next work is about, whatever topic the task has now.
@@ -269,7 +276,7 @@ function createDesignAssignment({ reader, versions, projectFound, tasks, apiBase
 
     // The address of exactly this text, as far as it has a number.
     const url = textVersion ? `${base}?version=${textVersion}` : base;
-    const screens = parsed ? await screensOf(project, taken, parsed, base, Math.min(limit.imageMs, Math.max(0, deadline - Date.now())), warnings) : [];
+    const shown = parsed ? await screensOf(project, taken, parsed, base, Math.min(limit.imageMs, Math.max(0, deadline - Date.now())), warnings) : {};
     if (!parsed) warnings.push('The images of this topic are not listed, because its text is not interpreted.');
     // Mistakes in the format, such as an image that is no reference. They come
     // last, so that the limit leaves out these first.
@@ -282,7 +289,7 @@ function createDesignAssignment({ reader, versions, projectFound, tasks, apiBase
       title: shortTitle(parsed?.title || looked.topic?.name || looked.id),
       changes,
       ...shortenTopic({ content, parsed }, { element, url }),
-      screens,
+      ...shown,
       url,
     };
   }

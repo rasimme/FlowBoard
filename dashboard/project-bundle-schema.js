@@ -10,6 +10,7 @@
 
 const crypto = require('node:crypto');
 const { ownReference } = require('./design-references.js');
+const { PROTOTYPE_MAX_BYTES } = require('./design-prototypes.js');
 const { MAX_ADOPTED_VERSION } = require('./design-versions.js');
 
 const BUNDLE_IDENTITY = 'flowboard.project-bundle';
@@ -28,7 +29,7 @@ const CONTENT_SECTIONS = Object.freeze([
 
 // designTopics: the version number of each design topic, whose text is in
 //   `files` or `specs`.
-// designImages: the images of topics, and what could not be taken along.
+// designImages: the images and prototypes of topics, and what could not be taken along.
 // Both came later (T-543-8). An importer that does not know them ignores them,
 // so nothing that is required may move there.
 const OPTIONAL_CONTENT_SECTIONS = Object.freeze(['history', 'designTopics', 'designImages']);
@@ -104,6 +105,7 @@ const LIMITS = Object.freeze({
   designElement: 64 * 1024,        // what a task can hold altogether
   designImages: 10000,
   designImageBytes: 5 * 1024 * 1024,
+  designPrototypeBytes: PROTOTYPE_MAX_BYTES,
   designOmitted: 100000,
   // Of the store behind an import, in characters. An export may exceed them.
   storedTitle: 128,

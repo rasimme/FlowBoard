@@ -9,7 +9,7 @@
  * Claim, workflows/start and the handoff package all deliver this one shape, so
  * what an agent knows does not depend on the route it came in by. The only
  * shortening is a long spec; it says so in place and names a URL that returns
- * the whole file. A spec that may be another task's says that in place, too.
+ * the whole file. Of a spec that is an HTML file only name and size are given. A spec that may be another task's says that in place, too.
  */
 
 const { defuseMarker, delimitBlock } = require('./delimited-block.js');
@@ -75,6 +75,14 @@ function oversizedSpecNote(file, bytes) {
   return `[FlowBoard: this spec is not included. The file is ${(bytes / 1024 / 1024).toFixed(1)} MB, above the ${limit} MB that FlowBoard reads. Read ${file} in the project directory, or split it.]`;
 }
 
+// The same for one that is an HTML file (T-543-24, ADR-0052).
+function htmlSpecNote(file, bytes) {
+  const size = bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `[FlowBoard: this spec is an HTML file of ${size} and is not included. Search ${file} in the project directory for single places if you need them, and do not read all of it.]`;
+}
+
+const leftOutSpecNote = (file, { bytes, html }) => (html ? htmlSpecNote : oversizedSpecNote)(file, bytes);
+
 // Stands above a spec whose link is in doubt because the id was shared (T-545).
 function doubtfulSpecNote(taskId) {
   return `[FlowBoard: this spec may belong to another task, because ${taskId} shares or shared its id with one. Check that it fits this task's title and description before you follow or change it.]`;
@@ -85,8 +93,8 @@ function describeSpec(task, { project, readSpec, apiBase, maxSpecChars }) {
   if (!file) return null;
   const content = readSpec(project, file);
   if (content === null) return { file, content: null, truncated: false, missing: true };
-  // The reader answers a file too large to read with its size alone.
-  if (typeof content !== 'string') return { file, content: oversizedSpecNote(file, content.bytes), truncated: false, tooLarge: true };
+  // Of a file that is not handed out the reader answers with its size alone.
+  if (typeof content !== 'string') return { file, content: leftOutSpecNote(file, content), truncated: false, size: content.bytes, ...(content.html ? { html: true } : { tooLarge: true }) };
   if (!(maxSpecChars > 0) || content.length <= maxSpecChars) return { file, content, truncated: false };
   const head = cutAt(content, maxSpecChars);
   const fullTextUrl = specUrl(apiBase, project, file);
@@ -132,4 +140,4 @@ function buildAssignment({ project, task, parent = null, readSpec, apiBase, maxS
   };
 }
 
-module.exports = { SPEC_MAX_CHARS, buildAssignment, closeOpenFence, cutAt, defuseMarker, delimitBlock, delimitParentBlock, doubtfulSpecNote, oversizedSpecNote };
+module.exports = { SPEC_MAX_CHARS, buildAssignment, closeOpenFence, cutAt, defuseMarker, delimitBlock, delimitParentBlock, doubtfulSpecNote, leftOutSpecNote };

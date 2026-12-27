@@ -8,7 +8,8 @@
  *
  * Export: `topicVersions` takes the numbers in the same step as the texts are
  * read, `addImages` adds the images after that, with the Markdown files in design/ that
- * a topic links to. Import: `inspect` looks at a
+ * a topic links to. Prototypes (T-543-24) travel among the images, and give way to
+ * them where there is not room for all. Import: `inspect` looks at a
  * bundle nobody has to trust, for the preview and once more for the import;
  * `stage` and `publish` write its images. Images are handled one at a time, and
  * other requests are answered in between.
@@ -24,7 +25,8 @@ const path = require('node:path');
 const {
   DESIGN_DIR, TOPIC_FILE, byCodePoint, designProblem, fromTopic, isInDesign, leavesArea, scanTopics, stateOf, topicPath,
 } = require('./design-files.js');
-const { ASSETS, acceptImage } = require('./design-images.js');
+const { ASSETS, acceptFile } = require('./design-images.js');
+const { isPrototypePath } = require('./design-prototypes.js');
 const { filesOf } = require('./design-reader.js');
 const { readOptionalFile } = require('./project-bundle-export.js');
 const { RAW_BODY_LIMIT } = require('./project-bundle-import-preview.js');
@@ -51,16 +53,23 @@ const REASONS = Object.freeze({
   MISSING: 'MISSING',                 // not there, or it cannot be read
   OUTSIDE: 'OUTSIDE',                 // the reference leads out of design/
   NOT_AN_IMAGE: 'NOT_AN_IMAGE',
+  NOT_HTML: 'NOT_HTML',
   TOO_LARGE: 'TOO_LARGE',
+  PROTOTYPE_TOO_LARGE: 'PROTOTYPE_TOO_LARGE',
   NAME: 'NAME',                       // a name or folder that bundles do not carry
   SENSITIVE: 'SENSITIVE',             // it contains something like a credential
   NO_ROOM: 'NO_ROOM',                 // the bundle would be too large to import
-  FILE_TYPE: 'FILE_TYPE',             // neither an image nor Markdown
+  FILE_TYPE: 'FILE_TYPE',             // neither an image, a prototype nor Markdown
   NO_TOPIC: 'NO_TOPIC',               // no topic of the bundle refers to it
   NOT_INTERPRETED: 'NOT_INTERPRETED', // the topic itself: its references are not known
   NOT_IN_BUNDLE: 'NOT_IN_BUNDLE',     // Markdown that does not come along; import: the bundle does not say why
 });
-const READ_FAILURES = { ASSET_NOT_IMAGE: REASONS.NOT_AN_IMAGE, ASSET_TOO_LARGE: REASONS.TOO_LARGE };
+const READ_FAILURES = {
+  ASSET_NOT_IMAGE: REASONS.NOT_AN_IMAGE, ASSET_TOO_LARGE: REASONS.TOO_LARGE,
+  PROTOTYPE_NOT_HTML: REASONS.NOT_HTML, PROTOTYPE_TOO_LARGE: REASONS.PROTOTYPE_TOO_LARGE,
+};
+/** Of a path as bundles write it, "design/…". */
+const isPrototype = name => name.startsWith(`${DESIGN_DIR}/`) && isPrototypePath(name.slice(DESIGN_DIR.length + 1));
 
 const breathe = () => new Promise(resolve => setImmediate(resolve));
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -105,6 +114,13 @@ function scanImage(bytes, mime) {
   const readings = mime === 'image/jpeg' ? [plain.replace(JPEG_TABLE, ' '), jpegText(bytes)] : [plain, chunkText(bytes, mime)];
   return [...new Map(readings.flatMap(scanSensitiveContent).map(finding => [finding.code, finding])).values()];
 }
+/**
+ * The same in a prototype. As base64 an embedded image or font shows nothing, and by
+ * chance looks like a key.
+ */
+const scanPrototype = bytes => scanSensitiveContent(bytes.toString('utf8').replace(/;base64,[A-Za-z0-9+/=%]+/gi, ' '));
+const scanFile = (name, bytes, mime) => (isPrototype(name) ? scanPrototype(bytes) : scanImage(bytes, mime));
+
 /** Something from a project or bundle, as it may be shown: never a credential. */
 function shown(text) {
   if (sensitive(text)) return '[redacted]';
@@ -175,7 +191,7 @@ function createBundleDesign({ projectsDir, reader, images, deviations = () => []
     }
   }
 
-  // The images the topics refer to, path → id of the first topic that does.
+  // The images and prototypes the topics refer to, path → id of the first topic that does.
   // What else they refer to is named unless it is one of `carried`.
   function referredImages(topics, carried, omitted) {
     const wanted = new Map();
@@ -185,7 +201,7 @@ function createBundleDesign({ projectsDir, reader, images, deviations = () => []
         const relative = topicPath(written);
         const name = relative === null ? null : fromTopic(relative);
         if (name === null) omitted.add(written, id, REASONS.OUTSIDE);
-        else if (kind === 'image') { if (!wanted.has(name)) wanted.set(name, id); }
+        else if (kind === 'image' || isPrototype(name)) { if (!wanted.has(name)) wanted.set(name, id); }
         else if (!carried.has(name)) omitted.add(name, id, MARKDOWN_NAME.test(name) ? REASONS.NOT_IN_BUNDLE : REASONS.FILE_TYPE);
       }
     }
@@ -380,7 +396,7 @@ function createBundleDesign({ projectsDir, reader, images, deviations = () => []
         const other = names.get(sameFile(name));
         if (other && await inode(path.join(projectDir, other)) === await inode(path.join(projectDir, name))) continue;
         if (!topics.has(topic)) omitted.add(name, topic, REASONS.NO_TOPIC);
-        else if (!IMAGE_NAME.test(name)) omitted.add(name, topic, REASONS.FILE_TYPE);
+        else if (!IMAGE_NAME.test(name) && !isPrototype(name)) omitted.add(name, topic, REASONS.FILE_TYPE);
         else candidates.push([name, topic]);
       }
       // Not those that come along because of another topic.
@@ -393,6 +409,7 @@ function createBundleDesign({ projectsDir, reader, images, deviations = () => []
         - (leftOut ? 4 * LIMITS.warningMessage : 0) - 1024 - candidates.reduce((sum, [name]) => sum + Buffer.byteLength(JSON.stringify(name)) + 350, 0) - size(omitted.list());
       const taken = [];
       const used = new Set();
+      candidates.sort(([a], [b]) => isPrototype(a) - isPrototype(b));
       for (const [name, topic] of candidates) {
         await breathe();
         const leave = reason => omitted.add(name, topic, reason);
@@ -400,13 +417,13 @@ function createBundleDesign({ projectsDir, reader, images, deviations = () => []
         if (taken.length >= LIMITS.designImages) { leave(REASONS.NO_ROOM); continue; }
         let image;
         try {
-          image = await images.read(projectName, topic, projectDir, name.slice(DESIGN_DIR.length + 1));
+          image = await images[isPrototype(name) ? 'readPrototype' : 'read'](projectName, topic, projectDir, name.slice(DESIGN_DIR.length + 1));
         } catch (error) {
           if (!error.details) throw error;
           leave(READ_FAILURES[error.code] || REASONS.MISSING);
           continue;
         }
-        if (sensitive(name) || scanImage(Buffer.from(image.contentBase64, 'base64'), image.mime).length) { leave(REASONS.SENSITIVE); continue; }
+        if (sensitive(name) || scanFile(name, Buffer.from(image.contentBase64, 'base64'), image.mime).length) { leave(REASONS.SENSITIVE); continue; }
         if (image.contentBase64.length > room) { leave(REASONS.NO_ROOM); continue; }
         room -= image.contentBase64.length;
         used.add(sameFile(name));
@@ -496,7 +513,7 @@ function createBundleDesign({ projectsDir, reader, images, deviations = () => []
         const at = `designImages.images[${index}]`;
         let content;
         try {
-          content = acceptImage(image.content);
+          content = acceptFile(image.path.slice(DESIGN_DIR.length + 1), image.content);
         } catch (error) {
           errors.push({ code: error.code, path: `${at}.content`, message: error.message });
           continue;
@@ -506,7 +523,7 @@ function createBundleDesign({ projectsDir, reader, images, deviations = () => []
           omitted.add(image.path, null, REASONS.NO_TOPIC);
           continue;
         }
-        const found = scanImage(content.bytes, content.mime);
+        const found = scanFile(image.path, content.bytes, content.mime);
         findings.push(...found.map(({ code }) => ({ code, path: at })));
         accepted.push({ image, sensitive: found.length > 0 || sensitive(image.path), size: content.bytes.length });
       }
@@ -555,7 +572,7 @@ function createBundleDesign({ projectsDir, reader, images, deviations = () => []
       const staged = [];
       for (const { path: name, content } of accepted) {
         await breathe();
-        const { bytes } = acceptImage(content);
+        const { bytes } = acceptFile(name.slice(DESIGN_DIR.length + 1), content);
         const file = path.join(stagingDir, ...name.split('/'));
         fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
         fs.writeFileSync(file, bytes, { mode: 0o600, flag: 'wx' });

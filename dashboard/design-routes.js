@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * T-543-2, T-543-3, T-543-6, T-543-7, T-543-15, T-543-17, T-543-23: the design topic endpoints. Registered on the app
+ * T-543-2, T-543-3, T-543-6, T-543-7, T-543-15, T-543-17, T-543-23, T-543-24: the design topic endpoints. Registered on the app
  * itself, so the project name validation (`app.param('name')`) applies as for
  * every other project route; a project the file API hides is hidden here too.
  */
@@ -14,6 +14,7 @@ const { addStandings } = require('./design-feedback.js');
 const { designProblem, refusal } = require('./design-files.js');
 const { IMAGE_MAX_BYTES, createDesignImages } = require('./design-images.js');
 const { createDesignPlans } = require('./design-plans.js');
+const { PROTOTYPE_MAX_BYTES, tooLarge: prototypeTooLarge } = require('./design-prototypes.js');
 const { createDesignReader } = require('./design-reader.js');
 const { createDesignScreenshots } = require('./design-screenshots.js');
 const { createDesignSearch } = require('./design-search.js');
@@ -23,10 +24,10 @@ const { TOO_LARGE, createDesignWriter } = require('./design-writer.js');
 
 const COLLECTION = /^\/api\/projects\/[^/]+\/design\/?$/i;
 const TOPIC = /^\/api\/projects\/[^/]+\/design\/[^/]+\/?$/i;
-const ASSETS = /^\/api\/projects\/[^/]+\/design\/[^/]+\/assets\/?$/i;
+const FILES = /^\/api\/projects\/[^/]+\/design\/[^/]+\/(?:assets|prototypes)\/?$/i;
 
 /** Requests whose body is parsed here and not by the parser of the server. */
-const hasOwnParser = req => (req.method === 'POST' && (COLLECTION.test(req.path) || ASSETS.test(req.path)))
+const hasOwnParser = req => (req.method === 'POST' && (COLLECTION.test(req.path) || FILES.test(req.path)))
   || (req.method === 'PUT' && TOPIC.test(req.path));
 
 // A JSON parser of its own, whose limit answers in the words of the endpoint.
@@ -42,6 +43,9 @@ const parseTopicBody = bodyParser('1mb', { error: TOO_LARGE.message, code: TOO_L
 const parseImageBody = bodyParser('8mb', {
   error: `The image is too large: images up to ${IMAGE_MAX_BYTES / 1024 / 1024} MB are accepted`, code: 'ASSET_TOO_LARGE',
 });
+
+// Room for the largest prototype as base64, for line breaks in it, and for its name.
+const parsePrototypeBody = bodyParser(Math.ceil(PROTOTYPE_MAX_BYTES * 1.4) + 64 * 1024, (({ message, code }) => ({ error: message, code }))(prototypeTooLarge()));
 
 function versionNumber(value, name) {
   if (typeof value === 'string' && /^[1-9][0-9]{0,14}$/.test(value)) return Number(value);
@@ -207,6 +211,23 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
     const { name, topicId } = req.params;
     const { projectDir, topic } = await reader.locate(name, topicId);
     res.status(201).json(images.write(name, projectDir, topic.id, req.body));
+  }));
+
+  // T-543-24: apart from `assets`, whose address agents get for images. The HTML is data in
+  // a JSON answer, so opening the address runs nothing.
+  app.get('/api/projects/:name/design/:topicId/prototypes', handle(async (req, res) => {
+    const { name, topicId } = req.params;
+    const wanted = req.query.path;
+    if (typeof wanted !== 'string' || !wanted) throw refusal(400, 'ASSET_PATH_REQUIRED', 'path is required: the path of a reference of the topic');
+    const referring = await reader.referring(name, topicId, wanted);
+    if (!referring) throw refusal(404, 'ASSET_NOT_FOUND', 'This topic has no prototype at that path');
+    res.json(await images.readPrototype(name, referring.id, referring.projectDir, referring.path));
+  }));
+
+  app.post('/api/projects/:name/design/:topicId/prototypes', parsePrototypeBody, handle(async (req, res) => {
+    const { name, topicId } = req.params;
+    const { projectDir, topic } = await reader.locate(name, topicId);
+    res.status(201).json(images.writePrototype(name, projectDir, topic.id, req.body));
   }));
 
   const { search } = createDesignSearch({ reader, limits: limits?.search });

@@ -42,6 +42,7 @@ import {
 } from './change-poll.js';
 import { API_READ_METHOD, API_WRITE_METHOD } from './api-passthrough.js';
 import { contract } from './contract.js';
+import { PLUGIN_FRAME_PATH, serveFrame } from '../dashboard/prototype-frame.mjs';
 
 // Re-exported so the poll keeps one documented import path even though its
 // rules live in a module the feature SDK never touches (see change-poll.js).
@@ -282,6 +283,16 @@ export function createFeatureEntry(baseline) {
       api.registerGatewayMethod(API_WRITE_METHOD, passthroughHandler(true), {
         scope: 'operator.write',
         profileAccess: 'required',
+      });
+
+      // The page HTML prototypes of design topics run in (T-543-24, ADR-0052). It is
+      // the same for everybody and has no content, so it asks for no sign-in: a frame
+      // could not send one. Only the Control UI of this Gateway may embed it.
+      api.registerHttpRoute?.({
+        path: PLUGIN_FRAME_PATH,
+        auth: 'plugin',
+        match: 'exact',
+        handler: (req, res) => serveFrame(req, res, "'self'"),
       });
 
       // Native dashboard widget (T-515-6). The browser registers the view; the

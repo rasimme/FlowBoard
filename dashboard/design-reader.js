@@ -253,7 +253,7 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
   // The images among the files a parsed text refers to, looked at. `budget` is
   // the time all topics of one request wait for this together.
   async function lookAtImages(scanned, topicId, state, parsed, lookup, budget) {
-    if (!images || !parsed) return { images: [], notices: [] };
+    if (!images || !parsed) return { images: [], prototypes: [], notices: [] };
     await lookUpFiles(parsed, lookup);
     const inDesign = filesOf(parsed).map(({ path: written, kind }) => ({ ...lookup(written), kind })).filter(file => isInDesign(file.path));
     return lookAt(scanned, topicId, state, inDesign, budget);
@@ -296,7 +296,7 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
     });
     const late = () => {
       notices.add(0, 'This topic was not interpreted within the time of this list; ask for the list again, or for the topic itself.');
-      return { id: topic.id, title: topic.name, goal: '', file: topic.file, revision: state.revision || null, version, versionAt, interpreted: false, openQuestions: [], assumptions: [], warnings: notices.strings(), images: [] };
+      return { id: topic.id, title: topic.name, goal: '', file: topic.file, revision: state.revision || null, version, versionAt, interpreted: false, openQuestions: [], assumptions: [], warnings: notices.strings(), images: [], prototypes: [] };
     };
     if (loaded.late) return late();
     // Copies: the parsed text is shared by every request for the same content.
@@ -317,6 +317,7 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
       assumptions: copies(loaded.parsed?.assumptions),
       warnings: [],
       images: [],
+      prototypes: [],
     };
     if (loaded.parsed) shownBy.set(result, imagesShownIn(loaded.parsed));
 
@@ -352,6 +353,7 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
       notices.merge(resolved.notices.export());
       const checked = await lookAtImages(scanned, topic.id, state, loaded.parsed, file, imageBudget);
       result.images = checked.images;
+      result.prototypes = checked.prototypes;
       for (const notice of checked.notices) notices.add(0, notice);
     }
     result.warnings = notices.strings();
@@ -523,8 +525,8 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
 
     /**
      * The images at `paths`, references of the text `row`, searched and looked at
-     * for `waitMs` at most: `{ files, notices }`. `files` has one entry per path,
-     * see fileLookup, up to the one the time was up at. A single search cannot be
+     * for `waitMs` at most: `{ files, prototypes, notices }`. `files` has one entry per path,
+     * see fileLookup, up to the one the time was up at. `prototypes` as in design-images.js. A single search cannot be
      * interrupted, but other requests are answered after each.
      */
     async imagesAt({ id, scanned }, row, paths, waitMs) {
@@ -537,8 +539,8 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
         await breathe();
       }
       const there = files.filter(file => file.state === 'ok').map(file => ({ ...file, kind: 'image' }));
-      const { notices } = images && there.length ? await lookAt(scanned, id, row, there, { left: deadline - Date.now() }) : { notices: [] };
-      return { files, notices };
+      const { prototypes, notices } = images && there.length ? await lookAt(scanned, id, row, there, { left: deadline - Date.now() }) : { prototypes: [], notices: [] };
+      return { files, prototypes, notices };
     },
 
     /** The same for a topic that listTopics or getTopic gave, null if it was not interpreted. */
@@ -571,7 +573,7 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
       const { id, scanned, topic } = await find(projectName, topicIdAsWritten);
       if (!id) throw topicNotFound();
       const normalized = topicPath(wantedPath);
-      const wanted = normalized !== null && isInDesign(normalized) ? normalized : null;   // only images are asked for
+      const wanted = normalized !== null && isInDesign(normalized) ? normalized : null;   // only images and prototypes are asked for
       const refers = async (state, name) => {
         const { parsed } = await interpret(state, { notices: noticeList(), name });
         return !!parsed && filesOf(parsed).some(reference => topicPath(reference.path) === wanted);

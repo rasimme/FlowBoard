@@ -2,13 +2,15 @@ import { memo, useContext, createContext } from 'react';
 import Button from '../Button.jsx';
 import MarkdownPreview from '../MarkdownPreview.jsx';
 import { countOf, fileAction, MAX_RENDERED, projectPath, readLink, readTarget, withoutListed } from '../../utils/designTopics.mjs';
+import { picturesOf } from '../../utils/prototype.mjs';
 import CopyPath from './CopyPath.jsx';
 import { ASSUMED, ASSUMED_THEN, PointForm } from './Points.jsx';
 import { TopicImage } from './TopicImage.jsx';
+import { TopicPrototype } from './TopicPrototype.jsx';
 
 /**
  * What the parts of a page share: `{ project, topic, points, follow, showImage,
- * openFile }`. `points` are those that can be settled, by key, see designPoints.mjs.
+ * showPrototype, openFile }`. `points` are those that can be settled, by key, see designPoints.mjs.
  * `follow(link)` goes where a link leads, see readLink.
  */
 export const TopicContext = createContext(null);
@@ -87,14 +89,17 @@ function References({ references }) {
 }
 
 function Element({ element }) {
-  const { project, topic, showImage } = useContext(TopicContext);
+  const { project, topic, showImage, showPrototype } = useContext(TopicContext);
   const { id, kind, title, text, relations, references, listed } = element;
   const imageOf = path => topic.images.find(image => image.path === path);
-  const isImage = reference => reference.kind === 'image' || (reference.kind === 'file' && Boolean(imageOf(reference.path)));
+  const { images, prototypes, isImage } = picturesOf(references, topic);
   return (
     <article className={`design-element is-${kind}`} data-design-element={id} tabIndex={-1}>
       <h3>{title || 'Untitled'}</h3>
-      {references.filter(isImage).map(({ name, path }, index) => (
+      {prototypes.map(prototype => (
+        <TopicPrototype key={prototype.path} project={project} topic={topic.id} prototype={prototype} name={title || prototype.name || prototype.path} onOpen={showPrototype} onShowImage={showImage} />
+      ))}
+      {images.map(({ name, path }, index) => (
         <TopicImage key={index} project={project} topic={topic.id} path={path} name={title || name || path} image={imageOf(path)} onShow={showImage} />
       ))}
       <TopicText text={withoutListed(text, listed)} />

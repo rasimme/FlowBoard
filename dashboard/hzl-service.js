@@ -5,7 +5,8 @@ const fs = require('fs');
 const os = require('os');
 const { parseQuery, rankTasks } = require('./smart-search');
 const { DEFAULT_DASHBOARD_PORT } = require('./flowboard-url.cjs');
-const { buildAssignment, closeOpenFence, delimitParentBlock, doubtfulSpecNote, oversizedSpecNote } = require('./task-assignment.js');
+const { buildAssignment, closeOpenFence, delimitParentBlock, doubtfulSpecNote, leftOutSpecNote } = require('./task-assignment.js');
+const { isHtml } = require('./design-prototypes.js');
 const { completionField, completionNotes, sentBackSection, topicSection } = require('./design-handoff.js');
 const { createDeviations } = require('./design-deviations.js');
 const designFeedback = require('./design-feedback.js');
@@ -124,7 +125,10 @@ function _readSpec(project, specFile) {
   const projectDir = _contentDir(project);
   const specPath = path.resolve(projectDir, specFile);
   if (!specPath.startsWith(projectDir + path.sep)) return null;
-  try { return fs.readFileSync(specPath, 'utf8'); } catch { return null; }
+  try {
+    const text = fs.readFileSync(specPath, 'utf8');
+    return isHtml([specFile], text) ? { bytes: Buffer.byteLength(text), html: true } : text;
+  } catch { return null; }
 }
 
 // --- Status mapping helpers ---
@@ -4798,7 +4802,7 @@ function getHandoffContext(project, flowboardId) {
   const constraints = [];
 
   let spec = cached.specFile ? _readSpec(project, cached.specFile) : null;
-  if (spec && typeof spec !== 'string') spec = oversizedSpecNote(cached.specFile, spec.bytes);
+  if (spec && typeof spec !== 'string') spec = leftOutSpecNote(cached.specFile, spec);
   if (spec && isSpecLinkInDoubt(project, flowboardId)) spec = `${doubtfulSpecNote(flowboardId)}\n\n${spec}`;
 
   // Read PROJECT.md for repo path

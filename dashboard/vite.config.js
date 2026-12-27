@@ -12,6 +12,7 @@ export default defineConfig({
         target: `http://localhost:${process.env.FLOWBOARD_PORT || 18700}`,
         changeOrigin: true,
       },
+      '/prototype-frame': { target: `http://localhost:${process.env.FLOWBOARD_PORT || 18700}` },
     },
   },
   build: {

@@ -48,7 +48,7 @@ const completionNotes = design => [
  * @returns {string[]} lines
  */
 function topicSection(design, heading) {
-  const { version, currentVersion, pinned, element, changes, screens, warnings, content } = design;
+  const { version, currentVersion, pinned, element, changes, screens, prototypes = [], warnings, content } = design;
   const id = oneLine(design.topic);
   const block = lines => [...delimitBlock('DESIGN_TOPIC', id, lines), ''];
   const lines = [
@@ -77,6 +77,10 @@ function topicSection(design, heading) {
   if (screens.length) {
     lines.push('### Screens', 'Images decide the looks, the text decides behavior and limits. `path` is on the FlowBoard host.');
     lines.push(...block(screens.flatMap(({ title, path, url }) => [...quoted(title), ...quoted(`  path: ${path}`), ...quoted(`  GET ${url}`)])));
+  }
+  if (prototypes.length) {
+    lines.push('### Prototypes', 'HTML files, here only as links. Text and images count. Search a file for single places if you need them, and never read all of it.');
+    lines.push(...block(prototypes.flatMap(({ title, path, size }) => [...quoted(title), ...quoted(`  path: ${path}`), ...(size === null ? [] : quoted(`  size: ${size} bytes`))])));
   }
   return lines;
 }

@@ -3,7 +3,7 @@
 
 /* Text beside other text is read here, not only glanced at: the shared --muted is
    too faint for that. Not for the canvas, which looks as before. */
-.design-bar, .design-status, .design-crumbs, .design-scroll, .design-image-large, .design-image-hint, .design-sides,
+.design-bar, .design-status, .design-crumbs, .design-scroll, .design-image-large, .design-image-hint, .design-sides, .design-prototype-bar,
 .design-task, .design-changes, .design-picker, .design-new, .design-discuss, .design-points {
   --muted: color-mix(in srgb, var(--text) 78%, var(--bg));
 }
@@ -251,6 +251,25 @@
 .design-image-large.has-sides img:not(.is-long) { max-height: calc(100dvh - 230px); }
 .design-image-large.has-sides.is-actual img { max-height: none; }
 .design-image-large img[hidden] { display: none; }
+
+/* --- Prototypes (T-543-24) --- */
+.design-prototype-badge { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 2px 8px; border: 1px solid var(--warn-border); border-radius: var(--radius-full); background: var(--warn-subtle); font-size: 12px; font-weight: 600; color: var(--text-strong); }
+.design-prototype-line, .design-prototype-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 12.5px; }
+.design-prototype-line { margin-top: 6px; }
+.design-prototype-bar { margin-bottom: 10px; }
+.design-prototype-bar .design-hint { flex: 1 1 200px; }
+.design-prototype-bar .design-sides { margin: 0; }
+.design-prototype-stage { position: relative; display: grid; place-items: start center; height: calc(100dvh - 270px); min-height: 200px; }
+/* The frame says where the prototype ends, whatever is painted in it. */
+.design-prototype-paper { overflow: hidden; outline: 2px solid var(--warn-border); border-radius: var(--radius-sm); background: #fff; }
+.design-prototype-paper iframe { display: block; border: 0; transform-origin: 0 0; }
+.design-prototype-paper iframe.is-waiting { visibility: hidden; }
+.design-prototype-paper:has(.is-waiting) { background: var(--bg-elevated); }
+.design-prototype-wait { position: absolute; inset: 0; display: grid; place-content: center; padding: 12px; text-align: center; font-size: 13px; color: var(--text); }
+.design-prototype-notice { margin-bottom: 10px; padding: 10px 12px; border: 1px solid var(--warn-border); border-radius: var(--radius-md); background: var(--warn-subtle); font-size: 13px; line-height: 1.45; color: var(--text); }
+.design-image-large.has-notice { max-height: calc(100dvh - 330px); }
+.design-image-large.has-notice img { max-height: none; }
+@media (max-width: 600px) { .design-prototype-stage { height: calc(100dvh - 330px); } }
 
 /* --- The design and what was built (T-543-23) --- */
 .design-compare { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }

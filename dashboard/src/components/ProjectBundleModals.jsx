@@ -43,7 +43,7 @@ const COUNT_LABELS = {
   historyComments: 'Comments',
   historyCheckpoints: 'Checkpoints',
   designTopics: 'Design topics',
-  designImages: 'Topic images',
+  designImages: 'Topic images and prototypes',
 };
 const HISTORY_COUNTS = ['historyComments', 'historyCheckpoints'];
 // Only in bundles of projects with design topics.
@@ -54,11 +54,13 @@ const OMISSION_REASONS = Object.freeze({
   MISSING: 'the file is not there or cannot be read',
   OUTSIDE: 'the topic refers to a place outside design/',
   NOT_AN_IMAGE: 'its content is not a PNG, JPEG or WebP image',
+  NOT_HTML: 'its content is no HTML in UTF-8',
   TOO_LARGE: 'larger than 5 MB',
+  PROTOTYPE_TOO_LARGE: 'too large for a prototype; link the original instead and add images of its most important screens',
   NAME: 'its name or folder cannot be part of a bundle, or another file has the same name',
   SENSITIVE: 'it contains credential-like text',
   NO_ROOM: 'the bundle would become too large to import (72 MB)',
-  FILE_TYPE: 'only images and Markdown files are included',
+  FILE_TYPE: 'only images, HTML prototypes and Markdown files are included',
   NO_TOPIC: 'it belongs to no topic in this bundle',
   NOT_INTERPRETED: 'the text of this topic could not be interpreted, so images it refers to may be missing',
   NOT_IN_BUNDLE: 'the topic refers to it, but it is not in the bundle',
@@ -250,7 +252,7 @@ function ScopeLists({ includeHistory, hasDesign = false, hasTopics = hasDesign }
     'Tasks and their current state',
     'Linked specs and safe Markdown content',
     'Canvas notes, connections and overview layout',
-    ...(hasTopics ? ['Design topics with their version numbers and images, and which task refers to which topic'] : []),
+    ...(hasTopics ? ['Design topics with their version numbers, images and prototypes, and which task refers to which topic'] : []),
     ...(includeHistory ? ['Task comments and checkpoints'] : []),
   ];
   const excluded = [

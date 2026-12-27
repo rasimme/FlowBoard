@@ -17,6 +17,10 @@
  * checksum is that of the image, up to where it ends: what cameras put behind
  * it is no part of it.
  *
+ * The prototypes of a topic (T-543-24) lie beside its images and are kept in the same
+ * way: a name stands for one file, and no upload replaces one. They are never given as
+ * an image, nor an image as one of them. See design-prototypes.js.
+ *
  * Image files are read asynchronously and a piece at a time, and a checksum is
  * kept while the file stays as it is, so that looking at many large images
  * neither blocks the server nor is repeated.
@@ -26,6 +30,10 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { DESIGN_DIR, leavesArea, refusal, requireDesignDir } = require('./design-files.js');
+const {
+  NOT_HTML, PROTOTYPE_MAX_BYTES, PROTOTYPE_TYPE, TOO_LARGE_ADVICE,
+  acceptPrototype, inMb, isHtmlElsewhere, isPrototype, isPrototypePath, notHtml, tooLarge: prototypeTooLarge,
+} = require('./design-prototypes.js');
 const { moveToNewName, syncDirectory, writeNewFileSynced } = require('./spec-links.js');
 
 const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
@@ -37,7 +45,7 @@ const STEM_MAX = 80;
 /** Where uploaded images lie, relative to design/: a folder per topic. */
 const ASSETS = 'assets';
 
-const EXTENSIONS = Object.freeze({ 'image/png': ['.png'], 'image/jpeg': ['.jpg', '.jpeg'], 'image/webp': ['.webp'] });
+const EXTENSIONS = Object.freeze({ 'image/png': ['.png'], 'image/jpeg': ['.jpg', '.jpeg'], 'image/webp': ['.webp'], [PROTOTYPE_TYPE]: ['.html'] });
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const HEADER_BYTES = 12;
 const CHUNK_BYTES = 1024 * 1024;
@@ -87,8 +95,9 @@ function jpegEnd(bytes) {
   return null;
 }
 
-/** Where the image in `bytes` ends, or null while it is not all there. */
+/** Where the image in `bytes` ends, or null while it is not all there. Nothing says that of HTML. */
 function imageEnd(bytes, mime) {
+  if (mime === PROTOTYPE_TYPE) return bytes.length;
   if (mime === 'image/jpeg') return jpegEnd(bytes);
   if (mime === 'image/webp') {
     // The header says how long it is.
@@ -108,6 +117,9 @@ const digestOf = bytes => crypto.createHash('sha256').update(bytes).digest('hex'
 /** The checksum of an image; of the whole file while its end is not there. */
 const checksumOf = (bytes, mime) => digestOf(bytes.subarray(0, imageEnd(bytes, mime) ?? bytes.length));
 const stampOf = stat => `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+
+const maxBytes = mime => (mime === PROTOTYPE_TYPE ? PROTOTYPE_MAX_BYTES : IMAGE_MAX_BYTES);
+const nounOf = mime => (mime === PROTOTYPE_TYPE ? 'prototype' : 'image');
 
 // Runs at most `size` jobs at a time.
 function limiter(size) {
@@ -134,18 +146,19 @@ async function headerOf(handle) {
 
 /**
  * What a file is: `{ size, mime, sha, whole }`, `sha` and `whole` (the image in
- * it is complete) only for an image that is shown. Null if it is no regular file, cannot be read, or is not
- * (or does not stay) the file of `stamp` while it is read.
+ * it is complete) only for an image or prototype that is shown. Null if it is no regular file, cannot be read, or is not
+ * (or does not stay) the file of `stamp` while it is read. `html`: it lies where
+ * prototypes do.
  */
-async function readImage(file, stamp) {
+async function readImage(file, stamp, html) {
   let handle;
   try {
     handle = await openFile(file);
     const before = await handle.stat({ bigint: true });
     if (!before.isFile()) return null;
     const size = Number(before.size);
-    const mime = imageType(await headerOf(handle));
-    if (!mime || size > IMAGE_MAX_BYTES) return { size, mime, sha: null };
+    const mime = imageType(await headerOf(handle)) || (html ? PROTOTYPE_TYPE : null);
+    if (!mime || size > maxBytes(mime)) return { size, mime, sha: null };
     const bytes = Buffer.alloc(size);
     let position = 0;
     while (position < size) {
@@ -155,6 +168,7 @@ async function readImage(file, stamp) {
     }
     // A file that is being written would give the checksum of half an image.
     if (stampOf(await handle.stat({ bigint: true })) !== stamp) return null;
+    if (mime === PROTOTYPE_TYPE && !isPrototype(bytes)) return { size, mime: null, sha: null };
     const end = imageEnd(bytes, mime);
     return { size, mime, sha: digestOf(bytes.subarray(0, end ?? size)), whole: end !== null };
   } catch {
@@ -170,15 +184,15 @@ function storedName(filename, mime) {
     || /[/\\\p{Cc}]/u.test(filename) || filename.startsWith('.')) {
     throw refusal(400, 'ASSET_NAME_INVALID', 'filename must be a plain file name of up to 200 characters, without a path and not starting with a dot');
   }
-  const given = /\.(?:png|jpe?g|webp)$/i.exec(filename)?.[0] || '';
+  const given = /\.(?:png|jpe?g|webp|html?)$/i.exec(filename)?.[0] || '';
   const stem = filename.slice(0, filename.length - given.length)
     .replace(/ß/g, 'ss').normalize('NFKD').replace(/\p{M}/gu, '')
-    .replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[._-]+/, '').slice(0, STEM_MAX).replace(/[._-]+$/, '') || 'image';
+    .replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[._-]+/, '').slice(0, STEM_MAX).replace(/[._-]+$/, '') || nounOf(mime);
   return { stem, extension: EXTENSIONS[mime].includes(given.toLowerCase()) ? given : EXTENSIONS[mime][0] };
 }
 
 function decodeBase64(value) {
-  if (typeof value !== 'string' || !value) throw refusal(400, 'ASSET_CONTENT_INVALID', 'contentBase64 (the image, encoded as base64) is required');
+  if (typeof value !== 'string' || !value) throw refusal(400, 'ASSET_CONTENT_INVALID', 'contentBase64 (the file, encoded as base64) is required');
   const text = value.replace(/\s+/g, '');
   if (text.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(text)) throw refusal(400, 'ASSET_CONTENT_INVALID', 'contentBase64 is not valid base64');
   return Buffer.from(text, 'base64');
@@ -197,6 +211,9 @@ function acceptImage(contentBase64) {
   if (!mime) throw refusal(415, 'ASSET_NOT_IMAGE', `Only ${ALLOWED} images are accepted; the content is none of them`);
   return { bytes, mime };
 }
+
+/** The same for a file of a topic at `relative` (to design/): an image or a prototype. */
+const acceptFile = (relative, contentBase64) => (isPrototypePath(relative) ? acceptPrototype(decodeBase64(contentBase64)) : acceptImage(contentBase64));
 
 /**
  * @param {object} options
@@ -218,15 +235,15 @@ function createDesignImages({ resolveFile, versions, screenshotChecksum = () => 
     if (files.size > REMEMBERED_FILES) files.delete(files.keys().next().value);
   }
 
-  // What readImage says, and whether the file has been unchanged long enough.
-  async function look(file) {
+  // What readImage says of `relative` (to design/), and whether the file has been unchanged long enough.
+  async function look(file, relative) {
     let stat;
     try { stat = await looking(() => fs.promises.stat(file, { bigint: true })); } catch { return null; }
     if (!stat.isFile()) return null;
     const stamp = stampOf(stat);
     let entry = files.get(file);
     if (entry?.stamp !== stamp) {
-      entry = { stamp, since: performance.now(), trusted: false, result: reading(() => readImage(file, stamp)) };
+      entry = { stamp, since: performance.now(), trusted: false, result: reading(() => readImage(file, stamp, isPrototypePath(relative))) };
       remember(file, entry);
       const added = entry;
       added.result.then(value => { if (!value && files.get(file) === added) files.delete(file); });
@@ -276,10 +293,10 @@ function createDesignImages({ resolveFile, versions, screenshotChecksum = () => 
     }
     const found = await Promise.all([...byPath.values()].map(async reference => ({
       ...reference,
-      file: reference.state === 'ok' ? await look(path.join(state.projectDir, DESIGN_DIR, reference.path)) : null,
+      file: reference.state === 'ok' ? await look(path.join(state.projectDir, DESIGN_DIR, reference.path), reference.path) : null,
     })));
 
-    const shown = image => image.file?.mime && image.file.size <= IMAGE_MAX_BYTES;
+    const shown = image => image.file?.mime && image.file.size <= maxBytes(image.file.mime);
     const notices = [];
     let before = null;      // null: the stored checksums cannot be read
     try {
@@ -296,17 +313,31 @@ function createDesignImages({ resolveFile, versions, screenshotChecksum = () => 
     }
 
     const images = [];
+    const prototypes = [];
     for (const image of found) {
       const known = before?.get(image.path);
       const name = quote(image.path);
+      if (isHtmlElsewhere(image.path)) notices.push(`The HTML file ${name} is not shown: a prototype ends in .html and lies in ${DESIGN_DIR}/${ASSETS}/${state.topicId}/.`);
       if (image.state !== 'ok') {
-        if (known) notices.push(`The image ${name} that this topic had is gone.`);
+        const what = isPrototypePath(image.path) ? 'prototype' : 'image';
+        if (known) notices.push(`The ${what} ${name} that this topic had is gone.`);
+        if (what === 'prototype') prototypes.push({ path: image.path, size: null, replaced: null, problem: 'The file is not there.' });
         continue;
       }
       const { file } = image;
       let replaced = null; // also as long as nothing was noted up to this version
       if (file && known && (!shown(image) || file.sha !== known.sha)) replaced = true;
       else if (file && known?.version <= (state.version ?? Infinity)) replaced = false;
+      if (isPrototypePath(image.path) && (!file?.mime || file.mime === PROTOTYPE_TYPE)) {
+        let problem = null;
+        if (!file) problem = 'The file cannot be read at the moment.';
+        else if (!file.mime) problem = `The file ${NOT_HTML}.`;
+        else if (!shown(image)) problem = `The file has ${inMb(file.size)}. ${TOO_LARGE_ADVICE}.`;
+        prototypes.push({ path: image.path, size: file?.size ?? null, replaced, problem });
+        if (problem) notices.push(`The prototype ${name} is not shown. ${problem}`);
+        if (replaced) notices.push(`The prototype ${name} was replaced since FlowBoard first saw it; a new state needs a new file name.`);
+        continue;
+      }
       if (image.kind === 'image' || file?.mime) images.push({ path: image.path, size: file?.size ?? null, replaced });
       if (!file) {
         if (image.kind === 'image') notices.push(`The image ${name} cannot be read at the moment.`);
@@ -322,7 +353,7 @@ function createDesignImages({ resolveFile, versions, screenshotChecksum = () => 
         notices.push(`The image ${name} is not complete yet or is damaged; no checksum is kept of it until it is complete.`);
       }
     }
-    return { images, notices };
+    return { images, prototypes, notices };
   }
 
   /**
@@ -333,12 +364,13 @@ function createDesignImages({ resolveFile, versions, screenshotChecksum = () => 
    * @param {{ projectName, projectDir, topicId, version, revision }} state
    * @param {{ path: string, kind: string, state: string }[]} references files
    *   the text refers to, `path` relative to design/ and in it
-   * @returns {Promise<{ images: { path: string, size: number|null, replaced: boolean|null }[], notices: string[] }>}
+   * @returns {Promise<{ images: { path: string, size: number|null, replaced: boolean|null }[], prototypes: object[], notices: string[] }>}
    *   `size` and `replaced` are null while they are not known, `replaced` also if
-   *   no checksum was noted up to this version
+   *   no checksum was noted up to this version. A prototype has `problem` in addition,
+   *   why it cannot be shown, or null
    */
   async function check(state, references, quote, waitMs) {
-    if (!references.length) return { images: [], notices: [] };
+    if (!references.length) return { images: [], prototypes: [], notices: [] };
     const done = inspect(state, references, quote).catch(error => {
       console.warn('[design] images not checked:', error.message);
       return null;
@@ -348,7 +380,9 @@ function createDesignImages({ resolveFile, versions, screenshotChecksum = () => 
     const result = await Promise.race([done, late]).finally(() => clearTimeout(timer));
     if (result) return result;
     const images = new Map(references.filter(r => r.kind === 'image' && r.state === 'ok').map(r => [r.path, { path: r.path, size: null, replaced: null }]));
-    return { images: [...images.values()], notices: ['The images of this topic are still being checked; read it again for their notices.'] };
+    const prototypes = new Set(references.filter(r => isPrototypePath(r.path) && r.state === 'ok').map(r => r.path));
+    for (const file of prototypes) images.delete(file);
+    return { images: [...images.values()], prototypes: [...prototypes].map(file => ({ path: file, size: null, replaced: null, problem: null })), notices: ['The images of this topic are still being checked; read it again for their notices.'] };
   }
 
   /** Has a version of the topic, whose text is still the same, referred to `wanted`? */
@@ -383,18 +417,18 @@ function createDesignImages({ resolveFile, versions, screenshotChecksum = () => 
   async function examine(projectDir, relative) {
     const file = `${DESIGN_DIR}/${relative}`;
     const safe = leavesArea(projectDir, file) ? null : resolveFile(projectDir, file, { forWrite: false });
-    const found = safe?.ok ? await look(safe.resolved) : null;
+    const found = safe?.ok ? await look(safe.resolved, relative) : null;
     if (!found) return { problem: 'there is no such file', sha: null };
-    if (!found.mime) return { problem: `it is no ${ALLOWED} image`, sha: null };
+    if (!found.mime || found.mime === PROTOTYPE_TYPE) return { problem: `it is no ${ALLOWED} image`, sha: null };
     if (found.size > IMAGE_MAX_BYTES) return { problem: `it is larger than ${SIZE_WORDS}`, sha: null };
     return { problem: found.whole ? null : 'it is not complete or is damaged', sha: found.sha };
   }
 
-  // The image at `relative` (to design/), read for delivery. Says the same for
-  // what is missing and what leads outside, whatever lies there. `sha`: the checksum
-  // it has to have, if that is known already.
-  async function read(project, topic, projectDir, relative, sha = null) {
-    const missing = (message = 'The referenced image is not there') => refusal(404, 'ASSET_MISSING', message);
+  // The image, or the prototype, at `relative` (to design/), read for delivery. Says the
+  // same for what is missing and what leads outside, whatever lies there. `sha`: the
+  // checksum it has to have, if that is known already.
+  async function deliver(project, topic, projectDir, relative, wanted, sha = null) {
+    const missing = (message = `The referenced ${wanted} is not there`) => refusal(404, 'ASSET_MISSING', message);
     const file = `${DESIGN_DIR}/${relative}`;
     if (leavesArea(projectDir, file)) throw missing();
     const safe = resolveFile(projectDir, file, { forWrite: false });
@@ -404,9 +438,11 @@ function createDesignImages({ resolveFile, versions, screenshotChecksum = () => 
       handle = await openFile(safe.resolved);
       const stat = await handle.stat();
       if (!stat.isFile()) throw missing();
-      const mime = imageType(await headerOf(handle));
-      if (!mime) throw refusal(415, 'ASSET_NOT_IMAGE', `The file is not a ${ALLOWED} image`);
-      if (stat.size > IMAGE_MAX_BYTES) throw refusal(413, 'ASSET_TOO_LARGE', `The image is larger than ${SIZE_WORDS} and is not delivered`);
+      const image = imageType(await headerOf(handle));
+      if (wanted === 'prototype' && (image || !isPrototypePath(relative))) throw notHtml();
+      if (wanted === 'image' && !image) throw refusal(415, 'ASSET_NOT_IMAGE', `The file is not a ${ALLOWED} image`);
+      const mime = image || PROTOTYPE_TYPE;
+      if (stat.size > maxBytes(mime)) throw image ? refusal(413, 'ASSET_TOO_LARGE', `The image is larger than ${SIZE_WORDS} and is not delivered`) : prototypeTooLarge();
       // Never more than the limit, also if the file grows meanwhile.
       const buffer = Buffer.alloc(stat.size);
       let length = 0;
@@ -416,24 +452,24 @@ function createDesignImages({ resolveFile, versions, screenshotChecksum = () => 
         length += bytesRead;
       }
       const bytes = buffer.subarray(0, length);
+      if (!image && !isPrototype(bytes)) throw notHtml();
       const sha256 = checksumOf(bytes, mime);
       return { mime, size: length, contentBase64: bytes.toString('base64'), sha256, replaced: sha ? sha256 !== sha : isReplaced(project, topic, relative, bytes, mime) };
     } catch (error) {
       if (error.details) throw error;
-      console.warn('[design] image not read:', error.message);
-      throw ['EACCES', 'EPERM'].includes(error.code) ? missing('The referenced image cannot be read') : missing();
+      console.warn(`[design] ${wanted} not read:`, error.message);
+      throw ['EACCES', 'EPERM'].includes(error.code) ? missing(`The referenced ${wanted} cannot be read`) : missing();
     } finally {
       await handle?.close().catch(() => {});
     }
   }
 
   /**
-   * Store an uploaded image under design/assets/D-<number>/. An existing
-   * name is never written, and neither is one that stood for another image.
+   * Store an accepted upload under design/assets/D-<number>/. An existing name
+   * is never written, and neither is one that stood for another file.
    */
-  function write(projectName, projectDir, topicId, body) {
-    const { filename, contentBase64 } = body || {};
-    const { bytes, mime } = acceptImage(contentBase64);
+  function store(projectName, projectDir, topicId, filename, { bytes, mime }) {
+    const noun = nounOf(mime);
     const { stem, extension } = storedName(filename, mime);
 
     requireDesignDir(projectDir);
@@ -455,7 +491,7 @@ function createDesignImages({ resolveFile, versions, screenshotChecksum = () => 
       let number = 2;
       while (taken(`${stem}-${number}${extension}`)) number += 1;
       const suggestion = `${stem}-${number}${extension}`;
-      return refusal(409, 'ASSET_EXISTS', `The name ${name} is taken; an image is never overwritten. Upload it under a new name, such as ${suggestion}`, { suggestion });
+      return refusal(409, 'ASSET_EXISTS', `The name ${name} is taken; ${noun === 'image' ? 'an image' : 'a prototype'} is never overwritten. Upload it under a new name, such as ${suggestion}`, { suggestion });
     };
 
     const name = `${stem}${extension}`;
@@ -477,8 +513,8 @@ function createDesignImages({ resolveFile, versions, screenshotChecksum = () => 
       if (error.code === 'EEXIST' && error.syscall === 'link') throw exists(name);
       if (error.details || !error.syscall) throw error;
       // fs messages carry absolute paths of the server; they only go to the log.
-      console.error('[design] writing an image failed:', error.message);
-      throw refusal(500, 'ASSET_WRITE_FAILED', `The image could not be written (${error.code || 'unknown error'})`);
+      console.error(`[design] writing the ${noun} failed:`, error.message);
+      throw refusal(500, 'ASSET_WRITE_FAILED', `The ${noun} could not be written (${error.code || 'unknown error'})`);
     }
 
     // Written by this process, so complete: its checksum need not wait.
@@ -487,11 +523,20 @@ function createDesignImages({ resolveFile, versions, screenshotChecksum = () => 
       remember(file, { stamp, since: performance.now(), trusted: true, result: Promise.resolve({ size: bytes.length, mime, sha, whole: true }) });
     } catch { /* it is read like any other file */ }
 
-    const warnings = name === filename ? [] : [`The image is stored as ${name}.`];
+    const warnings = name === filename ? [] : [`The ${noun} is stored as ${name}.`];
     return { ok: true, path: `${folder}/${name}`, file: `${DESIGN_DIR}/${folder}/${name}`, mime, size: bytes.length, warnings };
   }
 
-  return { check, examine, read, recorded, storedTexts, write };
+  return {
+    check,
+    examine,
+    read: (project, topic, projectDir, relative, sha) => deliver(project, topic, projectDir, relative, 'image', sha),
+    readPrototype: (project, topic, projectDir, relative) => deliver(project, topic, projectDir, relative, 'prototype'),
+    recorded,
+    storedTexts,
+    write: (projectName, projectDir, topicId, body) => store(projectName, projectDir, topicId, body?.filename, acceptImage(body?.contentBase64)),
+    writePrototype: (projectName, projectDir, topicId, body) => store(projectName, projectDir, topicId, body?.filename, acceptPrototype(decodeBase64(body?.contentBase64))),
+  };
 }
 
-module.exports = { ASSETS, IMAGE_MAX_BYTES, acceptImage, createDesignImages, imageType };
+module.exports = { ASSETS, IMAGE_MAX_BYTES, acceptFile, createDesignImages, imageType };

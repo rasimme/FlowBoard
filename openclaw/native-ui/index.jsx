@@ -28,6 +28,8 @@ import { setAgentChat } from '../../dashboard/src/utils/agentChat.js';
 import { setApiTransport } from '../../dashboard/src/utils/apiFetch.js';
 import { setPageAddress } from '../../dashboard/src/utils/pageAddress.js';
 import { setLiveUpdates } from '../../dashboard/src/utils/liveUpdates.js';
+import { setPrototypeFrame } from '../../dashboard/src/utils/prototype.mjs';
+import { PLUGIN_FRAME_PATH } from '../../dashboard/prototype-frame.mjs';
 
 const PLUGIN_ID = 'flowboard';
 const PAGE_ID = 'flowboard';
@@ -116,6 +118,7 @@ export default defineControlUiPlugin({
     void identity.ensure();
     const transport = createGatewayTransport((method, params) => host.request(method, params));
     setApiTransport(transport);
+    setPrototypeFrame(PLUGIN_FRAME_PATH);
     const feature = createFeatureClient(contract, host);
 
     const openInPage = (project, task) => {

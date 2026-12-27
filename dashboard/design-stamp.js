@@ -19,7 +19,7 @@ const { DESIGN_DIR, TOPIC_FILE, namesIn, statOrNull } = require('./design-files.
 /** More entries than this are not looked at. */
 const MAX_ENTRIES = 5000;
 
-const IMAGE = /\.(?:png|jpe?g|webp)$/i;
+const IMAGE = /\.(?:png|jpe?g|webp|html)$/i; // and prototypes (T-543-24)
 
 /** A file as it is now: replacing, editing or touching it gives another stamp. */
 function stampOf(file) {

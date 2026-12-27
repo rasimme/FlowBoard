@@ -18,6 +18,7 @@ import PlanTasks from './PlanTasks.jsx';
 import { DeviationPanels, LeftAnswers, useReread, useSettled } from './Points.jsx';
 import StateMark from './StateMark.jsx';
 import { ImageDialog } from './TopicImage.jsx';
+import { PrototypeDialog } from './TopicPrototype.jsx';
 import TopicTasks from './TopicTasks.jsx';
 import TopicSection, { NotWritten, TopicContext, TopicText } from './TopicSection.jsx';
 
@@ -26,7 +27,7 @@ const NOTICES_AT_FIRST = 3;
 const GOAL_AS_HEADLINE = 240;
 const PLAIN_TEXT_SHOWN = 200 * 1000;
 
-const imagesPending = ({ images }) => images.some(isPending);
+const imagesPending = ({ images, prototypes = [] }) => images.some(isPending) || prototypes.some(prototype => isPending(prototype) && !prototype.problem);
 
 function Notices({ warnings }) {
   const [all, setAll] = useState(false);
@@ -82,6 +83,7 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
   const { data: topic, error, loading, reload } = useDesignData(
     `/api/projects/${project}/design/${encodeURIComponent(topicId)}${version ? `?version=${version}` : ''}`, { unfinished: imagesPending, stamp });
   const [image, setImage] = useState(null);
+  const [prototype, setPrototype] = useState(null);
   const [comparing, setComparing] = useState(false);
   const allTasks = useAppState().state.tasks;
   const tasks = useMemo(() => tasksOfTopic(allTasks || [], topicId), [allTasks, topicId]);
@@ -187,6 +189,7 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
     points: byKey,
     openFile: onOpenFile,
     showImage: setImage,
+    showPrototype: setPrototype,
     async follow(link) {
       if (link.type === 'element') {
         if (link.topic !== topicId) onOpenTopic(link.topic, link.element);
@@ -318,6 +321,7 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
         />
       )}
       {image && <ImageDialog project={project} topic={topic.id} image={image} onClose={() => setImage(null)} />}
+      {prototype && <PrototypeDialog project={project} topic={topic.id} prototype={prototype} onClose={() => setPrototype(null)} />}
     </TopicContext.Provider>
   );
 }

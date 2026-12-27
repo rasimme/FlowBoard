@@ -2,6 +2,7 @@
 
 /** Pure preflight validation for portable project review bundles. */
 
+const { isPrototypePath } = require('./design-prototypes.js');
 const {
   BUNDLE_IDENTITY,
   BUNDLE_FORMAT_VERSION,
@@ -409,6 +410,7 @@ function validateWorkStateDetails(details, path, errors) {
 
 const DESIGN_TOPIC_ID = /^D-(?:\d{3}|[1-9]\d{3,249})$/;
 const DESIGN_IMAGE_NAME = /[^/]\.(?:png|jpe?g|webp)$/i;
+const isPrototype = name => name.startsWith('design/') && isPrototypePath(name.slice('design/'.length));
 const base64Length = bytes => Math.ceil(bytes / 3) * 4;
 
 // Whether the topic, the version and the element are there is not checked here:
@@ -452,15 +454,18 @@ function validateDesignImages(section, bundle, errors) {
       if (name) {
         let normalized = null;
         try { normalized = normalizeRelativePath(name); } catch (error) { addIssue(errors, error.code || 'PATH_UNSAFE', `${path}.path`, error.message); }
-        if (normalized !== null && (normalized !== name || !name.startsWith('design/') || !DESIGN_IMAGE_NAME.test(name) || /\p{Cc}|(?:^|\/)\./u.test(name))) {
-          addIssue(errors, 'PATH_INVALID', `${path}.path`, 'must be the plain path of a PNG, JPEG or WebP file below design/');
+        if (normalized !== null && (normalized !== name || !name.startsWith('design/') || !(DESIGN_IMAGE_NAME.test(name) || isPrototype(name)) || /\p{Cc}|(?:^|\/)\./u.test(name))) {
+          addIssue(errors, 'PATH_INVALID', `${path}.path`, 'must be the plain path of a PNG, JPEG or WebP file below design/, or of an HTML file in design/assets/D-<number>/');
         }
         if (taken.has(sameFile(name))) addIssue(errors, 'DUPLICATE_CONTENT_PATH', `${path}.path`, 'is the same file as another entry');
         taken.add(sameFile(name));
       }
       if (image.encoding !== 'base64') addIssue(errors, 'ENUM_INVALID', `${path}.encoding`, 'must be base64');
       if (typeof image.content !== 'string') addIssue(errors, 'TYPE_INVALID', `${path}.content`, 'must be a string');
-      else if (image.content.length > base64Length(LIMITS.designImageBytes)) addIssue(errors, 'LIMIT_EXCEEDED', `${path}.content`, `must not exceed ${LIMITS.designImageBytes} bytes`);
+      else {
+        const most = name && isPrototype(name) ? LIMITS.designPrototypeBytes : LIMITS.designImageBytes;
+        if (image.content.length > base64Length(most)) addIssue(errors, 'LIMIT_EXCEEDED', `${path}.content`, `must not exceed ${most} bytes`);
+      }
     });
   }
   if (requireArray(section.omitted, 'designImages.omitted', errors, LIMITS.designOmitted)) {

@@ -113,6 +113,7 @@ const { createDesignAssignment } = require('./design-assignment.js');
 const { BODY_LIMIT: COMPLETION_BODY_LIMIT, createDesignFeedback, hasOwnParser: isCompletion } = require('./design-feedback.js');
 const { createReferenceRequests } = require('./design-references.js');
 const { DESIGN_DIR, designProblem } = require('./design-files.js');
+const { isHtml } = require('./design-prototypes.js');
 const { hasOwnParser: isDesignWrite, registerDesignRoutes } = require('./design-routes.js');
 const { isDirectLoopbackRequest, isLoopbackHost } = require('./host-utils.js');
 const { createCrossSiteReadGuard, createHostGuard } = require('./host-allowlist.js');
@@ -781,6 +782,8 @@ app.use((req, res, next) => {
   return globalJsonParser(req, res, next);
 });
 
+const FRAME_ANCESTORS = ["'self'", TELEGRAM_WEB_ORIGIN, ...EXTRA_FRAME_ANCESTORS].join(' ');
+
 // Security + Cache Headers
 // S-25: Nonce-based CSP replaces unsafe-inline for script-src
 app.use((req, res, next) => {
@@ -801,7 +804,6 @@ app.use((req, res, next) => {
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   }
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  const frameAncestors = ["'self'", TELEGRAM_WEB_ORIGIN, ...EXTRA_FRAME_ANCESTORS].join(' ');
   res.setHeader('Content-Security-Policy', [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' https://telegram.org`,
@@ -809,10 +811,15 @@ app.use((req, res, next) => {
     "img-src 'self' data: https://t.me",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com",
-    `frame-ancestors ${frameAncestors}`
+    `frame-ancestors ${FRAME_ANCESTORS}`
   ].join('; '));
   next();
 });
+
+// T-543-24 (ADR-0052): the page prototypes of design topics run in. It has no content,
+// so it needs no sign-in; its own headers take the place of those above.
+const prototypeFrame = import('./prototype-frame.mjs');
+app.all('/prototype-frame', async (req, res) => { (await prototypeFrame).serveFrame(req, res, FRAME_ANCESTORS); });
 
 // Warn loud when the frontend was never built — a fresh clone has no dist/
 // (gitignored) and would otherwise 500 on every page without a hint (T-288-4).
@@ -1861,7 +1868,10 @@ function readTaskSpec(projectName, specFile) {
   try {
     // Too large to read: answer with the size, the assignment says so (T-511).
     const { size } = fs.statSync(safe.resolved);
-    return size > SPEC_FILE_MAX_BYTES ? { bytes: size } : fs.readFileSync(safe.resolved, 'utf8');
+    const content = size > SPEC_FILE_MAX_BYTES ? null : fs.readFileSync(safe.resolved, 'utf8');
+    // HTML is only ever a link for agents, however small (T-543-24, ADR-0052).
+    const html = isHtml([safe.relative, fs.realpathSync(safe.resolved)], content || '');
+    return html || content === null ? { bytes: size, html } : content;
   } catch { return null; }
 }
 hzlService.configureProjectContent({ projectsDir: PROJECTS_DIR, readSpec: readTaskSpec });
