@@ -1,7 +1,8 @@
 'use strict';
 
 /**
- * T-543-24 (ADR-0052): a hostile prototype gets nowhere. Everything it tries is tried
+ * T-543-24 (ADR-0052): by itself, a hostile prototype gets nowhere. What it can do with the
+ * help of somebody is in test-design-prototype-gestures-e2e.js. Everything it tries is tried
  * twice in the same browser: once in a frame with the same sandbox and nothing else,
  * where the listener has to notice it, and once opened in FlowBoard, where nothing may
  * arrive: neither at the listener, nor at FlowBoard or the Gateway, nor in the page
@@ -9,8 +10,7 @@
  * Control UI sends, and in a page like Telegram Web around the dashboard.
  *
  * Needs `npx vite build`, `npm run build:plugin` and a Microsoft Edge that enforces
- * `Connection-Allowlist`. With an older one it is skipped: prototypes do not run there
- * at all, see test-design-prototypes-e2e.js.
+ * `Connection-Allowlist`. It fails with one that does not: prototypes would not run there.
  *
  * Run: node test-design-prototype-isolation-e2e.js
  */
@@ -18,10 +18,11 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { EDGE, closeBrowser, reporter, withDashboard } = require('./test-support/browser-harness.js');
+const { closeBrowser, reporter, withDashboard } = require('./test-support/browser-harness.js');
 const { startListener } = require('./test-support/connection-listener.js');
 const { startFront } = require('./test-support/front-proxy.js');
 const { CONTROL_UI_HEADERS, bundleDir, close, listen, pageHost } = require('./test-support/native-page.js');
+const { launchEdge, provesIsolation } = require('./test-support/prototype-browser.js');
 const { DOCUMENTS, LISTENERS, attackPage } = require('./test-support/prototype-attacks.js');
 const { reservePort } = require('./test-support/server-harness.js');
 
@@ -33,27 +34,12 @@ const FRAME = '.design-prototype-paper iframe';
 const only = process.argv[2]?.split(',');
 const documents = DOCUMENTS.filter(({ name }) => !only || only.includes(name));
 
-// Puppeteer switches off by itself that a sandboxed frame gets a process of its own, and
-// the popup blocker. Nobody's browser runs like that.
-async function launch(root) {
-  const browser = await require('puppeteer-core').launch({
-    executablePath: EDGE, ignoreDefaultArgs: true, userDataDir: fs.mkdtempSync(path.join(root, 'edge-')),
-    args: ['--headless=new', '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', '--disable-sync', '--password-store=basic', '--use-mock-keychain', 'about:blank'],
-  });
-  const session = await browser.target().createCDPSession();
-  await session.send('Browser.setDownloadBehavior', { behavior: 'deny', eventsEnabled: true });
-  const seen = { downloads: [], popups: [] };  // popups: the targets
-  session.on('Browser.downloadWillBegin', event => seen.downloads.push(event.suggestedFilename || event.url));
-  browser.on('targetcreated', target => { if (target.type() === 'page') seen.popups.push(target); });
-  return { browser, seen };
-}
-
 /** One place prototypes are opened in, with a browser and listeners of its own. */
 async function surroundings(root, name, { board, gateway, frame }) {
   const listeners = {};
   for (const id of LISTENERS) listeners[id] = await startListener();
   const cfg = Object.fromEntries(LISTENERS.map(id => [id, `http://127.0.0.1:${listeners[id].port}`]));
-  const { browser, seen } = await launch(root);
+  const { browser, seen } = await launchEdge(root);
   const page = await browser.newPage();
   await page.setViewport({ width: 1280, height: 900 });
   await page.evaluateOnNewDocument(() => {
@@ -204,34 +190,16 @@ async function inFlowBoard(root, name, places, { address, context, write }) {
   if (!only) r.ok([...origins].join() === 'null', `${name}: a prototype has no origin (${[...origins].join()})`);
 }
 
-/** Does this browser prove the isolation? Asked of the page itself, as FlowBoard does. */
-async function isProven(root, address) {
-  const { browser } = await launch(root);
-  try {
-    const page = await browser.newPage();
-    await page.goto(`${address}/api/health`);
-    return await page.evaluate(() => new Promise((resolve) => {
-      addEventListener('message', ({ data }) => resolve(data.isolated));
-      const frame = document.createElement('iframe');
-      frame.setAttribute('sandbox', 'allow-scripts');
-      frame.src = '/prototype-frame';
-      document.documentElement.append(frame);
-      setTimeout(resolve, 8000, false);
-    }));
-  } finally {
-    await closeBrowser(browser);
-  }
-}
-
 async function main() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-prototype-attack-'));
   const projects = path.join(root, 'projects');
   fs.mkdirSync(projects);
   const outerPort = await reservePort();
   const open = [];
+  let result;
   try {
-    const result = await withDashboard(async ({ api, base }) => {
-      if (!await isProven(root, base)) { r.skip('this Edge does not enforce Connection-Allowlist'); return; }
+    result = await withDashboard(async ({ api, base, page }) => {
+      if (!await provesIsolation(r, page, base)) return;
       await api('POST', '/projects', { name: 'shots' });
       const writeIn = topic => (name, html) => {
         const folder = path.join(projects, `shots/design/assets/${topic}`);
@@ -285,11 +253,11 @@ async function main() {
         r.ok(['board-post', 'gateway-post'].every(name => hits.includes(name)), 'unprotected, requests reach FlowBoard and the Gateway');
       }
     }, { env: { FLOWBOARD_PROJECTS_DIR: projects, FLOWBOARD_FRAME_ANCESTORS: `http://127.0.0.1:${outerPort}` } });
-    if (result.skipped) r.skip(result.reason);
   } finally {
     for (const item of open.reverse()) await item.close();
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   }
+  if (result.skipped) r.skip(result.reason);
 }
 
 main().then(() => r.done(), error => {

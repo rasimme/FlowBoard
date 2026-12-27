@@ -20,6 +20,7 @@ const { reporter, withDashboard } = require('./test-support/browser-harness.js')
 const { startFront } = require('./test-support/front-proxy.js');
 const { png } = require('./test-support/images.js');
 const { CONTROL_UI_HEADERS, bundleDir, close, pageHost } = require('./test-support/native-page.js');
+const { provesIsolation } = require('./test-support/prototype-browser.js');
 
 process.exitCode = 1; // until the end is reached
 
@@ -127,6 +128,7 @@ async function walk(page, view, address, front) {
       await new Promise(resolve => setTimeout(resolve, 300));
       assert.equal(await frame.$eval('#more', node => node.textContent), '2', 'a link that leads away leaves the prototype as it is');
       assert.equal(loaded(), 1);
+      assert.deepEqual(await page.$eval(FRAME, node => [node.getAttribute('sandbox'), node.getAttribute('allow')]), ['allow-scripts', '']);
     });
     await step(`${at}: it has the width of a phone or of a computer, without starting again`, async () => {
       const frame = inside(page);
@@ -145,7 +147,7 @@ async function walk(page, view, address, front) {
     });
     await step(`${at}: it is named a prototype, and the close buttons stay outside of it and work while it has the focus`, async () => {
       const text = await textOf(page, '[data-modal]');
-      assert.match(text, /Prototype.*not FlowBoard itself.*Never enter a password/);
+      assert.match(text, /Prototype.*not FlowBoard itself.*Click normally.*enter nothing confidential, such as a password/);
       assert.match(text, /If it stops responding, reload the page/);
       const frame = await page.$eval(FRAME, node => { const { top, bottom } = node.parentElement.getBoundingClientRect(); return { top, bottom }; });
       const buttons = await page.$$eval('[data-modal] button', nodes => nodes.filter(node => /Close/.test(node.textContent + node.getAttribute('aria-label')))
@@ -186,7 +188,7 @@ async function walk(page, view, address, front) {
       assert.match(await (await card(page, 'gone', '.is-prototype')).evaluate(node => node.textContent), /The file is not there/);
     });
 
-    for (const [how, strip] of [['does not know the allowlist', 'drop'], ['only reports what it would block', 'report']]) {
+    for (const [how, strip] of [['does not know the allowlist', 'drop'], ['only reports what it would block', 'report'], ['is given a list that is not empty', 'some']]) {
       await step(`${at}: a browser that ${how} loads no HTML and runs nothing: the preview image says where it works`, async () => {
         front.strip = strip;
         await openTopic(page, address);
@@ -234,8 +236,9 @@ async function main() {
   const projects = path.join(root, 'projects');
   fs.mkdirSync(projects);
   const open = [];
+  let result;
   try {
-    const result = await withDashboard(async ({ api, base, page }) => {
+    result = await withDashboard(async ({ api, base, page }) => {
       const must = async (...request) => { const answer = await api(...request); assert.ok(answer.status < 300, JSON.stringify(answer.body)); return answer.body; };
       await must('POST', '/projects', { name: 'shots' });
       await must('POST', '/projects/shots/design', { title: 'Loans', content: TOPIC });
@@ -248,7 +251,8 @@ async function main() {
         if (/\/prototype-frame$/.test(url) && front.strip) {
           if (front.strip === 'break') headers['content-security-policy'] = "default-src 'none'";
           if (front.strip === 'report') headers['connection-allowlist-report-only'] = headers['connection-allowlist'];
-          delete headers['connection-allowlist'];
+          if (front.strip === 'some') headers['connection-allowlist'] = '("https://example.invalid/*")';
+          else delete headers['connection-allowlist'];
         }
         if (url.includes('/prototypes?') && front.slow) await new Promise(resolve => setTimeout(resolve, front.slow));
       };
@@ -260,17 +264,7 @@ async function main() {
         return front;
       };
       const front = await start(base);
-      const proven = await (async () => {
-        await page.goto(`${front.url}/api/health`);
-        return page.evaluate(() => new Promise((resolve) => {
-          addEventListener('message', ({ data }) => resolve(data.isolated));
-          const frame = document.createElement('iframe');
-          frame.setAttribute('sandbox', 'allow-scripts');
-          frame.src = '/prototype-frame';
-          document.documentElement.append(frame);
-        }));
-      })();
-      if (!proven) { r.skip('this Edge does not enforce Connection-Allowlist'); return; }
+      if (!await provesIsolation(r, page, front.url)) return;
 
       await step('dashboard: the page for prototypes says what it is if somebody opens it, and has no origin', async () => {
         await page.goto(`${front.url}/prototype-frame`);
@@ -282,6 +276,29 @@ async function main() {
         assert.match(answer.headers()['content-type'], /^application\/json/);
         assert.equal(answer.headers()['x-content-type-options'], 'nosniff');
         assert.equal(await page.$('#more'), null);
+      });
+      await step('dashboard: the page for prototypes takes HTML only from the window around it, and once', async () => {
+        await page.goto(`${front.url}/api/health`);
+        await page.evaluate(() => new Promise((resolve) => {
+          addEventListener('message', ({ data }) => { if (data?.state === 'ready') resolve(); if (data?.state === 'shown') window.shown = true; });
+          document.documentElement.append(Object.assign(document.createElement('iframe'), { name: 'other' }));
+          const frame = document.createElement('iframe');
+          frame.name = 'prototypes';
+          frame.setAttribute('sandbox', 'allow-scripts');
+          frame.src = '/prototype-frame';
+          document.documentElement.append(frame);
+        }));
+        const [other, own] = ['other', 'prototypes'].map(name => page.mainFrame().childFrames().find(frame => frame.name() === name));
+        const send = (from, html) => from.evaluate((text) => { (window.name === 'prototypes' ? window : top.frames.prototypes).postMessage({ type: 'flowboard:prototype', html: text }, '*'); }, html);
+        await send(other, '<p>from another frame');
+        await send(own, '<p>from the page itself');
+        await new Promise(resolve => setTimeout(resolve, 500));
+        assert.equal(own.childFrames().length, 0, 'it took HTML from somebody else');
+        await send(page, '<p>from the window around it');
+        await page.waitForFunction(() => window.shown, WAIT);
+        await send(page, '<p>a second one');
+        await new Promise(resolve => setTimeout(resolve, 300));
+        assert.deepEqual(await Promise.all(own.childFrames().map(frame => frame.$eval('p', node => node.textContent))), ['from the window around it']);
       });
       await walk(page, 'dashboard', `${front.url}/?project=shots&topic=D-001`, front);
 
@@ -301,11 +318,11 @@ async function main() {
       await walk(native, 'inside OpenClaw', `${before.url}/?p.project=shots&p.topic=D-001`, both);
       r.ok(errors.length === 0, `inside OpenClaw: no errors in the page ${errors.join(' | ')}`);
     }, { env: { FLOWBOARD_PROJECTS_DIR: projects } });
-    if (result.skipped) r.skip(result.reason);
   } finally {
     for (const item of open.reverse()) await item.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
+  if (result.skipped) r.skip(result.reason);
 }
 
 main().then(() => r.done(), error => {
