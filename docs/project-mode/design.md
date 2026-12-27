@@ -42,7 +42,7 @@ Before you complete, read it again and compare your result with every point the 
 
 `note` holds 4,000, your last checkpoint 256 characters, a comment more: `POST …/tasks/:id/comment`. See `warnings`; report a newer text.
 
-A deviation does not stop you from completing. It becomes a question to the user, do not post it again. **If it is about the look, add a screenshot of the result**, best cropped like the design image. Upload it like one, add `screenshots: [{ path, of, note }]` to `design`: `of` is the design image's path, `note` a sentence on what differs and why. Later: `POST …/deviation/screenshots` with `{ agent, screenshots }`.
+A deviation does not stop you from completing. It becomes a question to the user, do not post it again. **If it is about the look, add a screenshot of the result**, best cropped like the design image. Upload it like one, add `screenshots: [{ path, of, note }]` to `design`: `of` is the design image's path, `note` what differs and why. Later: `POST …/tasks/:id/deviation/screenshots` with `{ agent, screenshots }`.
 
 **A fresh agent also checks larger or visual work against the topic**, not only its builder. If you cannot start one, say so in the result.
 

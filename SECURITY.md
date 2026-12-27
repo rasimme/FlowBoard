@@ -379,13 +379,36 @@ hostile program, whoever wrote it:
 - No address runs the HTML: it is base64 in a JSON answer, behind the sign-in of the
   API. The page it runs in (`/prototype-frame`, inside OpenClaw
   `/plugins/flowboard/prototype-frame`) needs none and has nothing of a project.
+- While it is open, nothing can be dropped beside it, because the browser would open an
+  address that is dragged out of it.
 - `dashboard/test-design-prototype-isolation-e2e.js` opens a hostile prototype and listens
   for whatever arrives, with a control run without the protection.
+  `dashboard/test-design-prototype-gestures-e2e.js` does what somebody could do for it.
 
-What it can still do: bring the page to a standstill until it is reloaded, look like
-FlowBoard, overwrite the clipboard after a click into it, and open a tab that shows an error
-if somebody opens a link with the middle button, Cmd or Ctrl. That tab only connects if
-somebody reloads it by hand. The ADR has the whole list, and what was not tested.
+**This keeps a prototype from connecting by itself. It does not hold for everything a person
+does in it.** In these cases a hostile prototype can send what was typed into it to an address
+of its choice:
+
+- **A click with Alt (⌥) held down, or Alt and Enter: at once and without a warning.** The browser takes it for
+  a download and asks neither the allowlist nor the sandbox. FlowBoard cannot prevent
+  this. The click is a known gap that the operator has accepted, with a notice beside every
+  prototype.
+- **Dragging something out of it** onto the tab bar, the address bar, another window or
+  program, or the page around FlowBoard in Telegram. Not measured, but to be expected.
+- **Reloading a tab with an error** that a click with Cmd, Ctrl, Shift or the middle button
+  opened. Until then that tab connects to nothing.
+
+A click with Cmd, Ctrl, Shift or the middle button can also open **a page the prototype made
+itself, in a tab of its own and without any mark**. It has no origin, no storage and no
+connection, but it can look like a sign-in.
+
+So click normally, without holding a key, and enter nothing confidential, least of all a
+password. Open prototypes only from sources whose authors you would trust with what you type.
+
+It can also bring the page to a standstill until it is reloaded, look like FlowBoard,
+overwrite the clipboard after a click into it, and have text read aloud by an online voice of
+Microsoft, which gets that text. It gets no access to FlowBoard, its data or the Gateway. The
+ADR has the whole list, and what was not tested.
 
 ## Installer transparency
 

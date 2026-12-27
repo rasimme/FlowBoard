@@ -14,7 +14,8 @@ Accepted (2026-12-27, T-543-24); builds on [ADR-0029](0029-local-first-single-op
   `dashboard/design-prototypes.js` (what a prototype is, the size limit), `dashboard/design-images.js`,
   `dashboard/src/hooks/usePrototype.js`, `dashboard/src/components/design/TopicPrototype.jsx`,
   the route in `openclaw/feature-entry.js`.
-- Tests: `dashboard/test-design-prototype-isolation-e2e.js` (a hostile prototype, with a control run),
+- Tests: `dashboard/test-design-prototype-isolation-e2e.js` (a hostile prototype by itself, with a control run),
+  `dashboard/test-design-prototype-gestures-e2e.js` (what somebody can do for it, with the known gaps),
   `dashboard/test-design-prototypes-e2e.js`, `dashboard/test-design-prototypes.js`.
 
 ## Context
@@ -39,8 +40,9 @@ of a task would leave no room for the task.
 1. **A page without content, and the prototype in a frame inside it.** FlowBoard
    embeds a fixed page with `sandbox="allow-scripts"`. It has headers of its own:
    a content policy without any address, no permissions, and `Connection-Allowlist: ()`,
-   with which the browser itself refuses every connection. It puts the prototype in an
-   inner frame as `srcdoc`, which inherits all of that.
+   with which the browser itself refuses every connection a prototype opens. It does not
+   cover what the browser does for the person in front of it, see *What remains*. The page
+   puts the prototype in an inner frame as `srcdoc`, which inherits all of that.
 2. **Scripts run only with a proof at runtime.** The page tries to open a WebRTC
    connection and waits for the browser to report that the empty allowlist has blocked
    it, enforced and not only reported. If the report does not come within 1.5
@@ -68,12 +70,15 @@ of a task would leave no room for the task.
    handled the same way, also one that was linked long ago. Text and images say what
    counts.
 9. **A prototype is marked as one**, because it can look like FlowBoard, and the buttons
-   to close it are outside of its frame.
+   to close it are outside of its frame. Beside the mark stands how to use it safely: click
+   normally, without holding a key, and enter nothing confidential.
+10. **Nothing can be dropped beside a prototype while it is open.** It chooses what is dragged
+    out of it, and the browser would open an address dropped on FlowBoard in a new tab.
 
 ## Consequences
-- The proof is tested with a hostile file that tries more than 120 ways out. The test requires
-  that the listener notices them without protection, and nothing with it: in the
-  dashboard, inside OpenClaw and in a page like Telegram Web.
+- The isolation is tested with a hostile file that tries more than 120 ways out by itself. The
+  test requires that the listener notices them without protection, and nothing with it: in
+  the dashboard, inside OpenClaw and in a page like Telegram Web.
 - If a browser changes or drops `Connection-Allowlist`, prototypes stop running there.
   They do not become unsafe.
 - Everything has to be in the file. Fonts, images and scripts from elsewhere are missing.
@@ -85,24 +90,53 @@ of a task would leave no room for the task.
   room for everything, images go first.
 
 ### What remains
+“No internet” holds for what a prototype does by itself. It does not hold for the following,
+because the browser does these things for the person and asks neither the allowlist nor the
+sandbox. A hostile prototype can put what was typed into it in the address.
+
+- **A click with Alt (⌥) on a link sends at once, without a warning.** For Edge this means “download
+  the link”. Measured in the dashboard, inside OpenClaw and in a page like Telegram Web. The
+  link can cover the whole prototype, so any click with that key counts. Alt and Enter does the
+  same if the prototype moves the focus to a link when Alt goes down, also out of a
+  text field. With a `blob:` link a file of its choice lands in the download folder. FlowBoard
+  keeps the links of ordinary prototypes from this. A hostile one can undo that, or put
+  the link in a frame of its own, and nothing outside of it hears of the key. It cannot
+  do it without somebody holding the key. **There is no way to close this in FlowBoard. The
+  operator accepted the click with Alt as a remaining risk (2026-12-27)**, with the notice
+  beside the prototype. Alt and Enter was found after that and is the same way out.
+- **Dragging something out of it** onto the tab bar, the address bar, another window or
+  another program, or, in Telegram, onto the page around FlowBoard, can open the address.
+  This was not measured and has to be expected. Beside the prototype, in FlowBoard and in the
+  Control UI, nothing can be dropped. Inside the prototype there is one more place: where a
+  frame in it was refused, the browser shows an error page, and what is dropped there is opened.
+  The tests can only drop through the test interface of the browser. By its source code,
+  Chromium refuses to drop anything on a frame of another origin in the same page when a
+  person drags, which would cover this place. That was not checked with a mouse.
+- **A click with Cmd or Ctrl, Shift or the middle button opens a tab**, which no sandbox
+  prevents. FlowBoard keeps ordinary prototypes from it; a hostile one can undo that.
+  - With a usual address the browser refuses this tab the connection as well, and it shows an
+    error. **If somebody reloads that tab, the address is called.**
+  - With a `blob:` link, a page the prototype made itself, **the tab runs, without any mark
+    that it is a prototype**, and can look like the sign-in of FlowBoard. Measured: it has no
+    origin, no storage, no popups and no connection, also after reloading it. A click
+    with Alt in it sends, as above.
+  - “Open link in new tab” and “Save link as” in the context menu, and saving the whole page,
+    were not measured and have to be expected to behave no better.
+- **It can have text read aloud by an online voice** after a click into it. Edge offered it
+  more than 300 of them, and then tried to reach a server of Microsoft
+  (`api.msedgeservices.com`). Text can get to Microsoft this way, not to the author of the
+  prototype. The attempt was measured, not what is sent with it.
 - **A hostile prototype can get in the way.** With a flood of messages it can
   bring the FlowBoard page to a standstill: 4 seconds of it kept the page busy for over 36.
   An endless loop leaves FlowBoard usable, but no other prototype starts until the page
   is loaded again. Both end with reloading or closing the tab, and no data is touched.
 - **It can deceive.** It can look like FlowBoard and ask for a password. It cannot send
-  it anywhere.
+  it by itself, only with one of the ways above.
 - **It can overwrite the clipboard** after a click into it. It cannot read it.
-- **It can open an empty tab.** If somebody selects a link in it with the middle button, or with
-  Cmd or Ctrl, the browser opens a tab, which no sandbox prevents. FlowBoard
-  keeps ordinary prototypes from it; a hostile one can undo that. The browser refuses this
-  tab the connection as well, and it shows an error. **Only if somebody reloads that tab
-  themselves does the address get called**, and it can contain what was typed into the
-  prototype. “Open link in new tab” in the context menu was not measured and has to be
-  expected to behave no better.
 - **Escape does not close it** once the prototype has the focus.
 - **`Connection-Allowlist` is young**, and Edge calls its implementation a prototype. A
   bug in the browser itself is not covered by any of this.
-- Not tested: an iPhone (only WebKit on macOS), the Telegram apps, Android, Firefox, other
+- Not tested: dragging with a real mouse, an iPhone (only WebKit on macOS), the Telegram apps, Android, Firefox, other
   versions of Edge, and OpenClaw behind HTTPS, a proxy or a base path. Without
   the proof none of them runs a prototype.
 

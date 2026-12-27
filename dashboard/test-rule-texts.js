@@ -143,6 +143,9 @@ function textsStayTrue() {
     says('design', /single places/i, never, /read it whole/i),
     saysInBlock('design', /HTML prototype/i, /\/prototypes/, /first image/i, /preview/i, /too large/i, /link the original/i),
     !/GET[^`]*\/prototypes/.test(read(rulePath('design'))));
+  guard('design: addresses and fields are written so that they can be used as they are',
+    says('design', /POST (?:…|\/api\/projects\/:name)\/tasks\/:id\/deviation\/screenshots/),
+    says('design', /`?assignment\.parent\.design`?/));
 
   guard('release: back to open or backlog',
     says('agent-bridge', /releas/i, /\bopen\b/, /backlog/),

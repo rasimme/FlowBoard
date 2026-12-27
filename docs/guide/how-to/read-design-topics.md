@@ -69,13 +69,19 @@ The page has a fixed order, whatever the order in the file: Why, Screens, Behavi
 
 A prototype is an HTML file you can click through. Select its image, or **Open prototype**, and it opens large. **Phone** and **Desktop** change its width without starting it again; if the window is too narrow, it is shown smaller. **Show image** shows the image alone.
 
-**It works on a computer in Microsoft Edge.** FlowBoard runs a prototype only where the browser proves that it shuts it off from FlowBoard, your data and the internet. Everywhere else, also on an iPhone and in Safari, you see its preview image and a notice, and nothing of the HTML is loaded. There is no setting for this.
+**It works on a computer in Microsoft Edge.** FlowBoard runs a prototype only where the browser proves that it keeps it from connecting to anything by itself. It gets no access to FlowBoard or your data. Everywhere else, also on an iPhone and in Safari, you see its preview image and a notice, and nothing of the HTML is loaded. There is no setting for this.
 
-- It is only a draft, also if it looks like FlowBoard. Never enter a password in it.
+**Click normally, without holding a key, and enter nothing confidential.** It is only a draft, also if it looks like FlowBoard, so never enter a password in it. Some things the browser does for you, and there a prototype made to harm can send what you typed to somebody else:
+
+- a click with ⌥ (Alt) held down, or ⌥ and Enter: at once, and FlowBoard cannot prevent it,
+- dragging something out of it onto the tab bar, the address bar or another program. Beside the prototype, in FlowBoard itself, nothing can be dropped,
+- reloading a tab with an error that a link in it opened. Close such a tab instead.
+
+A click with Cmd, Ctrl, Shift or the middle button can also open a page of the prototype in a tab of its own. Nothing there says that it is a prototype, and it can look like a sign-in. Close it.
+
 - It remembers nothing, links to other pages do nothing, and forms are not sent. Fonts and images that are not in the file are missing.
 - Close it with the button above or below it. The Escape key works as long as you have not clicked into it.
 - If it stops responding, or no prototype opens any more, reload the page.
-- If a link in it opens a tab with an error, close that tab and do not reload it.
 - Prototypes can have up to 5 MB. For a larger one FlowBoard says so: link the original in the text of the topic, and add images of its most important screens.
 
 To add one, ask your agent, or put the HTML file and an image of it in `design/assets/D-<number>/` and refer to both in the same part of the topic, see [the format](../../reference/design-topics.md#prototypes). A new state gets a new file name.

@@ -7,7 +7,7 @@
  *   └─ iframe sandbox="allow-scripts"   this page, with the headers below
  *      └─ iframe sandbox="allow-scripts"   the prototype as srcdoc, which inherits them
  *
- * What keeps a prototype from every connection is `Connection-Allowlist: ()`: the
+ * What keeps a prototype from opening any connection is `Connection-Allowlist: ()`: the
  * content policy alone leaves WebRTC, preconnect and prerender open. A browser that
  * does not enforce it must not run a prototype. So this page first tries a connection
  * itself and waits for the browser to report that the empty list has blocked it. Only
