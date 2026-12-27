@@ -4,12 +4,14 @@
  * Run `work`, which writes with prepared statements, with `db` locked for writing first (T-543-30).
  *
  * A prepared write that is refused because the database is locked stays open in the driver until
- * it is collected as garbage. Until then no transaction on that connection can commit ("SQL
- * statements in progress"), whatever it is about. A refused BEGIN IMMEDIATE leaves nothing open.
- * Inside a transaction of the caller its lock counts, so that one has to begin like this as well.
+ * it is collected as garbage, or for good if somebody keeps the statement. Until then no
+ * transaction on that connection can commit ("SQL statements in progress"), and what a single write
+ * reports as done is not in the file: it is undone later without a word. A refused BEGIN IMMEDIATE
+ * of `exec` leaves nothing open. Inside a transaction of the caller its lock counts, so that one
+ * has to begin with IMMEDIATE as well, and must not go on after an error in here.
  */
 function writeLocked(db, work) {
-  if (db.inTransaction) return work();
+  if (db.open && db.inTransaction) return work(); // asked when closed, the driver ends the process
   db.exec('BEGIN IMMEDIATE');
   try {
     const result = work();
@@ -21,4 +23,23 @@ function writeLocked(db, work) {
   }
 }
 
-module.exports = { writeLocked };
+const WRITES = /^\s*(?:INSERT|UPDATE|DELETE|REPLACE)\b/i;
+
+/**
+ * Make every write that is prepared on `db` from now on take the lock first, also those of
+ * hzl-core, which prepares its own on the same connection and keeps them.
+ */
+function lockBeforeWrites(db) {
+  const { prepare } = db;
+  db.prepare = (sql) => {
+    const statement = prepare.call(db, sql);
+    if (!WRITES.test(sql)) return statement;
+    for (const way of ['run', 'get', 'all']) {
+      const original = statement[way];
+      statement[way] = (...values) => writeLocked(db, () => original.apply(statement, values));
+    }
+    return statement;
+  };
+}
+
+module.exports = { lockBeforeWrites, writeLocked };

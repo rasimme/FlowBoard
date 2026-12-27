@@ -21,7 +21,7 @@ const taskDiscipline = require('./task-discipline.js');
 const policyLedger = require('./policy-ledger.js');
 const { stuckIndicatorMateriallyEqual } = require('./hzl-compaction.js');
 const { stageSpecTransfer, syncDirectory, writeNewFileSynced } = require('./spec-links.js');
-const { writeLocked } = require('./sqlite-write.js');
+const { lockBeforeWrites } = require('./sqlite-write.js');
 const designReferences = require('./design-references.js');
 
 // =============================================================================
@@ -776,6 +776,8 @@ async function init(dbPath) {
     events: { path: eventsDbPath },
     cache:  { path: cacheDbPath },
   });
+  // Before anybody prepares a statement on them (T-543-30).
+  for (const db of new Set([datastore.eventsDb, datastore.cacheDb])) lockBeforeWrites(db);
 
   // T-533: hzl-core enables WAL but sets no journal_size_limit, so the WAL
   // file stays at its high-water mark (hundreds of MB) after a checkpoint.
@@ -1173,11 +1175,11 @@ function getTaskUlid(project, flowboardId) {
 function clearTaskRuntimeStateForMigration(project, flowboardId) {
   const ulid = getTaskUlid(project, flowboardId);
   if (!ulid || !_cacheDb) return null;
-  writeLocked(_cacheDb, () => _cacheDb.prepare(`
+  _cacheDb.prepare(`
     UPDATE tasks_current
        SET agent = NULL, claimed_at = NULL, lease_until = NULL, progress = NULL
      WHERE task_id = ?
-  `).run(ulid));
+  `).run(ulid);
   const current = _taskService.getTaskById(ulid);
   if (current) {
     const flowboard = _clearStuckStateMetadata(current.metadata?.flowboard || {});
@@ -5611,7 +5613,7 @@ function canvasCreateNote(project, { text = '', x = 0, y = 0, color = 'yellow', 
       'INSERT INTO canvas_notes (project, id, text, x, y, color, size, created, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
     ).run(project, id, text, x, y, color, size, created, updatedAt);
     return { id, text, x, y, color, size, created };
-  })();
+  }).immediate();
   return { ok: true, note };
 }
 
@@ -5647,7 +5649,7 @@ function canvasDeleteNote(project, id) {
   db.transaction(() => {
     db.prepare('DELETE FROM canvas_notes WHERE project = ? AND id = ?').run(project, id);
     db.prepare('DELETE FROM canvas_connections WHERE project = ? AND (from_id = ? OR to_id = ?)').run(project, id, id);
-  })();
+  }).immediate();
   return { ok: true };
 }
 
@@ -5670,7 +5672,7 @@ function canvasDeleteNotesBatch(project, noteIds) {
     db.prepare(
       `DELETE FROM canvas_connections WHERE project = ? AND (from_id IN (${placeholders}) OR to_id IN (${placeholders}))`
     ).run(project, ...noteIds, ...noteIds);
-  })();
+  }).immediate();
   return { ok: true, deleted };
 }
 
@@ -5821,7 +5823,7 @@ function canvasImportFromJson(project, data) {
       INSERT INTO canvas_meta (project, note_seq) VALUES (?, ?)
       ON CONFLICT(project) DO UPDATE SET note_seq = MAX(note_seq, excluded.note_seq)
     `).run(project, maxSuffix);
-  })();
+  }).immediate();
   return { ok: true, notes: noteCount, connections: connCount };
 }
 

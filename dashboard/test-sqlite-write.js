@@ -14,7 +14,7 @@ const os = require('node:os');
 const path = require('node:path');
 const Database = require('libsql');
 const meta = require('./flowboard-metadata.js');
-const { writeLocked } = require('./sqlite-write.js');
+const { lockBeforeWrites, writeLocked } = require('./sqlite-write.js');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-sqlite-write-'));
 const file = path.join(root, 'cache.db');
@@ -65,21 +65,44 @@ try {
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM t WHERE k = 'inside'").get().n, 0);
   });
 
+  check('the same for every write prepared on a connection, also for one that is kept or returns a row', () => {
+    const mine = new Database(file);
+    try {
+      mine.exec('PRAGMA busy_timeout=20');
+      lockBeforeWrites(mine);
+      const kept = mine.prepare('INSERT INTO t VALUES (?) RETURNING k');
+      for (const way of ['run', 'get', 'all']) {
+        assert.throws(() => whileLocked(() => kept[way](way)), /locked/);
+        mine.exec('BEGIN IMMEDIATE');
+        mine.exec('COMMIT');
+      }
+      assert.deepEqual([kept.get('g').k, kept.all('l').map(({ k }) => k)], ['g', ['l']]);
+      assert.deepEqual(other.prepare("SELECT k FROM t WHERE k IN ('g', 'l') ORDER BY k").all().map(({ k }) => k), ['g', 'l'], 'another connection sees them');
+      whileLocked(() => mine.prepare('SELECT COUNT(*) FROM t').get()); // reading does not wait
+    } finally { mine.close(); }
+  });
+
   meta.init(db);
   meta.ensureSessionProjectsSchema?.();
   check('the metadata tables are no reason to wait for a lock at the start', () => whileLocked(() => meta.init(db)));
+  const journal = { importId: 'i', targetName: 'x', bundleDigest: 'd' };
   const at = { project: 'p', taskId: 'T-001', agentId: 'a', action: 'claim' };
   const writes = {
     setSetting: () => meta.setSetting('k', 'v'),
     'setSetting, removing': () => meta.setSetting('k', null),
     upsertProject: () => meta.upsertProject('p', { displayName: 'P' }),
+    updateProjectMeta: () => meta.updateProjectMeta('p', { displayName: 'Q' }),
+    createProjectImportJournal: () => meta.createProjectImportJournal(journal),
+    updateProjectImportJournal: () => meta.updateProjectImportJournal(journal.importId, { state: 'FAILED' }),
     deleteProjectMeta: () => meta.deleteProjectMeta('p'),
     restoreProjectMeta: () => meta.restoreProjectMeta('p'),
     touchAgentLastSeen: () => meta.touchAgentLastSeen('a'),
+    touchExistingAgentLastSeen: () => meta.touchExistingAgentLastSeen('a'),
     setAgentActiveProject: () => meta.setAgentActiveProject('a', 'p'),
     clearAgentActiveProject: () => meta.clearAgentActiveProject('a'),
     setSessionActiveProject: () => meta.setSessionActiveProject('a', 's', 'p'),
     touchSessionLastSeen: () => meta.touchSessionLastSeen('a', 's'),
+    deleteSessionProjectRow: () => meta.deleteSessionProjectRow('a', 's'),
     deleteSessionBindingsForProject: () => meta.deleteSessionBindingsForProject('p'),
     recordRejectedWrite: () => meta.recordRejectedWrite(at),
     resolveRejectedWrites: () => meta.resolveRejectedWrites('p', 'T-001', 'a'),

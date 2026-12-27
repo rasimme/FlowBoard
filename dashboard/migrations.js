@@ -454,7 +454,7 @@ function runPending(db, context) {
         db.transaction(() => {
           migration.run(db, context);
           insertRow.run(migration.id, migration.name, new Date().toISOString());
-        })();
+        }).immediate();
       }
       console.log(`[migrations] ${migration.id}: done (${Date.now() - start}ms)`);
     } catch (err) {
