@@ -179,9 +179,10 @@ async function delivering() {
       for (const [file, bytes, mime] of [['shots/one.png', png(), 'image/png'], ['assets/D-001/two two.webp', webp(), 'image/webp'], ['photo.bin', jpeg(), 'image/jpeg']]) {
         const answer = await asset(app, file);
         assert.equal(answer.status, 200, `${file}: ${JSON.stringify(answer.body)}`);
-        assert.deepEqual(Object.keys(answer.body).sort(), ['contentBase64', 'mime', 'replaced', 'size']);
+        assert.deepEqual(Object.keys(answer.body).sort(), ['contentBase64', 'mime', 'replaced', 'sha256', 'size']);
         assert.deepEqual([answer.body.mime, answer.body.size], [mime, bytes.length]);
         assert.ok(bytesOf(answer).equals(bytes));
+        assert.equal(answer.body.sha256, crypto.createHash('sha256').update(bytes).digest('hex'));
       }
       assert.equal((await asset(app, 'shots/../shots/one.png')).status, 200);
     });

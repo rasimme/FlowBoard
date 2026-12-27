@@ -333,11 +333,14 @@ and name it in the completion:
 - `of` is the image of the design it belongs to: the `path` of a reference in the version
   that was compared. Both can also start with `design/`, as `file` does.
 - `note` is one sentence on what is different and why. After 500 characters it is cut.
+- A name stands for one image. If a file was reported before, for this deviation or an
+  earlier one from this topic, and has another image now, it is not used: upload the new
+  image under a new name.
 - A deviation has up to 20. A file that is named twice counts as it was named last.
 
 **Nothing about them refuses the completion.** What cannot be used is left out and named
 in `warnings`: a file that is not there, is damaged, is no image, is too large or lies
-elsewhere. If `of` is missing or is no image of that version, the screenshot is kept
+elsewhere, or stood for another image before. If `of` is missing or is no image of that version, the screenshot is kept
 without one, and `warnings` names the images there are. If the version has images and
 no screenshot came along, `warnings` says how to add one, because only the agent knows
 whether the deviation is about the look. FlowBoard waits up to 5 seconds for texts and
@@ -444,7 +447,9 @@ Acceptance (review → done) is performed via `POST /api/projects/:name/tasks/:i
 Add [screenshots](#screenshots-of-a-deviation) to the open deviation of a task from its
 design topic (T-543-23), whatever status the task has: `{ "agent", "screenshots": [{ "path", "of", "note" }] }`.
 There is still one question to the user. A file that is named again gets the `of` and
-the `note` it is named with now.
+the `note` it is named with now, and `warnings` say what they were and from whom; what
+is missing in the request stays. The dashboard says who named it last if that is not
+who reported the deviation.
 
 **Response 200:** `{ "ok": true, "question": { "id" }, "screenshots": [all of them], "warnings": [] }`. `repeated: true` if nothing was new.
 **400** `SCREENSHOTS_NOT_USED`: none of them can be used; `error` and `warnings` say why.

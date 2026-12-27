@@ -60,7 +60,7 @@ them. If the user accepts the result, a screenshot can become the image of the d
 the reference in the file leads to it then, in one write with the decision. That is
 the only change of an image FlowBoard makes itself, always on a person's choice, and it
 follows the rule above: a new state is a new file, and the old one stays for the
-versions that show it.
+versions that show it and for the decisions that refer to it.
 
 Agents suggest a topic for larger new work whose result is still open, once, and
 only in a conversation with the user (T-543-22). They create one only if the user

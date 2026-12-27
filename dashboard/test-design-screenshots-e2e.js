@@ -10,6 +10,7 @@
  */
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -112,8 +113,9 @@ function helpers(d, s) {
   const quiet = () => page.evaluate(() => document.querySelector('#app')?.classList.add('sidebar-collapsed'));
   const h = {
     size: phone => page.setViewport(phone ? { width: 375, height: 760, isMobile: true, hasTouch: true } : { width: 1280, height: 800 }),
-    dialog: async (text = 'built something') => {
+    dialog: async (text = 'built something', answer = null) => {
       await d.open({ project: s.name });
+      d.answer = answer; // opening forgets it
       await d.tab('ideas');
       await d.click('.design-switch button', 'Topics');
       await d.has('.design-waiting', text);
@@ -133,6 +135,12 @@ function helpers(d, s) {
     // Every image that is on screen is there, by its place among the comparisons.
     images: async (where, count) => page.waitForFunction((selector, wanted) => [...document.querySelectorAll(`${selector} .design-compare img`)].filter(img => img.complete && img.naturalWidth).length === wanted, WAIT, where, count),
     dialogs: count => page.waitForFunction((selector, wanted) => document.querySelectorAll(selector).length === wanted, WAIT, DIALOG, count),
+    /** Accept, once every screenshot that is chosen is on screen. */
+    update: async (where) => {
+      const button = text => [...document.querySelectorAll(text)].find(node => node.textContent === 'Update design');
+      await page.waitForFunction(`(${button})(${JSON.stringify(`${where} button`)})?.disabled === false`, WAIT);
+      await d.click(`${where} button`, 'Update design');
+    },
     choices: where => page.$$eval(`${where} .design-compare input`, nodes => nodes.map(node => node.checked)),
     /** The next answer waits: `{ body, go, lose }`. `unseen`: from now on the page does not look for changes. */
     hold: ({ unseen = false } = {}) => new Promise((resolve) => {
@@ -260,7 +268,7 @@ async function comparing(d, view, s, h, phone) {
     await d.click('.design-waiting', 'built something');
     await page.waitForSelector(`${DIALOG} .design-compare input`, WAIT);
     assert.deepEqual(await h.choices(DIALOG), [true, false]);
-    await d.click(`${DIALOG} button`, 'Update design');
+    await h.update(DIALOG);
     await h.dialogs(0);
     await d.toast('Added to the decisions of “Loans”. The screenshot is its new image.');
     assert.ok(s.text().includes(`](${list.path})`) && s.text().includes(`](${PHONE_IMAGE})`) && !s.text().includes(`](${LIST})`));
@@ -278,7 +286,7 @@ async function comparing(d, view, s, h, phone) {
     await d.click(`${PANEL} .design-compare label`, 'use this screenshot');
     await d.has(`${PANEL} .design-answers`, 'Its image stays.');
     const held = h.hold();
-    await d.click(`${PANEL} button`, 'Update design');
+    await h.update(PANEL);
     const { body, go } = await held;
     assert.equal(body.images, undefined, 'the request is the one it always was');
     await go();
@@ -287,10 +295,12 @@ async function comparing(d, view, s, h, phone) {
   });
 }
 
+const checksum = (s, file) => crypto.createHash('sha256').update(fs.readFileSync(path.join(s.design, file))).digest('hex');
+
 async function doubting(d, view, s, h) {
   const { page } = d;
   await h.size(false);
-  const update = where => d.click(`${where} button`, 'Update design');
+  const { update } = h;
   await step(`${view}: after a lost answer the same request is sent again, and nothing is entered twice`, async () => {
     await s.fresh(page);
     const [list] = await s.pairs();
@@ -299,7 +309,7 @@ async function doubting(d, view, s, h) {
     const first = h.hold({ unseen: true });
     await update(DIALOG);
     const { body, lose } = await first;
-    assert.deepEqual(body.images, [{ of: LIST, path: list.path }]);
+    assert.deepEqual(body.images, [{ of: LIST, path: list.path, sha256: checksum(s, list.path) }]);
     // Another choice cannot be made while it is on its way.
     assert.equal(await page.$eval(`${DIALOG} .design-compare input`, node => node.disabled), true);
     await lose();
@@ -323,7 +333,7 @@ async function doubting(d, view, s, h) {
     const held = h.hold();
     await update(DIALOG);
     const { go } = await held;
-    await s.ok('POST', `/projects/${s.name}/design/D-001/answers`, { kind: 'accept', target: question, expectedRevision: (await s.topic()).revision, images: [{ of: LIST, path: list.path }] });
+    await s.ok('POST', `/projects/${s.name}/design/D-001/answers`, { kind: 'accept', target: question, expectedRevision: (await s.topic()).revision, images: [{ of: LIST, path: list.path, sha256: checksum(s, list.path) }] });
     const before = s.text();
     await go();
     await d.toast('“Loans” was updated before, with a screenshot as its new image. What you chose now changed nothing.');
@@ -358,6 +368,99 @@ async function doubting(d, view, s, h) {
     await d.has(`${DIALOG} .design-image-note`, 'The referenced image is not there');
     assert.deepEqual(await h.choices(DIALOG), []);
   });
+  await step(`${view}: only the image that is on screen is taken: another one under its name is refused, and nothing is written`, async () => {
+    await s.fresh(page);
+    const [list] = await s.pairs();
+    const { id } = await s.deviate([list]);
+    await h.dialog();
+    await h.images(DIALOG, 2);
+    const shown = checksum(s, list.path);
+    const held = h.hold({ unseen: true });
+    fs.writeFileSync(path.join(s.design, list.path), png({ width: 640, height: 400, color: [1, 2, 3] }));
+    await s.ok('POST', `${s.tasks}/${id}/deviation/screenshots`, { agent: 'stranger', screenshots: [list] }).catch(() => {});
+    const before = s.text();
+    await update(DIALOG);
+    const { body, go } = await held;
+    assert.deepEqual(body.images, [{ of: LIST, path: list.path, sha256: shown }]);
+    await go();
+    await d.has(`${DIALOG} [role="alert"]`, 'was replaced since the agent sent it');
+    assert.equal(s.text(), before);
+    d.answer = null;
+  });
+  await step(`${view}: before the screenshot is on screen the design cannot be updated with it, only without`, async () => {
+    await s.fresh(page);
+    const [list] = await s.pairs();
+    await s.deviate([list]);
+    const waiting = [];
+    await h.dialog('built something', (request) => {
+      if (!decodeURIComponent(d.prefix ? request.postData() || '' : request.url()).includes(list.path)) return false;
+      waiting.push(request);
+      return true;
+    });
+    await d.has(`${DIALOG} [role="status"]`, 'The screenshots are still loading.');
+    const disabled = () => page.$$eval(`${DIALOG} button`, nodes => nodes.find(node => node.textContent === 'Update design').disabled);
+    assert.equal(await disabled(), true);
+    await d.click(`${DIALOG} .design-compare label`, 'use this screenshot');
+    assert.equal(await disabled(), false);
+    await d.click(`${DIALOG} .design-compare label`, 'use this screenshot');
+    assert.equal(await disabled(), true);
+    d.answer = null;
+    for (const request of waiting) await request.continue();
+    await update(DIALOG);
+    await h.dialogs(0);
+    assert.ok(s.text().includes(`](${list.path})`));
+  });
+  await step(`${view}: a design image that was replaced outside FlowBoard is not shown as the one of its version, neither small nor large`, async () => {
+    await s.fresh(page);
+    const [list] = await s.pairs();
+    const { version } = await s.deviate([list]);
+    const file = path.join(s.design, LIST);
+    const original = fs.readFileSync(file);
+    fs.writeFileSync(file, png({ width: 640, height: 400, color: [9, 9, 9] }));
+    try {
+      const gone = `The image of version ${version} is gone: another one was saved under its name outside FlowBoard.`;
+      await h.dialog();
+      await d.has(`${DIALOG} [data-side="design"] .design-image-note`, gone);
+      assert.equal(await page.$(`${DIALOG} [data-side="design"] img`), null);
+      await page.click(`${DIALOG} [data-side="built"] .design-image-open`);
+      await h.dialogs(2);
+      await d.click('[role="dialog"]:has(.design-image-large) .design-sides button', 'Design, version');
+      await d.has(`${LARGE} .design-image-note`, gone);
+      assert.deepEqual(await page.$$eval(`${LARGE} img`, nodes => nodes.filter(node => !node.hidden).length), 0);
+      await page.keyboard.press('Escape');
+      await h.dialogs(1);
+    } finally { fs.writeFileSync(file, original); }
+  });
+  await step(`${view}: every place that changes is named before, and decisions keep their image`, async () => {
+    await s.fresh(page);
+    const drawing = `- drawing: [list.png](${LIST})`;
+    const decided = `\n## Decisions\n\n### This drawing\n\n2026-03-02, team. We chose this one.\n\n${drawing}\n`;
+    s.write(`${LOANS.replace('## Open questions', `## Parts\n\n### Loan\n\n${drawing}\n\n## Open questions`)}${decided}`);
+    const [list, onPhone] = await s.pairs();
+    await s.deviate([list]);
+    await h.dialog();
+    await d.has(`${DIALOG} .design-answers`, '“List” and “Loan” get the screenshot as their new image. Earlier versions keep the old one.');
+    await update(DIALOG);
+    await h.dialogs(0);
+    assert.ok(s.text().includes(`We chose this one.\n\n${drawing}`));
+    await s.deviate([{ ...onPhone, of: LIST }]);
+    await h.dialog();
+    await d.has(`${DIALOG} .design-compare`, 'Only decisions of the topic still show this image. They keep it, because they say what was agreed then. So the screenshot cannot take its place.');
+    assert.deepEqual(await h.choices(DIALOG), []);
+    await h.readable(DIALOG);
+  });
+  await step(`${view}: who sent a screenshot last is said if it is not who reported the deviation`, async () => {
+    await s.fresh(page);
+    const [list] = await s.pairs();
+    const { id } = await s.deviate([list]);
+    await h.dialog();
+    assert.equal(await page.$('[data-sent-by]'), null);
+    await s.ok('POST', `${s.tasks}/${id}/deviation/screenshots`, { agent: 'stranger', screenshots: [{ path: list.path, note: 'Said otherwise.' }] });
+    await d.look();
+    await d.has(`${DIALOG} [data-sent-by]`, 'Last sent by stranger. The deviation was reported by worker.');
+    await d.has(`${DIALOG} .design-compare-note`, 'Said otherwise.');
+    assert.deepEqual(await h.choices(DIALOG), [true], 'its place in the design is still known');
+  });
   await step(`${view}: a screenshot that comes later appears while the dialog is open`, async () => {
     await s.fresh(page);
     const { id } = await s.deviate(undefined);
@@ -367,7 +470,7 @@ async function doubting(d, view, s, h) {
     await s.ok('POST', `${s.tasks}/${id}/deviation/screenshots`, { agent: 'worker', screenshots: [list, { path: list.path.replace('list', 'phone'), note: 'Alone.' }] });
     await d.look();
     await page.waitForSelector(`${DIALOG} ${COMPARE}`, WAIT);
-    await d.has(`${DIALOG} .design-compare`, 'The agent did not say which image of the design this belongs to.');
+    await d.has(`${DIALOG} .design-compare`, 'It is not known which image of the design this belongs to.');
     assert.deepEqual(await h.choices(DIALOG), [true], 'only where it is known what it would replace');
     await page.keyboard.press('Escape');
   });
