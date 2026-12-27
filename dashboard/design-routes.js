@@ -11,7 +11,7 @@ const path = require('node:path');
 const express = require('express');
 const { createDesignAnswers } = require('./design-answers.js');
 const { addStandings } = require('./design-feedback.js');
-const { refusal } = require('./design-files.js');
+const { designProblem, refusal } = require('./design-files.js');
 const { IMAGE_MAX_BYTES, createDesignImages } = require('./design-images.js');
 const { createDesignPlans } = require('./design-plans.js');
 const { createDesignReader } = require('./design-reader.js');
@@ -119,8 +119,13 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
   app.get('/api/projects/:name/design', handle(async (req, res) => {
     const { name } = req.params;
     const topics = await withStandings(name, () => reader.listTopics(name));
-    // Those about a topic without a file wait all the same.
-    res.json({ topics, deviations: withDeviations(name, topics).filter(({ topic }) => !topics.some(({ id }) => id === topic)) });
+    const { message, topics: hidden } = designProblem(path.join(projectsDir, name)) || {};
+    res.json({
+      topics,
+      // Those about a topic without a file wait all the same.
+      deviations: withDeviations(name, topics).filter(({ topic }) => !topics.some(({ id }) => id === topic)),
+      ...(message ? { problem: { message, topics: hidden } } : {}),
+    });
   }));
 
   app.post('/api/projects/:name/design', parseTopicBody, handle(async (req, res) => {

@@ -83,6 +83,18 @@ const BUNDLE_DIAGNOSTIC_ACTION_LABELS = Object.freeze({
   REVIEW_BUNDLE_DATA: 'Review the bundle data, then try the export again.',
 });
 
+// Fixed words for what a bundle with topics in another place is refused for. Nothing of
+// the bundle itself is in them.
+function withImportGuidance(error) {
+  if (error?.code === 'DESIGN_TOPIC_FILE_MISSING') {
+    return { ...error, guidance: 'The bundle names a design topic, but its file is not in design/, so the topic would be lost. Export the project again with a current FlowBoard version.' };
+  }
+  if (error?.code === 'PATH_INVALID' && /^designImages\.images\[\d+\]\.path$/.test(error.path)) {
+    return { ...error, guidance: 'An image of a design topic is not in design/, or its name cannot be imported. Export the project again with a current FlowBoard version.' };
+  }
+  return error;
+}
+
 function exportErrorMessage(data, status) {
   const code = data?.code;
   if (SPEC_DIAGNOSTIC_REASON_LABELS[code]) return SPEC_DIAGNOSTIC_REASON_LABELS[code];
@@ -583,7 +595,7 @@ function ImportPreviewSummary({ preview, targetName, onTargetChange, onTargetBlu
   const counts = preview?.counts || {};
   const conflict = preview?.target?.availability === 'conflict';
   const targetValid = /^[a-z0-9][a-z0-9-]{0,62}$/.test(targetName);
-  const errors = preview?.errors || [];
+  const errors = (preview?.errors || []).map(withImportGuidance);
   const manifestWarnings = preview?.manifestWarnings || preview?.warnings || [];
   const securityWarnings = preview?.securityWarnings || [];
   return (

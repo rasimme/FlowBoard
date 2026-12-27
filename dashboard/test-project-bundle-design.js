@@ -438,10 +438,14 @@ async function travelling() {
 
   console.log('# 5. the previous release');
   const needs = ({ manifest }) => manifest.warnings.filter(({ code }) => code === 'DESIGN_NEEDS_TOPIC_SUPPORT').map(({ message }) => message);
-  await check('it refuses the bundle instead of losing the topics, with its own code, and the bundle says why', () => {
-    const { ok: accepted, errors } = previous.previewBundle(bundle, { targetName: 'copy' });
-    assert.equal(accepted, false);
-    assert.deepEqual([...new Set(errors.map(({ code }) => code))], ['IMPORT_PATH_FORBIDDEN'], 'and for no other reason');
+  await check('it refuses the bundle instead of losing the topics, with its own code; the reason is only in the bundle', () => {
+    const answer = previous.previewBundle(bundle, { targetName: 'copy' });
+    assert.equal(answer.ok, false);
+    const topicFiles = bundle.files.flatMap(({ path: name }, index) => (name.startsWith('design/') ? [{ code: 'IMPORT_PATH_FORBIDDEN', path: `files[${index}]` }] : []));
+    assert.ok(topicFiles.length > 0);
+    assert.deepEqual(answer.errors, topicFiles, 'and for no other reason');
+    // What the documentation says of it: neither the warning nor any other word on topics.
+    assert.ok(!('manifestWarnings' in answer) && !/DESIGN_|topic/i.test(JSON.stringify(answer)), JSON.stringify(answer));
     assert.match(needs(bundle)[0], /refuse this bundle.* design\//);
   });
   await check('a bundle without topics it still accepts, with tasks that refer to one, or with a design/ that is no concern of FlowBoard', async () => {
@@ -455,7 +459,9 @@ async function travelling() {
       const own = await ok(ctx.api('GET', '/projects/own/export'));
       const refers = await ok(ctx.api('GET', '/projects/refers/export'));
       const still = ({ manifest: { bundleId, createdAt, checksums, ...manifest }, ...rest }) => ({ manifest, ...rest });
-      assert.deepEqual(still(own), still(empty), 'nothing of it is in the bundle, as before there were topics');
+      const [leftOut, ...others] = own.manifest.warnings;
+      assert.deepEqual(leftOut, { code: 'DESIGN_FILES_LEFT_OUT', message: '2 Markdown files in design/ are not in this bundle, because they are no design topic and no topic in the bundle links to them: design/d-1-x.md, design/notes.md' });
+      assert.deepEqual([still({ ...own, manifest: { ...own.manifest, warnings: undefined } }), others], [still({ ...empty, manifest: { ...empty.manifest, warnings: undefined } }), empty.manifest.warnings || []], 'nothing of it is in the bundle, as before there were topics');
       assert.match(needs(refers)[0], /without the references of tasks/);
       for (const accepted of [own, refers]) assert.equal(previous.previewBundle(accepted, { targetName: 'copy' }).ok, true);
     });
@@ -493,6 +499,63 @@ async function travelling() {
         assert.equal((await importAs(ctx, given, name)).status, 422, name);
         assert.ok(!fs.existsSync(path.join(ctx.projectsDir, name)), 'nothing was written');
       }
+    });
+  });
+  await check('of design/ only topics, their images and the Markdown they link to travel; the rest is counted and named (T-543-21)', async () => {
+    await withIsolatedDashboard(async ctx => {
+      const make = async (name, files, links = {}) => {
+        await ok(ctx.api('POST', '/projects', { name, displayName: name }), 201);
+        for (const [file, content] of Object.entries(files)) putFile(ctx, name, file, content);
+        for (const [file, target] of Object.entries(links)) fs.symlinkSync(target, path.join(ctx.projectsDir, name, file));
+        const bundle = await ok(ctx.api('GET', `/projects/${name}/export`));
+        const warnings = (bundle.manifest.warnings || []).filter(({ code }) => code === 'DESIGN_FILES_LEFT_OUT').map(({ message }) => message);
+        return { bundle, warnings, files: bundle.files.map(file => file.path).filter(file => file.startsWith('design/')) };
+      };
+      const intern = { 'design/intern.md': '# Intern\n', 'design/alt/entwurf.md': '# Draft\n' };
+
+      const some = await make('some', {
+        ...intern,
+        'design/D-001-loans.md': `${topicText('Loans', ['reference.md', 'a.png', 'gone.md', 'sub/link.md', 'around/inner.md', 'sub/keys.md'])}\nSee [the text](sub/in-text.md#part), [the other](D-002-other.md) and [the web](https://example.org/web.md).\n`,
+        'design/D-002-other.md': '# Other\n\nSee [this](by-other.md).\n',
+        'design/reference.md': '# R\n\nSee [next](next.md).\n', 'design/next.md': '# Next\n', 'design/by-other.md': '# B\n',
+        'design/sub/in-text.md': '# T\n', 'design/sub/keys.md': `token: ${TOKEN}\n`, 'design/D-3-folder.md/x.md': '# X\n', 'design/a.png': png(), 'context/free.md': '# Free\n',
+      }, { 'design/sub/link.md': '../intern.md', 'design/around': 'alt', 'design/D-004-link.md': 'intern.md' });
+      assert.deepEqual(some.files, ['design/by-other.md', 'design/D-001-loans.md', 'design/D-002-other.md', 'design/reference.md', 'design/sub/in-text.md']);
+      assert.deepEqual(some.bundle.designImages.images.map(image => image.path), ['design/a.png']);
+      assert.deepEqual(some.bundle.designImages.omitted.map(({ path: name, reason }) => [name, reason]), ['around/inner.md', 'gone.md', 'sub/keys.md', 'sub/link.md'].map(name => [`design/${name}`, 'NOT_IN_BUNDLE']));
+      assert.deepEqual(some.warnings, ['5 Markdown files in design/ are not in this bundle, because they are no design topic and no topic in the bundle links to them: design/D-004-link.md, design/intern.md, design/next.md, design/D-3-folder.md/x.md, design/alt/entwurf.md']);
+      assert.ok(some.bundle.files.some(file => file.path === 'context/free.md'), 'context/ is as before');
+      assert.ok(!JSON.stringify(some.bundle).includes(TOKEN));
+      await ok(importAs(ctx, some.bundle, 'some-copy'), 201);
+      assert.equal(fs.readFileSync(path.join(ctx.projectsDir, 'some-copy/design/sub/in-text.md'), 'utf8'), '# T\n');
+
+      // A name is not enough: neither a directory nor a link makes a project one with topics.
+      for (const [name, files, links, count] of [['folder', { ...intern, 'design/D-1-folder.md/x.md': 'x' }, {}, 3], ['link', intern, { 'design/D-1-x.md': '../PROJECT.md' }, 3]]) {
+        const { bundle, warnings, files: taken } = await make(name, files, links);
+        assert.deepEqual(taken, [], name);
+        assert.match(warnings.join(), new RegExp(`^${count} Markdown files in design/ are not`), name);
+        assert.equal(previous.previewBundle(bundle, { targetName: 'copy' }).ok, true, name);
+      }
+
+      const many = await make('many', Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`design/${String(i).padStart(2, '0')}${i === 1 ? `-${TOKEN}` : ''}.md`, 'x'])));
+      assert.match(many.warnings[0], /^30 Markdown files .*design\/00\.md, \[redacted\], .*design\/19\.md and 10 more$/);
+      const long = await make('long', Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`design/${i}${'n'.repeat(200)}.md`, 'x'])));
+      assert.ok(long.warnings[0].length <= 1024 && /and \d+ more$/.test(long.warnings[0]), long.warnings[0]);
+      assert.match((await make('one', { 'design/only.md': 'x' })).warnings[0], /^1 Markdown file in design\/ is not .*because it is no .* links to it: design\/only\.md$/);
+      assert.deepEqual((await make('none', { 'design/D-001-a.md': '# A\n', 'design/logo.svg': 'x', 'design/.hidden.md': 'x' })).warnings, []);
+    });
+  });
+  await check('linked files that would make the bundle too large are named, and the export goes on', async () => {
+    await withDesignApp(async app => {
+      app.write('D-001-a.md', topicText('A', ['1.md', '2.md']));
+      for (const name of ['1.md', '2.md']) app.write(name, 'x'.repeat(30000));
+      const bundles = createBundleDesign({ projectsDir: app.projectsDir, reader: app.reader, images: app.images, limits: { bundleBytes: 60000 } });
+      await bundles.ready();
+      const bundle = createBundle({ project: { slug: 'p', displayName: 'P', taskDiscipline: 'list' }, files: [{ path: 'design/D-001-a.md', content: fs.readFileSync(path.join(app.topicsDir, 'D-001-a.md'), 'utf8') }] });
+      await bundles.addImages('p', bundle);
+      assert.deepEqual(bundle.files.map(file => file.path), ['design/1.md', 'design/D-001-a.md']);
+      assert.deepEqual(bundle.designImages.omitted, [{ path: 'design/2.md', topic: 'D-001', reason: 'NOT_IN_BUNDLE' }]);
+      assert.equal(validateBundle(bundle).ok, true);
     });
   });
   await check('what a topic links in context/ and specs/ travels, and a spec that does not is named', async () => {

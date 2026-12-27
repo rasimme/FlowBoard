@@ -18,6 +18,7 @@ A complete example lies next to this page: [`D-002-loans.md`](design-topic-examp
 - **Id:** `D-` and the number with at least three digits. `D-002-loans.md` is `D-002`. Links are read the same way, so `D-2#loan` is `D-002#loan`.
 - A number is used by one topic and never again. A new topic takes the highest number plus one; deleted topics count, as far as FlowBoard has read them or a task refers to them. If two files have the same number, the first file name counts, compared by Unicode code points. The other one is only named in the notice.
 - **Name:** for people, any characters. Lower-case ASCII letters, digits and hyphens cause the least trouble. Renaming the file keeps the topic, as long as the number stays.
+- The directory is called exactly `design/`. Some volumes also find `Design/` under that name: nothing is read or written there then, and FlowBoard says to rename it. It does so too if `design` is a file. FlowBoard renames nothing itself.
 - Every other file is no topic and gets no notice, for example `d-001-loans.md`, `D-001.md`, a file in a subdirectory, or `D-001-loans.md` in `context/`. FlowBoard never changes one of them.
 - A topic file that is a symbolic link is read only if it leads to a file inside `design/`. Otherwise it is listed without its text, with a notice. A `design/` that is itself a link to another place holds no topics.
 - **Text:** UTF-8, read as CommonMark. A byte order mark at the start is skipped. Bytes that are not UTF-8 become replacement characters, with a notice.

@@ -53,10 +53,12 @@ for bundles that have none. Earlier texts of a topic and the results of checks s
 with the installation they were made in, and both dialogs say so.
 
 The sections are optional on purpose: the format version stays `1`, and a bundle of
-a project without topics is the same as before, also if the project has a directory
-`design/` of its own. A FlowBoard version without design topics refuses a bundle that
-has some, because it writes nothing to `design/`; the manifest gives the reason. That
-is better than an import that looks complete and has lost them.
+a project without topics has the same content as before, also if the project has a
+directory `design/` of its own: only topics and what they need are taken from it, and
+a warning names the Markdown files that stay out. A FlowBoard version without design
+topics refuses a bundle that has some, because it writes nothing to `design/`. It
+shows only a code; the reason is in the manifest, and the export dialog shows it.
+That is better than an import that looks complete and has lost them.
 
 Images are the largest part of a bundle. They are read, checked and written one
 after the other, and the checksum is made in pieces, so that other requests are

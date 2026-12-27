@@ -22,6 +22,8 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-bundle-design-'));
 
 (async () => {
   const { createFlowBoardAdapter } = await import('../openclaw/adapter.js');
+  const projects = path.join(work, 'projects');
+  fs.mkdirSync(projects);
   const result = await withDashboard(async ({ api, page, base }) => {
     const must = async (...call) => {
       const { status, body } = await api(...call);
@@ -66,6 +68,15 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-bundle-design-'));
     dialog = await text('[data-bundle-state]');
     r.ok(!/design/i.test(dialog) && !dialog.includes('Topic images'), 'a project without topics shows nothing of it');
 
+    for (const file of ['intern.md', 'old/draft.md']) {
+      const target = path.join(projects, 'plain/design', file);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, '# Not a topic\n');
+    }
+    await openExport('plain');
+    dialog = await text('[data-bundle-state]');
+    r.ok(/2 Markdown files in design\/ are not in this bundle.*design\/intern\.md, design\/old\/draft\.md/.test(dialog), `files in design/ that stay out are counted and named: ${JSON.stringify(dialog.slice(-300))}`);
+
     console.log('# 2. import');
     const bundle = path.join(work, 'small.flowboard.json');
     fs.writeFileSync(bundle, await (await fetch(`${base}/api/projects/small/export`)).text());
@@ -90,6 +101,24 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-bundle-design-'));
       await picture(`import-${width}`);
     }
     await page.setViewport({ width: 1400, height: 900 });
+    // T-543-21: bundles of test versions, with topics or their images in context/.
+    const SECRET_NAME = 'Text of the bundle';
+    for (const [name, change, sentence] of [
+      ['topic', copy => { copy.files.find(file => file.path.startsWith('design/')).path = `context/D-001-${SECRET_NAME}.md`; delete copy.designImages; }, /The bundle names a design topic, but its file is not in design\//],
+      ['image', copy => { copy.designImages.images[0].path = `context/design-assets/D-001/${SECRET_NAME}.png`; }, /An image of a design topic is not in design\//],
+    ]) {
+      const copy = JSON.parse(fs.readFileSync(bundle, 'utf8'));
+      change(copy);
+      const old = path.join(work, `${name}.flowboard.json`);
+      fs.writeFileSync(old, JSON.stringify(copy));
+      await openImport(old);
+      await page.waitForSelector('[data-testid="import-preview-error"]');
+      const review = await text('[data-testid="import-review"]');
+      r.ok(sentence.test(review) && /Export the project again/.test(review), `a bundle with the ${name} elsewhere is refused in words: ${JSON.stringify(review.slice(-500))}`);
+      r.ok(!review.includes(SECRET_NAME), 'and nothing of the bundle is in them');
+    }
+    await openImport(bundle);
+    await page.waitForSelector('#import-target');
     await page.focus('#import-target');
     await page.$eval('#import-target', input => input.select());
     await page.type('#import-target', 'small-copy');
@@ -155,7 +184,7 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-bundle-design-'));
       r.ok(/the import does not work here/.test(await text('[data-testid="gateway-limit-hint"]')), 'and names the same way');
       await picture('import-too-large');
     }
-  });
+  }, { env: { FLOWBOARD_PROJECTS_DIR: projects } });
   fs.rmSync(work, { recursive: true, force: true });
   if (result.skipped) r.skip(result.reason);
   r.done();

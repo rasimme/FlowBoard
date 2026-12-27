@@ -158,7 +158,7 @@ Lists available rule sections.
     { "name": "api-access",     "label": "Task API — endpoints, task model, lifecycle" },
     { "name": "hzl",            "label": "HZL backend — event store, lease semantics, multi-agent state" },
     { "name": "canvas",         "label": "Canvas — ideas, spatial notes, promote-to-task" },
-    { "name": "files",          "label": "Project file roles — PROJECT.md, SESSIONS.md, context/, specs/" },
+    { "name": "files",          "label": "Project file roles — PROJECT.md, context/, design/, specs/" },
     { "name": "design",         "label": "Design topics — what the result should be" },
     { "name": "specify",        "label": "Specify workflow — spec generation lifecycle" },
     { "name": "agent-bridge",   "label": "Agent bridge — claim/checkpoint/complete, handoff, multi-agent" },
@@ -207,7 +207,7 @@ Downloads a sanitized v1 project review bundle as a `.flowboard.json` file.
 The response is read-only and contains only this project's portable metadata,
 all current and archived tasks, linked specs, canvas, overview and selected
 knowledge Markdown (`PROJECT.md`, `DECISIONS.md`, safe `context/*.md`, and
-`design/*.md` if the project has design topics).
+the [design topics](#design-topics-in-a-bundle) in `design/`).
 Internal HZL identifiers, ownership, claims, leases, routes, sessions,
 credentials, backups, hidden files and executables are excluded. Optional file
 exclusions are recorded as deterministic `manifest.warnings` entries.
@@ -261,10 +261,18 @@ as a version, like every other read. A topic that is changed on disk at that ver
 moment ends the export with `PROJECT_CHANGED`; ask again.
 
 FlowBoard 5.4.3, which has no design topics, does not know the directory `design/`
-and refuses a bundle with topics (`IMPORT_PATH_FORBIDDEN`, nothing is imported); its
-preview shows the warning `DESIGN_NEEDS_TOPIC_SUPPORT`, which gives the reason. A
-`design/` in a project without topics is not FlowBoard's and stays out of the bundle,
-so bundles of such projects are the same as before.
+and refuses a bundle with topics: **422** with `IMPORT_PATH_FORBIDDEN` for each of
+those files, and nothing is imported. It does not say why. The reason is the warning
+`DESIGN_NEEDS_TOPIC_SUPPORT` in `manifest.warnings`, which the export dialog of the
+exporting version shows.
+
+Of the directory `design/`, a bundle has the files of topics, their images, and the
+Markdown files there that a topic links to, as a reference or in its text. A name like
+that of a topic on a directory or a symbolic link does not count. Every other file
+stays out, also in a project without topics, whose `design/` need not be FlowBoard's.
+For Markdown files, `manifest.warnings` says so once with `DESIGN_FILES_LEFT_OUT`:
+their number and up to 20 names. Hidden files are not counted, and files of other
+types are not mentioned.
 
 ### POST /api/projects/:name/export
 
@@ -317,7 +325,8 @@ or element that is not there, and what never travels. Sensitive images are liste
 as left out, which is what the recommended mode does. A bundle made before
 FlowBoard had topics is looked at the same way. One that names the version of a topic
 (`designTopics`) without its file in `design/` is refused with **422**
-`DESIGN_TOPIC_FILE_MISSING`, because the topic would be lost.
+`DESIGN_TOPIC_FILE_MISSING`, because the topic would be lost, and so is one with an
+image of a topic outside `design/` (`PATH_INVALID`).
 
 Content outside the import boundary is a **422** preview error
 (`IMPORT_PATH_FORBIDDEN`): `files` entries must be Markdown (`.md`) at the root

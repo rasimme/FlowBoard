@@ -23,12 +23,11 @@ const {
 } = require('./project-bundle-schema.js');
 const { validateBundle } = require('./project-bundle-validator.js');
 const { scanSensitiveContent } = require('./project-bundle-secrets.js');
-const { DESIGN_DIR, TOPIC_FILE } = require('./design-files.js');
+const { DESIGN_DIR, TOPIC_FILE, namesIn } = require('./design-files.js');
 
 const DEFAULT_FILE_POLICY = Object.freeze({
   rootFiles: Object.freeze(['PROJECT.md', 'DECISIONS.md']),
   contextDirectory: 'context',
-  designDirectory: DESIGN_DIR,
   contextExtension: '.md',
   excludedNames: Object.freeze([
     'SESSIONS.md',
@@ -220,16 +219,16 @@ function readOptionalFile({ projectDir, relativePath, fsModule, warnings }) {
   }
 }
 
-function walkMarkdownFiles(topDirectory, { projectDir, fsModule, warnings, policy, excludedPaths }) {
+function walkContextFiles({ projectDir, fsModule, warnings, policy, excludedPaths }) {
   const result = [];
-  const topPath = projectPath(projectDir, topDirectory).resolved;
+  const contextRoot = projectPath(projectDir, policy.contextDirectory).resolved;
 
   function walk(directory, relativeDirectory) {
     let entries;
     try { entries = fsModule.readdirSync(directory, { withFileTypes: true }); } catch (error) {
       if (error?.code !== 'ENOENT') {
         addOptionalFileWarning(warnings, warning(WARNING_CODES.OPTIONAL_FILE_UNREADABLE,
-          `The optional ${topDirectory} directory could not be read.`, relativeDirectory));
+          'The optional context directory could not be read.', relativeDirectory));
       }
       return;
     }
@@ -270,24 +269,24 @@ function walkMarkdownFiles(topDirectory, { projectDir, fsModule, warnings, polic
     }
   }
 
-  if (isSymlink(fsModule, topPath)) {
+  if (isSymlink(fsModule, contextRoot)) {
     addOptionalFileWarning(warnings, warning(WARNING_CODES.SYMLINK_EXCLUDED,
-      `Symlinked ${topDirectory} directories are excluded from review bundles.`, topDirectory));
+      'Symlinked context directories are excluded from review bundles.', policy.contextDirectory));
     return result;
   }
-  walk(topPath, topDirectory);
+  walk(contextRoot, policy.contextDirectory);
   return result;
 }
 
-// Without topics, a directory design/ is the project's own and stays out, as before
-// there were topics: earlier FlowBoard versions refuse a bundle with files of it.
-function hasTopics({ projectDir, fsModule, policy }) {
-  const directory = projectPath(projectDir, policy.designDirectory).resolved;
-  try {
-    return !isSymlink(fsModule, directory) && fsModule.readdirSync(directory).some(name => TOPIC_FILE.test(name));
-  } catch {
-    return false;
-  }
+// Of design/ only the files of topics, and never what a link leads to: the rest can be
+// the project's own. What topics need of it is added by project-bundle-design.js, which
+// also names the Markdown files that stay out.
+function readTopicFiles({ projectDir, fsModule, warnings }) {
+  return namesIn(projectDir, DESIGN_DIR)
+    .filter(entry => entry.isFile() && TOPIC_FILE.test(entry.name))
+    .sort((left, right) => left.name.localeCompare(right.name))
+    .map(entry => readOptionalFile({ projectDir, relativePath: `${DESIGN_DIR}/${entry.name}`, fsModule, warnings }))
+    .filter(Boolean);
 }
 
 function collectKnowledgeFiles({ projectDir, fsModule = fs, warnings = [], policy = DEFAULT_FILE_POLICY, excludedPaths = new Set() }) {
@@ -299,9 +298,8 @@ function collectKnowledgeFiles({ projectDir, fsModule = fs, warnings = [], polic
     const file = readOptionalFile({ projectDir, relativePath, fsModule, warnings });
     if (file) files.push(file);
   }
-  const options = { projectDir, fsModule, warnings, policy, excludedPaths };
-  files.push(...walkMarkdownFiles(policy.contextDirectory, options));
-  if (hasTopics(options)) files.push(...walkMarkdownFiles(policy.designDirectory, options));
+  files.push(...walkContextFiles({ projectDir, fsModule, warnings, policy, excludedPaths }));
+  files.push(...readTopicFiles({ projectDir, fsModule, warnings }));
   return files.sort((left, right) => left.path.localeCompare(right.path));
 }
 
@@ -610,6 +608,7 @@ module.exports = {
   exportProjectReviewBundle,
   normalizeProject,
   readLinkedSpecs,
+  readOptionalFile,
   toPortableHistoryFromEvents,
   safeDownloadFilename,
 };

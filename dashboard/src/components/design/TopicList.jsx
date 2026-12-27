@@ -46,7 +46,14 @@ function TopicCard({ topic, counts, onOpen }) {
   );
 }
 
-function NoTopics({ onNewTopic, onOpenFiles }) {
+function NoTopics({ problem, onNewTopic, onOpenFiles }) {
+  if (problem) {
+    return (
+      <Alert variant="warn" title={problem.topics ? `${countOf(problem.topics, 'topic')} cannot be shown` : 'Topics are not possible here yet'} className="mb-3">
+        {problem.message}.
+      </Alert>
+    );
+  }
   return (
     <div className="design-empty">
       <h2>No topics yet</h2>
@@ -138,7 +145,7 @@ export default function TopicList({ project, list, returnTo, onOpenTopic, onNewT
                   {topics.map(topic => <TopicCard key={topic.id} topic={topic} counts={counts.get(topic.id)} onOpen={onOpenTopic} />)}
                 </ul>
               </section>
-            ) : <NoTopics onNewTopic={onNewTopic} onOpenFiles={onOpenFiles} />}
+            ) : <NoTopics problem={data.problem} onNewTopic={onNewTopic} onOpenFiles={onOpenFiles} />}
             <aside className="design-aside" ref={asideRef}>
               {/* The key: what is open here belongs to this project and to no other. */}
               <Waiting key={project} project={project} waiting={waiting} onChanged={reload} onOpenTopic={onOpenTopic} onOpenTask={onOpenTask} />
@@ -146,7 +153,7 @@ export default function TopicList({ project, list, returnTo, onOpenTopic, onNewT
             </aside>
           </div>
         </>
-      ) : <NoTopics onNewTopic={onNewTopic} onOpenFiles={onOpenFiles} />}
+      ) : <NoTopics problem={data.problem} onNewTopic={onNewTopic} onOpenFiles={onOpenFiles} />}
     </ScrollArea>
   );
 }

@@ -25,7 +25,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { DESIGN_DIR, leavesArea, refusal } = require('./design-files.js');
+const { DESIGN_DIR, leavesArea, refusal, requireDesignDir } = require('./design-files.js');
 const { moveToNewName, syncDirectory, writeNewFileSynced } = require('./spec-links.js');
 
 const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
@@ -417,6 +417,7 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
     const { bytes, mime } = acceptImage(contentBase64);
     const { stem, extension } = storedName(filename, mime);
 
+    requireDesignDir(projectDir);
     const folder = `${ASSETS}/${topicId}`;
     const sha = checksumOf(bytes, mime);
     const known = checksums(projectName, topicId, { patient: true });

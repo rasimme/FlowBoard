@@ -13,7 +13,7 @@
 
 const path = require('node:path');
 const {
-  DESIGN_DIR, MAX_PATH, byCodePoint, fromTopic, isInDesign, leavesArea, readTopicFile, refusal, scanTopics, statOrNull, topicPath,
+  DESIGN_DIR, MAX_PATH, byCodePoint, designProblem, fromTopic, isInDesign, leavesArea, readTopicFile, refusal, scanTopics, statOrNull, topicPath,
 } = require('./design-files.js');
 const { createParserHost } = require('./design-parse-host.js');
 
@@ -350,7 +350,10 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
     if (found.topic) return found;
     let last = null;
     try { last = found.id && versions?.latest(projectName, found.id); } catch { /* the answer is right without it */ }
-    throw topicNotFound(last);
+    const error = topicNotFound(last);
+    const problem = designProblem(found.scanned.projectDir);
+    if (problem) error.message = `${error.message}. ${problem.message}`;
+    throw error;
   }
 
   // The latest version, after an edit of the file has been recorded. Synchronous,

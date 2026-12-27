@@ -13,7 +13,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { DESIGN_DIR, readTopicFile, refusal, stateOf } = require('./design-files.js');
+const { DESIGN_DIR, readTopicFile, refusal, requireDesignDir, stateOf } = require('./design-files.js');
 const { moveToNewName, replaceFileSynced, syncDirectory, writeNewFileSynced } = require('./spec-links.js');
 
 /** The largest text that is written; larger files are still read. */
@@ -108,6 +108,7 @@ function createDesignWriter({ projectsDir, resolveFile, reader, versions }) {
         syncDirectory(designDir);
       };
 
+      requireDesignDir(projectDir);
       target('D-000-check.md');
       try {
         // Every name with a number counts, also a second file or a directory.

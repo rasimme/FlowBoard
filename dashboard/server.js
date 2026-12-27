@@ -112,6 +112,7 @@ const { isEditorVisible } = require('./file-visibility.js');
 const { createDesignAssignment } = require('./design-assignment.js');
 const { BODY_LIMIT: COMPLETION_BODY_LIMIT, createDesignFeedback, hasOwnParser: isCompletion } = require('./design-feedback.js');
 const { createReferenceRequests } = require('./design-references.js');
+const { DESIGN_DIR, designProblem } = require('./design-files.js');
 const { hasOwnParser: isDesignWrite, registerDesignRoutes } = require('./design-routes.js');
 const { isDirectLoopbackRequest, isLoopbackHost } = require('./host-utils.js');
 const { createCrossSiteReadGuard, createHostGuard } = require('./host-allowlist.js');
@@ -3901,7 +3902,7 @@ function resolveProjectFile(projectDir, filePath, { forWrite = false } = {}) {
 // (PROJECT.md, AGENTS.md, PROJECT-RULES.md, rules, canvas.json, …) live outside
 // these directories and must never be written, renamed or deleted through a
 // file API (indirect instruction injection).
-const EDITABLE_AREAS = Object.freeze(['context', 'design', 'specs']);
+const EDITABLE_AREAS = Object.freeze(['context', DESIGN_DIR, 'specs']);
 // Where a spec may lie: a design topic belongs to no single task (ADR-0049).
 const SPEC_AREAS = Object.freeze(['context', 'specs']);
 
@@ -3945,6 +3946,10 @@ function resolveEditableProjectFile(projectDir, filePath, { forWrite = true, are
   if (segments.length < 2 || !areas.includes(segments[0])) return deny();
   // The spec index is bookkeeping owned by the server, never a file target.
   if (namesSpecsIndex(projectDir, filePath)) return deny('specs/_index.json is managed by the server');
+
+  // Asked before writing only: a topic refers to thousands of files at most.
+  const problem = forWrite && segments[0] === DESIGN_DIR ? designProblem(projectDir) : null;
+  if (problem) return { ok: false, code: 409, error: problem.message };
 
   const safe = resolveProjectFile(projectDir, filePath, { forWrite });
   if (!safe.ok) return safe;
