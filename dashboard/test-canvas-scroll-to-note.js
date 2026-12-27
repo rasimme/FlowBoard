@@ -11,12 +11,11 @@ const { spawn } = require('child_process');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
-const { closeBrowser, stopProcessTree } = require('./test-support/browser-harness.js');
+const { BROWSER, closeBrowser, needBrowser, stopProcessTree, waitForServer } = require('./test-support/browser-harness.js');
 
 const ROOT = __dirname;
 const PORT = 18831;
 const PROJECT = 'canvas-scroll-to-note';
-const EDGE = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 
 let pass = 0, fail = 0;
 const failures = [];
@@ -27,15 +26,6 @@ async function fetchJson(base, method, urlPath, body) {
   let json = null; try { json = await res.json(); } catch {}
   return { status: res.status, body: json };
 }
-async function waitForServer(base, child) {
-  const t = Date.now();
-  while (Date.now() - t < 10000) {
-    if (child.exitCode !== null) throw new Error(`dashboard exited early with ${child.exitCode}`);
-    try { if ((await fetch(base + '/api/health', { signal: AbortSignal.timeout(300) })).ok) return; } catch {}
-    await new Promise(r => setTimeout(r, 100));
-  }
-  throw new Error('dashboard did not become ready');
-}
 async function waitFor(fn, label, timeout = 8000) {
   const t = Date.now();
   while (Date.now() - t < timeout) { try { const v = await fn(); if (v) return v; } catch {} await new Promise(r => setTimeout(r, 100)); }
@@ -43,9 +33,9 @@ async function waitFor(fn, label, timeout = 8000) {
 }
 
 async function run() {
-  console.log('# Canvas scroll-to-note (T-351)');
-  if (!fs.existsSync(EDGE)) { console.log('  skip - Edge not found'); return; }
-  if (!fs.existsSync(path.join(ROOT, 'dist', 'index.html'))) throw new Error('dist missing — run npx vite build first');
+  const title = 'Canvas scroll-to-note (T-351)';
+  needBrowser(title);
+  console.log(`# ${title}`);
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-s2n-'));
   fs.mkdirSync(path.join(tmp, 'workspace/projects'), { recursive: true });
@@ -68,7 +58,7 @@ async function run() {
     ok(!!targetId, `target note created (${targetId})`);
 
     const puppeteer = require('puppeteer-core');
-    browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', args: ['--no-sandbox'] });
+    browser = await puppeteer.launch({ executablePath: BROWSER, headless: 'new', args: ['--no-sandbox'] });
     const page = await browser.newPage();
     await page.setViewport({ width: 1280, height: 900 });
     await page.goto(base + '/', { waitUntil: 'networkidle2' });

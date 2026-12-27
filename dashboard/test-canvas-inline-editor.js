@@ -21,12 +21,11 @@ const { spawn } = require('child_process');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
-const { closeBrowser, stopProcessTree } = require('./test-support/browser-harness.js');
+const { BROWSER, closeBrowser, MOD, needBrowser, stopProcessTree, waitForServer } = require('./test-support/browser-harness.js');
 
 const ROOT = __dirname;
 const PORT = 18830;
 const PROJECT = 'canvas-inline-editor';
-const EDGE = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 
 let pass = 0;
 let fail = 0;
@@ -44,16 +43,6 @@ async function fetchJson(base, method, urlPath, body) {
   });
   let json = null; try { json = await res.json(); } catch {}
   return { status: res.status, body: json };
-}
-
-async function waitForServer(base, child) {
-  const t = Date.now();
-  while (Date.now() - t < 10000) {
-    if (child.exitCode !== null) throw new Error(`dashboard exited early with ${child.exitCode}`);
-    try { if ((await fetch(base + '/api/health', { signal: AbortSignal.timeout(300) })).ok) return; } catch {}
-    await new Promise(r => setTimeout(r, 100));
-  }
-  throw new Error('dashboard did not become ready');
 }
 
 async function waitFor(fn, label, timeout = 8000) {
@@ -115,12 +104,9 @@ async function openInlineEditor(page, id) {
 }
 
 async function run() {
-  console.log('# Canvas inline CodeMirror editor (T-345-9)');
-
-  if (!fs.existsSync(EDGE)) { console.log('  skip - Microsoft Edge not found'); return; }
-  if (!fs.existsSync(path.join(ROOT, 'dist', 'index.html'))) {
-    throw new Error('dist/index.html missing — run `npx vite build` first');
-  }
+  const title = 'Canvas inline CodeMirror editor (T-345-9)';
+  needBrowser(title);
+  console.log(`# ${title}`);
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-inline-editor-'));
   fs.mkdirSync(path.join(tmp, 'workspace/projects'), { recursive: true });
@@ -154,7 +140,7 @@ async function run() {
 
     const puppeteer = require('puppeteer-core');
     browser = await puppeteer.launch({
-      executablePath: EDGE,
+      executablePath: BROWSER,
       headless: 'new',
       args: ['--no-sandbox', '--disable-dev-shm-usage', '--window-size=1280,900'],
     });
@@ -193,7 +179,7 @@ async function run() {
       const card = document.querySelector(`[data-note-id="${nid}"]`);
       card.querySelector('.cm-content')?.focus();
     }, shortId);
-    await page.keyboard.down('Meta'); await page.keyboard.press('a'); await page.keyboard.up('Meta');
+    await page.keyboard.down(MOD); await page.keyboard.press('a'); await page.keyboard.up(MOD);
 
     // Click the Bold button in the floating toolbar (title "Bold").
     const boldClicked = await page.evaluate(() => {
@@ -238,7 +224,7 @@ async function run() {
     await page.evaluate((nid) => {
       document.querySelector(`[data-note-id="${nid}"] .cm-content`)?.focus();
     }, shortId);
-    await page.keyboard.down('Meta'); await page.keyboard.press('a'); await page.keyboard.up('Meta');
+    await page.keyboard.down(MOD); await page.keyboard.press('a'); await page.keyboard.up(MOD);
     await page.keyboard.type('escaped text');
     await page.keyboard.press('Escape');
     const escSaved = await waitFor(async () => {

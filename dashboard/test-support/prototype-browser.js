@@ -1,19 +1,19 @@
 'use strict';
 
-/** T-543-24: Edge for the tests of prototypes, and whether it isolates them. */
+/** T-543-24: the browser for the tests of prototypes, and whether it isolates them. */
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { EDGE } = require('./browser-harness.js');
+const { BROWSER } = require('./browser-harness.js');
 
 /**
- * Edge as somebody runs it: Puppeteer switches off by itself that a sandboxed frame gets a
+ * The browser as somebody runs it: Puppeteer switches off by itself that a sandboxed frame gets a
  * process of its own, and the popup blocker. `downloads` is what Browser.setDownloadBehavior
  * takes. Never leave that out: the usual folder belongs to whoever runs the test.
  */
 async function launchEdge(root, downloads = { behavior: 'deny' }) {
   const browser = await require('puppeteer-core').launch({
-    executablePath: EDGE, ignoreDefaultArgs: true, userDataDir: fs.mkdtempSync(path.join(root, 'edge-')),
+    executablePath: BROWSER, ignoreDefaultArgs: true, userDataDir: fs.mkdtempSync(path.join(root, 'edge-')),
     args: ['--headless=new', '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check', '--disable-sync', '--password-store=basic', '--use-mock-keychain', 'about:blank'],
   });
   const session = await browser.target().createCDPSession();
@@ -25,7 +25,7 @@ async function launchEdge(root, downloads = { behavior: 'deny' }) {
 }
 
 /**
- * Whether prototypes run in this Edge, asked of the page itself as FlowBoard does. If they do
+ * Whether prototypes run in this browser, asked of the page itself as FlowBoard does. If they do
  * not, that is a failure and no reason to skip: either the header is gone, or the
  * browser does not enforce it any more, and nobody could use a prototype.
  */
@@ -41,7 +41,9 @@ async function provesIsolation(r, page, base) {
     document.documentElement.append(frame);
     setTimeout(resolve, 8000, false);
   }));
-  r.ok(isolated === true, 'this Edge proves that it enforces it');
+  const version = (await (await page.createCDPSession()).send('Browser.getVersion')).userAgent.match(/(?:Edg|Chrome)\/[\d.]+/g)?.at(-1);
+  r.ok(isolated === true, isolated === true ? `${version} proves that it enforces it`
+    : `${version} does not enforce it, so no prototype runs in it and none is tested: use a current Microsoft Edge`);
   return header === '()' && isolated === true;
 }
 

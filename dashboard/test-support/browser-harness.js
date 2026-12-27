@@ -3,7 +3,7 @@
 // Reusable browser-E2E harness for FlowBoard dashboard tests (T-384).
 //
 // Spins up the real built dashboard (server.js on a temp DB + projects dir),
-// drives it in headless Microsoft Edge via puppeteer-core, and tears it all
+// drives it in a headless browser via puppeteer-core, and tears it all
 // down — so a test can assert what the React app ACTUALLY renders, not just
 // the underlying logic/API. Extracted from the per-test boilerplate that the
 // canvas + dashboard-shell browser tests each duplicated.
@@ -19,9 +19,9 @@
 //   });
 //   r.done(); // prints summary + process.exit
 //
-// Requires a prior `npx vite build` (dist/) and Microsoft Edge. When either is
-// missing the run is SKIPPED (exit 0) — same policy as the existing browser
-// tests, so CI without a browser stays green.
+// Requires a prior `npx vite build` (dist/) and a browser, see BROWSER. When either is
+// missing, that is a failure in CI (`CI` is set); elsewhere the test is skipped, and its
+// last line says `NOT TESTED` (T-543-31).
 
 const { spawn, execFileSync } = require('child_process');
 const os = require('os');
@@ -30,8 +30,49 @@ const fs = require('fs');
 const { reservePort } = require('./server-harness.js');
 
 const ROOT = path.resolve(__dirname, '..'); // the dashboard/ dir (server.js, dist/)
-const EDGE = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 const CLEANUP_TIMEOUT_MS = 2000;
+
+/**
+ * The browser of all tests (T-543-31): the first of these that is there, or the one
+ * `FLOWBOARD_TEST_BROWSER` names. `none` leaves the browser tests out on purpose, which is
+ * the only way to do without them in CI.
+ */
+const PLACES = {
+  darwin: ['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'],
+  linux: [
+    '/usr/bin/microsoft-edge', '/usr/bin/microsoft-edge-stable', '/opt/microsoft/msedge/msedge',
+    '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+  ],
+}[process.platform] || [];
+const LEFT_OUT = process.env.FLOWBOARD_TEST_BROWSER === 'none';
+const BROWSER = LEFT_OUT ? null : process.env.FLOWBOARD_TEST_BROWSER || PLACES.find(file => fs.existsSync(file)) || null;
+
+/** The key for shortcuts, and for a click that opens a new tab. */
+const MOD = process.platform === 'darwin' ? 'Meta' : 'Control';
+
+/**
+ * Why no browser test can run here, or null. In CI it throws instead, unless they are left
+ * out on purpose. A test with parts that need no browser asks this itself.
+ */
+function noBrowser() {
+  if (LEFT_OUT) return 'left out here, FLOWBOARD_TEST_BROWSER is `none`. `npm run test:browser` runs it';
+  const why = BROWSER && fs.existsSync(BROWSER)
+    ? (fs.existsSync(path.join(ROOT, 'dist', 'index.html')) ? null : 'the dashboard is not built: run `npx vite build` in dashboard/')
+    : `there is no browser${BROWSER ? ` at ${BROWSER}` : ''}: install Microsoft Edge, or name a Chromium in FLOWBOARD_TEST_BROWSER`;
+  if (why && process.env.CI) throw new Error(`NOT TESTED: ${why}`);
+  return why;
+}
+
+/** Ends a test that is nothing without a browser, if there is none. */
+function needBrowser(title) {
+  const why = noBrowser();
+  if (why) skipTest(title, why);
+}
+
+function skipTest(title, why) {
+  console.log(`# ${title}\n${LEFT_OUT ? '  skip -' : '⚠️  NOT TESTED:'} ${why}`);
+  process.exit(0);
+}
 
 function reporter(title) {
   let pass = 0, fail = 0;
@@ -52,7 +93,7 @@ function reporter(title) {
       missing.push(what);
       console.log(`  skip - ${what}`);
     },
-    skip(reason) { console.log(`# ${title}\n  skip - ${reason}`); process.exit(0); },
+    skip(reason) { skipTest(title, reason); },
     done() {
       if (fail === 0) console.log(`\n✅ ${title}: all ${pass} checks passed`);
       else { console.log(`\n❌ ${title}: ${fail} failed, ${pass} passed`); failures.forEach(f => console.log(`  - ${f}`)); }
@@ -62,11 +103,6 @@ function reporter(title) {
     get pass() { return pass; },
     get fail() { return fail; },
   };
-}
-
-/** True when the prerequisites (built dist + Edge) are present. */
-function browserAvailable() {
-  return fs.existsSync(EDGE) && fs.existsSync(path.join(ROOT, 'dist', 'index.html'));
 }
 
 // A server that fails ends, and that is noticed at once. So the limit only ends a run
@@ -123,7 +159,7 @@ function descendantsOf(pid) {
 
 function signalTree(pid, signal) {
   if (!pid) return;
-  // Kill descendants first.  Edge's crashpad/helper processes can otherwise
+  // Kill descendants first.  The browser's crashpad/helper processes can otherwise
   // become orphaned when the browser parent is force-killed after a hung CDP
   // close attempt.
   for (const child of descendantsOf(pid).reverse()) {
@@ -154,33 +190,33 @@ async function stopProcessTree(child, timeoutMs = CLEANUP_TIMEOUT_MS) {
 
 async function closeBrowser(browser, timeoutMs = CLEANUP_TIMEOUT_MS) {
   if (!browser) return;
-  const edgeProcess = typeof browser.process === 'function' ? browser.process() : null;
-  const edgePid = edgeProcess?.pid;
+  const browserProcess = typeof browser.process === 'function' ? browser.process() : null;
+  const browserPid = browserProcess?.pid;
   // Capture helpers before a normal close can orphan them; this list is only
-  // ever used for the Edge process created by this harness.
-  const trackedPids = edgePid ? [edgePid, ...descendantsOf(edgePid)] : [];
+  // ever used for the browser process created by this harness.
+  const trackedPids = browserPid ? [browserPid, ...descendantsOf(browserPid)] : [];
   let closed = false;
   try {
     await Promise.race([
       Promise.resolve().then(() => browser.close()).catch(() => null),
       new Promise((resolve) => setTimeout(resolve, timeoutMs)),
     ]);
-    closed = !isAlive(edgePid);
+    closed = !isAlive(browserPid);
   } catch {}
 
   if (!closed && typeof browser.disconnect === 'function') {
     try { browser.disconnect(); } catch {}
   }
-  if (!closed && edgePid) {
-    signalTree(edgePid, 'SIGTERM');
-    await waitForExit(edgePid, timeoutMs);
+  if (!closed && browserPid) {
+    signalTree(browserPid, 'SIGTERM');
+    await waitForExit(browserPid, timeoutMs);
   }
-  if (!closed && edgePid && isAlive(edgePid)) {
-    signalTree(edgePid, 'SIGKILL');
-    await waitForExit(edgePid, timeoutMs);
+  if (!closed && browserPid && isAlive(browserPid)) {
+    signalTree(browserPid, 'SIGKILL');
+    await waitForExit(browserPid, timeoutMs);
   }
   // Helpers may have re-parented while the browser was closing.  Reap the
-  // exact PIDs captured above so a successful test cannot leak Edge/crashpad.
+  // exact PIDs captured above so a successful test cannot leak browser/crashpad.
   for (const pid of trackedPids.reverse()) {
     if (isAlive(pid)) {
       try { process.kill(pid, 'SIGKILL'); } catch {}
@@ -192,13 +228,14 @@ async function closeBrowser(browser, timeoutMs = CLEANUP_TIMEOUT_MS) {
 /**
  * Boot a throwaway dashboard, hand a fn `{ api, page, base, ROOT }`, tear down.
  * If the browser prerequisites are missing, returns { skipped: true } without
- * running fn (the caller should reporter.skip()).
+ * running fn (the caller should reporter.skip()). In CI it throws, see noBrowser.
  *
  * @param {(ctx: {api, page, base, ROOT}) => Promise<void>} fn
  * @param {{ port?: number, viewport?: {width,height}, env?: Record<string,string> }} [opts]
  */
 async function withDashboard(fn, opts = {}) {
-  if (!browserAvailable()) return { skipped: true, reason: 'Edge or dist/ missing' };
+  const reason = noBrowser();
+  if (reason) return { skipped: true, reason };
   // A fixed default port here (T-496) broke ~10 tests whenever something else
   // locally happened to be listening on it — reserve a free one instead, but
   // still honor an explicit opts.port for callers that need a stable address.
@@ -236,7 +273,7 @@ async function withDashboard(fn, opts = {}) {
   try {
     await waitForServer(base, child);
     const puppeteer = require('puppeteer-core');
-    browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', args: ['--no-sandbox'] });
+    browser = await puppeteer.launch({ executablePath: BROWSER, headless: 'new', args: ['--no-sandbox'] });
     const page = await browser.newPage();
     await page.setViewport(opts.viewport || { width: 1400, height: 900 });
     await fn({ api, page, base, ROOT, restart });
@@ -261,10 +298,12 @@ module.exports = {
   openProjectList,
   withDashboard,
   reporter,
-  browserAvailable,
+  noBrowser,
+  needBrowser,
   closeBrowser,
   stopProcessTree,
   waitForServer,
-  EDGE,
+  BROWSER,
+  MOD,
   ROOT,
 };

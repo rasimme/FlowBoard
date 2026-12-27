@@ -10,11 +10,9 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
-const { closeBrowser, stopProcessTree } = require('./test-support/browser-harness.js');
+const { BROWSER, closeBrowser, needBrowser, stopProcessTree } = require('./test-support/browser-harness.js');
 
-const puppeteer = (() => {
-  try { return require('puppeteer-core'); } catch { return null; }
-})();
+const puppeteer = require('puppeteer-core');
 
 const r = (() => {
   let pass = 0;
@@ -31,11 +29,6 @@ const r = (() => {
         console.log(`  not ok - ${message}`);
       }
     },
-    skip(reason) {
-      console.log('# Dashboard Vite dev E2E (T-440)');
-      console.log(`  skip - ${reason}`);
-      process.exit(0);
-    },
     done() {
       if (fail === 0) console.log(`\n✅ Dashboard Vite dev E2E (T-440): all ${pass} checks passed`);
       else {
@@ -48,7 +41,6 @@ const r = (() => {
 })();
 
 const ROOT = path.resolve(__dirname);
-const EDGE = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 
 function getFreePort() {
   return new Promise((resolve, reject) => {
@@ -61,12 +53,13 @@ function getFreePort() {
   });
 }
 
-async function waitForHttp(url, child, timeoutMs = 10000) {
+// The limit only ends a run that hangs, see waitForServer in browser-harness.js.
+async function waitForHttp(url, child, timeoutMs = 120000) {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
     if (child.exitCode !== null) throw new Error(`process exited early (${child.exitCode})`);
     try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(300) });
+      const response = await fetch(url, { signal: AbortSignal.timeout(10000) });
       if (response.ok) return;
     } catch { /* startup race */ }
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -75,7 +68,7 @@ async function waitForHttp(url, child, timeoutMs = 10000) {
 }
 
 async function withViteDashboard(run) {
-  if (!fs.existsSync(EDGE) || !puppeteer) return { skipped: true, reason: 'Edge or puppeteer-core missing' };
+  needBrowser('Dashboard Vite dev E2E (T-440)');
 
   const apiPort = await getFreePort();
   const vitePort = await getFreePort();
@@ -115,7 +108,7 @@ async function withViteDashboard(run) {
     const viteBase = `http://127.0.0.1:${vitePort}`;
     await waitForHttp(`${apiBase}/api/health`, dashboard);
     await waitForHttp(viteBase, vite);
-    browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', args: ['--no-sandbox'] });
+    browser = await puppeteer.launch({ executablePath: BROWSER, headless: 'new', args: ['--no-sandbox'] });
     const page = await browser.newPage();
     await page.setViewport({ width: 1400, height: 900 });
     const processLogs = [];
@@ -284,7 +277,6 @@ async function main() {
     r.ok(!(await saysNoProjects()), 'Vite StrictMode API error never renders No projects');
   });
 
-  if (result?.skipped) r.skip(result.reason);
   r.done();
 }
 

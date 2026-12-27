@@ -30,7 +30,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { closeBrowser, reporter, withDashboard } = require('./test-support/browser-harness.js');
+const { closeBrowser, MOD, reporter, withDashboard } = require('./test-support/browser-harness.js');
 const { startListener } = require('./test-support/connection-listener.js');
 const { CONTROL_UI_HEADERS, bundleDir, close, pageHost } = require('./test-support/native-page.js');
 const { launchEdge, provesIsolation } = require('./test-support/prototype-browser.js');
@@ -408,7 +408,7 @@ async function links(root, name, address, listener) {
       await place.close();
     });
     await step(`${name}: a page of its own in a new tab has no origin, no storage and no connection`, async () => {
-      await select('new-tab', process.platform === 'darwin' ? 'Meta' : 'Control');
+      await select('new-tab', MOD);
       const title = async () => { const tab = await seen.popups[0]?.page(); return tab ? tab.title().catch(() => '') : ''; };
       const ran = await until(async () => /^ran/.test(await title()), 5000);
       await wait(1500);

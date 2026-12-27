@@ -12,12 +12,11 @@ const { spawn } = require('child_process');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
-const { closeBrowser, stopProcessTree, waitForServer } = require('./test-support/browser-harness.js');
+const { BROWSER, closeBrowser, needBrowser, stopProcessTree, waitForServer } = require('./test-support/browser-harness.js');
 const { reservePort } = require('./test-support/server-harness.js');
 
 const ROOT = __dirname;
 const PROJECT = 'shell-e2e';
-const EDGE = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 
 let pass = 0, fail = 0;
 const failures = [];
@@ -74,9 +73,9 @@ async function setSidebar(page, open) {
 }
 
 async function run() {
-  console.log('# Dashboard shell E2E (T-356-1)');
-  if (!fs.existsSync(EDGE)) { console.log('  skip - Edge not found'); return; }
-  if (!fs.existsSync(path.join(ROOT, 'dist', 'index.html'))) throw new Error('dist missing — run npx vite build first');
+  const title = 'Dashboard shell E2E (T-356-1)';
+  needBrowser(title);
+  console.log(`# ${title}`);
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-shell-'));
   fs.mkdirSync(path.join(tmp, 'workspace/projects'), { recursive: true });
@@ -108,7 +107,7 @@ async function run() {
     await fetchJson(base, 'PUT', '/api/status', { agentId: 'activity-probe', project: 'zzz-bbb', sessionKey: 'agent:activity-probe:main' });
 
     const puppeteer = require('puppeteer-core');
-    browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', args: ['--no-sandbox'] });
+    browser = await puppeteer.launch({ executablePath: BROWSER, headless: 'new', args: ['--no-sandbox'] });
     const page = await browser.newPage();
     await page.setViewport({ width: 1400, height: 900 });
     await page.goto(base + '/?agentId=shell-tester', { waitUntil: 'networkidle2' });

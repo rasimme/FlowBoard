@@ -25,12 +25,11 @@ const { spawn } = require('child_process');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
-const { closeBrowser, stopProcessTree } = require('./test-support/browser-harness.js');
+const { BROWSER, closeBrowser, needBrowser, stopProcessTree, waitForServer } = require('./test-support/browser-harness.js');
 
 const ROOT = __dirname;
 const DASHBOARD_PORT = 18824;
 const PROJECT = 'canvas-dblclick';
-const EDGE = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 
 let pass = 0;
 let fail = 0;
@@ -56,19 +55,6 @@ async function fetchJson(base, method, urlPath, body) {
   let json = null;
   try { json = await res.json(); } catch {}
   return { status: res.status, body: json };
-}
-
-async function waitForServer(base, child) {
-  const started = Date.now();
-  while (Date.now() - started < 10000) {
-    if (child.exitCode !== null) throw new Error(`dashboard exited early with ${child.exitCode}`);
-    try {
-      const res = await fetch(base + '/api/health', { signal: AbortSignal.timeout(300) });
-      if (res.ok) return;
-    } catch {}
-    await new Promise(r => setTimeout(r, 100));
-  }
-  throw new Error('dashboard did not become ready');
 }
 
 async function waitFor(fn, label, timeout = 8000) {
@@ -290,15 +276,9 @@ async function runPass(page, base, box, label) {
 }
 
 async function run() {
-  console.log('# Canvas double-click / edit-open robustness (T-345-6)');
-
-  if (!fs.existsSync(EDGE)) {
-    console.log('  skip - Microsoft Edge not found; dblclick test skipped');
-    return;
-  }
-  if (!fs.existsSync(path.join(ROOT, 'dist', 'index.html'))) {
-    throw new Error('dist/index.html missing — run `npx vite build` first');
-  }
+  const title = 'Canvas double-click / edit-open robustness (T-345-6)';
+  needBrowser(title);
+  console.log(`# ${title}`);
 
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-canvas-dblclick-'));
   const workspace = path.join(tempRoot, 'workspace');
@@ -336,7 +316,7 @@ async function run() {
 
     const puppeteer = require('puppeteer-core');
     browser = await puppeteer.launch({
-      executablePath: EDGE,
+      executablePath: BROWSER,
       headless: 'new',
       args: ['--no-sandbox', '--disable-dev-shm-usage', '--window-size=1280,900'],
     });

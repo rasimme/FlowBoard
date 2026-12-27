@@ -12,7 +12,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { withDashboard, reporter } = require('./test-support/browser-harness.js');
+const { MOD, reporter, withDashboard } = require('./test-support/browser-harness.js');
 
 process.exitCode = 1; // until the end is reached: a promise that never settles ends the process
 
@@ -64,9 +64,9 @@ async function main() {
       const type = async (text) => {
         await page.waitForSelector('.cm-content', WAIT);
         await page.click('.cm-content');
-        await page.keyboard.down('Meta');
-        await page.keyboard.press('ArrowDown');
-        await page.keyboard.up('Meta');
+        await page.keyboard.down(MOD);
+        await page.keyboard.press(MOD === 'Meta' ? 'ArrowDown' : 'End'); // to the end of the text
+        await page.keyboard.up(MOD);
         await page.keyboard.type(text);
         await has('.cm-content', text);
       };

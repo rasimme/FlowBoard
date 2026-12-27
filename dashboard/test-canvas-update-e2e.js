@@ -23,7 +23,7 @@
 //      fallback, pattern test-canvas-create-task-smoke.js) including the
 //      ADR-0016 PERSIST cleanup deleting the source note from the DB store.
 //
-// If Microsoft Edge is not installed, the UI part is skipped and the
+// Without a browser, the UI part is skipped and the
 // migration is run through the API instead, so the server-side path is still
 // covered on headless CI machines.
 
@@ -32,12 +32,11 @@ const jwt = require('jsonwebtoken');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
-const { closeBrowser, stopProcessTree } = require('./test-support/browser-harness.js');
+const { BROWSER, closeBrowser, noBrowser, stopProcessTree, waitForServer } = require('./test-support/browser-harness.js');
 const { createCredentialFixtures } = require('./test-support/credential-fixtures.js');
 
 const ROOT = __dirname;
 const DASHBOARD_PORT = 18818;
-const EDGE = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
 
 const P_NORMAL = 'cdm-e2e-normal';
 const P_EMPTY = 'cdm-e2e-empty';
@@ -73,19 +72,6 @@ async function fetchJson(base, method, urlPath, body) {
   let json = null;
   try { json = await res.json(); } catch {}
   return { status: res.status, body: json };
-}
-
-async function waitForServer(base, child) {
-  const started = Date.now();
-  while (Date.now() - started < 15000) {
-    if (child.exitCode !== null) throw new Error(`dashboard exited early with ${child.exitCode}`);
-    try {
-      const res = await fetch(base + '/api/health', { signal: AbortSignal.timeout(300) });
-      if (res.ok) return;
-    } catch {}
-    await new Promise(r => setTimeout(r, 100));
-  }
-  throw new Error('dashboard did not become ready');
 }
 
 async function waitFor(fn, label, timeout = 10000) {
@@ -171,10 +157,7 @@ async function clickButton(page, matcher) {
 async function run() {
   console.log('# Canvas update-path E2E (T-344-6)');
 
-  const browserAvailable = fs.existsSync(EDGE);
-  if (browserAvailable && !fs.existsSync(path.join(ROOT, 'dist', 'index.html'))) {
-    throw new Error('dist/index.html missing — run `npx vite build` first');
-  }
+  const without = noBrowser();
 
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-canvas-update-e2e-'));
   const workspace = path.join(tempRoot, 'workspace');
@@ -236,10 +219,10 @@ async function run() {
       'no fixture project is marked migrated before the run');
 
     // ── 3. UI: banner → modal → confirm → result (Edge headless) ────────────
-    if (browserAvailable) {
+    if (!without) {
       const puppeteer = require('puppeteer-core');
       browser = await puppeteer.launch({
-        executablePath: EDGE,
+        executablePath: BROWSER,
         headless: 'new',
         args: ['--no-sandbox', '--disable-dev-shm-usage', '--window-size=1280,900'],
       });
@@ -290,7 +273,7 @@ async function run() {
       ok(/Migration required|Updates required/.test(chipAfter),
         'header chip stays visible for the remaining (corrupt) project');
     } else {
-      console.log('  skip - Microsoft Edge not found; running migration via API instead of the UI');
+      console.log(`  skip - the UI: ${without}. Running the migration via API instead`);
       res = await fetchJson(base, 'POST', '/api/migrations/canvas/run', {});
       ok(res.status === 200 && res.body?.failed === 1, 'API migration run reports 1 failure');
     }

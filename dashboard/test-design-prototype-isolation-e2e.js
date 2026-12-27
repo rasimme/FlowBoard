@@ -9,8 +9,8 @@
  * around it. In the dashboard itself, in the page inside OpenClaw with the headers the
  * Control UI sends, and in a page like Telegram Web around the dashboard.
  *
- * Needs `npx vite build`, `npm run build:plugin` and a Microsoft Edge that enforces
- * `Connection-Allowlist`. It fails with one that does not: prototypes would not run there.
+ * Needs `npx vite build`, `npm run build:plugin` and a browser that enforces
+ * `Connection-Allowlist`, such as a current Microsoft Edge. It fails with one that does not: prototypes would not run there.
  *
  * Run: node test-design-prototype-isolation-e2e.js
  */
@@ -18,7 +18,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { closeBrowser, reporter, withDashboard } = require('./test-support/browser-harness.js');
+const { closeBrowser, MOD, reporter, withDashboard } = require('./test-support/browser-harness.js');
 const { startListener } = require('./test-support/connection-listener.js');
 const { startFront } = require('./test-support/front-proxy.js');
 const { CONTROL_UI_HEADERS, bundleDir, close, listen, pageHost } = require('./test-support/native-page.js');
@@ -69,9 +69,9 @@ async function surroundings(root, name, { board, gateway, frame }) {
 
 const waitOf = ({ name, run }) => (run.length > 1 ? 3000 : name.startsWith('rtc') ? 1500 : 600);
 const clicked = async (page, name, box) => {
-  if (name === 'click-link-new-tab' || name === 'click-unguarded-new-tab') await page.keyboard.down('Meta');
+  if (name === 'click-link-new-tab' || name === 'click-unguarded-new-tab') await page.keyboard.down(MOD);
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, name === 'click-link-middle' ? { button: 'middle' } : {});
-  await page.keyboard.up('Meta');
+  await page.keyboard.up(MOD);
   await wait(700);
 };
 const boxOf = async (context, selector) => (await context.$(selector)).boundingBox();
