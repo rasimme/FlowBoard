@@ -60,7 +60,7 @@ const OMISSION_REASONS = Object.freeze({
   NAME: 'its name or folder cannot be part of a bundle, or another file has the same name',
   SENSITIVE: 'it contains credential-like text',
   NO_ROOM: 'the bundle would become too large to import (72 MB)',
-  FILE_TYPE: 'only images, HTML prototypes and Markdown files are included',
+  FILE_TYPE: 'only images, Markdown files and the HTML prototypes in design/assets/ are included',
   NO_TOPIC: 'it belongs to no topic in this bundle',
   NOT_INTERPRETED: 'the text of this topic could not be interpreted, so images it refers to may be missing',
   NOT_IN_BUNDLE: 'the topic refers to it, but it is not in the bundle',

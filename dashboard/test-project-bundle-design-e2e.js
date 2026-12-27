@@ -60,7 +60,7 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-bundle-design-'));
     let dialog = await text('[data-bundle-state]');
     r.ok(/1\s*Design topics/.test(dialog) && /1\s*Topic images/.test(dialog), 'the export counts topics and images');
     const omitted = await text('[data-testid="bundle-design-omitted"]');
-    r.ok(/design\/gone\.png \(D-001\): the file is not there/.test(omitted) && /design\/draft\.html \(D-001\): only images and Markdown/.test(omitted), `it names what is missing, with the reason: ${JSON.stringify(omitted)}`);
+    r.ok(/design\/gone\.png \(D-001\): the file is not there/.test(omitted) && /design\/draft\.html \(D-001\): only images, Markdown files and the HTML prototypes in design\/assets\//.test(omitted), `it names what is missing, with the reason: ${JSON.stringify(omitted)}`);
     r.ok(dialog.includes('Results of design checks') && dialog.includes('Texts of earlier versions'), 'it says that results of checks and earlier texts are not included');
     r.ok(await fits(), 'long names do not make the dialog wider');
     await picture('export');
