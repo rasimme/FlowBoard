@@ -130,7 +130,7 @@ const drops = [...DROPS];
 
 /** Everything the walk needs in one project, and one without topics. */
 async function seed(api, projects, external) {
-  for (const name of ['library', 'empty', ...DROPS]) assert.equal((await api('POST', '/projects', { name })).status, 201);
+  for (const name of ['library', 'empty', 'other-case', 'a-file', ...DROPS]) assert.equal((await api('POST', '/projects', { name })).status, 201);
   assert.equal((await api('PUT', '/projects/library/overview', { version: 1, layout: 'grid', widgets: [{ id: 'q', type: 'quick-links', grid: { x: 0, y: 0, w: 4, h: 2 } }] })).status, 200);
   const topicsDir = path.join(projects, 'library/design');
   const write = (file, content) => {
@@ -475,7 +475,11 @@ async function walk(page, view, outside) {
         await d.has('.toast', `${name} uploaded to ${where}/`);
         await d.has('.file-preview-name', `${where}/${name}`);
         await d.has('.md-content', `From ${name}`);
+        await d.has('.file-preview-badge', name === 'D-001-loans.md' ? 'design topic' : 'context');
       }
+      // The same name again: it says why, and nothing is replaced.
+      await (await page.waitForSelector('.file-upload-area input[type="file"]', WAIT)).uploadFile(path.join(folder, 'D-001-loans.md'));
+      await d.has('.toast', 'D-001-loans.md was not uploaded: File already exists');
     } finally {
       fs.rmSync(folder, { recursive: true, force: true });
     }
@@ -827,6 +831,32 @@ async function troubles(page, topicsDir) {
     await d.topic('D-002');
     await d.click('[data-design-element="loan"] .design-link', 'opening hours');
     await d.has('.toast', 'design/opening-hours.md is not there any more');
+  });
+  await step('something else in the place of design/ is named, and topics in Design/ do not just disappear (T-543-21)', async () => {
+    const root = path.dirname(path.dirname(topicsDir));
+    fs.mkdirSync(path.join(root, 'other-case/Design'));
+    fs.writeFileSync(path.join(root, 'other-case/Design/D-001-loans.md'), '# Loans\n');
+    fs.writeFileSync(path.join(root, 'a-file/design'), 'x');
+    const same = fs.existsSync(path.join(root, 'other-case/design'));
+    await d.project('other-case');
+    await d.tab('ideas');
+    if (same) {
+      // Without being asked for: the list opens, although it has no topic.
+      await d.has('.design-view', '1 topic cannot be shown');
+      await d.has('.design-view', 'The folder Design/ of this project has to be called design/');
+      assert.equal(await page.$('.design-empty'), null);
+    } else console.log('  skip - Design/ and design/ are two folders on this volume');
+    await d.project('a-file');
+    await d.click('.design-switch button', 'Topics');
+    await d.has('.design-view', '"design" is a file in this project');
+    await d.tab('files');
+    const file = path.join(root, '..', 'D-007-x.md');
+    fs.writeFileSync(file, '# X\n');
+    await (await page.waitForSelector('.file-upload-area input[type="file"]', WAIT)).uploadFile(file);
+    await d.has('.toast', 'D-007-x.md was not uploaded: "design" is a file in this project');
+    await d.project('library');
+    await d.tab('ideas');
+    await page.waitForSelector('.design-card, .design-topic', WAIT);
   });
   await step('many topics, one with very many and very long entries', async () => {
     for (let i = 10; i < 70; i++) fs.writeFileSync(path.join(topicsDir, `D-0${i}-t.md`), `# Topic ${i}\n\nGoal ${i}.\n`);

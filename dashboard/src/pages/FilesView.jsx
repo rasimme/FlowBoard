@@ -31,6 +31,10 @@ function isEditablePath(filePath) {
 }
 
 const CATEGORY_LABELS = { always: 'always loaded', lazy: 'lazy loaded', optional: 'context' };
+const labelOf = (filePath, category) => {
+  if (topicOfFile(filePath)) return 'design topic';
+  return filePath.startsWith('design/') ? 'design' : CATEGORY_LABELS[category];
+};
 const LAST_OPENED_STORAGE_KEY = 'flowboard.files.lastOpenedByProject';
 const FILE_POLL_INTERVAL_MS = 15000;
 
@@ -365,7 +369,7 @@ function FilePreview({
           <span className="file-preview-size">{formatSize(fileData.size)}</span>
           {fileData.category && (
             <span className={`file-preview-badge ${fileData.category}`}>
-              {CATEGORY_LABELS[fileData.category]}
+              {labelOf(filePath, fileData.category)}
             </span>
           )}
         </div>
@@ -989,8 +993,8 @@ export default function FilesView() {
       });
       if (!isCurrentUpload()) return;
       if (!res.ok) {
-        const err = await res.text();
-        throw new Error(err);
+        const reason = (await res.json().catch(() => null))?.error;
+        throw Object.assign(new Error(reason || `HTTP ${res.status}`), { reason });
       }
       const uploaded = await res.json();
       if (!isCurrentUpload()) return;
@@ -1002,7 +1006,7 @@ export default function FilesView() {
     } catch (err) {
       if (!isCurrentUpload()) return;
       console.warn('[upload]', err);
-      window.showToast?.('Upload failed', 'error');
+      window.showToast?.(err.reason ? `${file.name} was not uploaded: ${err.reason}` : 'Upload failed', 'error');
     } finally {
       if (isCurrentUpload()) setUploading(false);
       fileTargetRuntime.finish(active);

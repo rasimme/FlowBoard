@@ -29,7 +29,7 @@ const SECTIONS = [
   { name: 'api-access',      file: 'tasks-api.md',        label: 'Task API — endpoints, task model, lifecycle' },
   { name: 'hzl',             file: 'hzl.md',              label: 'HZL backend — event store, lease semantics, multi-agent state' },
   { name: 'canvas',          file: 'canvas-and-notes.md', label: 'Canvas — ideas, spatial notes, promote-to-task' },
-  { name: 'files',           file: 'project-files.md',    label: 'Project file roles — PROJECT.md, SESSIONS.md, context/, specs/' },
+  { name: 'files',           file: 'project-files.md',    label: 'Project file roles — PROJECT.md, context/, design/, specs/' },
   { name: 'design',          file: 'design.md',           label: 'Design topics — what the result should be' },
   { name: 'specify',         file: 'specify-workflow.md', label: 'Specify workflow — spec generation lifecycle' },
   { name: 'agent-bridge',    file: 'agent-bridge.md',     label: 'Agent bridge — claim/checkpoint/complete, handoff, multi-agent' },
