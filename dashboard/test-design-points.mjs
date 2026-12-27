@@ -5,7 +5,7 @@
  * Run: node test-design-points.mjs
  */
 import assert from 'node:assert/strict'
-import { ageOf, chosenImages, imagesSentence, limitOf, pointsOf, reportedBy, topicsOf, waitingIn, waitingSentence } from './src/utils/designPoints.mjs'
+import { ageOf, chosenImages, imagesProblem, imagesSentence, limitOf, openedImages, pointsOf, reportedBy, topicsOf, waitingIn, waitingSentence } from './src/utils/designPoints.mjs'
 
 process.exitCode = 1 // until the end is reached
 
@@ -42,17 +42,38 @@ check('each image of the design gets the first usable screenshot, unless somebod
   const [point] = pointsOf(topic('D-001', 'Loans', { images: [{ path: 'a' }], deviations: [deviation(1, 'D-001', { screenshots })] })).deviations
   const paths = choice => chosenImages(point, choice).map(({ path }) => path)
   assert.deepEqual([paths(), paths({ a: 'a2' }), paths({ a: null }), paths({ a: null, c: null }), paths({ a: 'gone', b: 'b1' })], [['a1', 'c1'], ['a2', 'c1'], ['c1'], [], ['c1']])
-  assert.equal(imagesSentence(point), '“T a” and “T c” get the screenshots as their new images. Earlier versions keep the old ones.')
-  assert.equal(imagesSentence(point, { a: null }), '“T c” gets the screenshot as its new image. Earlier versions keep the old one.')
+  assert.equal(imagesSentence(point), '“T a” and “T c” get the screenshots as their new images. Earlier versions keep the old ones. “T b” keeps its image.')
+  assert.equal(imagesSentence(point, { a: null }), '“T c” gets the screenshot as its new image. Earlier versions keep the old one. “T a” and “T b” keep their images.')
   assert.equal(imagesSentence(point, { a: null, c: null }), 'Its images stay.')
-  // Every place that changes is named, each once, up to five.
+  // Places are counted, also those with the same title. Five titles are named.
   const at = (...places) => ({ ...point, deviation: { ...point.deviation, screenshots: [shot('a1', 'a', { places })] } })
-  assert.equal(imagesSentence(at('List', 'Loan', 'List')), '“List” and “Loan” get the screenshot as their new image. Earlier versions keep the old one.')
+  assert.equal(imagesSentence(at('List', 'Loan', 'List')), '“List” (2 places) and “Loan” get the screenshot as their new image. Earlier versions keep the old one.')
   assert.equal(imagesSentence(at('1', '2', '3', '4', '5', '', '7')), '“1”, “2”, “3”, “4”, “5” and 2 more places get the screenshot as their new image. Earlier versions keep the old one.')
+  assert.equal(imagesSentence(at('List', 'List')), '“List” (2 places) get the screenshot as their new image. Earlier versions keep the old one.')
+  assert.equal(imagesSentence(at('1', '1', '2', '3', '4', '5', '6', '6')), '“1” (2 places), “2”, “3”, “4”, “5” and 2 more places get the screenshot as their new image. Earlier versions keep the old one.')
   assert.equal(imagesSentence(at('')), '“Untitled” gets the screenshot as its new image. Earlier versions keep the old one.')
   assert.equal(point.hasImages, true)
   // Without a file there is no design to update, and an older server sends no screenshots.
   assert.deepEqual([chosenImages({ ...point, accept: false }), chosenImages(pointsOf(topic('D-001', 'Loans', { deviations: [deviation(1, 'D-001')] })).deviations[0])], [[], []])
+})
+check('what is chosen beforehand is settled when somebody opens a deviation: nothing takes its place by itself (T-543-23)', () => {
+  const shot = (path, of, usable = true) => ({ path, of, title: `T ${of}`, places: usable ? [`T ${of}`] : [], note: '', changed: false, usable })
+  const at = (...screenshots) => pointsOf(topic('D-001', 'Loans', { deviations: [deviation(1, 'D-001', { screenshots })] })).deviations[0]
+  const paths = (point, choice, opened) => chosenImages(point, choice, opened).map(({ path }) => path)
+  const opened = openedImages(at(shot('a1', 'a'), shot('a2', 'a')))
+  const lost = at(shot('a1', 'a', false), shot('a2', 'a'), shot('c1', 'c'))
+  const later = openedImages(lost, opened)
+  assert.deepEqual([paths(lost, {}, later), paths(lost, { a: 'a2' }, later), paths(lost, { a: null }, later)], [['a1', 'c1'], ['a2', 'c1'], ['c1']], 'it stays chosen, and only what is new is added')
+  // Opened again, one that cannot be taken is not chosen, and neither is another one for it, nor what was chosen of it.
+  assert.deepEqual([paths(lost), paths(lost, { a: 'a1' })], [['c1'], ['c1']])
+  assert.equal(imagesSentence(at(shot('a1', 'a', false), shot('a2', 'a'))), 'Its image stays.')
+})
+check('why the design cannot be updated with what is chosen, and what helps (T-543-23)', () => {
+  const image = (title, state, path = 'x/y.png') => ({ title, state, path })
+  assert.deepEqual(imagesProblem([image('List', 'ready')]), [])
+  assert.deepEqual(imagesProblem([image('List', 'failed'), image('Loan', 'loading')]).join(' '), 'The screenshot of “List” cannot be shown. Try again at the image, or take its mark away to update the design without it.')
+  assert.deepEqual(imagesProblem([image('A', 'replaced'), image(null, 'replaced')]).join(' '), 'The screenshots of “A” and y.png were replaced since the agent sent them. Try again at the images, or take their marks away to update the design without them.')
+  assert.deepEqual(imagesProblem([image('List', 'no-place')]).join(' '), 'The screenshot of “List” has no place in the design any more. Take its mark away to update the design without it.')
 })
 check('a question has what explains it, from the same answer as the revision it is answered with (T-543-22)', () => {
   const { needs: [full, bare] } = waitingIn({ topics: [topic('D-001', 'Members', { openQuestions: [

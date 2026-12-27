@@ -267,6 +267,11 @@ async function sending() {
         assert.deepEqual([done.task.status, (await deviation(done.question.id)).screenshots], ['review', []], status);
       }
       assert.equal((await add(id, [{ path: shot, of: LIST, note: 'x' }])).status, 400);
+      // The name stays taken for the upload too, also when the file is gone.
+      fs.rmSync(path.join(app.design, shot));
+      const upload409 = await app.api('POST', '/projects/p/design/D-001/assets', { filename: 'one-image.png', contentBase64: GREEN.toString('base64') });
+      assert.deepEqual([upload409.status, upload409.body.code, upload409.body.suggestion], [409, 'ASSET_EXISTS', 'one-image-2.png']);
+      assert.equal(await upload('one-image.png'), shot, 'but not for the image it stood for');
       fs.writeFileSync(path.join(app.design, shot), BLUE);
       assert.equal((await add(id, [{ path: shot, of: LIST, note: 'x' }])).status, 200, 'the image it stood for is welcome');
     });

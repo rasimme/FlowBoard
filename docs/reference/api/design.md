@@ -387,7 +387,7 @@ The stored name can differ from `filename`, with a notice: other characters than
 | `409` | `DESIGN_FOLDER_UNUSABLE` | As for [creating a topic](#post-apiprojectsnamedesign). |
 | `403` | `ASSET_NOT_WRITABLE` | The folder leads out of `design/`. |
 | `404` | `TOPIC_NOT_FOUND` | There is no such topic. |
-| `409` | `ASSET_EXISTS` | The name is taken; nothing is overwritten. `suggestion` is a free name. A name also stays taken while a version knows another image under it. |
+| `409` | `ASSET_EXISTS` | The name is taken; nothing is overwritten. `suggestion` is a free name. A name also stays taken while a version knows another image under it, or if another one was reported as a [screenshot](tasks.md#screenshots-of-a-deviation) under it. |
 | `413` | `ASSET_TOO_LARGE` | The image is over 5 MB. |
 | `415` | `ASSET_NOT_IMAGE` | The content is no PNG, JPEG or WebP image. |
 | `500` | `ASSET_WRITE_FAILED` | The disk refused. |

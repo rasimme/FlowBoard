@@ -15,7 +15,7 @@ import ChangesDialog from './ChangesDialog.jsx';
 import DiscussTopic from './DiscussTopic.jsx';
 import KeepPlace from './KeepPlace.jsx';
 import PlanTasks from './PlanTasks.jsx';
-import { DeviationPanels, LeftAnswers, useSettled } from './Points.jsx';
+import { DeviationPanels, LeftAnswers, useReread, useSettled } from './Points.jsx';
 import StateMark from './StateMark.jsx';
 import { ImageDialog } from './TopicImage.jsx';
 import TopicTasks from './TopicTasks.jsx';
@@ -167,6 +167,7 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
     settledIn.current = { question: 'Open questions', assumption: 'Assumptions' }[key.split(':')[0]] || 'none';
     reload();
   });
+  useReread(project, (id) => { if (id === topicId) reload(); });
   // Its buttons are gone with the next answer: the keyboard goes on in their section.
   useEffect(() => {
     if (!settledIn.current || document.activeElement !== document.body) return;

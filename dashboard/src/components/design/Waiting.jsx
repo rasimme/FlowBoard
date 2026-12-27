@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ChevronRight } from 'lucide-react';
 import { ageOf, waitingIn, waitingSentence } from '../../utils/designPoints.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
-import { LeftAnswers, OfTopic, PointDialog, useLeftAnswers, useSettled } from './Points.jsx';
+import { LeftAnswers, OfTopic, PointDialog, useLeftAnswers, useReread, useSettled } from './Points.jsx';
 
 const AT_FIRST = 5;
 const MORE = 100;
@@ -64,6 +64,7 @@ export default function Waiting({ project, waiting, onChanged, onOpenTopic, onOp
     settledHere.current = true;
     onChanged();
   });
+  useReread(project, onChanged);
   // Is somebody here with the keyboard, before this change is on screen?
   const isHere = Boolean(document.activeElement?.closest('.design-aside-part'));
   // The row of what was settled, here or elsewhere, is gone with the next answer, and the

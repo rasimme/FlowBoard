@@ -4008,6 +4008,7 @@ const designTopics = registerDesignRoutes(app, {
   taskReferences: hzlService.designReferenceQuestions,
   taskStandings: hzlService.designStandings,
   taskDeviations: hzlService.designDeviations.list,
+  screenshotChecksum: hzlService.designDeviations.checksumOf,
   // T-543-17: settling what waits for the user.
   answerTasks: {
     get: (project, id) => hzlService.getTask(project, id, { includeArchived: true }),

@@ -57,6 +57,7 @@ function versionNumber(value, name) {
  *   about the topics now, see `standings` of design-feedback.js
  * @param {(project: string) => object[]} [deps.taskDeviations] the deviations nobody
  *   has answered, see design-deviations.js
+ * @param {Function} [deps.screenshotChecksum] see design-images.js
  * @param {object} [deps.answerTasks] `tasks` of design-answers.js
  * @param {object} [deps.planTasks] `tasks` of design-plans.js
  * @param {(req: object) => object} [deps.principalOf] who confirms a plan
@@ -64,9 +65,9 @@ function versionNumber(value, name) {
  * @param {object} [deps.limits] overrides for tests, see design-reader.js and
  *   `settleMs` of design-images.js
  */
-function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile, getDb, taskReferences, taskStandings = () => new Map(), taskDeviations = () => [], answerTasks, planTasks, principalOf = () => null, planOptions, limits }) {
+function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile, getDb, taskReferences, taskStandings = () => new Map(), taskDeviations = () => [], screenshotChecksum, answerTasks, planTasks, principalOf = () => null, planOptions, limits }) {
   const versions = createDesignVersions({ getDb, taskReferences });
-  const images = createDesignImages({ resolveFile, versions, settleMs: limits?.settleMs });
+  const images = createDesignImages({ resolveFile, versions, screenshotChecksum, settleMs: limits?.settleMs });
   const reader = createDesignReader({ projectsDir, resolveFile, versions, images, limits });
   const writer = createDesignWriter({ projectsDir, resolveFile, reader, versions });
   const screenshots = createDesignScreenshots({ projectsDir, reader, versions, images, limits: limits?.screenshots });

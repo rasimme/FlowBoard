@@ -5,12 +5,12 @@ import MarkdownPreview from '../MarkdownPreview.jsx';
 import Modal from '../Modal.jsx';
 import ScrollArea from '../ScrollArea.jsx';
 import Textarea from '../Textarea.jsx';
-import { answerId, answerNewText, answerOf, askAgain, closeAnswer, dropAnswer, isOutdated, leftAnswers, onAnswers, onSettled, openAnswer, sendAnswer, showAnswer, startOver, typeAnswer, waitsForImages } from '../../utils/designAnswers.mjs';
-import { imagesSentence, limitOf, reportedBy, topicsOf } from '../../utils/designPoints.mjs';
+import { answerId, answerNewText, answerOf, askAgain, closeAnswer, dropAnswer, isOutdated, leftAnswers, onAnswers, onReread, onSettled, openAnswer, openImages, sendAnswer, showAnswer, startOver, typeAnswer } from '../../utils/designAnswers.mjs';
+import { imagesProblem, imagesSentence, limitOf, reportedBy, topicsOf } from '../../utils/designPoints.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
 import { copyText } from '../../utils/clipboard.js';
 import { showToast } from '../../utils/toast.js';
-import Comparisons, { NoScreenshot, useSeen } from './Comparison.jsx';
+import Comparisons, { NoScreenshot, useImages } from './Comparison.jsx';
 
 /** Which topic some points are about, said wherever one is shown outside its topic. */
 export function OfTopic({ points, onOpen, children }) {
@@ -30,6 +30,13 @@ export function useSettled(project, done) {
   const latest = useRef(done);
   latest.current = done;
   useEffect(() => onSettled((where, topic, key) => { if (where === project) latest.current(topic, key); }), [project]);
+}
+
+/** Calls `done(topic)` when a topic of `project` has to be read again, though nothing was settled. */
+export function useReread(project, done) {
+  const latest = useRef(done);
+  latest.current = done;
+  useEffect(() => onReread((where, topic) => { if (where === project) latest.current(topic); }), [project]);
 }
 
 // Whatever is typed becomes a decision, also a question back (T-543-22).
@@ -73,8 +80,9 @@ export function PointForm({ project, point, open = null, gone = false }) {
   const form = useAnswer(id);
   const { kind: chosen, text, open: unknown, sending, problem, images } = form;
   const waiting = Boolean(sending);
-  const taken = imagesSentence(useSeen(project, point), images);
-  const loading = useSyncExternalStore(onAnswers, () => waitsForImages(project, point));
+  const { chosen: screenshots, opened } = useImages(project, point);
+  const taken = imagesSentence(point, images, opened);
+  const waits = imagesProblem(screenshots);
   const outdated = !gone && !waiting && isOutdated(form, point);
   const kind = FIELDS[chosen] ? chosen : open;
   const fieldId = useId();
@@ -128,7 +136,7 @@ export function PointForm({ project, point, open = null, gone = false }) {
     <div className="design-point-form" data-point={point.key}>
       {(!kind || what === 'deviation' || what === 'assumption') && !(open && kind === open) && (
         <div className="design-actions" ref={actionsRef}>
-          {what === 'deviation' && accept && <Button {...outline} disabled={outline.disabled || loading} title="Enter what was built as a decision of this topic" onClick={() => direct('accept')}>{sending === 'accept' ? 'Saving…' : 'Update design'}</Button>}
+          {what === 'deviation' && accept && <Button {...outline} disabled={outline.disabled || waits.length > 0} title="Enter what was built as a decision of this topic" onClick={() => direct('accept')}>{sending === 'accept' ? 'Saving…' : 'Update design'}</Button>}
           {what === 'deviation' && reopen && <Button {...outline} aria-expanded={kind === 'reopen'} onClick={() => choose('reopen')}>{working ? 'Keep design' : 'Keep design, reopen task'}</Button>}
           {what === 'assumption' && <Button {...outline} onClick={() => direct('confirm')}>{sending === 'confirm' ? 'Saving…' : 'Confirm'}</Button>}
           {what === 'assumption' && <Button {...outline} aria-expanded={kind === 'decide'} onClick={() => choose('decide')}>Decide differently</Button>}
@@ -141,7 +149,7 @@ export function PointForm({ project, point, open = null, gone = false }) {
           {reopen && <li><strong>Keep design</strong>: {working ? 'whoever works on the task gets your reason.' : 'the task goes back to work with your reason.'}</li>}
         </ul>
       )}
-      {what === 'deviation' && accept && !gone && loading && <p className="design-hint" role="status">The screenshots are still loading. You can update the design once you see them, or take their marks away.</p>}
+      {what === 'deviation' && accept && !gone && waits.length > 0 && <p className={waits.length > 1 ? 'design-image-hint is-warn' : 'design-hint'} role="status" data-waits>{waits.join(' ')}</p>}
       {what === 'deviation' && limitOf(point) && <p className="design-hint">{limitOf(point)}</p>}
       {what === 'deviation' && reopen && working && <p className="design-hint">{deviation.task.sharesId ? 'The task' : deviation.task.id} is open again already.</p>}
       {problem && !gone && !(outdated && problem.type === 'changed') && (
@@ -188,6 +196,7 @@ export function PointForm({ project, point, open = null, gone = false }) {
 /** What an agent reported about its deviation: what can be seen first, then its text, line by line as it was sent. */
 export function Deviation({ project, point, gone, titled = true }) {
   const { deviation, about } = point;
+  useState(() => openImages(project, point)); // once, before anything of it is shown
   return (
     <>
       {titled && <h2>{about}</h2>}

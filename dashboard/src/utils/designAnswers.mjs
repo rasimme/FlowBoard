@@ -7,7 +7,7 @@
 // is sent again. It goes once FlowBoard says something about the entry itself.
 import { getCurrentProject, refreshTasks } from '../state/appStateBridge.mjs';
 import { draftOf, draftsOf, keepDraft, onOtherDrafts } from '../state/drafts.mjs';
-import { chosenImages } from './designPoints.mjs';
+import { chosenImages, openedImages } from './designPoints.mjs';
 import { requestJson } from './requestJson.mjs';
 import { showToast } from './toast.js';
 
@@ -20,28 +20,64 @@ const listeners = new Set();
 const settled = new Set();
 const shown = new Map(); // id -> how many forms show it now
 
-// T-543-23: only an image somebody has seen takes the place of one of the design. Project,
-// topic and path of a screenshot -> the checksum of what is on screen, null if it cannot be shown.
-const seen = new Map();
-const imageId = (project, topic, path) => JSON.stringify([project, topic, path]);
-/** A screenshot is on screen now, or cannot be: then `sha256` is null. */
-export function sawImage(project, topic, path, sha256) {
-  const id = imageId(project, topic, path);
-  if (seen.has(id) && seen.get(id) === sha256) return;
-  seen.set(id, sha256);
+let changes = 0; // counted, so that a component can tell that something is another way now
+function notify() {
+  changes += 1;
   listeners.forEach(listener => listener());
 }
-/** The point as somebody sees it: a screenshot that cannot be shown cannot be chosen. */
-export function asSeen(project, point) {
-  const { deviation, topic } = point;
-  if (!deviation?.screenshots?.some(({ path }) => seen.get(imageId(project, topic, path)) === null)) return point;
-  return { ...point, deviation: { ...deviation, screenshots: deviation.screenshots.map(shot => (seen.get(imageId(project, topic, shot.path)) === null ? { ...shot, usable: false } : shot)) } };
+export const answersChanged = () => changes;
+
+// T-543-23: only an image somebody has seen takes the place of one of the design.
+const opened = new Map(); // id -> what could be chosen when it was opened, see openedImages
+const onScreen = new Map(); // project, topic and path -> { sha256 } of what is on screen, or { wrong }
+const rounds = new Map(); // the same -> how often it was loaded again
+const rereads = new Set();
+const imageId = (project, topic, path) => JSON.stringify([project, topic, path]);
+
+/** A screenshot is on screen now: `{ sha256 }`, or cannot be taken: `{ wrong }`, `failed` or `replaced`. */
+export function sawImage(project, topic, path, now) {
+  onScreen.set(imageId(project, topic, path), now);
+  notify();
 }
-/** What is chosen, with the checksum of what was seen, undefined while it is not on screen yet. */
-const chosenNow = (project, point) => chosenImages(asSeen(project, point), answerOf(answerId(project, point)).images)
-  .map(({ of, path }) => ({ of, path, sha256: seen.get(imageId(project, point.topic, path)) }));
-/** Are there chosen screenshots nobody can have seen yet? */
-export const waitsForImages = (project, point) => chosenNow(project, point).some(({ sha256 }) => !sha256);
+export const roundOf = (project, topic, path) => rounds.get(imageId(project, topic, path)) || 0;
+/** Load an image again: until it is there, nobody has seen it. */
+function loadAgain(project, topic, path) {
+  const id = imageId(project, topic, path);
+  onScreen.delete(id);
+  rounds.set(id, (rounds.get(id) || 0) + 1);
+}
+/** Somebody wants to see an image again: what FlowBoard says about it is read again too. */
+export function tryImageAgain(project, topic, path) {
+  loadAgain(project, topic, path);
+  notify();
+  rereads.forEach(listener => listener(project, topic));
+}
+/** Hears `(project, topic)` when a topic has to be read again, though nothing was settled. */
+export function onReread(listener) {
+  rereads.add(listener);
+  return () => rereads.delete(listener);
+}
+/** Somebody opens a deviation: nothing from the last time counts but what they chose. */
+export function openImages(project, point) {
+  opened.delete(answerId(project, point));
+  for (const { path } of point.deviation.screenshots || []) onScreen.delete(imageId(project, point.topic, path));
+}
+/**
+ * The images of a deviation as they are now: `chosen` as chosenImages has it, each with its
+ * `state` (see imagesProblem) and the `sha256` of what was seen, and `opened`.
+ */
+export function imagesOf(project, point) {
+  const id = answerId(project, point);
+  const now = openedImages(point, opened.get(id));
+  opened.set(id, now);
+  const chosen = chosenImages(point, answerOf(id).images, now).map((image) => {
+    const { sha256, wrong } = onScreen.get(imageId(project, point.topic, image.path)) || {};
+    let state = wrong || (sha256 && image.usable ? 'ready' : 'loading');
+    if (!image.usable && !image.places.length) state = 'no-place';
+    return { ...image, sha256, state };
+  });
+  return { chosen, opened: now };
+}
 
 export const answerId = (project, { topic, key }) => `${project}/${topic}/${key}`;
 
@@ -86,12 +122,12 @@ function change(id, patch, about) {
   const known = draftOf(DRAFT, id);
   keepDraft(DRAFT, id, next.text || next.open.length
     ? { kind: next.kind, text: next.text, basis: next.basis, open: next.open, savedBefore: next.savedBefore, images: next.images, about: about ?? known?.about ?? null } : null);
-  listeners.forEach(listener => listener());
+  notify();
 }
 
 onOtherDrafts(() => {
   for (const [id, form] of forms) if (!form.sending) forms.delete(id);
-  listeners.forEach(listener => listener());
+  notify();
 });
 
 const aboutOf = ({ about, topic, topicTitle }) => ({ point: about.slice(0, 200), topic: topicTitle || topic });
@@ -207,6 +243,11 @@ async function send(project, point, request, { ask = false } = {}) {
   if (problem.type === 'gone' && !answerOf(id).text) showToast(`This was settled already in ${where}: ${about.point}`, 'info');
   // Whoever went elsewhere sees no form that says it.
   else if (!shown.get(id)) showToast(`${SAID[problem.type] || NOT_SAVED}, for ${where}: ${about.point}`, 'warn');
+  // One of the files is another one now: that is what has to be on screen.
+  if (body?.code === 'SCREENSHOT_NOT_USABLE') {
+    for (const { path } of request.images || []) loadAgain(project, point.topic, path);
+    notify();
+  }
   if (said.type === 'changed' || ['NOT_ENTERED', 'SCREENSHOT_NOT_USABLE'].includes(body?.code) || GONE.has(body?.code)) refresh();
   return false;
 }
@@ -221,8 +262,10 @@ export async function sendAnswer(project, point, kind) {
   if (WITH_TEXT.has(kind) && isOutdated(form, point)) return;
   const text = WITH_TEXT.has(kind) ? typed.trim() : undefined;
   if (sending || text === '') return;
-  const chosen = kind === 'accept' ? chosenNow(project, point) : [];
-  if (chosen.some(({ sha256 }) => !sha256)) return;
+  // Never without one that is chosen: it is taken, or somebody takes its mark away first.
+  const images = kind === 'accept' ? imagesOf(project, point).chosen : [];
+  if (images.some(({ state }) => state !== 'ready')) return;
+  const chosen = images.map(({ of, path, sha256 }) => ({ of, path, sha256 }));
   await send(project, point, open.find(request => request.kind === kind && request.text === text && inOrderAsSeen(request.images) === inOrderAsSeen(chosen))
     || { kind, target: point.target, text, expectedRevision: point.revision ?? undefined, ...(chosen.length ? { images: chosen } : {}) });
 }

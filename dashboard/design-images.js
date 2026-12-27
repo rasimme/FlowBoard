@@ -202,9 +202,11 @@ function acceptImage(contentBase64) {
  * @param {object} options
  * @param {Function} options.resolveFile the path guard of the file API
  * @param {object} options.versions from createDesignVersions
+ * @param {(project: string, topic: string, path: string) => string|null} [options.screenshotChecksum]
+ *   that of the image reported first as a screenshot under this name (T-543-23)
  * @param {number} [options.settleMs] for tests
  */
-function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
+function createDesignImages({ resolveFile, versions, screenshotChecksum = () => null, settleMs = SETTLE_MS }) {
   const { withDb, inTransaction, rows } = versions.database;
   const files = new Map();     // absolute path → { stamp, result, since, trusted }
   const reading = limiter(READING_AT_ONCE);
@@ -444,7 +446,10 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
       if (!safe?.ok) throw refusal(403, 'ASSET_NOT_WRITABLE', `${DESIGN_DIR}/${folder}/ does not lie in ${DESIGN_DIR}/ or cannot be written`);
       return safe.resolved;
     };
+    // The name of a screenshot stands for its image too, also when the file is gone.
+    const reported = name => { try { return screenshotChecksum(projectName, topicId, `${folder}/${name}`); } catch { return null; } };
     const taken = name => (known.has(`${folder}/${name}`) && known.get(`${folder}/${name}`).sha !== sha)
+      || (reported(name) ?? sha) !== sha
       || fs.lstatSync(target(name), { throwIfNoEntry: false }) !== undefined;
     const exists = name => {
       let number = 2;

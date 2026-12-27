@@ -46,6 +46,7 @@ const EXCLUDED = new Map([
   ['GET /api/projects/:name/rules/:section', 'agent context'],
   ['GET /api/projects/:name/tasks/:id/handoff', 'agent context'],
   ['POST /api/projects/:name/sessions', 'agent session log'],
+  ['POST /api/projects/:name/tasks/:id/deviation/screenshots', 'agents add screenshots of what they built; the dashboard only shows them'],
   ['PUT /api/projects/:name/specs/:taskId', 'agent spec update; the dashboard editor writes through the file API'],
   ['POST /api/projects/:name/heal', 'operator repair'],
   ['PUT /api/projects/:name/governance/mode', 'not used by the dashboard client'],
