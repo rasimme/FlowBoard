@@ -104,6 +104,12 @@ async function relationRows() {
   for (const [markdown, readAs, notice] of table) {
     await check(`${markdown} → ${readAs}; notice: ${notice}`, async () => {
       const { code: item, rest: how } = codeCell(markdown);
+      if (how === 'nested in an assumption') {
+        const { assumptions: [assumption], warnings } = await read(`# Probe\n\n## Screens\n\n### Loan\n\n- file: [a.png](a.png)\n\n## Assumptions\n\n- One.\n  ${item}\n`, { 'a.png': image });
+        assert.deepEqual([readAs, notice], ['relation of the assumption to `#loan`', 'no']);
+        assert.deepEqual([assumption.said, assumption.images.map(({ title }) => title), warnings], ['One.', ['Loan'], []]);
+        return;
+      }
       const variants = {
         '': [item, ''],
         'without such a topic': [item, ''],

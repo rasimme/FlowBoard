@@ -391,6 +391,15 @@ async function reaching(d, view, s, h, phone) {
       d.answer = null;
       await page.waitForFunction(() => !document.querySelector('[data-waits]'), WAIT);
       assert.deepEqual([await h.reach('Update design'), await h.reach('Keep design, reopen task')], ['yes', 'yes']);
+      // The buttons need more room without the screenshot, but not that of the box just pressed.
+      await page.evaluate(() => document.querySelector('.design-compare label').scrollIntoView({ block: 'nearest' }));
+      await page.click('.design-compare label');
+      await d.has('.design-foot', 'Update design without screenshot');
+      await d.frames();
+      assert.deepEqual(await page.evaluate(() => {
+        const [box, foot] = ['.design-compare label', '.design-foot'].map(selector => document.querySelector(selector).getBoundingClientRect());
+        return [box.bottom <= foot.top + 1, document.querySelector('.design-foot [data-kept]') !== null];
+      }), [true, true]);
       await d.click(`${DIALOG} button`, 'Keep design, reopen task');
       await d.frames();
       if (phone) await h.keyboard(KEYBOARD);

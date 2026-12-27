@@ -106,9 +106,31 @@ function usePlace(covered = 0) {
  */
 function Foot({ why, children }) {
   const [end, place] = usePlace();
+  const footRef = useRef(null);
+  // It can get higher by what somebody presses above it, and must not cover that.
+  useEffect(() => {
+    const foot = footRef.current;
+    const area = foot.closest('.design-points-inner');
+    if (!area) return undefined;
+    let height = foot.offsetHeight;
+    let pressed = null;
+    const press = ({ target }) => { pressed = { target: target.closest('label') || target, at: performance.now() }; }; // the box itself is hidden in its label
+    const observer = new ResizeObserver(() => {
+      const before = height;
+      height = foot.offsetHeight;
+      area.style.scrollPaddingBottom = `${height + 8}px`;
+      if (height > before && pressed && performance.now() - pressed.at < 1000 && !foot.contains(pressed.target)) pressed.target.scrollIntoView({ block: 'nearest' });
+    });
+    observer.observe(foot);
+    area.addEventListener('click', press, true);
+    return () => {
+      observer.disconnect();
+      area.removeEventListener('click', press, true);
+    };
+  }, []);
   return (
     <>
-      <div className={`design-foot${place === 'below' ? ' is-stuck' : ''}`}>
+      <div ref={footRef} className={`design-foot${place === 'below' ? ' is-stuck' : ''}`}>
         {why && <p className="design-foot-why">{why.text}. <button type="button" className="design-link" onClick={why.onClick}>{why.action}</button></p>}
         {children}
       </div>
@@ -200,6 +222,7 @@ export function PointForm({ project, point, open = null, gone = false, children 
   else if (kind && !problemType && !text.trim() && formPlace === 'below') hidden = { text: 'Nothing is written yet', action: kind === 'answer' ? 'Write an answer' : 'Write it', onClick: () => fieldRef.current.focus() };
   const footed = content => <Foot why={hidden}>{content}</Foot>;
   const why = what === 'deviation' && accept && !gone && waits.length > 0 && <p className={waits.length > 1 ? 'design-image-hint is-warn' : 'design-hint'} role="status" data-waits>{waits.join(' ')}</p>;
+  const kept = what === 'deviation' && !gone && said.kept && <p className="design-hint" data-kept>{said.kept}</p>;
   const buttons = (!kind || what === 'deviation' || what === 'assumption') && !(open && kind === open) && (
     <div className="design-actions" ref={actionsRef}>
       {what === 'deviation' && accept && <Button {...outline} disabled={outline.disabled || waits.length > 0} title="Enter what was built as a decision of this topic" onClick={() => direct('accept')}>{sending === 'accept' ? 'Saving…' : said.button}</Button>}
@@ -220,8 +243,7 @@ export function PointForm({ project, point, open = null, gone = false, children 
     <div ref={rootRef} tabIndex={-1} className="design-point-form" data-point={point.key}>
       {children && <div className={`design-point-about is-${what}`}>{children}</div>}
       {/* While a field is open its buttons are the ones that stay in sight. */}
-      {children && buttons && !kind ? footed(<>{buttons}{why}</>) : <>{buttons}{why}</>}
-      {what === 'deviation' && !gone && said.kept && <p className="design-hint" data-kept>{said.kept}</p>}
+      {children && buttons && !kind ? footed(<>{buttons}{why}{kept}</>) : <>{buttons}{why}{kept}</>}
       {what === 'deviation' && !gone && (
         <ul className="design-answers">
           {accept && <li><strong>Update design</strong>: what the task built becomes a decision in the topic, the rest of its text stays as it is for now.{said.taken && ` ${said.taken}`}</li>}
