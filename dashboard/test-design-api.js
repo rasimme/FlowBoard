@@ -3,7 +3,7 @@
 /**
  * T-543-2: GET /api/projects/:name/design[/:topicId] against an isolated
  * dashboard: which files are topics, broken and hostile files, paths that
- * leave context/, and that reading changes nothing.
+ * leave design/, and that reading changes nothing.
  *
  * Run: node test-design-api.js
  */
@@ -42,7 +42,7 @@ async function run({ api, base, projectsDir, cacheDbPath }) {
     const created = await api('POST', '/projects', { name });
     assert.ok(created.status < 300, `create ${name}: ${created.status}`);
     const dir = path.join(projectsDir, name);
-    fs.mkdirSync(path.join(dir, 'context'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'design'), { recursive: true });
     return dir;
   };
   const write = (dir, file, content) => {
@@ -64,24 +64,24 @@ async function run({ api, base, projectsDir, cacheDbPath }) {
   const files = await make('files');
   await check('a project without topics answers an empty list', async () => {
     assert.deepEqual(await list('files'), []);
-    fs.rmSync(path.join(files, 'context'), { recursive: true });
+    fs.rmSync(path.join(files, 'design'), { recursive: true });
     assert.deepEqual(await list('files'), []);
   });
-  const others = ['context/d-001-x.md', 'context/D-001.md', 'context/D-001-.md', 'context/D-002-x.markdown', 'context/D-003-x.MD',
-    'context/sub/D-004-x.md', 'specs/D-005-x.md', 'D-006-x.md', 'context/notes.md'];
+  const others = ['design/d-001-x.md', 'design/D-001.md', 'design/D-001-.md', 'design/D-002-x.markdown', 'design/D-003-x.MD',
+    'design/sub/D-004-x.md', 'specs/D-005-x.md', 'D-006-x.md', 'design/notes.md', 'context/D-011-x.md', 'design/assets/D-012-x.md'];
   for (const file of others) write(files, file, '# Not a topic\n\n![x](y)\n');
-  fs.mkdirSync(path.join(files, 'context/D-007-directory.md'));
-  write(files, 'context/D-002-two.md', '# Two\n\nSecond goal.\n\n## Open questions\n\n### Why?\n\n## Assumptions\n\n- Assumed.\n');
-  write(files, 'context/D-010-ten.md', '# Ten\n');
-  write(files, 'context/D-009-Über uns.md', 'No title.\n');
+  fs.mkdirSync(path.join(files, 'design/D-007-directory.md'));
+  write(files, 'design/D-002-two.md', '# Two\n\nSecond goal.\n\n## Open questions\n\n### Why?\n\n## Assumptions\n\n- Assumed.\n');
+  write(files, 'design/D-010-ten.md', '# Ten\n');
+  write(files, 'design/D-009-Über uns.md', 'No title.\n');
   const before = snapshot(files);
 
-  await check('only context/D-<number>-<name>.md is listed, by number, with these fields', async () => {
+  await check('only design/D-<number>-<name>.md is listed, by number, with these fields', async () => {
     const topics = await list('files');
     assert.deepEqual(topics.map(t => [t.id, t.title, t.file]), [
-      ['D-002', 'Two', 'context/D-002-two.md'],
-      ['D-009', 'Über uns', 'context/D-009-Über uns.md'],
-      ['D-010', 'Ten', 'context/D-010-ten.md'],
+      ['D-002', 'Two', 'design/D-002-two.md'],
+      ['D-009', 'Über uns', 'design/D-009-Über uns.md'],
+      ['D-010', 'Ten', 'design/D-010-ten.md'],
     ]);
     for (const topic of topics) assert.deepEqual(Object.keys(topic).sort(), LIST_KEYS);
     assert.equal(topics[0].goal, 'Second goal.');
@@ -105,28 +105,28 @@ async function run({ api, base, projectsDir, cacheDbPath }) {
   });
   await check('reading changes no file', () => assert.equal(snapshot(files), before));
   await check('a change on disk is read by the next request', async () => {
-    write(files, 'context/D-010-ten.md', '# Ten again\n');
+    write(files, 'design/D-010-ten.md', '# Ten again\n');
     assert.equal((await get('files', 'D-010')).title, 'Ten again');
-    fs.rmSync(path.join(files, 'context/D-010-ten.md'));
+    fs.rmSync(path.join(files, 'design/D-010-ten.md'));
     assert.equal((await api('GET', '/projects/files/design/D-010')).status, 404);
   });
 
   console.log('# 2. numbers');
   const numbers = await make('numbers');
-  write(numbers, 'context/D-004-a.md', '# Lower\n');
-  write(numbers, 'context/D-004-Z.md', '# Upper\n');
+  write(numbers, 'design/D-004-a.md', '# Lower\n');
+  write(numbers, 'design/D-004-Z.md', '# Upper\n');
   // U+FF21 comes before U+1F600 by code point, after it by UTF-16 code unit.
-  write(numbers, 'context/D-005-\u{1F600}.md', '# Face\n');
-  write(numbers, 'context/D-005-\uFF21.md', '# Wide\n');
-  write(numbers, 'context/D-7-short.md', '# Short\n');
-  write(numbers, 'context/D-0008-long.md', '# Long\n');
-  write(numbers, 'context/D-1000-big.md', '# Big\n\n## Parts\n\n### A\n\n- uses: [B](D-07#b)\n');
+  write(numbers, 'design/D-005-\u{1F600}.md', '# Face\n');
+  write(numbers, 'design/D-005-\uFF21.md', '# Wide\n');
+  write(numbers, 'design/D-7-short.md', '# Short\n');
+  write(numbers, 'design/D-0008-long.md', '# Long\n');
+  write(numbers, 'design/D-1000-big.md', '# Big\n\n## Parts\n\n### A\n\n- uses: [B](D-07#b)\n');
   await check('of two files with one number the first name counts, the other is only named', async () => {
     const topics = await list('numbers');
     assert.deepEqual(topics.map(t => [t.id, t.title]), [
       ['D-004', 'Upper'], ['D-005', 'Wide'], ['D-007', 'Short'], ['D-008', 'Long'], ['D-1000', 'Big'],
     ]);
-    assert.ok(has(topics[0].warnings, /D-004 is also used by "context\/D-004-a\.md"/));
+    assert.ok(has(topics[0].warnings, /D-004 is also used by "design\/D-004-a\.md"/));
     assert.ok(has(topics[1].warnings, /D-005 is also used by/));
     assert.ok(!JSON.stringify(topics).includes('Lower'));
     assert.equal((await get('numbers', 'D-004')).title, 'Upper');
@@ -140,22 +140,22 @@ async function run({ api, base, projectsDir, cacheDbPath }) {
   console.log('# 3. mistakes lead to notices, the text is delivered');
   const broken = await make('broken');
   const messy = ['# Messy', '', '## Parts', '', '### Same', '', '### Same', '',
-    '- uses: [Nothing](#nothing)', '- file: [Gone](design-assets/D-001/gone.png)', '- see [Draft](D-002-other.md)', '',
+    '- uses: [Nothing](#nothing)', '- file: [Gone](assets/D-001/gone.png)', '- see [Draft](D-002-other.md)', '',
     '## Wishes', '', '### Wish', '', '![pasted](x.png)', ''].join('\n');
-  write(broken, 'context/D-001-messy.md', messy);
-  write(broken, 'context/D-002-other.md', '# Other\n');
+  write(broken, 'design/D-001-messy.md', messy);
+  write(broken, 'design/D-002-other.md', '# Other\n');
   await check('duplicate headings, broken links, unknown sections and pasted images are named with their line', async () => {
     const topic = await get('broken', 'D-001');
     assert.equal(topic.content, messy);
     assert.deepEqual(topic.elements.map(e => [e.id, e.kind]), [['same', 'part'], ['same-1', 'part'], ['wish', 'other']]);
     for (const expected of [/^Line 7: The id of the element "Same" was taken, it is "same-1"/, /^Line 9: .*"#nothing" leads to no element/,
-      /^Line 10: The referenced file "design-assets\/D-001\/gone\.png" does not exist/, /^Line 11: .*names the file of a topic; link it as D-002#element/,
+      /^Line 10: The referenced file "assets\/D-001\/gone\.png" does not exist/, /^Line 11: .*names the file of a topic; link it as D-002#element/,
       /^Line 13: Unknown section "Wishes"/, /^Line 17: An image written as/]) assert.ok(has(topic.warnings, expected), `${expected}: ${topic.warnings.join(' | ')}`);
     assert.equal(topic.warnings.length, 6, topic.warnings.join(' | '));
     assert.deepEqual((await list('broken'))[0].warnings, topic.warnings);
   });
   await check('notices are bounded and quote topic text safely', async () => {
-    write(broken, 'context/D-003-loud.md', `# Loud\n\n## ${'x'.repeat(500)}\u202e\u0007\n\n## Parts\n\n### A\n\n${'- to: [x](#no)\n'.repeat(500)}`);
+    write(broken, 'design/D-003-loud.md', `# Loud\n\n## ${'x'.repeat(500)}\u202e\u0007\n\n## Parts\n\n### A\n\n${'- to: [x](#no)\n'.repeat(500)}`);
     const { warnings } = await get('broken', 'D-003');
     assert.equal(warnings.length, 101);
     assert.equal(warnings[100], '401 more notices are not listed.');
@@ -164,17 +164,17 @@ async function run({ api, base, projectsDir, cacheDbPath }) {
 
   console.log('# 4. files that cannot be read as usual');
   const odd = await make('odd');
-  write(odd, 'context/D-001-empty.md', '');
-  write(odd, 'context/D-002-blank.md', ' \n\n');
-  write(odd, 'context/D-003-bytes.md', Buffer.concat([Buffer.from('# Bytes '), Buffer.from([0xff, 0xfe, 0xc3]), Buffer.from('\n')]));
-  write(odd, 'context/D-004-bom.md', '\uFEFF# Marked\n\nGoal.\n');
-  write(odd, 'context/D-005-binary.md', Buffer.from([0x89, 0x50, 0, 0, 0x1a, 0]));
+  write(odd, 'design/D-001-empty.md', '');
+  write(odd, 'design/D-002-blank.md', ' \n\n');
+  write(odd, 'design/D-003-bytes.md', Buffer.concat([Buffer.from('# Bytes '), Buffer.from([0xff, 0xfe, 0xc3]), Buffer.from('\n')]));
+  write(odd, 'design/D-004-bom.md', '\uFEFF# Marked\n\nGoal.\n');
+  write(odd, 'design/D-005-binary.md', Buffer.from([0x89, 0x50, 0, 0, 0x1a, 0]));
   const filler = size => `# Large\n\n${'A sentence of the large topic.\n\n'.repeat(Math.ceil(size / 32))}`.slice(0, size);
-  write(odd, 'context/D-006-five.md', filler(5 * 1024 * 1024));
-  write(odd, 'context/D-007-over.md', filler(5 * 1024 * 1024 + 1));
-  write(odd, 'context/D-008-locked.md', '# Locked\n');
-  fs.chmodSync(path.join(odd, 'context/D-008-locked.md'), 0o000);
-  write(odd, 'context/D-009-links.md', '# Links\n\n## Parts\n\n### A\n\n- on: [x](D-006#y)\n');
+  write(odd, 'design/D-006-five.md', filler(5 * 1024 * 1024));
+  write(odd, 'design/D-007-over.md', filler(5 * 1024 * 1024 + 1));
+  write(odd, 'design/D-008-locked.md', '# Locked\n');
+  fs.chmodSync(path.join(odd, 'design/D-008-locked.md'), 0o000);
+  write(odd, 'design/D-009-links.md', '# Links\n\n## Parts\n\n### A\n\n- on: [x](D-006#y)\n');
   await check('every one of them is listed', async () => {
     assert.equal((await list('odd')).length, 9);
   });
@@ -222,30 +222,30 @@ async function run({ api, base, projectsDir, cacheDbPath }) {
     assert.ok(has(topic.warnings, /cannot be read/));
   });
 
-  console.log('# 5. paths stay in context/');
+  console.log('# 5. paths stay in design/');
   const paths = await make('paths');
   const outsideDir = path.join(path.dirname(projectsDir), 'outside');
   write(outsideDir, 'secret.md', `# ${SECRET}\n`);
   write(outsideDir, 'D-001-linked-dir.md', `# ${SECRET}\n`);
   write(paths, 'specs/T-001.md', `# ${SECRET}\n`);
   write(paths, 'PROJECT.md', `# ${SECRET}\n`);
-  write(paths, 'context/real.md', '# Through a link\n');
-  fs.symlinkSync(path.join(outsideDir, 'secret.md'), path.join(paths, 'context/D-001-out.md'));
-  fs.symlinkSync('../specs/T-001.md', path.join(paths, 'context/D-002-spec.md'));
-  fs.symlinkSync('real.md', path.join(paths, 'context/D-003-inside.md'));
-  fs.symlinkSync('nowhere.md', path.join(paths, 'context/D-004-dangling.md'));
-  fs.symlinkSync(outsideDir, path.join(paths, 'context/D-005-directory.md'));
-  fs.symlinkSync(outsideDir, path.join(paths, 'context/away'));
+  write(paths, 'design/real.md', '# Through a link\n');
+  fs.symlinkSync(path.join(outsideDir, 'secret.md'), path.join(paths, 'design/D-001-out.md'));
+  fs.symlinkSync('../specs/T-001.md', path.join(paths, 'design/D-002-spec.md'));
+  fs.symlinkSync('real.md', path.join(paths, 'design/D-003-inside.md'));
+  fs.symlinkSync('nowhere.md', path.join(paths, 'design/D-004-dangling.md'));
+  fs.symlinkSync(outsideDir, path.join(paths, 'design/D-005-directory.md'));
+  fs.symlinkSync(outsideDir, path.join(paths, 'design/away'));
   const references = ['away/secret.md', '../PROJECT.md', '%2e%2e/PROJECT.md', '..%2FPROJECT.md', '/etc/hosts', 'a%00b',
-    'x'.repeat(5000), 'a%5Cb.png', 'sub/../../context/real.md', 'real.md#part', 'no%20such.png', 'real.md'];
-  write(paths, 'context/D-006-refs.md', `# Refs\n\n## Parts\n\n### A\n\n${references.map(r => `- file: [x](${r})`).join('\n')}\n`);
-  await check('a topic file that leads out of context/ is listed without its text', async () => {
+    'x'.repeat(5000), 'a%5Cb.png', 'sub/../../design/real.md', 'real.md#part', 'no%20such.png', 'real.md'];
+  write(paths, 'design/D-006-refs.md', `# Refs\n\n## Parts\n\n### A\n\n${references.map(r => `- file: [x](${r})`).join('\n')}\n`);
+  await check('a topic file that leads out of design/ is listed without its text', async () => {
     const topics = await list('paths');
     assert.deepEqual(topics.map(t => t.id), ['D-001', 'D-002', 'D-003', 'D-004', 'D-006']);
     for (const id of ['D-001', 'D-002']) {
       const topic = await get('paths', id);
       assert.deepEqual([topic.content, topic.revision], ['', null]);
-      assert.ok(has(topic.warnings, /does not lie in context\/ and is not read/), topic.warnings.join(' | '));
+      assert.ok(has(topic.warnings, /does not lie in design\/ and is not read/), topic.warnings.join(' | '));
     }
     assert.ok(has((await get('paths', 'D-004')).warnings, /cannot be read/));
     assert.equal((await get('paths', 'D-003')).title, 'Through a link');
@@ -255,55 +255,55 @@ async function run({ api, base, projectsDir, cacheDbPath }) {
     const topic = await get('paths', 'D-006');
     assert.equal(topic.elements[0].references.length, references.length);
     const line = index => topic.warnings.filter(w => w.startsWith(`Line ${7 + index}: `));
-    for (let i = 0; i < 6; i++) assert.ok(has(line(i), /leads outside context\/|does not exist/), `${references[i]}: ${line(i)}`);
-    for (let i = 0; i < 5; i++) assert.ok(has(line(i), /leads outside context\//), `${references[i]}: ${line(i)}`);
+    for (let i = 0; i < 6; i++) assert.ok(has(line(i), /leads outside design\/|does not exist/), `${references[i]}: ${line(i)}`);
+    for (let i = 0; i < 5; i++) assert.ok(has(line(i), /leads outside design\//), `${references[i]}: ${line(i)}`);
     for (const i of [6, 7, 10]) assert.equal(line(i).length, 1, references[i].slice(0, 20));
     for (const i of [8, 9, 11]) assert.deepEqual(line(i), [], references[i]);
     assert.deepEqual(topic.elements[0].references[8], { label: 'file', name: 'x', path: 'real.md', kind: 'file' });
     assert.deepEqual(topic.elements[0].references[10], { label: 'file', name: 'x', path: 'no such.png', kind: 'image' });
     assert.ok(!JSON.stringify(topic).includes(SECRET));
   });
-  await check('a context/ that is a link elsewhere holds no topics', async () => {
+  await check('a design/ that is a link elsewhere holds no topics', async () => {
     const elsewhere = await make('elsewhere');
-    fs.rmSync(path.join(elsewhere, 'context'), { recursive: true });
-    fs.symlinkSync(outsideDir, path.join(elsewhere, 'context'));
+    fs.rmSync(path.join(elsewhere, 'design'), { recursive: true });
+    fs.symlinkSync(outsideDir, path.join(elsewhere, 'design'));
     assert.deepEqual(await list('elsewhere'), []);
     assert.equal((await api('GET', '/projects/elsewhere/design/D-001')).status, 404);
   });
 
-  console.log('# 6. what is at the end of a way out of context/ makes no difference');
+  console.log('# 6. what is at the end of a way out of design/ makes no difference');
   const ways = await make('ways');
-  fs.symlinkSync(outsideDir, path.join(ways, 'context/away'));
-  fs.symlinkSync(path.join(outsideDir, 'secret.md'), path.join(ways, 'context/there.md'));
-  fs.symlinkSync(path.join(outsideDir, 'gone.md'), path.join(ways, 'context/gone.md'));
-  fs.symlinkSync('../../outside', path.join(ways, 'context/relative'));
-  fs.symlinkSync('away', path.join(ways, 'context/twice'));
-  fs.symlinkSync('loop', path.join(ways, 'context/loop'));
+  fs.symlinkSync(outsideDir, path.join(ways, 'design/away'));
+  fs.symlinkSync(path.join(outsideDir, 'secret.md'), path.join(ways, 'design/there.md'));
+  fs.symlinkSync(path.join(outsideDir, 'gone.md'), path.join(ways, 'design/gone.md'));
+  fs.symlinkSync('../../outside', path.join(ways, 'design/relative'));
+  fs.symlinkSync('away', path.join(ways, 'design/twice'));
+  fs.symlinkSync('loop', path.join(ways, 'design/loop'));
   // Through a folder that is not there, and back out: judged by where it points.
-  fs.symlinkSync('nope/../../../../outside/secret.md', path.join(ways, 'context/round'));
-  fs.symlinkSync('nope/../../../../outside/gone.md', path.join(ways, 'context/round-gone'));
+  fs.symlinkSync('nope/../../../../outside/secret.md', path.join(ways, 'design/round'));
+  fs.symlinkSync('nope/../../../../outside/gone.md', path.join(ways, 'design/round-gone'));
   const pairs = [['away/secret.md', 'away/gone.md'], ['there.md', 'gone.md'], ['relative/secret.md', 'relative/no/gone.md'],
     ['twice/secret.md', 'twice/gone.md'], ['loop', 'loop/gone.md'], ['../PROJECT.md', '../gone.md'], ['round', 'round-gone']];
   write(ways, 'PROJECT.md', 'x\n');
-  write(ways, 'context/D-001-refs.md', `# Refs\n\n## Parts\n\n### A\n\n${pairs.flat().map(r => `- file: [x](${r})`).join('\n')}\n`);
-  fs.symlinkSync(path.join(outsideDir, 'secret.md'), path.join(ways, 'context/D-002-there.md'));
-  fs.symlinkSync(path.join(outsideDir, 'gone.md'), path.join(ways, 'context/D-003-gone.md'));
-  await check('references out of context/ get one notice, whether there is something or not', async () => {
+  write(ways, 'design/D-001-refs.md', `# Refs\n\n## Parts\n\n### A\n\n${pairs.flat().map(r => `- file: [x](${r})`).join('\n')}\n`);
+  fs.symlinkSync(path.join(outsideDir, 'secret.md'), path.join(ways, 'design/D-002-there.md'));
+  fs.symlinkSync(path.join(outsideDir, 'gone.md'), path.join(ways, 'design/D-003-gone.md'));
+  await check('references out of design/ get one notice, whether there is something or not', async () => {
     const { warnings } = await get('ways', 'D-001');
     assert.equal(warnings.length, pairs.length * 2, warnings.join(' | '));
-    for (const warning of warnings) assert.match(warning, /leads outside context\/\.$/);
+    for (const warning of warnings) assert.match(warning, /leads outside design\/\.$/);
   });
   await check('and so does a topic file', async () => {
     const [there, gone] = [await get('ways', 'D-002'), await get('ways', 'D-003')];
-    assert.deepEqual(there.warnings.filter(w => /context/.test(w)), ['The file does not lie in context/ and is not read.']);
+    assert.deepEqual(there.warnings.filter(w => /design/.test(w)), ['The file does not lie in design/ and is not read.']);
     assert.deepEqual(gone.warnings, there.warnings);
   });
   await check('a link to a pipe is not opened', async () => {
     if (process.platform === 'win32') return;
     const pipes = await make('pipes');
-    const pipe = path.join(pipes, 'context/pipe');
+    const pipe = path.join(pipes, 'design/pipe');
     execFileSync('mkfifo', [pipe]);
-    fs.symlinkSync('pipe', path.join(pipes, 'context/D-001-pipe.md'));
+    fs.symlinkSync('pipe', path.join(pipes, 'design/D-001-pipe.md'));
     let answer;
     try {
       answer = await (await fetch(`${base}/api/projects/pipes/design/D-001`, { signal: AbortSignal.timeout(5000) })).json();
@@ -335,7 +335,7 @@ async function run({ api, base, projectsDir, cacheDbPath }) {
     db.prepare(`INSERT INTO flowboard_project_imports (import_id, target_name, bundle_digest, state, progress, error_code, created_at, updated_at)
       VALUES ('t5432', 'numbers', 'x', 'validating', '{}', NULL, ?, ?)`).run(now, now);
     db.close();
-    assert.equal((await api('GET', '/projects/numbers/files/context/D-004-a.md')).status, 404);
+    assert.equal((await api('GET', '/projects/numbers/files/design/D-004-a.md')).status, 404);
     for (const url of ['/projects/numbers/design', '/projects/numbers/design/D-004']) {
       assert.equal((await api('GET', url)).status, 404, url);
     }

@@ -97,7 +97,7 @@ export const ALLOW_RULES = Object.freeze([
   ['POST', '/api/projects/import/preview'],
   ['PUT', P],
   ['DELETE', P],
-  ['POST', `${P}/(?:restore|export|tasks|files/context|overview/ops)`],
+  ['POST', `${P}/(?:restore|export|tasks|files/(?:context|design)|overview/ops)`],
   ['POST', `${P}/specs/${SEG}`],
   ['POST', `${P}/design`],
   ['POST', `${P}/design/${SEG}/(?:answers|assets|plans)`],

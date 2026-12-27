@@ -135,11 +135,11 @@ async function numbers() {
     await check('a new topic takes a number above files, versions and references', async () => {
       const create = async () => (await app.api('POST', '', { title: 'New' })).body.id;
       app.write('D-0005-spelled.md', '# Five\n');
-      fs.mkdirSync(path.join(app.context, 'D-006-directory.md'));
+      fs.mkdirSync(path.join(app.topicsDir, 'D-006-directory.md'));
       assert.equal(await create(), 'D-007');
       refers.topicIds = ['D-002', 'D-011', 'not a topic'];
       assert.equal(await create(), 'D-012');
-      fs.rmSync(path.join(app.context, 'D-012-new.md'));
+      fs.rmSync(path.join(app.topicsDir, 'D-012-new.md'));
       refers.topicIds = [];
       assert.equal(await create(), 'D-013', 'a deleted topic keeps its number');
       app.write('D-99999999999999999999-far.md', '# Far\n');
@@ -182,8 +182,8 @@ async function outages() {
           assert.deepEqual([answer.status, answer.body.code], [503, 'VERSIONS_UNAVAILABLE'], method);
         }
       });
-      assert.equal(fs.readFileSync(path.join(app.context, 'D-001-a.md'), 'utf8'), 'one\n');
-      assert.equal(fs.readdirSync(app.context).length, 20);
+      assert.equal(fs.readFileSync(path.join(app.topicsDir, 'D-001-a.md'), 'utf8'), 'one\n');
+      assert.equal(fs.readdirSync(app.topicsDir).length, 20);
     });
     await check('once it is free again, the next read records what was missed', async () => {
       await new Promise(resolve => setTimeout(resolve, 2100));
@@ -216,10 +216,10 @@ async function gone() {
   await withDesignApp(async app => {
     app.write('D-001-old-name.md', '# Old\n\n## Parts\n\n### Tool\n');
     await versionOf(app);
-    fs.renameSync(path.join(app.context, 'D-001-old-name.md'), path.join(app.context, 'D-001-new-name.md'));
+    fs.renameSync(path.join(app.topicsDir, 'D-001-old-name.md'), path.join(app.topicsDir, 'D-001-new-name.md'));
     await check('a renamed file keeps its versions', async () => {
       const topic = await get(app, '/D-001');
-      assert.deepEqual([topic.version, topic.file], [1, 'context/D-001-new-name.md']);
+      assert.deepEqual([topic.version, topic.file], [1, 'design/D-001-new-name.md']);
       app.write('D-001-new-name.md', '# New\n');
       assert.equal(await versionOf(app), 2);
       const old = await get(app, '/D-1?version=1');
@@ -227,7 +227,7 @@ async function gone() {
       assert.equal(old.content, '# Old\n\n## Parts\n\n### Tool\n');
     });
     await check('a deleted one too, and the answer says so', async () => {
-      fs.rmSync(path.join(app.context, 'D-001-new-name.md'));
+      fs.rmSync(path.join(app.topicsDir, 'D-001-new-name.md'));
       const answer = await app.api('GET', '/D-001');
       assert.deepEqual([answer.status, answer.body.code, answer.body.version], [404, 'TOPIC_NOT_FOUND', 2]);
       const old = await get(app, '/D-001?version=2');

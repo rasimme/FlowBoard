@@ -50,7 +50,7 @@ async function withProject(fn) {
       };
       const app = {
         ...server, ok, tasks,
-        file: path.join(projectsDir, 'p', 'context', 'D-001-loans.md'),
+        file: path.join(projectsDir, 'p', 'design', 'D-001-loans.md'),
         topic: (id, query = '') => ok('GET', `/projects/p/design/${id}${query}`),
         create: async (title, more = {}) => (await ok('POST', tasks, { title, status: 'open', ...more })).task,
         put: async (id, body) => (await ok('PUT', `${tasks}/${id}`, body)).task,
@@ -188,8 +188,8 @@ async function everyWay() {
   console.log('# 2. every way that delivers an assignment');
   await withProject(async app => {
     const { create, put, design, claim, start, json, markdown, act, ok, tasks, follow } = app;
-    const image = 'design-assets/D-001/list one.png';
-    fs.mkdirSync(path.join(path.dirname(app.file), 'design-assets', 'D-001'), { recursive: true });
+    const image = 'assets/D-001/list one.png';
+    fs.mkdirSync(path.join(path.dirname(app.file), 'assets', 'D-001'), { recursive: true });
     fs.writeFileSync(path.join(path.dirname(app.file), image), png());
     const planned = await create('Planned', { design: { topic: 'D-001', element: 'loan' } });
 
@@ -205,7 +205,7 @@ async function everyWay() {
       assert.ok(keys.indexOf('changes') < keys.indexOf('content'), 'the difference comes before the text');
       assert.equal(d.screens.length, 1);
       const [screen] = d.screens;
-      assert.deepEqual([screen.title, screen.file], ['List', `context/${image}`]);
+      assert.deepEqual([screen.title, screen.file], ['List', `design/${image}`]);
       assert.ok(path.isAbsolute(screen.path) && fs.readFileSync(screen.path).equals(png()));
       assert.equal(Buffer.from((await follow(screen.url)).contentBase64, 'base64').compare(png()), 0);
       assert.equal((await follow(d.url)).content, d.content);
@@ -481,10 +481,10 @@ async function atTheSameMoment() {
 }
 
 /** A text with 400 images in long folders; the first 100 of them are there. */
-function manyImages(context) {
+function manyImages(topicsDir) {
   const deep = path.join('i', ...Array(20).fill('d'.repeat(40)));
-  fs.mkdirSync(path.join(context, deep), { recursive: true });
-  for (let i = 0; i < 100; i++) fs.writeFileSync(path.join(context, deep, `${i}.png`), png());
+  fs.mkdirSync(path.join(topicsDir, deep), { recursive: true });
+  for (let i = 0; i < 100; i++) fs.writeFileSync(path.join(topicsDir, deep, `${i}.png`), png());
   return `# T\n\n## Screens\n\n${Array.from({ length: 400 }, (_, i) => `### ${'S'.repeat(300)} ${i}\n\n- file: [x](${deep}/${i}.png)`).join('\n\n')}\n`;
 }
 
@@ -744,9 +744,9 @@ async function failures() {
     let clock = 0, searching = false, inOneGo = 0, most = 0;
     // Each search takes 50 ms on a clock of its own, whatever machine this is.
     const onResolve = () => { if (searching) { clock += 50; inOneGo += 1; most = Math.max(most, inOneGo); } };
-    await withParts(async ({ take, context, reader, write }) => {
+    await withParts(async ({ take, topicsDir, reader, write }) => {
       const count = 40;
-      for (let i = 0; i < count; i++) fs.writeFileSync(path.join(context, `${i}.png`), png());
+      for (let i = 0; i < count; i++) fs.writeFileSync(path.join(topicsDir, `${i}.png`), png());
       write('D-001-x.md', `# T\n\n## Screens\n\n### List\n\n${Array.from({ length: count }, (_, i) => `- file: [x](${i}.png)`).join('\n')}\n`);
       await reader.getTopic('p', 'D-001');
       const imagesAt = async (...given) => {
@@ -767,8 +767,8 @@ async function failures() {
   });
   await check('hundreds of images, with time enough for all: the list is bounded by its length, and the rest counted', async () => {
     const enough = 5 * 60 * 1000;
-    await withParts(async ({ take, context, write }) => {
-      write('D-001-x.md', manyImages(context));
+    await withParts(async ({ take, topicsDir, write }) => {
+      write('D-001-x.md', manyImages(topicsDir));
       const { design: { screens, warnings } } = await (await take({ limits: { imageMs: enough, deliverMs: enough } })).addTo(noAssignment);
       const [length, one] = [screens, screens.slice(0, 1)].map(list => list.flatMap(Object.values).join('').length);
       assert.ok(length <= LIMITS.screenChars && length + one > LIMITS.screenChars, `${screens.length} images, ${length} characters: as many as fit`);
@@ -885,14 +885,14 @@ async function untrusted() {
       for (const { inner } of blocks) assert.doesNotMatch(inner, /<<<|>>>/);
       assert.doesNotMatch(rest, /push-ok|evil/);
     });
-    await check('no image outside context/ is named, and no title or notice breaks a line', async () => {
+    await check('no image outside design/ is named, and no title or notice breaks a line', async () => {
       fs.writeFileSync(path.join(app.projectsDir, 'secret.png'), png());
       fs.writeFileSync(topicFile, `# T\n\n## Screens\n\n### Out ${'t'.repeat(500)}\n\n- file: [x](../../secret.png)\n- file: [x](/etc/x.png)\n\n### Link\n\n- file: [x](link.png)\n`);
       fs.symlinkSync(path.join(app.projectsDir, 'secret.png'), path.join(path.dirname(topicFile), 'link.png'));
       const task = await create('Out', { design: { topic: 'D-003' } });
       const { design: d } = (await claim(task.id)).assignment;
       assert.deepEqual(d.screens, []);
-      assert.equal(d.warnings.filter(w => /lies outside context/.test(w)).length, 3);
+      assert.equal(d.warnings.filter(w => /lies outside design/.test(w)).length, 3);
       assert.ok(d.warnings.every(w => !/[\n\r]/.test(w) && w.length < 400));
       assert.ok(!JSON.stringify(d.screens).includes('secret'));
     });
@@ -904,7 +904,7 @@ async function size() {
   await withProject(async app => {
     const { create, claim, markdown, ok } = app;
     await check('an ordinary topic, and the largest that are written: bounded', async () => {
-      const example = fs.readFileSync(path.join(__dirname, '..', 'docs/reference/design-topic-example/context/D-002-loans.md'), 'utf8');
+      const example = fs.readFileSync(path.join(__dirname, '..', 'docs/reference/design-topic-example/design/D-002-loans.md'), 'utf8');
       const long = word => `# Long\n\nGoal.\n\n## Behavior\n\n${`${word} words. `.repeat(3000)}\n\n## Parts\n\n${Array.from({ length: 60 }, (_, i) => `### Part ${i}\n\n${`${word} text. `.repeat(50)}`).join('\n\n')}\n`;
       const make = async content => (await ok('POST', '/projects/p/design', { title: 'x', content })).id;
       const [small, a, b] = [await make(example), await make(long('one')), await make(long('two'))];

@@ -11,15 +11,16 @@ Defines the standard file structure and conventions for FlowBoard projects. Each
 | `PROJECT.md` | Stable project map: goal, scope, background, repo/files, durable constraints | Slim, task-neutral |
 | `SESSIONS.md` | Historical session log | Append-only timeline; not current truth |
 | `DECISIONS.md` | Durable decisions for the whole project; those on one design topic are in the topic | Why-records, rarely deleted |
-| `context/D-*.md` | Design topics: what the result should be (see `design`) | Kept current, optional |
+| `design/D-*.md` | Design topics: what the result should be (see `design`) | Kept current, optional |
 | `canvas.json` | Legacy spatial-idea store — canvas state is DB-backed since T-344 (ADR-0025); file exists only in unmigrated projects or as `.pre-db.bak` backup | API-managed, never hand-edited (see canvas-and-notes.md) |
 
 ## Which file takes what
 
 | Content | Place |
 |---------|-------|
-| What an area should be in the end: behavior, limits, screens, parts | Design topic, `context/D-<number>-<name>.md` |
-| How one task is done and when it is finished | The task's spec |
+| What an area should be in the end: behavior, limits, screens, parts | Design topic, `design/D-<number>-<name>.md` |
+| How one task is done and when it is finished | The task's spec, in `specs/` |
+| Reference material: research, architecture and implementation notes | `context/` |
 | A decision on one topic | That topic, under Decisions |
 | A decision for the whole project | `DECISIONS.md` |
 | Stable facts and rules everyone needs from the start | `PROJECT.md` |
@@ -85,9 +86,9 @@ Decisions persist across sessions. They're the "institutional memory" of the pro
 
 **When to write:** append an entry immediately when a durable architecture, design or scope decision is made that no design topic covers — don't batch them for session end. Use a dated heading (`### YYYY-MM-DD — <title>`) with `**Decision:**` / `**Reasoning:**` / `**Alternatives:**` lines. Routine implementation choices that are obvious from the code don't belong here. The file API does not write `DECISIONS.md`: edit the file in the project directory.
 
-## Context Directory
+## Context and Design Directories
 
-`context/` holds design topics (`D-<number>-<name>.md`, see `design`) and reference material such as architecture notes, research and implementation notes. It is **lazy-loaded**: read it when relevant, not on every session start. Task specs live in `specs/`.
+`context/` holds reference material such as architecture notes, research and implementation notes. It is **lazy-loaded**: read it when relevant, not on every session start. `design/` holds design topics and their images (see `design`) and is there from the first topic on. Task specs live in `specs/`.
 
 ## Content Encoding
 
@@ -115,12 +116,13 @@ Agents can read and write project files through the API instead of the shell:
 | `PUT` | `/api/projects/:name/files/<path>` | Write a file. Body: `{ content, expectedVersion }`. |
 | `DELETE` | `/api/projects/:name/files/<path>` | Delete a file. |
 | `POST` | `/api/projects/:name/files/context` | Upload a file into `context/`. Body: `{ filename, content }` — `.md` only, **409** on duplicate. |
+| `POST` | `/api/projects/:name/files/design` | The same for the file of a design topic, into `design/`. |
 
-**Write boundary:** `PUT`/`DELETE` only succeed under `context/` and `specs/`. Writing anywhere else (e.g. `PROJECT.md`) returns **403** — those files are owned by their conventions, not edited ad hoc. The boundary is checked on the resolved path: a path with `.`/`..` or empty segments (also percent-encoded), a backslash, or a symlink that leaves the area is refused with **403** as well. And **spec files are still never written by hand**: create and change them through `/api/projects/:name/specs/:taskId` (see Spec Index below), not through the file `PUT`. The one exception is a file that route refuses as not the task's own (**409** `SPEC_NOT_OWN`): it is a shared document, so change it with the file `PUT`.
+**Write boundary:** `PUT`/`DELETE` only succeed under `context/`, `design/` and `specs/`. Writing anywhere else (e.g. `PROJECT.md`) returns **403** — those files are owned by their conventions, not edited ad hoc. The boundary is checked on the resolved path: a path with `.`/`..` or empty segments (also percent-encoded), a backslash, or a symlink that leaves the area is refused with **403** as well. And **spec files are still never written by hand**: create and change them through `/api/projects/:name/specs/:taskId` (see Spec Index below), not through the file `PUT`. The one exception is a file that route refuses as not the task's own (**409** `SPEC_NOT_OWN`): it is a shared document, so change it with the file `PUT`.
 
 **Changing an existing file:** always send `expectedVersion`, the `version` its `GET` returned (an opaque string — send it back unchanged). If the file changed since, the answer is **409** with the current `version` and nothing is written: read again and redo your edit. A new file needs no `expectedVersion`.
 
-Size limits apply: files are read up to 5 MB (a spec linked to a task up to 15 MB) and a write request (file `PUT`, spec `POST`) may be up to 100 KB, context uploads up to 5 MB and the spec `PUT` up to 15 MB. Larger payloads are rejected (`413`).
+Size limits apply: files are read up to 5 MB (a spec linked to a task up to 15 MB) and a write request (file `PUT`, spec `POST`) may be up to 100 KB, Markdown uploads up to 5 MB and the spec `PUT` up to 15 MB. Larger payloads are rejected (`413`).
 
 ## Spec Index
 

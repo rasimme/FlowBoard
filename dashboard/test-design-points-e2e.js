@@ -78,12 +78,12 @@ async function seed(api, projects, name) {
   };
   const s = { name, quiet: `${name}-quiet`, twin: `${name}-twin`, ok };
   for (const project of [s.name, s.quiet, s.twin]) await ok('POST', '/projects', { name: project });
-  const file = id => path.join(projects, name, 'context', `${id}.md`);
+  const file = id => path.join(projects, name, 'design', `${id}.md`);
   s.write = (id, text) => fs.writeFileSync(file(id), text);
   s.read = id => fs.readFileSync(file(id), 'utf8');
   s.remove = id => fs.rmSync(file(id));
   // The same topic with the same questions in another project, as after an import.
-  const twin = path.join(projects, s.twin, 'context', 'D-002-loans.md');
+  const twin = path.join(projects, s.twin, 'design', 'D-002-loans.md');
   fs.mkdirSync(path.dirname(twin), { recursive: true });
   fs.writeFileSync(twin, LOANS);
   s.twinText = () => fs.readFileSync(twin, 'utf8');

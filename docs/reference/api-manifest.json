@@ -11,6 +11,12 @@
       "section": "files"
     },
     {
+      "method": "POST",
+      "path": "/api/projects/:name/files/design",
+      "description": "Upload the file of a design topic, D-<number>-<name>.md, to design/ (T-543-21). Accepts JSON { filename, content }. Max 5MB.",
+      "section": "files"
+    },
+    {
       "method": "GET",
       "path": "/api/agents",
       "auth": "user",

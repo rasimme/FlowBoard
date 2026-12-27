@@ -25,7 +25,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { leavesContext, refusal } = require('./design-files.js');
+const { DESIGN_DIR, leavesArea, refusal } = require('./design-files.js');
 const { moveToNewName, syncDirectory, writeNewFileSynced } = require('./spec-links.js');
 
 const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
@@ -33,6 +33,9 @@ const SIZE_WORDS = `${IMAGE_MAX_BYTES / 1024 / 1024} MB`;
 const ALLOWED = 'PNG, JPEG or WebP';
 /** Longest part of a stored file name before its ending. */
 const STEM_MAX = 80;
+
+/** Where uploaded images lie, relative to design/: a folder per topic. */
+const ASSETS = 'assets';
 
 const EXTENSIONS = Object.freeze({ 'image/png': ['.png'], 'image/jpeg': ['.jpg', '.jpeg'], 'image/webp': ['.webp'] });
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -54,7 +57,7 @@ CREATE TABLE IF NOT EXISTS design_images (
   revision TEXT NOT NULL,
   PRIMARY KEY (project, topic, version, path)
 )`;
-// path:     relative to context/.
+// path:     relative to design/.
 // sha256:   of the image the name stands for.
 // revision: of the text of that version which refers to it. A text that was
 //           replaced (white space, editorial, merged edits) no longer counts.
@@ -271,7 +274,7 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
     }
     const found = await Promise.all([...byPath.values()].map(async reference => ({
       ...reference,
-      file: reference.state === 'ok' ? await look(path.join(state.projectDir, 'context', reference.path)) : null,
+      file: reference.state === 'ok' ? await look(path.join(state.projectDir, DESIGN_DIR, reference.path)) : null,
     })));
 
     const shown = image => image.file?.mime && image.file.size <= IMAGE_MAX_BYTES;
@@ -327,7 +330,7 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
    *
    * @param {{ projectName, projectDir, topicId, version, revision }} state
    * @param {{ path: string, kind: string, state: string }[]} references files
-   *   the text refers to, `path` relative to context/
+   *   the text refers to, `path` relative to design/ and in it
    * @returns {Promise<{ images: { path: string, size: number|null, replaced: boolean|null }[], notices: string[] }>}
    *   `size` and `replaced` are null while they are not known, `replaced` also if
    *   no checksum was noted up to this version
@@ -370,13 +373,13 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
     }
   }
 
-  // The image at `relative` (to context/), read for delivery. Says the same for
+  // The image at `relative` (to design/), read for delivery. Says the same for
   // what is missing and what leads outside, whatever lies there.
   async function read(project, topic, projectDir, relative) {
     const missing = (message = 'The referenced image is not there') => refusal(404, 'ASSET_MISSING', message);
-    const inContext = `context/${relative}`;
-    if (leavesContext(projectDir, inContext)) throw missing();
-    const safe = resolveFile(projectDir, inContext, { forWrite: false });
+    const file = `${DESIGN_DIR}/${relative}`;
+    if (leavesArea(projectDir, file)) throw missing();
+    const safe = resolveFile(projectDir, file, { forWrite: false });
     if (!safe.ok) throw missing();
     let handle;
     try {
@@ -406,7 +409,7 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
   }
 
   /**
-   * Store an uploaded image under context/design-assets/D-<number>/. An existing
+   * Store an uploaded image under design/assets/D-<number>/. An existing
    * name is never written, and neither is one that stood for another image.
    */
   function write(projectName, projectDir, topicId, body) {
@@ -414,13 +417,13 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
     const { bytes, mime } = acceptImage(contentBase64);
     const { stem, extension } = storedName(filename, mime);
 
-    const folder = `design-assets/${topicId}`;
+    const folder = `${ASSETS}/${topicId}`;
     const sha = checksumOf(bytes, mime);
     const known = checksums(projectName, topicId, { patient: true });
     const target = name => {
-      const relative = `context/${folder}/${name}`;
-      const safe = leavesContext(projectDir, relative) ? null : resolveFile(projectDir, relative, { forWrite: true });
-      if (!safe?.ok) throw refusal(403, 'ASSET_NOT_WRITABLE', `context/${folder}/ does not lie in context/ or cannot be written`);
+      const relative = `${DESIGN_DIR}/${folder}/${name}`;
+      const safe = leavesArea(projectDir, relative) ? null : resolveFile(projectDir, relative, { forWrite: true });
+      if (!safe?.ok) throw refusal(403, 'ASSET_NOT_WRITABLE', `${DESIGN_DIR}/${folder}/ does not lie in ${DESIGN_DIR}/ or cannot be written`);
       return safe.resolved;
     };
     const taken = name => (known.has(`${folder}/${name}`) && known.get(`${folder}/${name}`).sha !== sha)
@@ -462,10 +465,10 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
     } catch { /* it is read like any other file */ }
 
     const warnings = name === filename ? [] : [`The image is stored as ${name}.`];
-    return { ok: true, path: `${folder}/${name}`, file: `context/${folder}/${name}`, mime, size: bytes.length, warnings };
+    return { ok: true, path: `${folder}/${name}`, file: `${DESIGN_DIR}/${folder}/${name}`, mime, size: bytes.length, warnings };
   }
 
   return { check, read, recorded, storedTexts, write };
 }
 
-module.exports = { IMAGE_MAX_BYTES, acceptImage, createDesignImages, imageType };
+module.exports = { ASSETS, IMAGE_MAX_BYTES, acceptImage, createDesignImages, imageType };

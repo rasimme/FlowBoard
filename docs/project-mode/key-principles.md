@@ -45,8 +45,8 @@ Before changing snippets, bootstrap injection, rule loading, or agent-runtime co
 | `PROJECT.md` | Stable project map: goal, scope, background, repos/files, durable constraints |
 | `SESSIONS.md` | Historical session log (append-only; not current truth) |
 | `DECISIONS.md` | Decisions for the whole project (durable why-records); those on one design topic are in the topic |
-| `context/D-*.md` | Design topics: what the result should be, across tasks (`design`) |
-| Other `context/*.md` | Detailed operational docs, lazy-loaded on demand |
+| `design/D-*.md` | Design topics: what the result should be, across tasks (`design`) |
+| `context/*.md` | Detailed operational docs, lazy-loaded on demand |
 | `specs/*.md` | Task/feature specs, linked from tasks |
 
 Keep these roles strict. See `files` for the full conventions.

@@ -59,7 +59,7 @@ const PATIENT = { settleMs: 0, search: { waitMs: 60000 } };
 async function alone() {
   console.log('# The search alone');
   const looked = [];
-  await withDesignApp(async ({ search, write, sql, context }) => {
+  await withDesignApp(async ({ search, write, sql, topicsDir }) => {
     const find = async (q, options) => (await search(q, { projects: ['p'], ...options })).topics;
     write('D-001-members.md', '# Members\n\nEverybody has a card.\n');
     write('D-002-loans.md', LOANS);
@@ -94,13 +94,13 @@ async function alone() {
       assert.deepEqual(looked, []);
       write('D-001-members.md', '# Members\n\nEverybody has a badge.\n');
       assert.equal((await find('badge'))[0].id, 'D-001');
-      assert.deepEqual([...new Set(looked)], ['context/D-001-members.md']);
+      assert.deepEqual([...new Set(looked)], ['design/D-001-members.md']);
       looked.length = 0;
       write('D-003-new.md', '# Workshops\n');
       assert.equal((await find('workshops'))[0].id, 'D-003');
-      fs.rmSync(path.join(context, 'D-003-new.md'));
+      fs.rmSync(path.join(topicsDir, 'D-003-new.md'));
       assert.deepEqual(await find('workshops'), []);
-      assert.deepEqual([...new Set(looked)], ['context/D-003-new.md']);
+      assert.deepEqual([...new Set(looked)], ['design/D-003-new.md']);
     });
     await check('searching records no version', () => {
       const tables = sql("SELECT name FROM sqlite_master WHERE name = 'design_versions'");
@@ -152,7 +152,7 @@ async function whole({ api, projectsDir }) {
   const files = {};
   for (const name of ['library', 'garden', 'attic']) {
     assert.equal((await api('POST', '/projects', { name })).status, 201);
-    files[name] = path.join(projectsDir, name, 'context');
+    files[name] = path.join(projectsDir, name, 'design');
     fs.mkdirSync(files[name], { recursive: true });
   }
   const find = query => complete(async () => (await api('GET', `/search?${query}`)).body, ({ topicsPending }) => topicsPending);
@@ -214,7 +214,7 @@ async function whole({ api, projectsDir }) {
     assert.equal(await moves(() => fs.rmSync(path.join(files.library, 'D-003-y.md'))), true);
   });
   await check('a replaced image and a file that a topic can refer to change it, the text of other files does not', async () => {
-    const image = path.join(files.library, 'design-assets/D-002/a.png');
+    const image = path.join(files.library, 'assets/D-002/a.png');
     fs.mkdirSync(path.dirname(image), { recursive: true });
     assert.equal(await moves(() => fs.writeFileSync(image, png({ width: 10, height: 10 }))), true);
     assert.equal(await moves(() => fs.writeFileSync(image, png({ width: 20, height: 10 }))), true);

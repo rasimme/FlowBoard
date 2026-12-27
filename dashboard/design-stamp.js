@@ -14,12 +14,11 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { contextNames, statOrNull } = require('./design-files.js');
+const { DESIGN_DIR, TOPIC_FILE, namesIn, statOrNull } = require('./design-files.js');
 
-/** More entries below context/ than this are not looked at. */
+/** More entries than this are not looked at. */
 const MAX_ENTRIES = 5000;
 
-const TOPIC = /^D-[0-9]+-.+\.md$/;
 const IMAGE = /\.(?:png|jpe?g|webp)$/i;
 
 /** A file as it is now: replacing, editing or touching it gives another stamp. */
@@ -35,25 +34,35 @@ function stampOf(file) {
  * @returns {string|null} null for a project without topics
  */
 function designStamp(projectDir, standings, deviations = []) {
-  const names = contextNames(projectDir);
-  const isTopic = entry => TOPIC.test(entry.name);
+  const names = namesIn(projectDir, DESIGN_DIR);
+  const isTopic = entry => TOPIC_FILE.test(entry.name);
   if (!names.some(isTopic)) return null;
   const parts = [];
-  // Topics first and breadth first, so that many other files do not hide them.
-  // Links to folders are not followed. Other files count by name: a topic says if one it
-  // refers to is missing.
-  const open = [['', [...names.filter(isTopic), ...names.filter(entry => !isTopic(entry))]]];
-  while (open.length && parts.length < MAX_ENTRIES) {
-    const [folder, entries] = open.shift();
-    for (const entry of entries) {
-      if (parts.length >= MAX_ENTRIES) break;
-      const name = folder + entry.name;
-      if (entry.isDirectory()) {
-        try { open.push([`${name}/`, fs.readdirSync(path.join(projectDir, 'context', name), { withFileTypes: true })]); } catch { /* gone again */ }
+  let looked = 0;
+  // Breadth first. Links to folders are not followed.
+  const walk = (area, entries, partOf) => {
+    const open = [[area, entries]];
+    while (open.length && looked < MAX_ENTRIES) {
+      const [folder, inFolder] = open.shift();
+      for (const entry of inFolder) {
+        if (looked >= MAX_ENTRIES) break;
+        looked += 1;
+        const name = `${folder}/${entry.name}`;
+        if (entry.isDirectory()) {
+          try { open.push([name, fs.readdirSync(path.join(projectDir, name), { withFileTypes: true })]); } catch { /* gone again */ }
+        }
+        const part = partOf(name, entry, folder === area);
+        if (part) parts.push(part);
       }
-      const looks = (!folder && isTopic(entry)) || IMAGE.test(entry.name);
-      parts.push(looks ? `${name}\0${stampOf(path.join(projectDir, 'context', name))}` : name);
     }
+  };
+  // Topics first, so that many other files do not hide them. Other files count by
+  // name: a topic says if one it refers to is missing. Outside design/ that can only
+  // be Markdown.
+  walk(DESIGN_DIR, [...names.filter(isTopic), ...names.filter(entry => !isTopic(entry))], (name, entry, isTop) => (
+    (isTop && isTopic(entry)) || IMAGE.test(entry.name) ? `${name}\0${stampOf(path.join(projectDir, name))}` : name));
+  for (const area of ['context', 'specs']) {
+    walk(area, namesIn(projectDir, area), (name, entry) => (!entry.isDirectory() && /\.md$/i.test(entry.name) ? name : null));
   }
   return crypto.createHash('sha256').update(JSON.stringify([parts.sort(), [...standings], deviations])).digest('base64url').slice(0, 16);
 }

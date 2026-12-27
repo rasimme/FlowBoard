@@ -764,13 +764,13 @@ app.use('/api/', laneLimiter.middleware());
 // Import preview owns a bounded raw JSON parser. The global parser must skip
 // that route or it would consume the upload before the media/UTF-8 checks run.
 const globalJsonParser = express.json();
-const CONTEXT_UPLOAD_PATH = /^\/api\/projects\/[^/]+\/files\/context\/?$/i;
+const MARKDOWN_UPLOAD_PATH = /^\/api\/projects\/[^/]+\/files\/(?:context|design)\/?$/i;
 const SPEC_UPDATE_PATH = /^\/api\/projects\/[^/]+\/specs\/[^/]+\/?$/i;
 app.use((req, res, next) => {
   if (req.method === 'POST' && /^\/api\/projects\/import(?:\/preview)?$/i.test(req.path)) return next();
-  // The context upload route carries its own 5 MB parser (T-516). Parsing it
+  // The Markdown upload routes carry their own 5 MB parser (T-516). Parsing them
   // here first applied the default 100 KB limit and rejected larger files.
-  if (req.method === 'POST' && CONTEXT_UPLOAD_PATH.test(req.path)) return next();
+  if (req.method === 'POST' && MARKDOWN_UPLOAD_PATH.test(req.path)) return next();
   // So does the spec update (T-511).
   if (req.method === 'PUT' && SPEC_UPDATE_PATH.test(req.path)) return next();
   // And writing a design topic (T-543-3).
@@ -1078,7 +1078,7 @@ function persistSpecifyProposal(session, opts = {}) {
     // Rollback failures must be visible — silent leftovers look like bugs.
     for (const rel of specFiles) {
       try {
-        const safe = resolveEditableProjectFile(path.join(PROJECTS_DIR, session.project), rel, { forWrite: true });
+        const safe = resolveSpecFile(path.join(PROJECTS_DIR, session.project), rel, { forWrite: true });
         if (!safe.ok) throw new Error(safe.error);
         fs.rmSync(safe.resolved, { force: true });
       } catch (e) {
@@ -1842,7 +1842,7 @@ function getCanonicalActiveProject(agentId, sessionKey = null) {
 // stored link can never be used as an existence oracle outside the project (T-538).
 function specTargetExists(projectName, specFile) {
   if (typeof specFile !== 'string') return false;
-  const safe = resolveEditableProjectFile(path.join(PROJECTS_DIR, projectName), specFile, { forWrite: false });
+  const safe = resolveSpecFile(path.join(PROJECTS_DIR, projectName), specFile, { forWrite: false });
   if (!safe.ok) return false;
   try { return fs.statSync(safe.resolved).isFile(); } catch { return false; }
 }
@@ -1855,7 +1855,7 @@ function isLinkedSpec(projectName, filePath) {
 // The handoff and claim paths hand out spec text through the same guard that
 // decides `specExists` (T-542-1).
 function readTaskSpec(projectName, specFile) {
-  const safe = resolveEditableProjectFile(path.join(PROJECTS_DIR, projectName), specFile, { forWrite: false });
+  const safe = resolveSpecFile(path.join(PROJECTS_DIR, projectName), specFile, { forWrite: false });
   if (!safe.ok) return null;
   try {
     // Too large to read: answer with the size, the assignment says so (T-511).
@@ -3436,7 +3436,7 @@ app.put('/api/projects/:name/tasks/:id', taskDesign(req => hzlService.getTask(re
       // Only an existing file in specs/ or context/ may be linked (T-538):
       // the link is later read and deleted with the task. Store the
       // normalized relative path.
-      const safeSpec = resolveEditableProjectFile(path.join(PROJECTS_DIR, req.params.name), nextSpec, { forWrite: false });
+      const safeSpec = resolveSpecFile(path.join(PROJECTS_DIR, req.params.name), nextSpec, { forWrite: false });
       if (!safeSpec.ok) {
         return res.status(400).json({ error: `specFile must be a file in specs/ or context/ (${safeSpec.error})` });
       }
@@ -3708,7 +3708,7 @@ app.delete('/api/projects/:name/tasks/:id', (req, res) => {
         projectDir: path.join(PROJECTS_DIR, req.params.name),
         index: specIndex,
         taskId: id,
-        resolve: resolveEditableProjectFile,
+        resolve: resolveSpecFile,
       });
       if (own) fs.unlinkSync(own);
       hzlService.setSpecLink(req.params.name, id, null);
@@ -3901,7 +3901,11 @@ function resolveProjectFile(projectDir, filePath, { forWrite = false } = {}) {
 // (PROJECT.md, AGENTS.md, PROJECT-RULES.md, rules, canvas.json, …) live outside
 // these directories and must never be written, renamed or deleted through a
 // file API (indirect instruction injection).
-const EDITABLE_AREAS = Object.freeze(['context', 'specs']);
+const EDITABLE_AREAS = Object.freeze(['context', 'design', 'specs']);
+// Where a spec may lie: a design topic belongs to no single task (ADR-0049).
+const SPEC_AREAS = Object.freeze(['context', 'specs']);
+
+const onlyFilesIn = (areas, done) => `Only files in ${areas.slice(0, -1).map(area => `${area}/`).join(', ')} and ${areas.at(-1)}/ can be ${done}`;
 
 function lstatOrNull(p) {
   try { return fs.lstatSync(p); } catch { return null; }
@@ -3925,20 +3929,20 @@ const SPEC_TOO_LARGE = Object.freeze({
  * (absolute, NUL, backslash, `.`/`..`/empty segment — after the router has
  * decoded it), then resolved through resolveProjectFile (symlink containment,
  * fail closed), and finally the path relative to the project must start with
- * exactly `context/` or `specs/` and name something below that directory. The
+ * exactly one of `areas` and name something below that directory. The
  * nearest existing ancestor must also really live in that area, so a symlinked
  * area directory cannot redirect writes to the project root.
  *
  * @returns {{ ok: true, resolved: string, relative: string } | { ok: false, code: number, error: string }}
  */
-function resolveEditableProjectFile(projectDir, filePath, { forWrite = true } = {}) {
-  const deny = (error = 'Only files in context/ and specs/ can be modified') => ({ ok: false, code: 403, error });
+function resolveEditableProjectFile(projectDir, filePath, { forWrite = true, areas = EDITABLE_AREAS } = {}) {
+  const deny = (error = onlyFilesIn(areas, 'modified')) => ({ ok: false, code: 403, error });
   if (typeof filePath !== 'string' || filePath === '') return deny();
   if (filePath.includes('\0') || filePath.includes('\\')) return deny('Invalid file path');
   if (filePath.startsWith('/') || path.isAbsolute(filePath) || path.win32.isAbsolute(filePath)) return deny('Invalid file path');
   const segments = filePath.split('/');
   if (segments.some(s => s === '' || s === '.' || s === '..')) return deny('Invalid file path');
-  if (segments.length < 2 || !EDITABLE_AREAS.includes(segments[0])) return deny();
+  if (segments.length < 2 || !areas.includes(segments[0])) return deny();
   // The spec index is bookkeeping owned by the server, never a file target.
   if (namesSpecsIndex(projectDir, filePath)) return deny('specs/_index.json is managed by the server');
 
@@ -3947,7 +3951,7 @@ function resolveEditableProjectFile(projectDir, filePath, { forWrite = true } = 
 
   const relative = path.relative(projectDir, safe.resolved);
   const parts = relative.split(path.sep);
-  if (!relative || path.isAbsolute(relative) || parts.length < 2 || !EDITABLE_AREAS.includes(parts[0])
+  if (!relative || path.isAbsolute(relative) || parts.length < 2 || !areas.includes(parts[0])
       || parts.some(p => p === '' || p === '.' || p === '..')) {
     return deny();
   }
@@ -3976,10 +3980,15 @@ function resolveEditableProjectFile(projectDir, filePath, { forWrite = true } = 
   return { ok: true, resolved: safe.resolved, relative: parts.join('/') };
 }
 
+/** The same for the spec of a task. */
+function resolveSpecFile(projectDir, filePath, { forWrite = true } = {}) {
+  return resolveEditableProjectFile(projectDir, filePath, { forWrite, areas: SPEC_AREAS });
+}
+
 // T-542-2: project moves copy spec files with the same authorization as here.
 hzlService.setSpecFileAccess({
   projectDir: projectName => path.join(PROJECTS_DIR, projectName),
-  resolve: resolveEditableProjectFile,
+  resolve: resolveSpecFile,
 });
 
 // /api/projects/:name/design[/:topicId[/changes]] — design topics (T-543-2, T-543-3)
@@ -4121,7 +4130,7 @@ app.put('/api/projects/:name/files/{*filePath}', (req, res) => {
   // resolved path (T-355, T-538): no traversal, no symlink escape, no write
   // through a symlink.
   const safe = resolveEditableProjectFile(projectDir, filePath, { forWrite: true });
-  if (!safe.ok) return res.status(safe.code).json({ error: safe.code === 403 && safe.error.startsWith('Only files') ? 'Only files in context/ and specs/ can be written' : safe.error });
+  if (!safe.ok) return res.status(safe.code).json({ error: safe.code === 403 && safe.error.startsWith('Only files') ? onlyFilesIn(EDITABLE_AREAS, 'written') : safe.error });
   const resolved = safe.resolved;
 
   const { content, expectedVersion } = req.body;
@@ -4169,11 +4178,12 @@ app.put('/api/projects/:name/files/{*filePath}', (req, res) => {
 });
 
 // POST /api/projects/:name/files/context — upload a markdown file to context/ (T-222)
+// POST /api/projects/:name/files/design — the same for the file of a design topic (T-543-21)
 //
 // Accepts JSON { filename, content } so we avoid pulling in multer for a
 // markdown-only upload path. The body parser is scoped to 5 MB just for this
 // route — global express.json() stays at its default 100 KB limit.
-app.post('/api/projects/:name/files/context', express.json({ limit: '5mb' }), (req, res) => {
+const uploadMarkdownTo = area => (req, res) => {
   if (!projectVisibleToFileApi(req.params.name)) return res.status(404).json({ error: 'Project not found' });
   if (!projectExists(req.params.name)) return res.status(404).json({ error: 'Project not found' });
   const projectDir = path.join(PROJECTS_DIR, req.params.name);
@@ -4186,7 +4196,7 @@ app.post('/api/projects/:name/files/context', express.json({ limit: '5mb' }), (r
     return res.status(400).json({ error: 'content (string) required' });
   }
   // Reject path separators / traversal in the filename — uploads are flat,
-  // single files into context/. No nested directories from the UI.
+  // single files into context/ or design/. No nested directories from the UI.
   if (filename.includes('/') || filename.includes('\\') || filename.includes('\0') || filename.startsWith('.')) {
     return res.status(400).json({ error: 'Invalid filename' });
   }
@@ -4197,19 +4207,18 @@ app.post('/api/projects/:name/files/context', express.json({ limit: '5mb' }), (r
     return res.status(413).json({ error: 'Content too large (max 5MB)' });
   }
 
-  const contextDir = path.join(projectDir, 'context');
-  const safe = resolveEditableProjectFile(projectDir, `context/${filename}`, { forWrite: true });
+  const safe = resolveEditableProjectFile(projectDir, `${area}/${filename}`, { forWrite: true });
   if (!safe.ok) return res.status(safe.code).json({ error: safe.error });
   const resolved = safe.resolved;
 
   try {
-    fs.mkdirSync(contextDir, { recursive: true });
+    fs.mkdirSync(path.dirname(resolved), { recursive: true });
     fs.writeFileSync(resolved, content, { flag: 'wx' });
     const stat = fs.statSync(resolved);
     const version = fileVersion(stat, () => fs.readFileSync(resolved));
     res.json({
       ok: true,
-      path: `context/${filename}`,
+      path: `${area}/${filename}`,
       size: stat.size,
       modified: stat.mtime.toISOString(),
       modifiedMs: stat.mtimeMs,
@@ -4221,18 +4230,20 @@ app.post('/api/projects/:name/files/context', express.json({ limit: '5mb' }), (r
     }
     console.error('[api]', err); res.status(500).json({ error: 'Internal server error' });
   }
-});
+};
+app.post('/api/projects/:name/files/context', express.json({ limit: '5mb' }), uploadMarkdownTo('context'));
+app.post('/api/projects/:name/files/design', express.json({ limit: '5mb' }), uploadMarkdownTo('design'));
 
-// DELETE /api/projects/:name/files/{*filePath} — delete files (only context/ and specs/)
+// DELETE /api/projects/:name/files/{*filePath} — delete files (only in EDITABLE_AREAS)
 app.delete('/api/projects/:name/files/{*filePath}', (req, res) => {
   if (!projectVisibleToFileApi(req.params.name)) return res.status(404).json({ error: 'Project not found' });
   const projectDir = path.join(PROJECTS_DIR, req.params.name);
   const filePath = Array.isArray(req.params.filePath) ? req.params.filePath.join('/') : req.params.filePath;
 
-  // Only allow deletion in context/ and specs/, authorized on the resolved
+  // Only allow deletion in the editable areas, authorized on the resolved
   // path (T-538); never delete through a symlink.
   const safe = resolveEditableProjectFile(projectDir, filePath, { forWrite: true });
-  if (!safe.ok) return res.status(safe.code).json({ error: safe.code === 403 && safe.error.startsWith('Only files') ? 'Only files in context/ and specs/ can be deleted' : safe.error });
+  if (!safe.ok) return res.status(safe.code).json({ error: safe.code === 403 && safe.error.startsWith('Only files') ? onlyFilesIn(EDITABLE_AREAS, 'deleted') : safe.error });
   const resolved = safe.resolved;
 
   if (!fs.existsSync(resolved)) {
@@ -4339,7 +4350,7 @@ app.put('/api/projects/:name/specs/:taskId', parseSpecUpdate, (req, res) => {
 
   // Same resolved-path authorization as the file API (T-538).
   const projectDir = path.join(PROJECTS_DIR, name);
-  const safe = resolveEditableProjectFile(projectDir, task.specFile, { forWrite: true });
+  const safe = resolveSpecFile(projectDir, task.specFile, { forWrite: true });
   if (!safe.ok) return res.status(safe.code).json({ error: safe.error });
   const stat = lstatOrNull(safe.resolved);
   if (!stat?.isFile()) return noSpec();
@@ -4454,7 +4465,7 @@ function addSpecFile(projectName, task, place) {
     relPath: `specs/${task.id}-${slug}.md`,
   });
   // Same resolved-path authorization as the file API (T-538).
-  const safe = resolveEditableProjectFile(projectDir, specFileRelPath, { forWrite: true });
+  const safe = resolveSpecFile(projectDir, specFileRelPath, { forWrite: true });
   if (!safe.ok) throw new Error(`Refusing to write spec ${specFileRelPath}: ${safe.error}`);
   fs.mkdirSync(path.dirname(safe.resolved), { recursive: true });
 
@@ -4485,7 +4496,7 @@ function inlineSpecError(spec) {
  */
 function writeSpecDraft(projectName, content) {
   const projectDir = path.join(PROJECTS_DIR, projectName);
-  const safe = resolveEditableProjectFile(projectDir, `specs/._draft.${crypto.randomUUID()}.tmp`, { forWrite: true });
+  const safe = resolveSpecFile(projectDir, `specs/._draft.${crypto.randomUUID()}.tmp`, { forWrite: true });
   if (!safe.ok) throw new Error(`Refusing to write a spec: ${safe.error}`);
   fs.mkdirSync(path.dirname(safe.resolved), { recursive: true });
   let created = false;
@@ -4564,7 +4575,7 @@ function discardCreatedTasks(projectName, taskIds, written) {
   const projectDir = path.join(PROJECTS_DIR, projectName);
   for (const { taskId, specFile } of written) {
     try {
-      const safe = resolveEditableProjectFile(projectDir, specFile, { forWrite: true });
+      const safe = resolveSpecFile(projectDir, specFile, { forWrite: true });
       if (!safe.ok) throw new Error(safe.error);
       fs.rmSync(safe.resolved, { force: true });
       hzlService.setSpecLink(projectName, taskId, null);

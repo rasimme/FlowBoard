@@ -46,7 +46,7 @@ export function normalizeTopicId(value) {
   return match ? topicId(match[1]) : null
 }
 
-/** What a file name in context/ says, or null when it is no topic. */
+/** What a file name in design/ says, or null when it is no topic. */
 export function readTopicFileName(fileName) {
   const match = TOPIC_FILE_PATTERN.exec(fileName)
   if (!match) return null
@@ -599,7 +599,7 @@ export function parseTopic(text) {
  * @param {(id: string) => (Set<string>|null|undefined)} context.elementIdsOf
  *   element ids of another topic; undefined: no such topic; null: not interpreted
  * @param {(path: string) => { state: 'ok'|'missing'|'outside', path: string }} context.file
- *   where a reference path, relative to context/, leads
+ *   where a reference path, relative to design/, leads
  * @param {(path: string) => (string|null)} context.topicAt id of the topic whose
  *   file a link path names, or null
  * @returns {{ elements: object[], notices: ReturnType<typeof noticeList> }}
@@ -637,7 +637,7 @@ export function resolveTopic(parsed, { id, elementIdsOf, file, topicAt }) {
       const found = file(reference.path)
       // A topic file is named by the link notice below, not a second time here.
       if (found.state === 'missing') notices.add(reference.line, `The referenced file ${quote(reference.path)} does not exist.`)
-      if (found.state === 'outside') notices.add(reference.line, `The reference ${quote(reference.path)} leads outside context/.`)
+      if (found.state === 'outside') notices.add(reference.line, `The reference ${quote(reference.path)} leads outside design/.`)
       return { label: reference.label, name: reference.name, path: found.path, kind: reference.kind }
     }),
     listed: element.listed,

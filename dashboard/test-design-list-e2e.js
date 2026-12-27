@@ -69,7 +69,7 @@ async function seed(api, projects, name) {
     return answer.body;
   };
   const s = { busy: `${name}-busy`, fresh: `${name}-fresh`, quiet: `${name}-quiet`, ok };
-  s.file = (project, id) => path.join(projects, project, 'context', `${id}.md`);
+  s.file = (project, id) => path.join(projects, project, 'design', `${id}.md`);
   s.write = (project, id, text) => {
     fs.mkdirSync(path.dirname(s.file(project, id)), { recursive: true });
     fs.writeFileSync(s.file(project, id), text);

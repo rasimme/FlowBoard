@@ -24,8 +24,8 @@ Use your own injected `# Active Project: <name>` / `# No Active Project` plus `#
 - `PROJECT.md`: stable project knowledge only, never task focus, claims, priorities, status or next steps.
 - `DECISIONS.md`: record decisions for the whole project with date and reasoning, those on one design topic in the topic; load it on demand. `SESSIONS.md`: one entry per session.
 - Specs are never written by hand: create and change them with `/api/projects/:name/specs/:taskId`. Keep their checkboxes and log current; specs of done tasks stay.
-- `context/D-*.md`: design topics, what the result should be. Read the topic a task names, and compare your result with it before you complete. Never required.
-- Other files in `context/`: reference material, loaded on demand.
+- `design/D-*.md`: design topics, what the result should be. Read the topic a task names, and compare your result with it before you complete. Never required.
+- `context/`: reference material, loaded on demand.
 
 ## Canvas → `canvas`
 

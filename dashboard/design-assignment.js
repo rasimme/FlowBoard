@@ -14,6 +14,7 @@
  */
 
 const path = require('node:path');
+const { DESIGN_DIR } = require('./design-files.js');
 
 const LIMITS = Object.freeze({
   deliverMs: 2000,   // for interpreting the texts, from the moment they are taken
@@ -192,13 +193,13 @@ function createDesignAssignment({ reader, versions, projectFound, tasks, apiBase
     files.forEach(({ state, path: relative }, i) => {
       const { title, written } = considered[i];
       if (state !== 'ok') {
-        warnings.push(`The image ${quote(written)} of ${quote(title)} ${state === 'outside' ? 'lies outside context/ and is not given' : 'does not exist'}.`);
+        warnings.push(`The image ${quote(written)} of ${quote(title)} ${state === 'outside' ? 'lies outside design/ and is not given' : 'does not exist'}.`);
         return;
       }
       const screen = {
         title: shortTitle(title),
-        file: `context/${relative}`,
-        path: path.resolve(looked.scanned.projectDir, 'context', relative),
+        file: `${DESIGN_DIR}/${relative}`,
+        path: path.resolve(looked.scanned.projectDir, DESIGN_DIR, relative),
         url: `${base}/assets?path=${encodeURIComponent(relative)}`,
       };
       chars += Object.values(screen).join('').length;

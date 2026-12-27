@@ -22,4 +22,4 @@ Use a local-capable tool for this localhost API (exec/curl/node or an internal A
 This file is only the trigger. Do not add workflow/API detail here.
 Identity and project commands: load `rules/commands`.
 Task execution: load `rules/agent-bridge` and `rules/api-access`.
-Design topics (`context/D-*.md`): load `rules/design` before work on a task that names one, and before changing one.
+Design topics (`design/D-*.md`): load `rules/design` before work on a task that names one, and before changing one.
