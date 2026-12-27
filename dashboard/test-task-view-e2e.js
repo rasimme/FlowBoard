@@ -220,21 +220,20 @@ async function theLine(v, at, { name, t }) {
     goneDeviates: ['Lost topic', 'Design file is missing', 'Last version'], // the most urgent, and only that
     oldPart: ['Moving target', '“old-part” is no longer in the design', null],
   };
-  await step(`${at}: the design is one line, with at most one more, the most urgent`, async () => {
-    await v.open({ project: name });
-    for (const [state, [line, more, action]] of Object.entries(states)) {
+  for (const [state, [line, more, action]] of Object.entries(states)) {
+    await step(`${at}: the design is one line, ${more ? `and one more: "${more}"` : 'and nothing more'} (${state})`, async () => {
+      await v.open({ project: name });
       await v.line(t[state]);
       if (more) await v.has(NOTICE, more);
       if (line.startsWith('Lost')) await v.has(OPEN, 'Lost topic');
-      assert.deepEqual(await v.says(), { line, more, action, below: more ? 1 : 0 }, state);
-      const text = await v.text(DESIGN);
-      assert.doesNotMatch(text, /goal|[Vv]ersion \d|parent task|Change topic/, state);
-      const heights = await page.$eval(DESIGN, node => Math.round(node.getBoundingClientRect().height - parseFloat(getComputedStyle(node).paddingTop)));
-      assert.ok(Math.abs(heights - (more ? 73 : 51)) <= 1, `${state} is ${heights} pixels high`);
+      assert.deepEqual(await v.says(), { line, more, action, below: more ? 1 : 0 });
+      assert.doesNotMatch(await v.text(DESIGN), /goal|[Vv]ersion \d|parent task|Change topic/);
+      const height = await page.$eval(DESIGN, node => Math.round(node.getBoundingClientRect().height - parseFloat(getComputedStyle(node).paddingTop)));
+      assert.ok(Math.abs(height - (more ? 73 : 51)) <= 1, `it is ${height} pixels high`);
       await v.fits(DESIGN);
       await v.picture(`design-${state}`);
-    }
-  });
+    });
+  }
   await step(`${at}: line, menu and action can be met with a finger, and all of it can be read`, async () => {
     for (const state of ['plain', 'held', 'deviates', 'gone']) {
       await v.line(t[state]);
@@ -313,10 +312,20 @@ async function theMenu(v, at, { name, t }) {
     assert.ok(await page.$(DESIGN));
   });
   await step(`${at}: line, menu and action work with the keyboard and have names`, async () => {
+    await v.open({ project: name });
     await v.line(t.deviates);
     await page.focus(OPEN);
     const focused = () => page.evaluate(() => (document.activeElement.getAttribute('aria-label') || document.activeElement.textContent).replace(/\s+/g, ' ').trim());
     assert.equal(await focused(), 'DesignDesign area');
+    // As a screen reader says it.
+    const names = async () => {
+      const all = [];
+      const walk = (node) => { all.push(node.name); (node.children || []).forEach(walk); };
+      walk(await page.accessibility.snapshot());
+      return all;
+    };
+    const spoken = await names();
+    for (const wanted of ['DESIGN Design area', 'More about the design', 'Compare']) assert.ok(spoken.includes(wanted), `"${wanted}" is not among ${spoken.filter(name => /esign|ompare/.test(name)).join(' | ')}`);
     await page.keyboard.press('Tab');
     assert.equal(await focused(), 'More about the design');
     await page.keyboard.press('Enter');

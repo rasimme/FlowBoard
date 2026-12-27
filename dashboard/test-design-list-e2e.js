@@ -338,8 +338,7 @@ function firstLook(d, view, s, { narrow }) {
       await d.has('.design-meta', 'No tasks linked');
       assert.doesNotMatch(await page.evaluate(() => document.body.innerText), /\bdraft\b/i);
       await d.open({ project: s.fresh, task: id });
-      await d.click('.design-task-more');
-      await d.click('.design-menu button', 'Change topic');
+      await d.click('.design-task-head button');
       await d.has('[data-choice="D-001"]', 'No tasks linked');
       assert.doesNotMatch(await page.evaluate(() => document.body.innerText), /\bdraft\b/i);
     }),
