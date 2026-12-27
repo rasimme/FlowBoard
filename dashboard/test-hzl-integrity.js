@@ -6,7 +6,8 @@
  * filesystem-level rollbacks of `flowboard.db` (e.g. a restore script
  * overwriting the live file) which the SQL triggers cannot guard against.
  *
- * Tests use in-memory stubs so they run without a real SQLite dependency.
+ * Tests use in-memory stubs so they run without a real SQLite dependency, except the one
+ * about a locked database, which depends on how the driver behaves.
  *
  * Run: node test-hzl-integrity.js
  */
@@ -34,6 +35,7 @@ function makeKvStub(initial = {}) {
   const store = new Map(Object.entries(initial));
   const calls = { get: 0, run: 0 };
   return {
+    exec: () => {},
     prepare: (sql) => ({
       get: (key) => {
         calls.get++;
@@ -215,12 +217,45 @@ function testBuildWebhookBodyNullHost() {
 // Runner
 // ---------------------------------------------------------------------------
 
+// T-543-30: a refused prepared write stays open in the driver, and then no transaction commits.
+function testLockedDatabaseLeavesNothingOpen() {
+  section('storeWatermark — a locked database is refused, and later transactions still commit');
+  const fs = require('fs');
+  const path = require('path');
+  const Database = require('libsql');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'fb-integrity-'));
+  const file = path.join(dir, 'cache.db');
+  const cacheDb = new Database(file);
+  const other = new Database(file);
+  try {
+    cacheDb.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=20; CREATE TABLE hzl_local_meta (key TEXT PRIMARY KEY, value TEXT)');
+    other.exec('BEGIN IMMEDIATE');
+    let refused = '';
+    try { integrity.storeWatermark(cacheDb, { max_id: 7, count: 7 }); } catch (error) { refused = error.message; }
+    ok(/locked/.test(refused), `it says that the database is locked (${refused})`);
+    other.exec('ROLLBACK');
+    let committed = 'yes';
+    try {
+      cacheDb.exec("BEGIN IMMEDIATE; INSERT INTO hzl_local_meta VALUES ('x', '1')");
+      cacheDb.exec('COMMIT');
+    } catch (error) { committed = error.message; }
+    ok(committed === 'yes', `the next transaction commits (${committed})`);
+    integrity.storeWatermark(cacheDb, { max_id: 8, count: 8 });
+    ok(integrity.getStoredWatermark(cacheDb).max_id === 8, 'and the watermark is stored the next time');
+  } finally {
+    cacheDb.close();
+    other.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 (function main() {
   testGetCurrentFromPopulatedEvents();
   testGetCurrentFromEmptyEvents();
   testStoredNullOnFirstRun();
   testStoreAndReadBack();
   testStoreOverwrites();
+  testLockedDatabaseLeavesNothingOpen();
   testNoRegressionFirstRun();
   testNoRegressionEqual();
   testNoRegressionGrowth();
