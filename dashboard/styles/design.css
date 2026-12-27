@@ -121,7 +121,7 @@
 .design-left :is(h2, h3, h4) { font-size: 13px; font-weight: 600; color: var(--text-strong); }
 .design-left .design-actions, .design-point-field .design-actions { margin-top: 2px; }
 .design-points.design-points { height: auto; }
-.design-points-inner.design-points-inner { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; height: auto; max-height: calc(100dvh - 230px); padding: 3px 14px 3px 3px; line-height: 1.5; overflow-wrap: anywhere; }
+.design-points-inner.design-points-inner { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; height: auto; max-height: calc(100cqh - 230px); padding: 3px 14px 3px 3px; scroll-padding-bottom: 64px; line-height: 1.5; overflow-wrap: anywhere; }
 /* Several buttons of a notice stand below its words, whatever the width: beside them, in the
    panel of a page, nothing would be left for the words. */
 .design-point-form [role="alert"]:has(.design-actions) { flex-wrap: wrap; }
@@ -135,7 +135,45 @@
 }
 .design-point-list { display: grid; list-style: none; }
 .design-point-list > li { display: grid; gap: 4px; padding: 14px 0; border-top: 1px solid var(--border); }
-.design-question + .design-point-form { padding-top: 12px; border-top: 1px solid var(--border); }
+.design-point-about { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.design-point-about.is-question { margin-bottom: 2px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+.design-point-form:has(> .design-point-about) { margin-top: 0; }
+.design-notice { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+
+/* --- The dialog of what waits, on a phone too (T-543-28) --- */
+/* No higher than what can be seen, see useVisibleArea; only its content scrolls. */
+.modal-fitted { container: modal / size; }
+.modal-fitted > [data-modal] { display: flex; flex-direction: column; max-height: calc(100% - 24px); }
+.modal-fitted > [data-modal] > * { flex: none; }
+.modal-fitted > [data-modal] > .dialog-body { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; }
+.design-points { flex: 0 1 auto; min-height: 0; }
+/* The buttons stay at the lower edge until their own place is reached. */
+.design-foot { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.design-foot-end { display: none; }
+.design-points .design-foot { position: sticky; bottom: -3px; z-index: 1; margin: -6px -3px -13px; padding: 6px 3px 3px; background: var(--card); }
+.design-points .design-foot.is-stuck { box-shadow: 0 -1px 0 var(--border-strong); }
+.design-points .design-point-field > .design-foot { margin-bottom: -9px; }
+.design-points .design-foot-end { display: block; }
+.design-foot-why { font-size: 12.5px; color: var(--muted); }
+.design-foot-why .design-link { line-height: 1.6; }
+@container modal (max-width: 600px) or (max-height: 600px) {
+  .design-points-inner.design-points-inner { max-height: none; }
+}
+/* A keyboard leaves little room: the text of the point gets what there is. */
+@container modal (max-height: 480px) {
+  .modal-fitted > [data-modal] { max-height: calc(100% - 12px); }
+  .modal-fitted > [data-modal] > .dialog-head { padding-top: 10px; }
+  .modal-fitted > [data-modal] > .dialog-body { padding-top: 6px; padding-bottom: 8px; }
+  .modal-fitted > [data-modal]:has(textarea:focus) > .dialog-head > h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .modal-fitted > [data-modal]:has(textarea:focus) > .dialog-foot { display: none; }
+}
+/* Images a question or an assumption is about: small, side by side, each opens large. */
+.design-shown { display: grid; justify-items: start; gap: 8px; min-width: 0; }
+.design-shown > ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: 10px 12px; width: 100%; margin: 0; list-style: none; }
+.design-shown .design-image.design-image { max-width: none; }
+.design-shown .design-image-frame { aspect-ratio: auto; height: clamp(120px, 30cqh, 220px); }
+.design-shown.is-many .design-image-frame { height: clamp(96px, 19cqh, 170px); }
+.design-shown-name { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; margin-top: 5px; font-size: 12.5px; line-height: 1.4; color: var(--text); overflow-wrap: anywhere; }
 :is(.design-point-list, .design-question) .md-content > :last-child { margin-bottom: 0; }
 
 .design-cards { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; max-width: 1500px; list-style: none; }
@@ -265,10 +303,10 @@
 .design-compare .design-image-note button { justify-self: center; margin-top: 4px; }
 .design-compare-side > button { margin-top: 6px; }
 /* Says that it can be opened, also where nothing hovers. */
-.design-compare .design-image-open { position: relative; }
+:is(.design-compare, .design-shown) .design-image-open { position: relative; }
 .design-compare-open { position: absolute; right: 6px; bottom: 6px; display: grid; place-content: center; width: 28px; height: 28px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--card); color: var(--text); }
-.design-compare .design-image-open:hover .design-compare-open { color: var(--text-strong); background: var(--bg-hover); }
-.design-compare .design-image-open.is-long img { object-fit: cover; object-position: top; }
+:is(.design-compare, .design-shown) .design-image-open:hover .design-compare-open { color: var(--text-strong); background: var(--bg-hover); }
+:is(.design-compare, .design-shown) .design-image-open.is-long img { object-fit: cover; object-position: top; }
 .design-compare label { justify-self: start; align-items: flex-start; font-size: 13px; }
 .design-compare label > span:first-child { flex: none; margin-top: 2px; border-color: var(--muted); }
 .design-compare label:has(input:checked) > span:first-child { border-color: transparent; }
@@ -450,4 +488,6 @@
   .design-bar-action { min-height: 40px; }
   .design-point-form .design-actions button, .design-left .design-actions button, .design-plan .design-actions button { min-height: 40px; }
   .design-plan-task label, .design-compare label { padding: 8px 0; }
+  /* Below 16 pixels Safari enlarges the page as soon as somebody types. */
+  .design-points textarea { font-size: 16px; }
 }

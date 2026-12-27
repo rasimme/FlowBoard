@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import Button from './Button.jsx';
 import { getPortalRoot } from '../utils/portalRoot.js';
+import { useVisibleArea } from '../hooks/useVisibleArea.js';
 
 const widths = {
   sm: 'max-w-sm',
@@ -24,6 +25,8 @@ const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select
  * @param {'sm'|'md'|'lg'|'xl'|'full'} [size='md'] - Dialog max width (384/448/672/768/1400px)
  * @param {boolean} [dismissible=true] - Allow overlay/Escape/close-button dismissal
  * @param {boolean} [showClose=false] - Render an X close button in the header
+ * @param {boolean} [fitted=false] - Never higher than what can be seen of the window, also with the
+ *   keyboard of a phone open. The content has to scroll in itself (see `.modal-fitted`)
  * @param {ReactNode} [actions] - Footer action buttons
  * @param {ReactNode} children - Modal body content
  * @example <Modal open={show} onClose={close} title="Confirm">{body}</Modal>
@@ -37,10 +40,12 @@ export default function Modal({
   size = 'md',
   dismissible = true,
   showClose = false,
+  fitted = false,
 }) {
   const overlayRef = useRef(null);
   const panelRef = useRef(null);
   const titleId = useId();
+  useVisibleArea(overlayRef, open && fitted);
 
   const handleKeyDown = useCallback((e) => {
     // Of several dialogs only the one on top hears the keyboard (T-543-23).
@@ -83,7 +88,10 @@ export default function Modal({
     }, 0);
     return () => {
       clearTimeout(timer);
-      opener?.focus?.();
+      const back = () => opener?.focus?.({ preventScroll: true }); // it is where it was left
+      back();
+      // A press beside the dialog closes it, and only then takes the focus away.
+      setTimeout(() => { if (document.activeElement === document.body) back(); }, 0);
     };
   }, [open]);
 
@@ -100,7 +108,7 @@ export default function Modal({
     <div
       ref={overlayRef}
       onPointerDown={handleOverlayPointerDown}
-      className="fixed inset-0 z-[2000] flex items-center justify-center bg-black/60"
+      className={`fixed inset-0 z-[2000] flex items-center justify-center bg-black/60${fitted ? ' modal-fitted' : ''}`}
     >
       <div
         ref={panelRef}
@@ -112,7 +120,7 @@ export default function Modal({
         className={`bg-card border border-border rounded-lg shadow-lg w-full ${widths[size] || widths.md} mx-4 overflow-visible animate-scale-in outline-none`}
       >
         {(title || showClose) && (
-          <div className="flex items-start justify-between px-5 pt-5 pb-0">
+          <div className="dialog-head flex items-start justify-between px-5 pt-5 pb-0">
             {title && (
               <h3 id={titleId} className="min-w-0 [overflow-wrap:anywhere] text-base font-semibold text-text-strong m-0">
                 {title}
@@ -131,11 +139,11 @@ export default function Modal({
             )}
           </div>
         )}
-        <div className="px-5 py-4 text-sm text-text">
+        <div className="dialog-body px-5 py-4 text-sm text-text">
           {children}
         </div>
         {actions && (
-          <div className="flex flex-wrap justify-end gap-2 px-5 pb-4">
+          <div className="dialog-foot flex flex-wrap justify-end gap-2 px-5 pb-4">
             {actions}
           </div>
         )}

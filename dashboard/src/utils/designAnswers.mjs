@@ -140,7 +140,7 @@ export const typeAnswer = (project, point, text) => {
   const before = answerOf(answerId(project, point));
   change(answerId(project, point), { text, basis: before.text.trim() ? before.basis : point.basis ?? null }, aboutOf(point));
 };
-/** Was the text typed for another text of this point than the one it has now (T-543-22)? */
+/** Was the text typed for another text or other images of this point than it has now (T-543-22, T-543-28)? */
 export const isOutdated = ({ text, basis }, point) => Boolean(text.trim() && basis && point.basis && basis !== point.basis);
 /** Somebody has read the new text, and what is typed is the answer to that one. */
 export const answerNewText = (project, point) => change(answerId(project, point), { basis: point.basis, problem: doubt(answerOf(answerId(project, point)).open) });

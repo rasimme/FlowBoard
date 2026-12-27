@@ -6,11 +6,12 @@ import Modal from '../Modal.jsx';
 import ScrollArea from '../ScrollArea.jsx';
 import Textarea from '../Textarea.jsx';
 import { answerId, answerNewText, answerOf, askAgain, closeAnswer, dropAnswer, isOutdated, leftAnswers, onAnswers, onReread, onSettled, openAnswer, openImages, sendAgain, sendAnswer, showAnswer, startOver, typeAnswer } from '../../utils/designAnswers.mjs';
-import { earlierAnswers, imagesProblem, imagesSaid, limitOf, reportedBy, topicsOf } from '../../utils/designPoints.mjs';
+import { earlierAnswers, imagesProblem, imagesSaid, isNewText, limitOf, reportedBy, topicsOf } from '../../utils/designPoints.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
 import { copyText } from '../../utils/clipboard.js';
 import { showToast } from '../../utils/toast.js';
 import Comparisons, { NoScreenshot, useImages } from './Comparison.jsx';
+import PointImages from './PointImages.jsx';
 
 /** Which topic some points are about, said wherever one is shown outside its topic. */
 export function OfTopic({ points, onOpen, children }) {
@@ -51,6 +52,7 @@ const PROBLEMS = {
   changed: ['The topic has changed meanwhile', 'Nothing was saved. This is how it is now: look at it, then choose again.'],
   gone: ['This is settled or gone already', 'Nothing was saved.'],
   outdated: ['The topic has changed meanwhile', 'The question has a new text. Read it, then go on with your answer or change it.'],
+  otherImages: ['The topic has changed meanwhile', 'Other images belong to this now. Look at them, then go on with your answer or change it.'],
   unknown: ['Nobody knows yet whether this was saved', ''],
   first: ['This was not saved, and nobody knows whether your earlier answer was', 'The decisions of the topic show it.'],
   unfinished: ['Not finished yet', ''],
@@ -73,11 +75,55 @@ function Problem({ problem, earlier = [], typed, action }) {
 }
 
 /**
+ * Where an element is in the part of a dialog that scrolls: `[ref, place]`, `place` is `above`,
+ * `below` or `in`. `covered` is how much of the bottom lies under something. On a page it is `in`.
+ */
+function usePlace(covered = 0) {
+  const [node, setNode] = useState(null);
+  const [place, setPlace] = useState('in');
+  useEffect(() => {
+    const root = node?.closest('.design-points-inner');
+    if (!root) {
+      setPlace('in');
+      return undefined;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      const { isIntersecting, boundingClientRect, rootBounds } = entries.at(-1);
+      const below = rootBounds && boundingClientRect.top >= rootBounds.bottom - 1;
+      setPlace(isIntersecting ? 'in' : (below && 'below') || 'above');
+    }, { root, rootMargin: `0px 0px -${covered}px 0px` });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [node, covered]);
+  return [setNode, place, node];
+}
+
+/**
+ * The buttons of a point. In a dialog they stay at its lower edge as long as their own place is
+ * further down, so that nobody has to look for them (T-543-28, see design.css). With them stays
+ * why one cannot be pressed, if that is out of sight: `why` is `{ text, action, onClick }`, a few
+ * words and what leads there.
+ */
+function Foot({ why, children }) {
+  const [end, place] = usePlace();
+  return (
+    <>
+      <div className={`design-foot${place === 'below' ? ' is-stuck' : ''}`}>
+        {why && <p className="design-foot-why">{why.text}. <button type="button" className="design-link" onClick={why.onClick}>{why.action}</button></p>}
+        {children}
+      </div>
+      <span ref={end} className="design-foot-end" aria-hidden="true" />
+    </>
+  );
+}
+
+/**
  * The answers to one point, and the field for those that need words. `open` is the
  * answer whose field is there from the start. `gone` says that the point is not in
- * the topic any more; what was typed can still be read then.
+ * the topic any more; what was typed can still be read then. `children` are what the point is
+ * about, in a dialog: the buttons can be reached from all of it.
  */
-export function PointForm({ project, point, open = null, gone = false }) {
+export function PointForm({ project, point, open = null, gone = false, children = null }) {
   const id = answerId(project, point);
   const form = useAnswer(id);
   const { kind: chosen, text, open: unknown, sending, problem, images } = form;
@@ -87,8 +133,12 @@ export function PointForm({ project, point, open = null, gone = false }) {
   const waits = imagesProblem(screenshots);
   const earlier = earlierAnswers(unknown, { kind: FIELDS[chosen] ? chosen : null, text, chosen: screenshots }, point, opened);
   const outdated = !gone && !waiting && isOutdated(form, point);
+  const outdatedBy = outdated && !isNewText(form.basis, point.basis) ? 'otherImages' : 'outdated';
+  const [noticeRef, noticePlace, noticeNode] = usePlace(70);
+  const [formRef, formPlace] = usePlace(70);
   const kind = FIELDS[chosen] ? chosen : open;
   const fieldId = useId();
+  const formId = `${fieldId}-form`;
   const fieldRef = useRef(null);
   const actionsRef = useRef(null);
   const rootRef = useRef(null);
@@ -101,7 +151,8 @@ export function PointForm({ project, point, open = null, gone = false }) {
     const field = fieldRef.current;
     if (!open || !field || window.matchMedia?.('(pointer: coarse)').matches) return;
     const area = field.closest('.design-points-inner');
-    if (!area || field.getBoundingClientRect().bottom <= area.getBoundingClientRect().bottom) field.focus({ preventScroll: true });
+    const end = area && Math.min(area.getBoundingClientRect().bottom, area.querySelector('.design-foot')?.getBoundingClientRect().top ?? Infinity);
+    if (!area || field.getBoundingClientRect().bottom <= end) field.focus({ preventScroll: true });
   }, [open]);
 
   const choose = (next) => {
@@ -141,18 +192,35 @@ export function PointForm({ project, point, open = null, gone = false }) {
   const { type: what, accept, reopen, working, deviation } = point;
   const { label, send, about, hint } = FIELDS[kind] || {};
   const sendLabel = send || (working ? 'Send reason' : 'Reopen task');
+  let problemType = problem && !(outdated && problem.type === 'changed') ? problem.type : null;
+  if (outdated) problemType ||= outdatedBy;
+  if (gone) problemType = unknown.length ? 'unknown' : 'gone';
+  let hidden = null; // why a button cannot be pressed, or what became of it, where nobody sees it
+  if (problemType && noticePlace !== 'in') hidden = { text: PROBLEMS[problemType][0], action: 'Read more', onClick: () => noticeNode.scrollIntoView({ block: 'center' }) };
+  else if (kind && !problemType && !text.trim() && formPlace === 'below') hidden = { text: 'Nothing is written yet', action: kind === 'answer' ? 'Write an answer' : 'Write it', onClick: () => fieldRef.current.focus() };
+  const footed = content => <Foot why={hidden}>{content}</Foot>;
+  const why = what === 'deviation' && accept && !gone && waits.length > 0 && <p className={waits.length > 1 ? 'design-image-hint is-warn' : 'design-hint'} role="status" data-waits>{waits.join(' ')}</p>;
+  const buttons = (!kind || what === 'deviation' || what === 'assumption') && !(open && kind === open) && (
+    <div className="design-actions" ref={actionsRef}>
+      {what === 'deviation' && accept && <Button {...outline} disabled={outline.disabled || waits.length > 0} title="Enter what was built as a decision of this topic" onClick={() => direct('accept')}>{sending === 'accept' ? 'Saving…' : said.button}</Button>}
+      {what === 'deviation' && reopen && <Button {...outline} aria-expanded={kind === 'reopen'} onClick={() => choose('reopen')}>{working ? 'Keep design' : 'Keep design, reopen task'}</Button>}
+      {what === 'assumption' && <Button {...outline} onClick={() => direct('confirm')}>{sending === 'confirm' ? 'Saving…' : 'Confirm'}</Button>}
+      {what === 'assumption' && <Button {...outline} aria-expanded={kind === 'decide'} onClick={() => choose('decide')}>Decide differently</Button>}
+      {what === 'question' && <Button {...outline} onClick={() => choose('answer')}>Answer</Button>}
+    </div>
+  );
+  const fieldFoot = kind && footed(
+    <div className="design-actions">
+      <Button type="submit" form={formId} size="sm" disabled={waiting || gone || outdated || !text.trim()}>{sending === kind ? 'Saving…' : sendLabel}</Button>
+      {kind === 'answer' && point.recommended && !text.trim() && <Button {...outline} title="Put it in the field. Nothing is saved yet" onClick={takeRecommendation}>Use recommendation</Button>}
+      {(!open || text) && <Button {...outline} disabled={waiting} onClick={cancel}>{open ? 'Clear' : 'Cancel'}</Button>}
+    </div>,
+  );
   return (
     <div ref={rootRef} tabIndex={-1} className="design-point-form" data-point={point.key}>
-      {(!kind || what === 'deviation' || what === 'assumption') && !(open && kind === open) && (
-        <div className="design-actions" ref={actionsRef}>
-          {what === 'deviation' && accept && <Button {...outline} disabled={outline.disabled || waits.length > 0} title="Enter what was built as a decision of this topic" onClick={() => direct('accept')}>{sending === 'accept' ? 'Saving…' : said.button}</Button>}
-          {what === 'deviation' && reopen && <Button {...outline} aria-expanded={kind === 'reopen'} onClick={() => choose('reopen')}>{working ? 'Keep design' : 'Keep design, reopen task'}</Button>}
-          {what === 'assumption' && <Button {...outline} onClick={() => direct('confirm')}>{sending === 'confirm' ? 'Saving…' : 'Confirm'}</Button>}
-          {what === 'assumption' && <Button {...outline} aria-expanded={kind === 'decide'} onClick={() => choose('decide')}>Decide differently</Button>}
-          {what === 'question' && <Button {...outline} onClick={() => choose('answer')}>Answer</Button>}
-        </div>
-      )}
-      {what === 'deviation' && accept && !gone && waits.length > 0 && <p className={waits.length > 1 ? 'design-image-hint is-warn' : 'design-hint'} role="status" data-waits>{waits.join(' ')}</p>}
+      {children && <div className={`design-point-about is-${what}`}>{children}</div>}
+      {/* While a field is open its buttons are the ones that stay in sight. */}
+      {children && buttons && !kind ? footed(<>{buttons}{why}</>) : <>{buttons}{why}</>}
       {what === 'deviation' && !gone && said.kept && <p className="design-hint" data-kept>{said.kept}</p>}
       {what === 'deviation' && !gone && (
         <ul className="design-answers">
@@ -162,30 +230,34 @@ export function PointForm({ project, point, open = null, gone = false }) {
       )}
       {what === 'deviation' && limitOf(point) && <p className="design-hint">{limitOf(point)}</p>}
       {what === 'deviation' && reopen && working && <p className="design-hint">{deviation.task.sharesId ? 'The task' : deviation.task.id} is open again already.</p>}
-      {problem && !gone && !(outdated && problem.type === 'changed') && (
-        <Problem
-          problem={problem}
-          earlier={problem.type === 'first' ? [earlier.said] : [earlier.said, earlier.does]}
-          typed={Boolean(kind && text)}
-          action={unknown.length > 0 && (
-            <div className="design-actions">
-              {problem.type !== 'first' && <Button {...outline} onClick={again}>{earlier.other ? 'Send the earlier answer again' : 'Try again'}</Button>}
-              <Button {...outline} title="Forget the earlier answer. Look at the decisions of the topic first" onClick={() => startOver(id)}>Start over</Button>
-            </div>
+      {problemType && (
+        <div className="design-notice" ref={noticeRef}>
+          {problem && !gone && !(outdated && problem.type === 'changed') && (
+            <Problem
+              problem={problem}
+              earlier={problem.type === 'first' ? [earlier.said] : [earlier.said, earlier.does]}
+              typed={Boolean(kind && text)}
+              action={unknown.length > 0 && (
+                <div className="design-actions">
+                  {problem.type !== 'first' && <Button {...outline} onClick={again}>{earlier.other ? 'Send the earlier answer again' : 'Try again'}</Button>}
+                  <Button {...outline} title="Forget the earlier answer. Look at the decisions of the topic first" onClick={() => startOver(id)}>Start over</Button>
+                </div>
+              )}
+            />
           )}
-        />
-      )}
-      {outdated && <Problem problem={{ type: 'outdated' }} typed action={<Button {...outline} onClick={goOn}>Answer the new text</Button>} />}
-      {gone && (
-        <Problem
-          problem={{ type: unknown.length ? 'unknown' : 'gone' }}
-          earlier={unknown.length ? [earlier.said, 'Ask again only finds out: nothing is entered by it.'] : []}
-          typed={Boolean(kind && text)}
-          action={unknown.length > 0 && <Button {...outline} disabled={waiting} onClick={() => askAgain(project, point)}>Ask again</Button>}
-        />
+          {outdated && <Problem problem={{ type: outdatedBy }} typed action={<Button {...outline} onClick={goOn}>{outdatedBy === 'outdated' ? 'Answer the new text' : 'Go on with my answer'}</Button>} />}
+          {gone && (
+            <Problem
+              problem={{ type: unknown.length ? 'unknown' : 'gone' }}
+              earlier={unknown.length ? [earlier.said, 'Ask again only finds out: nothing is entered by it.'] : []}
+              typed={Boolean(kind && text)}
+              action={unknown.length > 0 && <Button {...outline} disabled={waiting} onClick={() => askAgain(project, point)}>Ask again</Button>}
+            />
+          )}
+        </div>
       )}
       {kind && (
-        <form className="design-point-field" onSubmit={submit}>
+        <form id={formId} ref={formRef} className="design-point-field" onSubmit={submit}>
           {about && <p id={`${fieldId}-about`}>{about}</p>}
           <label htmlFor={fieldId}>{label}</label>
           <Textarea
@@ -199,13 +271,10 @@ export function PointForm({ project, point, open = null, gone = false }) {
             onChange={event => type(event.target.value)}
           />
           <p className="design-hint" id={`${fieldId}-hint`}>{hint}</p>
-          <div className="design-actions">
-            <Button type="submit" size="sm" disabled={waiting || gone || outdated || !text.trim()}>{sending === kind ? 'Saving…' : sendLabel}</Button>
-            {kind === 'answer' && point.recommended && !text.trim() && <Button {...outline} title="Put it in the field. Nothing is saved yet" onClick={takeRecommendation}>Use recommendation</Button>}
-            {(!open || text) && <Button {...outline} disabled={waiting} onClick={cancel}>{open ? 'Clear' : 'Cancel'}</Button>}
-          </div>
+          {!children && fieldFoot}
         </form>
       )}
+      {children && fieldFoot}
     </div>
   );
 }
@@ -214,16 +283,22 @@ export function PointForm({ project, point, open = null, gone = false }) {
 export function Deviation({ project, point, gone, titled = true }) {
   const { deviation, about } = point;
   useState(() => openImages(project, point)); // once, before anything of it is shown
-  return (
+  const seen = (
     <>
-      {titled && <h2>{about}</h2>}
-      {titled && !deviation.task.sharesId && <p className="design-hint">{deviation.task.title}</p>}
       <Comparisons project={project} point={point} gone={gone} />
       {deviation.note
         ? <p className="design-note" tabIndex={deviation.note.length > 600 ? 0 : undefined}>{deviation.note}</p>
         : <p>The agent did not say what is different. The comments of the task may.</p>}
       <p className="design-hint">{reportedBy(deviation)}</p>
       <NoScreenshot point={point} />
+    </>
+  );
+  if (!titled) return <PointForm project={project} point={point} gone={gone}>{seen}</PointForm>;
+  return (
+    <>
+      <h2>{about}</h2>
+      {!deviation.task.sharesId && <p className="design-hint">{deviation.task.title}</p>}
+      {seen}
       <PointForm project={project} point={point} gone={gone} />
     </>
   );
@@ -338,7 +413,8 @@ function Assumptions({ project, points, onOpenTopic }) {
         {points.slice(0, shown).map(point => (
           <li key={`${point.topic} ${point.key}`}>
             <OfTopic points={[point]} onOpen={() => onOpenTopic(point.topic, 'assumptions')} />
-            <MarkdownPreview content={point.text} links={false} loadImages={false} showHtml />
+            <MarkdownPreview content={point.said} links={false} loadImages={false} showHtml />
+            <PointImages project={project} point={point} />
             <PointForm project={project} point={point} />
           </li>
         ))}
@@ -375,6 +451,7 @@ export function PointDialog({ project, chosen, points, isThere, onOpenTopic, onO
       title={title}
       onClose={onClose}
       showClose
+      fitted
       actions={point && (
         <>
           {point.type === 'deviation' && <Button className="design-outline" variant="secondary" size="sm" onClick={() => { onClose(); onOpenTask(point.deviation.task.id); }}>Open task</Button>}
@@ -388,8 +465,12 @@ export function PointDialog({ project, chosen, points, isThere, onOpenTopic, onO
         {chosen === 'assumed' && <Assumptions project={project} points={points} onOpenTopic={go} />}
         {point && <p><OfTopic points={[point]}>{point.deviation && !point.deviation.task.sharesId && ` · Task: ${point.deviation.task.title}`}</OfTopic></p>}
         {point?.type === 'deviation' && <Deviation project={project} point={point} titled={false} gone={!now && !form.sending} />}
-        {point?.type === 'question' && <QuestionText point={point} onOpenTopic={() => go(point.topic, point.target)} />}
-        {point?.type === 'question' && <PointForm project={project} point={point} open="answer" gone={!now && !form.sending} />}
+        {point?.type === 'question' && (
+          <PointForm project={project} point={point} open="answer" gone={!now && !form.sending}>
+            <PointImages project={project} point={point} />
+            <QuestionText point={point} onOpenTopic={() => go(point.topic, point.target)} />
+          </PointForm>
+        )}
       </ScrollArea>
     </Modal>
   );

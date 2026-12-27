@@ -5,7 +5,7 @@
  * Run: node test-design-points.mjs
  */
 import assert from 'node:assert/strict'
-import { ageOf, chosenImages, earlierAnswers, imagesProblem, imagesSaid, limitOf, openedImages, pointsOf, reportedBy, topicsOf, waitingIn, waitingSentence } from './src/utils/designPoints.mjs'
+import { ageOf, chosenImages, earlierAnswers, imagesProblem, imagesSaid, isNewText, limitOf, openedImages, pointsOf, reportedBy, topicsOf, waitingIn, waitingSentence } from './src/utils/designPoints.mjs'
 
 process.exitCode = 1 // until the end is reached
 
@@ -120,6 +120,22 @@ check('a question has what explains it, from the same answer as the revision it 
   assert.deepEqual([full.details, full.recommended, full.cut, full.revision], ['About it.', 'Me.', false, 'r-D-001'])
   assert.deepEqual([full.basis, bare.basis], ['c1', null])
   assert.deepEqual([bare.details, bare.recommended, bare.cut], ['', null, true])
+})
+check('what somebody answers has its images, and other images are noticed like another text (T-543-28)', () => {
+  const image = path => ({ topic: 'D-001', path, title: path })
+  const known = [{ path: 'a.png', size: 5, replaced: true }]
+  const point = images => waitingIn({ topics: [topic('D-001', 'Members', {
+    images: known, openQuestions: [{ id: 'who', text: 'Who?', details: '', recommended: null, cut: false, checksum: 'c1', ...images }], assumptions: [{ id: 'assumption-1', text: 'One.', ...images }],
+  })] })
+  const { needs: [question], assumed: [assumption] } = point({ images: [image('a.png'), { ...image('a.png'), topic: 'D-002' }], moreImages: 3 })
+  assert.deepEqual([question.images, question.moreImages], [[{ ...image('a.png'), size: 5, replaced: true }, { ...image('a.png'), topic: 'D-002' }], 3], 'what is known of a file is that of its own topic')
+  assert.deepEqual(assumption.images, question.images)
+  const none = point({})
+  assert.deepEqual([none.needs[0].images, none.needs[0].moreImages, none.needs[0].basis], [[], 0, 'c1'], 'without images everything is as before')
+  const other = point({ images: [image('b.png')] })
+  assert.deepEqual([question.basis === other.needs[0].basis, isNewText(question.basis, other.needs[0].basis), isNewText('c1', other.needs[0].basis), isNewText('c2|x', other.needs[0].basis)], [false, false, false, true])
+  assert.notEqual(assumption.basis, other.assumed[0].basis)
+  assert.notEqual(assumption.basis, none.assumed[0].basis)
 })
 check('what waits in a sentence: each kind with its number, none that is not there (T-543-19)', () => {
   const says = (needs, assumed, left) => waitingSentence({ needs: needs.map(type => ({ type })), assumed: Array(assumed).fill({}), left })

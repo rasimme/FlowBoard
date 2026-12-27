@@ -3,6 +3,7 @@ import Button from '../Button.jsx';
 import MarkdownPreview from '../MarkdownPreview.jsx';
 import { countOf, fileAction, MAX_RENDERED, projectPath, readLink, readTarget, withoutListed } from '../../utils/designTopics.mjs';
 import CopyPath from './CopyPath.jsx';
+import PointImages from './PointImages.jsx';
 import { ASSUMED, ASSUMED_THEN, PointForm } from './Points.jsx';
 import { TopicImage } from './TopicImage.jsx';
 
@@ -18,6 +19,13 @@ function Settle({ of }) {
   const { project, points } = useContext(TopicContext);
   const point = points.get(of);
   return point ? <PointForm project={project} point={point} /> : null;
+}
+
+/** The images a question or an assumption links to, right beside it (T-543-28). `except` are there already. */
+function Shown({ of, except }) {
+  const { project, points } = useContext(TopicContext);
+  const point = points.get(of);
+  return point ? <PointImages project={project} point={point} except={except} /> : null;
 }
 
 /** Text of a topic. It is untrusted: no HTML, no scripts, nothing loaded. */
@@ -97,6 +105,7 @@ function Element({ element }) {
       {references.filter(isImage).map(({ name, path }, index) => (
         <TopicImage key={index} project={project} topic={topic.id} path={path} name={title || name || path} image={imageOf(path)} onShow={showImage} />
       ))}
+      {kind === 'question' && <Shown of={`question:${id}`} except={references.filter(isImage).map(({ path }) => path)} />}
       <TopicText text={withoutListed(text, listed)} />
       <Relations relations={relations} />
       <References references={references.filter(reference => !isImage(reference))} />
@@ -133,7 +142,7 @@ export default function TopicSection({ section, all, onShowAll }) {
         {settles('question', elements) && <p className="design-hint">Agents need these decisions. Your answer is saved here as a decision, and they read it the next time they work with the topic.</p>}
         {assumptions.length > 0 && (
           <ul className="design-assumptions">
-            {shown(assumptions).map(assumption => <li key={assumption.id} data-assumption={assumption.id}><TopicText text={assumption.text} /><Settle of={`assumption:${assumption.id}`} /></li>)}
+            {shown(assumptions).map(assumption => <li key={assumption.id} data-assumption={assumption.id}><TopicText text={assumption.text} /><Shown of={`assumption:${assumption.id}`} /><Settle of={`assumption:${assumption.id}`} /></li>)}
           </ul>
         )}
         <TopicText text={text} />
