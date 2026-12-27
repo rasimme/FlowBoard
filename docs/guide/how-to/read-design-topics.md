@@ -80,7 +80,7 @@ A second line appears only if there is something to know, and only the most urge
 |---|---|
 | Design file is missing | The file was deleted or renamed. **Last version** opens the text FlowBoard kept. |
 | Built differently | An agent reported a deviation. **Compare** shows design and result and has the [answers](#settle-what-waits-for-you). Afterwards it says **already decided**. |
-| Design changed since start | The topic has a newer version than the agent took the task with. **See changes** shows the difference. A task nobody has taken yet does not say so: whoever takes it gets the newest version. Neither does one that is done. |
+| Design changed since start | The topic has a newer version than the agent took the task with. **See changes** shows the difference. A task nobody has taken yet does not say so: whoever takes it gets the newest version. Neither does one that is done or archived; there **See changes** is in the menu at the end of the line. |
 | “…” is no longer in the design | The part the task is about was removed, or its heading was changed. |
 | Matches the design | The agent compared the result with the current version. This does not replace your approval. **Matched the design when it was checked** means that the current version is not known, or is another one. |
 | Not checked against the design | The task is finished, and nobody compared the result. |

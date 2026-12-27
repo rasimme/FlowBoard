@@ -108,8 +108,9 @@ async function seed(api, projects, name) {
   t.oldPart = await create('About a part that goes', ref(moving, 'old-part'));
   t.held = await create('In progress', ref(moving));
   t.earlier = await create('Finished before the change', ref(moving));
+  t.heldPart = await create('In progress, about a part that goes', ref(moving, 'old-part'));
   t.accepted = await create('Will be accepted', ref(area));
-  for (const id of [t.held, t.earlier]) await take(id);
+  for (const id of [t.held, t.earlier, t.heldPart]) await take(id);
   await complete(t.earlier, { result: 'matches', version: 1, scope: 'task', note: 'Seen.' });
   await change(moving, '### Old part\n\nGoes away.', '### New part\n\nCame.');
   t.matches = await create('Matches', ref(area));
@@ -219,6 +220,7 @@ async function theLine(v, at, { name, t }) {
     gone: ['Lost topic', 'Design file is missing', 'Last version'],
     goneDeviates: ['Lost topic', 'Design file is missing', 'Last version'], // the most urgent, and only that
     oldPart: ['Moving target', '“old-part” is no longer in the design', null],
+    heldPart: ['Moving target', 'Design changed since start', 'See changes'],
   };
   for (const [state, [line, more, action]] of Object.entries(states)) {
     await step(`${at}: the design is one line, ${more ? `and one more: "${more}"` : 'and nothing more'} (${state})`, async () => {
@@ -357,6 +359,52 @@ async function theMenu(v, at, { name, t }) {
     assert.doesNotMatch(await v.menu(), /Change topic/);
     await page.keyboard.press('Escape');
     await v.noMenu();
+    await ok('DELETE', `${P}/tasks/${id}`);
+  });
+}
+
+async function theRest(v, at, { name, P, ok, create, t }) {
+  const { page } = v;
+  await step(`${at}: a lost part and the changes are in the menu where the line says something else, or nothing`, async () => {
+    await v.open({ project: name });
+    await v.line(t.heldPart);
+    const held = await v.menu();
+    assert.ok(held.includes('The part “old-part” is not in version 2, the current one.'), held);
+    assert.doesNotMatch(held, /See changes/, 'that is beside the line already');
+    await page.keyboard.press('Escape');
+    await v.noMenu();
+    await v.line(t.oldPart);
+    assert.doesNotMatch(await v.menu(), /The part/, 'the line says so already');
+    await page.keyboard.press('Escape');
+    await v.noMenu();
+    await v.line(t.planned);
+    assert.match(await v.menu(), /^Change topic\s*See changes/);
+    assert.ok(await v.reach(`${MENU} button:nth-of-type(2)`) >= 40);
+    await v.fits(MENU);
+    await v.click(`${MENU} button`, 'See changes');
+    await v.has(DIALOG, 'Version 1 → version 2, the current one');
+    await v.noMenu();
+    await page.keyboard.press('Escape');
+    await v.noDialog();
+    assert.ok(await page.$(DESIGN), 'the panel stays');
+    await v.line(t.plain);
+    assert.doesNotMatch(await v.menu(), /See changes/, 'there are none');
+    await page.keyboard.press('Escape');
+    await v.noMenu();
+  });
+  await step(`${at}: a topic that is taken away while the menu is open leaves nothing open, and Escape closes the panel`, async () => {
+    const id = await create('Loses its topic', { design: { topic: t.area } });
+    await v.open({ project: name });
+    await v.line(id);
+    await v.menu();
+    await ok('PUT', `${P}/tasks/${id}`, { design: null });
+    await page.waitForSelector('[data-task-design="none"]', WAIT);
+    await v.noMenu();
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(selector => !document.querySelector(selector), { ...WAIT, timeout: 5000 }, PANEL);
+    await ok('PUT', `${P}/tasks/${id}`, { design: { topic: t.area } });
+    await v.line(id);
+    assert.equal(await page.$(MENU), null, 'it does not come back by itself');
     await ok('DELETE', `${P}/tasks/${id}`);
   });
 }
@@ -552,7 +600,7 @@ async function main() {
             page.on('request', (request) => { if (!d.answer?.(request, d.pathOf(request))) request.continue().catch(() => {}); });
             page.on('pageerror', error => errors.push(`${at}: ${error.message}`));
             await page.bringToFront();
-            for (const part of [theLine, theMenu, theDeviation, whatCannotBeRead, attention, waiting, nothingElse]) await part(v, at, library);
+            for (const part of [theLine, theMenu, theRest, theDeviation, whatCannotBeRead, attention, waiting, nothingElse]) await part(v, at, library);
             await page.close();
           }
         }

@@ -20,7 +20,7 @@ const NONE = [];
  * What the menu at the end of the line says: where the topic comes from, the versions and
  * what was reported, all of what the panel said before in lines of its own (T-543-29).
  */
-function detailsOf({ task, parentDesign, topic, current, unknown, error, uncheckedPart }) {
+function detailsOf({ task, parentDesign, topic, current, unknown, error, uncheckedPart, lostPart }) {
   const { design, parentId } = task;
   const gone = error?.code === 'TOPIC_NOT_FOUND';
   const check = checkSentence(task.designCheck, current);
@@ -30,6 +30,7 @@ function detailsOf({ task, parentDesign, topic, current, unknown, error, uncheck
     `${versionSentence(design, current).text}${gone && error.version ? `, last known version ${error.version}` : ''}.`,
     unknown && 'The current version is not known at the moment.',
     check && `${check.text}.${check.by ? ` ${check.by}.` : ''}`,
+    lostPart && `The part “${lostPart}” is not in ${current ? `version ${current}, the current one` : 'the current text'}. Its heading may have been changed or removed.`,
     uncheckedPart && `Whether the part “${uncheckedPart}” is in this text cannot be checked: not all of the topic is interpreted.`,
     gone && (error.version ? 'The file of this topic was deleted or renamed. FlowBoard kept the text of its versions.' : 'There is no file for this topic in design/.'),
     error && !gone && `${topic ? 'This may be out of date' : 'The topic cannot be shown'}: ${error.message}`,
@@ -76,6 +77,7 @@ export default function TaskDesign({ project, task, tasks, parentDesign, dialogO
   const topicId = design?.topic;
   const { data: topic, error, loading, reload } = useDesignData(design ? `/api/projects/${project}/design/${encodeURIComponent(design.topic)}` : null, { stamp });
   const [dialog, setDialog] = useState(null);
+  const [menuAt, setMenuAt] = useState(null);
   const [saving, setSaving] = useState(null); // the topic on its way, 'none' for removing
   const [outcome, setOutcome] = useState(null); // { done, message } if there is something to say
   const mounted = useRef(false);
@@ -119,6 +121,14 @@ export default function TaskDesign({ project, task, tasks, parentDesign, dialogO
     if (dialogOpen.current === 'changes') close();
   }, [topicId, comparable]);
 
+  // The same for menu and comparison once the task has no topic: Escape would still belong to them.
+  useEffect(() => {
+    if (topicId) return;
+    if (['menu', 'compare'].includes(dialogOpen.current)) dialogOpen.current = null;
+    setMenuAt(null);
+    setDialog(shown => (shown === 'compare' ? null : shown));
+  }, [topicId, dialogOpen]);
+
   async function choose(wanted) {
     if (saving) return;
     setSaving(wanted || 'none');
@@ -143,7 +153,6 @@ export default function TaskDesign({ project, task, tasks, parentDesign, dialogO
   const closeCompared = useCallback(() => { dialogOpen.current = null; setDialog(null); }, [dialogOpen]);
 
   const menuButton = useRef(null);
-  const [menuAt, setMenuAt] = useState(null);
   const openMenu = () => { dialogOpen.current = 'menu'; setMenuAt(menuButton.current.getBoundingClientRect()); };
   const closeMenu = useCallback(() => {
     if (dialogOpen.current === 'menu') dialogOpen.current = null;
@@ -180,6 +189,8 @@ export default function TaskDesign({ project, task, tasks, parentDesign, dialogO
   }[notice?.kind];
   const actions = [
     editable && { label: 'Change topic', onClick: () => { closeMenu(); open('pick'); } },
+    // The line has it only while it says that there are changes.
+    current && comparable && notice?.kind !== 'changed' && { label: 'See changes', onClick: () => { closeMenu(); open('changes'); } },
     error && !gone && { label: 'Try again', onClick: () => { closeMenu(); reload(); } },
   ].filter(Boolean);
   const name = topic?.title || kept?.title || design.topic;
@@ -209,7 +220,7 @@ export default function TaskDesign({ project, task, tasks, parentDesign, dialogO
       {menuAt && (
         <DesignMenu
           anchorRect={menuAt}
-          details={detailsOf({ task, parentDesign, topic, current, unknown: Boolean(topic) && !loading && !error && !latest, error, uncheckedPart: partUnsure ? lost : null })}
+          details={detailsOf({ task, parentDesign, topic, current, unknown: Boolean(topic) && !loading && !error && !latest, error, uncheckedPart: partUnsure ? lost : null, lostPart: partUnsure || notice?.kind === 'part' ? null : lost })}
           actions={actions}
           onClose={closeMenu}
         />

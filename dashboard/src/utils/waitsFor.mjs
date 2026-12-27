@@ -3,6 +3,7 @@
 import { countOf } from './designTopics.mjs';
 
 const NUMBER = /^(?:([\w.-]+)[/:#])?(T-\d+(?:-\d+)?(?:\.dup_\w+)?)$/;
+const LONGEST = 200; // of a word that can name a task; the marks at the end of a longer one take time
 const JOINS = new Set(['and', 'und', 'task', 'tasks']);
 
 /**
@@ -15,6 +16,7 @@ export function tasksNamedIn(text, { project = null, projects = [] } = {}) {
   const named = new Map();
   const rest = [];
   for (const word of String(text || '').split(/[\s,;&+()]+/)) {
+    if (word.length > LONGEST) { rest.push(word); continue; }
     const bare = word.replace(/^["'“”„‘’]+|["'“”„‘’.:!?]+$/g, '');
     if (!bare || JOINS.has(bare.toLowerCase())) continue;
     const [, prefix, id] = NUMBER.exec(bare) || [];
