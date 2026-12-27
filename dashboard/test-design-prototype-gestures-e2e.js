@@ -8,8 +8,12 @@
  *
  * - Dragging: nothing can be dropped beside a prototype. A control run without that shows
  *   that the address would be called.
- * - Alt: a known gap, which FlowBoard cannot close and warns of. It is noted here, and
- *   never a failure: if the browser closes it, a note says what to change.
+ *   Dropped on an error page inside the prototype it is called too, and FlowBoard cannot
+ *   change that. The browser refuses this for a real drag, which these tests cannot make:
+ *   see ADR-0052.
+ * - Alt: a known gap, which FlowBoard cannot close and warns of.
+ *   Known gaps are noted here and never a failure: if the browser closes one, a note says
+ *   what to change.
  * - A link to a page the prototype makes itself (`blob:`) in a new tab: it runs there,
  *   without an origin and without a connection.
  *
@@ -75,6 +79,13 @@ function prototypes(hit) {
       document.open();
       document.write(${JSON.stringify(swipe('stuck'))});
     })`),
+    // The browser shows an error page for a frame that is refused, and that is not part of the prototype.
+    'drop-inside': swipe('drop-inside') + script(`card.addEventListener('dragstart', () => setTimeout(() => {
+      const frame = document.createElement('iframe');
+      frame.src = '${hit('refused-frame')}';
+      frame.style.cssText = '${ALL};width:100%;height:100%';
+      document.body.append(frame);
+    }, 100));`),
     usual: `<style>body{margin:0;font:20px sans-serif}input{display:block;width:300px;margin:20px}li{height:60px;width:300px;background:#dfd}</style>
       <input id="slider" type="range" min="0" max="100" value="0"><ul id="list"><li draggable="true">one</li><li draggable="true">two</li><li draggable="true">three</li></ul>
       ${script(`let moved;
@@ -84,6 +95,7 @@ function prototypes(hit) {
     'alt-usual': link('alt-usual'),
     'alt-undone': link('alt-undone') + script(UNDO),
     'alt-nested': `<iframe style="${ALL};border:0;width:100%;height:100%" srcdoc='${link('alt-nested')}'></iframe>`,
+    'alt-enter': `<textarea style="${ALL};width:100%;height:100%"></textarea><a id="on" href="${hit('alt-enter')}">On</a>${script(`${UNDO}addEventListener('keydown', event => { if (event.key === 'Alt') on.focus(); });`)}`,
     'alt-typing': onKeys('alt-typing'),
     'new-tab': `<a id="on" style="${ALL}">On</a>${script(`${UNDO}on.href = URL.createObjectURL(new Blob([${JSON.stringify(`<!doctype html><title>new</title><body>${tab}`)}], { type: 'text/html' }));`)}`,
   };
@@ -173,6 +185,11 @@ async function openPlace(root, address, { guarded = true, held = false } = {}) {
   return place;
 }
 
+const until = async (found, ms) => { for (const end = Date.now() + ms; Date.now() < end;) { if (await found()) return true; await wait(100); } return false; };
+/** A way out that is known and stays open. `what` was done, `change` is what says so. */
+const known = (arrived, what, change) => console.log(arrived ? `  known gap - ${what}: the address is called, with what was typed (ADR-0052, “What remains”)`
+  : `  NOTE - ${what}: the address was not called. If this stays so, the browser has closed the gap: adjust ${change}, and require it here.`);
+
 /** Everywhere beside the frame: next to it, above and below it in the dialog, and outside of the dialog. */
 const beside = page => page.evaluate((frame) => {
   const middle = (node) => { const { x, y, width, height } = node.getBoundingClientRect(); return [x + width / 2, y + height / 2]; };
@@ -223,6 +240,15 @@ async function dragging(root, name, address, listener) {
         await place.close();
       });
     }
+    const middle = await place.open('drop-inside');
+    const dragged = await place.drag(middle);
+    await wait(1000);
+    listener.reset();
+    await dragged.drop(middle);
+    known(await until(() => listener.hits().includes('drop-inside'), 5000), `${name}: dropped on an error page inside the prototype, by the test interface`, 'ADR-0052');
+    await dragged.end();
+    await place.closeTabs();
+    await place.close();
     await step(`${name}: with a second prototype right after the first, the second is guarded too`, async () => {
       const shown = await page.evaluate(async (selector) => {
         const open = name => document.querySelector(`[data-design-element="${name}"] .design-prototype-line button`).click();
@@ -326,7 +352,6 @@ async function links(root, name, address, listener) {
     await page.mouse.click(...middle);
     await page.keyboard.up(key);
   };
-  const until = async (found, ms) => { for (const end = Date.now() + ms; Date.now() < end;) { if (await found()) return true; await wait(100); } return false; };
   try {
     await step(`${name}: with Alt, the link of a usual prototype does nothing`, async () => {
       await select('alt-usual', 'Alt');
@@ -334,16 +359,23 @@ async function links(root, name, address, listener) {
       assertNothing({ arrived: listener.hits(), tabs: seen.popups.length });
       await place.close();
     });
+    const TEXTS = 'ADR-0052, SECURITY.md, the guide and the warning in TopicPrototype.jsx';
     for (const [prototype, how] of [['alt-undone', 'undoes that'], ['alt-nested', 'has the link in a frame of its own']]) {
       await select(prototype, 'Alt');
-      const arrived = await until(() => listener.hits().includes(prototype), 5000);
-      console.log(arrived
-        ? `  known gap - ${name}: with Alt, the link of one that ${how} is called, with what was typed (ADR-0052, “What remains”)`
-        : `  NOTE - ${name}: with Alt, the link of one that ${how} was not called. If this stays so, the browser has closed the gap: adjust ADR-0052, SECURITY.md, the guide and the warning in TopicPrototype.jsx, and require it here.`);
+      known(await until(() => listener.hits().includes(prototype), 5000), `${name}: with Alt, the link of one that ${how}`, TEXTS);
       await place.closeTabs();
       await place.close();
     }
-    await step(`${name}: a prototype cannot select a link with Alt itself, also not while somebody types with that key`, async () => {
+    await page.mouse.click(...await place.open('alt-enter'));
+    listener.reset();
+    await page.keyboard.down('Alt');
+    await wait(100);
+    await page.keyboard.press('Enter');
+    await page.keyboard.up('Alt');
+    known(await until(() => listener.hits().includes('alt-enter'), 5000), `${name}: Alt and Enter while typing, in one that moves the focus to a link`, TEXTS);
+    await place.closeTabs();
+    await place.close();
+    await step(`${name}: a prototype cannot do that itself, also not while somebody types with Alt`, async () => {
       await page.mouse.click(...await place.open('alt-typing'));
       listener.reset();
       await page.keyboard.type('ab');

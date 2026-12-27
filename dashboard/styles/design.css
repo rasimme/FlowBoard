@@ -257,7 +257,7 @@
 .design-prototype-line, .design-prototype-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 12.5px; }
 .design-prototype-line { margin-top: 6px; }
 .design-prototype-bar { margin-bottom: 10px; }
-.design-prototype-bar .design-hint { flex: 1 1 200px; }
+.design-prototype-bar .design-hint { flex: 1 1 200px; color: var(--text); line-height: 1.45; }
 .design-prototype-bar .design-sides { margin: 0; }
 .design-prototype-stage { position: relative; display: grid; place-items: start center; height: calc(100dvh - 270px); min-height: 200px; }
 /* The frame says where the prototype ends, whatever is painted in it. */
@@ -269,7 +269,11 @@
 .design-prototype-notice { margin-bottom: 10px; padding: 10px 12px; border: 1px solid var(--warn-border); border-radius: var(--radius-md); background: var(--warn-subtle); font-size: 13px; line-height: 1.45; color: var(--text); }
 .design-image-large.has-notice { max-height: calc(100dvh - 290px); }
 .design-image-large.has-notice img { max-height: none; }
-@media (max-width: 600px) { .design-prototype-stage { height: calc(100dvh - 330px); } }
+@media (max-width: 600px) {
+  .design-prototype-bar .design-hint { order: 1; flex-basis: 100%; }
+  .design-prototype-bar .design-sides { margin-left: auto; }
+  .design-prototype-stage { height: calc(100dvh - 345px); }
+}
 
 /* --- The design and what was built (T-543-23) --- */
 .design-compare { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
