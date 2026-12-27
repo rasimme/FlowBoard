@@ -255,7 +255,7 @@ async function withPlans(fn, { settings = {}, env = {}, faultFile, restartFrom, 
     const plans = '/projects/p/design/D-001/plans';
     const app = {
       ...server, ok, fake, plans,
-      file: path.join(projectsDir, 'p', 'context', 'D-001-loans.md'),
+      file: path.join(projectsDir, 'p', 'design', 'D-001-loans.md'),
       answers: (...tasks) => fake.set({ ...settings, reply: JSON.stringify(reply(...tasks)) }),
       // Everything a plan could touch, whatever the order of the fields.
       state: async () => JSON.stringify([(await ok('GET', '/projects/p/tasks?includeArchived=true')).tasks, fs.readFileSync(app.file, 'utf8')],

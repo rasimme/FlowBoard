@@ -27,7 +27,7 @@ const NO_IMAGES = new Map();
 
 function isEditablePath(filePath) {
   if (!filePath) return false;
-  return filePath.startsWith('context/') || filePath.startsWith('specs/');
+  return /^(?:context|design|specs)\//.test(filePath);
 }
 
 const CATEGORY_LABELS = { always: 'always loaded', lazy: 'lazy loaded', optional: 'context' };
@@ -87,6 +87,9 @@ function writeLastOpenedFile(project, filePath) {
     // Session persistence is a convenience only; runtime state still works.
   }
 }
+
+// T-543-21: where an uploaded file goes. Its name says whether it is a design topic.
+const uploadFolder = filename => (topicOfFile(`design/${filename}`) ? 'design' : 'context');
 
 function filenameFromTitle(title) {
   const base = String(title || '')
@@ -547,7 +550,7 @@ export default function FilesView() {
   const viewedProject = state?.viewedProject;
 
   const [fileTree, setFileTree] = useState(null);
-  const [expandedDirs, setExpandedDirs] = useState(new Set(['context']));
+  const [expandedDirs, setExpandedDirs] = useState(new Set(['context', 'design']));
   const [selectedFile, setSelectedFile] = useState(null);
   const [fileData, setFileData] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -828,7 +831,7 @@ export default function FilesView() {
     window.showToast?.(`${filePath} is not there any more`, 'warn');
   }, []);
 
-  // T-222: handle file upload to context/
+  // T-222: handle file upload to context/, of a design topic to design/
   const loadFile = useCallback(async (filePath, opts = {}) => {
     if (!viewedProject || !filePath) return null;
     const targetKey = fileTreeTargetKey(viewedProject, showHidden);
@@ -963,7 +966,7 @@ export default function FilesView() {
   const handleUpload = useCallback(async (file) => {
     if (!viewedProject) return;
     if (!file.name.toLowerCase().endsWith('.md')) {
-      window.dispatchEvent(new CustomEvent('toast', { detail: { text: 'Only .md files are allowed', type: 'warn' } }));
+      window.showToast?.('Only .md files are allowed', 'warn');
       return;
     }
     const targetKey = fileTreeTargetKey(viewedProject, showHidden);
@@ -973,11 +976,12 @@ export default function FilesView() {
     const isCurrentUpload = () => fileTargetRuntime.isCurrent(active)
       && treeTargetRef.current.key === targetKey
       && treeTargetRef.current.generation === target.generation;
+    const folder = uploadFolder(file.name);
     setUploading(true);
     try {
       const content = await file.text();
       if (!isCurrentUpload()) return;
-      const res = await apiFetch(`/api/projects/${viewedProject}/files/context`, {
+      const res = await apiFetch(`/api/projects/${viewedProject}/files/${folder}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ filename: file.name, content }),
@@ -990,15 +994,15 @@ export default function FilesView() {
       }
       const uploaded = await res.json();
       if (!isCurrentUpload()) return;
-      window.dispatchEvent(new CustomEvent('toast', { detail: { text: `${file.name} uploaded`, type: 'success' } }));
+      window.showToast?.(`${file.name} uploaded to ${folder}/`, 'success');
       const nextTree = await fetchTree({ background: true });
       if (!isCurrentUpload() || !nextTree) return;
-      setExpandedDirs(prev => new Set(prev).add('context'));
+      setExpandedDirs(prev => new Set(prev).add(folder));
       if (uploaded?.path) loadFile(uploaded.path, { keepFromTaskId: true });
     } catch (err) {
       if (!isCurrentUpload()) return;
       console.warn('[upload]', err);
-      window.dispatchEvent(new CustomEvent('toast', { detail: { text: 'Upload failed', type: 'error' } }));
+      window.showToast?.('Upload failed', 'error');
     } finally {
       if (isCurrentUpload()) setUploading(false);
       fileTargetRuntime.finish(active);
@@ -1244,7 +1248,7 @@ export default function FilesView() {
               style={{ display: 'none' }}
               onChange={handleUploadFile}
             />
-            <button className="file-upload-btn" onClick={handleUploadClick} disabled={uploading}>
+            <button className="file-upload-btn" onClick={handleUploadClick} disabled={uploading} title="A design topic, D-<number>-<name>.md, goes to design/">
               <Upload size={14} />
               {uploading ? 'Uploading…' : 'Upload .md to context/'}
             </button>

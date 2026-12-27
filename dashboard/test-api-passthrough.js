@@ -139,7 +139,7 @@ async function allowListTests() {
   });
   await check('topic images can be read and uploaded, nothing else (T-543-6)', () => {
     const assets = '/api/projects/demo/design/D-002/assets';
-    assert.equal(verdict({ path: `${assets}?path=design-assets%2FD-002%2Flist.png` }, false).ok, true);
+    assert.equal(verdict({ path: `${assets}?path=assets%2FD-002%2Flist.png` }, false).ok, true);
     assert.equal(verdict({ method: 'POST', path: assets, body: '{}' }, true).ok, true);
     for (const method of ['PUT', 'DELETE']) assert.equal(verdict({ method, path: assets }, true).code, 'GATEWAY_PATH_NOT_ALLOWED', method);
     assert.equal(verdict({ path: `${assets}/list.png` }, false).code, 'GATEWAY_PATH_NOT_ALLOWED');
@@ -176,10 +176,10 @@ async function allowListTests() {
   await check('everything the design area asks for is let through (T-543-10)', () => {
     const project = '/api/projects/demo';
     for (const request of [`${project}/design`, `${project}/design/D-002`, `${project}/design/D-002?version=3`,
-      `${project}/design/D-002/assets?path=design-assets%2FD-002%2Flist.png`, `${project}/canvas`, `${project}/files/context/D-002-loans.md`]) {
+      `${project}/design/D-002/assets?path=assets%2FD-002%2Flist.png`, `${project}/canvas`, `${project}/files/design/D-002-loans.md`]) {
       assert.equal(verdict({ path: request }, false).ok, true, request);
     }
-    const save = { method: 'PUT', path: `${project}/files/context/D-002-loans.md`, body: '{"content":"x","expectedVersion":"1:1"}', contentType: 'application/json' };
+    const save = { method: 'PUT', path: `${project}/files/design/D-002-loans.md`, body: '{"content":"x","expectedVersion":"1:1"}', contentType: 'application/json' };
     assert.equal(verdict(save, true).ok, true);
   });
   await check('search, links and changes of topics need nothing else (T-543-11)', () => {
@@ -191,7 +191,7 @@ async function allowListTests() {
   await check('the topic of a task, its choice and what changed need nothing else (T-543-13)', () => {
     const project = '/api/projects/demo';
     for (const request of [`${project}/design`, `${project}/design/D-002`, `${project}/design/D-002/changes?from=1&to=2`,
-      `${project}/design/D-002/assets?path=design-assets%2FD-002%2Flist.png`, `${project}/tasks?includeArchived=true`]) {
+      `${project}/design/D-002/assets?path=assets%2FD-002%2Flist.png`, `${project}/tasks?includeArchived=true`]) {
       assert.equal(verdict({ path: request }, false).ok, true, request);
     }
     for (const body of ['{"design":{"topic":"D-002"}}', '{"design":null}']) {

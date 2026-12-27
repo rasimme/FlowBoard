@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * T-543-2: the design topics of a project, read from context/. The format
+ * T-543-2: the design topics of a project, read from design/. The format
  * itself is in design-format.mjs and finding the files in design-files.js; this
  * module keeps expensive texts away from the main thread and checks links and
  * references against the project. It never writes a file. The version of what
@@ -12,7 +12,9 @@
  */
 
 const path = require('node:path');
-const { byCodePoint, leavesContext, readTopicFile, refusal, scanTopics, statOrNull } = require('./design-files.js');
+const {
+  DESIGN_DIR, MAX_PATH, byCodePoint, fromTopic, isInDesign, leavesArea, readTopicFile, refusal, scanTopics, statOrNull, topicPath,
+} = require('./design-files.js');
 const { createParserHost } = require('./design-parse-host.js');
 
 const LIMITS = Object.freeze({
@@ -34,9 +36,6 @@ const LIMITS = Object.freeze({
 
 const byNumber = (a, b) => a.id.length - b.id.length || byCodePoint(a.id, b.id);
 
-// No file has a longer path, and normalizing one takes quadratic time.
-const MAX_PATH = 4096;
-
 // Why a text was not interpreted, by the code of the parser host.
 const REASONS = Object.freeze({
   PARSE_TIMEOUT: 'it takes too long to interpret',
@@ -54,13 +53,6 @@ function within(promise, deadline) {
 
 // Lets other requests in between, in work that takes long together.
 const breathe = () => new Promise(resolve => setImmediate(resolve));
-
-/** A reference path, relative to context/, without detours; null outside it. */
-function contextPath(reference) {
-  if (reference.length > MAX_PATH || path.posix.isAbsolute(reference)) return null;
-  const relative = path.posix.normalize(path.posix.join('context', reference));
-  return relative.startsWith('context/') ? relative.slice('context/'.length) : null;
-}
 
 const filesOf = parsed => parsed.elements.flatMap(element => element.references).filter(reference => reference.kind !== 'code');
 
@@ -201,12 +193,12 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
       let found = seen.get(reference);
       if (found) return found;
       if (reference.length > MAX_PATH) return { state: 'missing', path: reference };
-      const within = contextPath(reference);
+      const within = topicPath(reference);
       found = { state: 'outside', path: reference };
       if (within !== null) {
-        const relative = `context/${within}`;
+        const relative = fromTopic(within);
         let state = 'outside';
-        if (!leavesContext(projectDir, relative)) {
+        if (!leavesArea(projectDir, relative)) {
           try {
             const safe = resolveFile(projectDir, relative, { forWrite: false });
             if (safe.ok) state = statOrNull(safe.resolved)?.isFile() ? 'ok' : 'missing';
@@ -239,7 +231,8 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
   async function lookAtImages(scanned, topicId, state, parsed, lookup, budget) {
     if (!images || !parsed) return { images: [], notices: [] };
     await lookUpFiles(parsed, lookup);
-    return lookAt(scanned, topicId, state, filesOf(parsed).map(({ path: written, kind }) => ({ ...lookup(written), kind })), budget);
+    const inDesign = filesOf(parsed).map(({ path: written, kind }) => ({ ...lookup(written), kind })).filter(file => isInDesign(file.path));
+    return lookAt(scanned, topicId, state, inDesign, budget);
   }
 
   async function lookAt(scanned, topicId, state, references, budget) {
@@ -265,7 +258,7 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
       notices.add(0, `The number in the file name ${quote(topic.fileName)} is not written with three digits; it is read as ${topic.id}.`);
     }
     for (const other of topic.duplicates.slice(0, 5)) {
-      notices.add(0, `${topic.id} is also used by ${quote(`context/${other}`)}; only ${quote(topic.file)} is read as this topic.`);
+      notices.add(0, `${topic.id} is also used by ${quote(`${DESIGN_DIR}/${other}`)}; only ${quote(topic.file)} is read as this topic.`);
     }
     if (topic.duplicates.length > 5) notices.add(0, `${topic.duplicates.length - 5} more files use ${topic.id}.`);
 
@@ -321,14 +314,14 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
         linked.set(id, shared.get(id));
       }
       const topicFiles = new Map([...topics.values()].flatMap(t => [t.fileName, ...t.duplicates]
-        .map(fileName => [`context/${fileName}`, t.id])));
+        .map(fileName => [`${DESIGN_DIR}/${fileName}`, t.id])));
       const file = fileLookup(projectDir);
       await lookUpFiles(loaded.parsed, file);
       const resolved = resolveTopic(loaded.parsed, {
         id: topic.id,
         elementIdsOf: id => linked.get(id),
         file,
-        topicAt: target => (target.length <= MAX_PATH && topicFiles.get(path.posix.normalize(path.posix.join('context', target)))) || null,
+        topicAt: target => (target.length <= MAX_PATH && topicFiles.get(fromTopic(target))) || null,
       });
       result.elements = resolved.elements;
       notices.merge(resolved.notices.export());
@@ -538,10 +531,11 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
       const { noticeList, decodePercent } = await format();
       const { id, scanned, topic } = await find(projectName, topicIdAsWritten);
       if (!id) throw topicNotFound();
-      const wanted = contextPath(wantedPath);
+      const normalized = topicPath(wantedPath);
+      const wanted = normalized !== null && isInDesign(normalized) ? normalized : null;   // only images are asked for
       const refers = async (state, name) => {
         const { parsed } = await interpret(state, { notices: noticeList(), name });
-        return !!parsed && filesOf(parsed).some(reference => contextPath(reference.path) === wanted);
+        return !!parsed && filesOf(parsed).some(reference => topicPath(reference.path) === wanted);
       };
       const found = { id, projectDir: scanned.projectDir, path: wanted };
       const deadline = Date.now() + limit.referMs;
@@ -604,7 +598,7 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
       const { changes, notices } = diffTopics(texts[0], texts[1], { images: true });
       // As in `references` of an element: a path that leads out stays as it is written.
       for (const { images: shown } of changes) {
-        for (const image of [...(shown?.before || []), ...(shown?.after || [])]) image.path = contextPath(image.path) ?? image.path;
+        for (const image of [...(shown?.before || []), ...(shown?.after || [])]) image.path = topicPath(image.path) ?? image.path;
       }
       const warnings = sides.filter((_, i) => !texts[i].parsed && changes.length)
         .map(({ row }) => `Version ${row.version} could not be interpreted, so the change is shown for the whole topic.`);
@@ -622,4 +616,4 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
   };
 }
 
-module.exports = { LIMITS, contextPath, createDesignReader, filesOf };
+module.exports = { LIMITS, createDesignReader, filesOf };

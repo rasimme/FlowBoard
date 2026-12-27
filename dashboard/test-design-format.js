@@ -13,7 +13,7 @@ const { withIsolatedDashboard } = require('./test-support/server-harness.js');
 
 const REPO = path.resolve(__dirname, '..');
 const FORMAT = 'docs/reference/design-topics.md';
-const EXAMPLE = 'docs/reference/design-topic-example/context';
+const EXAMPLE = 'docs/reference/design-topic-example/design';
 const FULL = 'D-002-loans.md';
 
 let pass = 0, fail = 0;
@@ -82,7 +82,7 @@ function decision() {
 function format() {
   console.log('# 2. the format description and its example');
   const doc = read(FORMAT), full = read(`${EXAMPLE}/${FULL}`);
-  ok(doc.includes('context/D-<number>-<name>.md'), 'the description names the file name');
+  ok(doc.includes('design/D-<number>-<name>.md'), 'the description names the file name');
   ok(SECTIONS.every(s => says(doc, new RegExp(`^\\| ${s} \\|`))), 'the description explains every section');
   const kinds = Object.fromEntries(rows(doc, '| Section | Kind |'));
   ok(JSON.stringify(kinds) === JSON.stringify({ ...KINDS, 'Every other section': 'other' }), 'the description gives every section its kind of element');
@@ -114,7 +114,7 @@ function format() {
   ok(['D-001-members.md', 'D-003-Über.md', 'D-1-x.md', 'D-0001-x.md', 'D-1000-x.md'].every(f => pattern.test(f))
     && ['d-001-x.md', 'D-001.md', 'D-001-.md', 'D-x-y.md', 'D-001-x.markdown', 'T-001-x.md'].every(f => !pattern.test(f)), 'the pattern tells topic files from others');
   ok(/\(#[a-z-]+\)/.test(part(doc, 'Relations')) && /\(D-\d{3}#[a-z-]+\)/.test(part(doc, 'Relations')), 'the description shows both forms of a relation');
-  ok(says(part(doc, 'References'), /relative/i, /context\//) && /- code: `/.test(part(doc, 'References')), 'the description covers references to files and code');
+  ok(says(part(doc, 'References'), /relative/i, /design\//) && /- code: `/.test(part(doc, 'References')), 'the description covers references to files and code');
 
   const found = [...full.matchAll(/^## (.+)$/gm)].map(m => m[1]);
   ok(JSON.stringify(found) === JSON.stringify(SECTIONS), 'the example has every section and no other');
@@ -138,7 +138,7 @@ function format() {
 function boundaries() {
   console.log('# 3. topic, spec, DECISIONS.md, PROJECT.md and ADR are told apart');
   const files = part(read('docs/project-mode/project-files.md'), 'Which file takes what');
-  ok(says(files, /design topic/i, /context\/D-/) && says(files, /spec/i, /one task/i) && says(files, /DECISIONS\.md/, /whole project/i)
+  ok(says(files, /design topic/i, /design\/D-/) && says(files, /spec/i, /one task/i) && says(files, /DECISIONS\.md/, /whole project/i)
     && says(files, /PROJECT\.md/, /stable/i) && says(files, /ADR/, /code repo/i), 'the files rule gives each of the five its content');
   ok(says(files, /without|no topic/i, /DECISIONS\.md/), 'a project without topics keeps every decision in DECISIONS.md');
   // Everyone who sends decisions to DECISIONS.md has to leave room for the topic.
@@ -164,7 +164,7 @@ async function served({ api }) {
   ok(says(part(rule, 'Change'), /exception/i, /own assumptions and questions/i), 'own assumptions and questions may be added without being asked');
   ok(says(part(rule, 'Change'), /before you work/i, /decisions/i, /do not follow yet/) && says(part(rule, 'Change'), /adjust/i, /never the decision/) && says(part(rule, 'Change'), /in FlowBoard/, /only adds the decision/) && says(read('docs/project-mode/agent-bridge.md'), /sentBack/, /rejected/, /reason/),
     'whoever comes next adjusts the text to what the user decided in FlowBoard, and learns why a task came back (T-543-17)');
-  ok(says(part(rule, 'Change'), /editorial/, /only/i, /meaning/i) && !/files\/context/.test(rule), 'it says what editorial is for, and sends nobody to the file API');
+  ok(says(part(rule, 'Change'), /editorial/, /only/i, /meaning/i) && !/files\/design/.test(rule), 'it says what editorial is for, and sends nobody to the file API');
   ok(says(part(rule, 'Change'), /assumption the user expressly confirms/, /kind: "confirm"/) && !/editorial[^\n]*assumption/.test(rule), 'a confirmed assumption is entered by FlowBoard, never with editorial (T-543-20)');
   ok(says(part(rule, 'Check'), /does not stop you/i, /complet/i), 'a deviation does not block the task');
   ok(says(part(rule, 'Check'), /checkpoint/, /256 characters/, /comment/), 'the short result goes in the checkpoint, the details in a comment');
@@ -208,12 +208,12 @@ async function served({ api }) {
   const full = read(`${EXAMPLE}/${FULL}`);
   const created = await api('POST', address('POST', 'design'), { title: 'Members', goal: 'Who may borrow.' });
   const second = await api('POST', address('POST', 'design'), { title: 'Loans', content: full });
-  ok(created.status === 201 && created.body.warnings.length === 0 && second.body.id === 'D-002' && second.body.file === `context/${FULL}`,
+  ok(created.status === 201 && created.body.warnings.length === 0 && second.body.id === 'D-002' && second.body.file === `design/${FULL}`,
     'FlowBoard picks the number and the file name of a new topic, and names both');
   const topicUrl = address('GET', '<id>').replace('<id>', second.body.id), putUrl = address('PUT', '<id>').replace('<id>', second.body.id);
   const before = (await api('GET', topicUrl)).body;
   const listed = (await api('GET', address('GET', 'design'))).body.topics || [];
-  ok(before.content === full && listed.some(t => t.file === `context/${FULL}` && t.version === before.version), 'a topic is listed and read as it was written');
+  ok(before.content === full && listed.some(t => t.file === `design/${FULL}` && t.version === before.version), 'a topic is listed and read as it was written');
   const content = full.replace('## Why', '## Why\n\nOne more reason.');
   const saved = await api('PUT', putUrl, { content, expectedRevision: before.revision });
   const stale = await api('PUT', putUrl, { content: '# Lost\n', expectedRevision: before.revision });

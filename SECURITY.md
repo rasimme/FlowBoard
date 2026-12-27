@@ -347,7 +347,7 @@ run) is treated as **data, not instructions**:
   the file is kept as `context/imported-PROJECT.md`. The import preview lists
   every content path and flags agent-loaded and instruction-like files. Images of
   design topics in a bundle pass the check of an upload (type by content, 5 MB),
-  are only written below `context/` where a topic of the bundle refers to them, and
+  are only written below `design/` where a topic of the bundle refers to them, and
   never through a symbolic link.
 - Canvas promote reads note text from the canvas store (never from the request
   body), wakes only known agents, frames the notes as untrusted data and uses a

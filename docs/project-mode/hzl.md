@@ -65,9 +65,9 @@ The `flowboard_agents` table is what makes per-agent project activation work. Tw
 HZL owns coordination state. The following remain filesystem artifacts:
 
 - `PROJECT.md`, `SESSIONS.md`, `DECISIONS.md` — human-readable project docs
-- `context/*.md`, `specs/*.md` — capability docs and specs
+- `context/*.md`, `design/D-*.md`, `specs/*.md` — capability docs, design topics and specs
 
-Idea-canvas state is a special case: since T-344 it lives as plain relational tables (`canvas_notes`, `canvas_connections`, `canvas_meta`) in the events DB *file*, but it is **not** event-sourced and **not** derivable from events (ADR-0025). Legacy `canvas.json` files only persist in unmigrated projects and as `.pre-db.bak` backups. The versions of design topics lie in the same file for the same reason (`design_versions`, ADR-0049); the current text of a topic is its file in `context/`.
+Idea-canvas state is a special case: since T-344 it lives as plain relational tables (`canvas_notes`, `canvas_connections`, `canvas_meta`) in the events DB *file*, but it is **not** event-sourced and **not** derivable from events (ADR-0025). Legacy `canvas.json` files only persist in unmigrated projects and as `.pre-db.bak` backups. The versions of design topics lie in the same file for the same reason (`design_versions`, ADR-0049); the current text of a topic is its file in `design/`.
 
 If you find code treating any of these as derivable from HZL events, that is a bug.
 

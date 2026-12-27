@@ -2,7 +2,7 @@
 // tree lists Markdown only; an image appears in it because a topic refers to it.
 import { flattenFiles } from './fileRuntime.mjs';
 
-const TOPIC_FILE = /^context\/D-\d+-.+\.md$/;
+const TOPIC_FILE = /^design\/D-\d+-.+\.md$/;
 const NOT_RELATIVE = /^(?:[a-z][a-z0-9+.-]*:|[\\/#?])/i;
 const IMAGE_NAME = /\.(?:png|jpe?g|webp)$/i;
 
@@ -15,7 +15,7 @@ export function imagesOfTopics(topics = []) {
   const images = new Map();
   for (const topic of topics) {
     for (const image of topic.images || []) {
-      const file = `context/${image.path}`;
+      const file = `design/${image.path}`;
       // Of several topics, one that says the image was replaced.
       if (!images.has(file) || (image.replaced && !images.get(file).replaced)) {
         images.set(file, { topic: topic.id, path: image.path, size: image.size, replaced: image.replaced });

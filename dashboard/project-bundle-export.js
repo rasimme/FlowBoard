@@ -23,10 +23,12 @@ const {
 } = require('./project-bundle-schema.js');
 const { validateBundle } = require('./project-bundle-validator.js');
 const { scanSensitiveContent } = require('./project-bundle-secrets.js');
+const { DESIGN_DIR, TOPIC_FILE } = require('./design-files.js');
 
 const DEFAULT_FILE_POLICY = Object.freeze({
   rootFiles: Object.freeze(['PROJECT.md', 'DECISIONS.md']),
   contextDirectory: 'context',
+  designDirectory: DESIGN_DIR,
   contextExtension: '.md',
   excludedNames: Object.freeze([
     'SESSIONS.md',
@@ -218,16 +220,16 @@ function readOptionalFile({ projectDir, relativePath, fsModule, warnings }) {
   }
 }
 
-function walkContextFiles({ projectDir, fsModule, warnings, policy, excludedPaths }) {
+function walkMarkdownFiles(topDirectory, { projectDir, fsModule, warnings, policy, excludedPaths }) {
   const result = [];
-  const contextRoot = projectPath(projectDir, policy.contextDirectory).resolved;
+  const topPath = projectPath(projectDir, topDirectory).resolved;
 
   function walk(directory, relativeDirectory) {
     let entries;
     try { entries = fsModule.readdirSync(directory, { withFileTypes: true }); } catch (error) {
       if (error?.code !== 'ENOENT') {
         addOptionalFileWarning(warnings, warning(WARNING_CODES.OPTIONAL_FILE_UNREADABLE,
-          'The optional context directory could not be read.', relativeDirectory));
+          `The optional ${topDirectory} directory could not be read.`, relativeDirectory));
       }
       return;
     }
@@ -268,13 +270,24 @@ function walkContextFiles({ projectDir, fsModule, warnings, policy, excludedPath
     }
   }
 
-  if (isSymlink(fsModule, contextRoot)) {
+  if (isSymlink(fsModule, topPath)) {
     addOptionalFileWarning(warnings, warning(WARNING_CODES.SYMLINK_EXCLUDED,
-      'Symlinked context directories are excluded from review bundles.', policy.contextDirectory));
+      `Symlinked ${topDirectory} directories are excluded from review bundles.`, topDirectory));
     return result;
   }
-  walk(contextRoot, policy.contextDirectory);
+  walk(topPath, topDirectory);
   return result;
+}
+
+// Without topics, a directory design/ is the project's own and stays out, as before
+// there were topics: earlier FlowBoard versions refuse a bundle with files of it.
+function hasTopics({ projectDir, fsModule, policy }) {
+  const directory = projectPath(projectDir, policy.designDirectory).resolved;
+  try {
+    return !isSymlink(fsModule, directory) && fsModule.readdirSync(directory).some(name => TOPIC_FILE.test(name));
+  } catch {
+    return false;
+  }
 }
 
 function collectKnowledgeFiles({ projectDir, fsModule = fs, warnings = [], policy = DEFAULT_FILE_POLICY, excludedPaths = new Set() }) {
@@ -286,7 +299,9 @@ function collectKnowledgeFiles({ projectDir, fsModule = fs, warnings = [], polic
     const file = readOptionalFile({ projectDir, relativePath, fsModule, warnings });
     if (file) files.push(file);
   }
-  files.push(...walkContextFiles({ projectDir, fsModule, warnings, policy, excludedPaths }));
+  const options = { projectDir, fsModule, warnings, policy, excludedPaths };
+  files.push(...walkMarkdownFiles(policy.contextDirectory, options));
+  if (hasTopics(options)) files.push(...walkMarkdownFiles(policy.designDirectory, options));
   return files.sort((left, right) => left.path.localeCompare(right.path));
 }
 
@@ -531,7 +546,7 @@ function exportProjectReviewBundle({
     excludedPaths: new Set(specs.filter((spec) => spec.path.startsWith('context/')).map((spec) => spec.path)),
   });
   // Right after the texts were read, see project-bundle-design.js.
-  const design = topicVersions(projectName, [...files, ...specs]);
+  const design = topicVersions(projectName, files);
   for (const filePath of design.unknown) {
     warnings.push(warning(WARNING_CODES.DESIGN_VERSION_UNKNOWN,
       'The version of this design topic is not known at the moment. After an import its tasks show it as changed.', filePath));

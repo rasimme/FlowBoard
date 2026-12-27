@@ -18,7 +18,7 @@ const { createDesignReader } = require('./design-reader.js');
 
 const REPO = path.resolve(__dirname, '..');
 const DOC = fs.readFileSync(path.join(REPO, 'docs/reference/design-topics.md'), 'utf8');
-const EXAMPLE = path.join(REPO, 'docs/reference/design-topic-example/context');
+const EXAMPLE = path.join(REPO, 'docs/reference/design-topic-example/design');
 const example = file => fs.readFileSync(path.join(EXAMPLE, file), 'utf8');
 
 let passed = 0, failed = 0;
@@ -53,7 +53,7 @@ let projects = 0;
 function project(files) {
   const name = `p${++projects}`;
   for (const [file, content] of Object.entries(files)) {
-    const target = path.join(root, name, 'context', file);
+    const target = path.join(root, name, 'design', file);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, content);
   }
@@ -98,7 +98,7 @@ async function ids() {
 async function relationRows() {
   console.log('# 2. list items, one topic per row of the relation table');
   const table = rows('| Markdown | Read as | Notice |');
-  const image = fs.readFileSync(path.join(EXAMPLE, 'design-assets/D-002/loan-list.png'));
+  const image = fs.readFileSync(path.join(EXAMPLE, 'assets/D-002/loan-list.png'));
   await check(`the table has its rows (${table.length})`, () => assert.ok(table.length >= 20));
 
   for (const [markdown, readAs, notice] of table) {
@@ -115,7 +115,7 @@ async function relationRows() {
       const [list, after] = variants[how];
       const topic = await read(`# Probe\n\n## Parts\n\n### Loan\n\nText.\n\n### Tool\n\nText.\n\n### Probe element\n\n${list}\n${after}`, {
         'D-001-members.md': example('D-001-members.md'),
-        'design-assets/D-002/loan-list.png': image,
+        'assets/D-002/loan-list.png': image,
       });
       const probe = element(topic, 'probe-element');
       const label = /^[-*] ([^:]+):/.exec(item)?.[1];
@@ -405,7 +405,7 @@ async function theExample() {
     const expected = outline(example(file));
     const topic = await reader.getTopic(name, id);
     await check(`${id}: title, goal and no notice`, () => {
-      assert.deepEqual([topic.id, topic.title, topic.goal, topic.file, topic.warnings], [id, expected.title, expected.goal, `context/${file}`, []]);
+      assert.deepEqual([topic.id, topic.title, topic.goal, topic.file, topic.warnings], [id, expected.title, expected.goal, `design/${file}`, []]);
       assert.equal(topic.content, example(file));
     });
     await check(`${id}: exactly the elements, relations and references of the text (${expected.elements.length})`, () => {

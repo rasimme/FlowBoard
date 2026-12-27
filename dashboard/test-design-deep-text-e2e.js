@@ -39,17 +39,18 @@ async function main() {
   // The server puts a backup of the projects beside their directory.
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-deep-text-'));
   const projects = path.join(root, 'projects');
-  const context = path.join(projects, 'p/context');
+  const topicsDir = path.join(projects, 'p/design');
   fs.mkdirSync(projects);
   try {
     const result = await withDashboard(async ({ api, page: first, base }) => {
       assert.equal((await api('POST', '/projects', { name: 'p' })).status, 201);
+      fs.mkdirSync(topicsDir);
       const browser = first.browser();
       const files = new Map();
       const put = (name, text) => {
         if (!files.has(name)) files.set(name, `D-${String(files.size + 1).padStart(3, '0')}`);
         const file = `${files.get(name)}-t.md`;
-        fs.writeFileSync(path.join(context, file), text);
+        fs.writeFileSync(path.join(topicsDir, file), text);
         return { id: files.get(name), file };
       };
 
@@ -133,7 +134,7 @@ async function main() {
         await has(page, '.file-preview .md-raw', 'core');
         // The preview stays while the file is read again: this is the same one.
         await page.evaluate(() => { document.querySelector('.file-preview .md-content').dataset.same = 'yes'; });
-        fs.writeFileSync(path.join(context, mended.file), topic('A goal.', 'Mended.'));
+        fs.writeFileSync(path.join(topicsDir, mended.file), topic('A goal.', 'Mended.'));
         await has(page, '.file-preview .md-content[data-same="yes"]', 'Mended.', POLL);
         await has(page, '.file-preview .md-content[data-same="yes"] h2', 'Limits');
         assert.equal(await page.$('.file-preview .md-raw'), null);

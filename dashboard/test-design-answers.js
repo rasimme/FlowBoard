@@ -89,7 +89,7 @@ async function withProject(fn, { restartFrom, faultFile } = {}) {
     const tasks = '/projects/p/tasks';
     const app = {
       ...server, ok, tasks,
-      file: path.join(projectsDir, 'p', 'context', 'D-001-loans.md'),
+      file: path.join(projectsDir, 'p', 'design', 'D-001-loans.md'),
       text: () => fs.readFileSync(app.file, 'utf8'),
       topic: (id = 'D-001') => ok('GET', `/projects/p/design/${id}`),
       list: () => ok('GET', '/projects/p/design'),
@@ -607,8 +607,8 @@ async function once() {
     fs.rmSync(scratch, { recursive: true, force: true });
   }
 
-  await withDesignApp(async ({ api, context, write, db, writer }) => {
-    const file = path.join(context, 'D-001-loans.md');
+  await withDesignApp(async ({ api, topicsDir, write, db, writer }) => {
+    const file = path.join(topicsDir, 'D-001-loans.md');
     write('D-001-loans.md', LOANS);
     const revisionNow = async () => (await api('GET', '/D-001')).body.revision;
     await check('it stops after the note and before the file: the next attempt enters it', async () => {
@@ -674,10 +674,10 @@ async function overtaken() {
   let left = 0;
   const comments = [];
   const deviation = { id: 7, topic: 'D-001', version: 1, scope: 'task', element: null, note: 'Other.', task: { id: 'T-1', title: 'Lend', status: 'review', sharesId: false }, finished: true, keptClosed: null };
-  await withDesignApp(async ({ api, context, write }) => {
+  await withDesignApp(async ({ api, topicsDir, write }) => {
     write('D-001-loans.md', LOANS);
     const { revision } = (await api('GET', '/D-001')).body;
-    const text = () => fs.readFileSync(path.join(context, 'D-001-loans.md'), 'utf8');
+    const text = () => fs.readFileSync(path.join(topicsDir, 'D-001-loans.md'), 'utf8');
     await check('before the file is written: refused, the file stays', async () => {
       left = 1;
       const answer = await api('POST', '/D-001/answers', { kind: 'accept', target: 7, expectedRevision: revision });
@@ -772,8 +772,8 @@ async function confirming() {
     });
   });
 
-  await withDesignApp(async ({ api, context, write, db, writer, versions, stored }) => {
-    const file = path.join(context, 'D-001-loans.md');
+  await withDesignApp(async ({ api, topicsDir, write, db, writer, versions, stored }) => {
+    const file = path.join(topicsDir, 'D-001-loans.md');
     const text = () => fs.readFileSync(file, 'utf8');
     const page = async () => (await api('GET', '/D-001')).body;
     const request = async () => { const { revision, assumptions: [{ id }] } = await page(); return { kind: 'confirm', target: id, expectedRevision: revision }; };
@@ -846,13 +846,13 @@ async function confirming() {
 
 async function forms() {
   console.log('# 4. files and texts as they come');
-  await withDesignApp(async ({ api, context, write }) => {
+  await withDesignApp(async ({ api, topicsDir, write }) => {
     let number = 1;
     /** Settle one point of `text`: `{ status, body, before, after, page }`. */
     async function settle(text, pick) {
       const name = `D-${String(++number).padStart(3, '0')}`;
       write(`${name}-case.md`, text);
-      const file = path.join(context, `${name}-case.md`);
+      const file = path.join(topicsDir, `${name}-case.md`);
       const page = (await api('GET', `/${name}`)).body;
       const answer = await api('POST', `/${name}/answers`, { expectedRevision: page.revision, ...pick(page) });
       return { ...answer, before: Buffer.from(text), after: fs.readFileSync(file), was: page, page: (await api('GET', `/${name}`)).body };

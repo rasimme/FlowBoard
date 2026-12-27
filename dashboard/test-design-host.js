@@ -57,8 +57,8 @@ function reader(limits) {
 let projects = 0;
 function project(files) {
   const name = `p${++projects}`;
-  fs.mkdirSync(path.join(root, name, 'context'), { recursive: true });
-  for (const [file, content] of Object.entries(files)) fs.writeFileSync(path.join(root, name, 'context', file), content);
+  fs.mkdirSync(path.join(root, name, 'design'), { recursive: true });
+  for (const [file, content] of Object.entries(files)) fs.writeFileSync(path.join(root, name, 'design', file), content);
   return name;
 }
 
@@ -200,7 +200,7 @@ async function listBudget() {
     assert.equal(topics[4].goal, 'Goal.', 'the small topic is read first');
     const late = topics.filter(t => t.warnings.some(w => LATE.test(w)));
     assert.ok(late.length >= 2 && late.length < 5, `${late.length} late`);
-    for (const t of late) assert.deepEqual([t.title, t.file, t.goal], ['slow', `context/${t.id}-slow.md`, '']);
+    for (const t of late) assert.deepEqual([t.title, t.file, t.goal], ['slow', `design/${t.id}-slow.md`, '']);
     for (let i = 0; i < 5 && topics.some(t => t.warnings.some(w => LATE.test(w))); i++) topics = await reading.listTopics(name);
     assert.deepEqual(topics.map(t => t.title), ['Slow 1', 'Slow 2', 'Slow 3', 'Slow 4', 'Fine']);
     assert.equal(received().length - before, 5, 'every text was parsed once');

@@ -18,8 +18,11 @@ fill the gap: it belongs to one task and is finished with it.
 
 ## Decision
 1. **The file is the source.** A design topic is a Markdown file
-   `context/D-<number>-<name>.md` in the project. The dashboard, a map and agents
+   `design/D-<number>-<name>.md` in the project. The dashboard, a map and agents
    all read this one file, and editing it by hand is a normal way to change it.
+   Topics have a directory of their own, so that all a topic consists of, text and
+   images, lies together and can be backed up, exported and deleted together
+   (T-543-21). `specs/` stays for the specs of tasks, `context/` for everything else.
 2. **The database only keeps versions.** It stores earlier texts of a topic, so
    that a task can say which one it was built from. The current text is never only
    there: if the versions are missing, the topic can still be read.
@@ -32,7 +35,8 @@ fill the gap: it belongs to one task and is finished with it.
 5. **A topic says what should be, not how far it is.** Progress comes from tasks
    and checks and is never written into the file.
 
-Images of a topic are files too, beside it in `context/` (T-543-6). They are
+Images of a topic are files too, in `design/` as well (T-543-6), uploaded ones in
+`design/assets/D-<number>/`. They are
 never replaced; a new state gets a new name. The database keeps only a checksum
 per version and image, to notice a replaced or removed one. The images themselves
 are not copied there.
@@ -69,6 +73,8 @@ built in separate steps; the `design` rule section describes only what works.
   project, and architecture decisions on a code base stay in its ADRs.
 
 ## Alternatives considered
+- **Topics in `context/`.** Rejected: they would lie among reference material, and
+  their images among its files, so that nothing says what belongs to a topic.
 - **The database as the source.** Rejected: agents and people would need FlowBoard
   to read or change a topic, and text and file could contradict each other.
 - **HTML as the source.** Rejected: it shows a design well, but differences between

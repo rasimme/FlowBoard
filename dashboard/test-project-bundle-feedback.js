@@ -38,7 +38,7 @@ function client({ api, base, projectsDir, dbPath }) {
   const act = (project, id, action, body = {}) => ok('POST', `/projects/${project}/tasks/${id}/${action}`, { agent: 'worker', ...body });
   return {
     ok, act,
-    file: project => path.join(projectsDir, project, 'context', 'D-001-loans.md'),
+    file: project => path.join(projectsDir, project, 'design', 'D-001-loans.md'),
     topic: project => ok('GET', `/projects/${project}/design/${TOPIC}`),
     listed: async project => (await ok('GET', `/projects/${project}/design`)).topics[0],
     tasks: async project => (await ok('GET', `/projects/${project}/tasks`)).tasks,

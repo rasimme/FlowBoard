@@ -130,7 +130,7 @@ export default function TaskDesign({ project, task, tasks, parentDesign, dialogO
           <div className="design-task-goal"><MarkdownPreview content={topic.goal.slice(0, GOAL_SHOWN)} links={false} showHtml /></div>
         )}
         {!topic && !error && <p className="design-hint" role="status">Loading the topic…</p>}
-        {gone && <p>{error.version ? 'The file of this topic was deleted or renamed. FlowBoard kept the text of its versions.' : 'There is no file for this topic in context/.'}</p>}
+        {gone && <p>{error.version ? 'The file of this topic was deleted or renamed. FlowBoard kept the text of its versions.' : 'There is no file for this topic in design/.'}</p>}
       </div>
       {error && !gone && (
         <p className="is-warn" role="status">

@@ -33,7 +33,7 @@ const TARGET_NAME_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 // Import content boundary (T-468-5, tightened in T-540). Shared by the
 // read-only preview and the importer so the preview reports every path the
 // importer would refuse.
-const IMPORT_CONTENT_ROOTS = Object.freeze(['context/', 'specs/']);
+const IMPORT_CONTENT_ROOTS = Object.freeze(['context/', 'design/', 'specs/']);
 const IMPORT_ROOT_FILES = Object.freeze(['PROJECT.md', 'DECISIONS.md']);
 const IMPORT_FORBIDDEN_FILES = new Set([
   'sessions.md', 'agents.md', 'project-rules.md', 'canvas.json',

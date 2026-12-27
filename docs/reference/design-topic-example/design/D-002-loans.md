@@ -34,14 +34,14 @@ Existing cards are entered once, then the box is closed.
 
 Decides the order and the content of the list on a wide window.
 
-- file: [loan-list.png](design-assets/D-002/loan-list.png)
+- file: [loan-list.png](assets/D-002/loan-list.png)
 - shows: [Loan](#loan)
 
 ### Return dialog
 
 Decides the steps for taking a tool back, including a damaged one.
 
-- file: [return-dialog.html](design-assets/D-002/return-dialog.html)
+- file: [return-dialog.html](assets/D-002/return-dialog.html)
 - shows: [Loan](#loan)
 - shows: [Tool](#tool)
 

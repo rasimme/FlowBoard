@@ -42,7 +42,7 @@ async function withProject(fn, { restartFrom } = {}) {
   try {
     await withIsolatedDashboard(async server => {
       const { api, projectsDir } = server;
-      const context = path.join(projectsDir, 'p', 'context');
+      const topicsDir = path.join(projectsDir, 'p', 'design');
       const tasks = '/projects/p/tasks';
       const ok = async (method, url, body) => {
         const answer = await api(method, url, body);
@@ -50,7 +50,7 @@ async function withProject(fn, { restartFrom } = {}) {
         return answer.body;
       };
       const app = {
-        ...server, context, ok, tasks,
+        ...server, topicsDir, ok, tasks,
         topic: (id, query = '') => ok('GET', `/projects/p/design/${id}${query}`),
         create: async (title, more = {}) => ok('POST', tasks, { title, ...more }),
         put: (id, body) => ok('PUT', `${tasks}/${id}`, body),
@@ -160,8 +160,8 @@ async function units() {
 /** Reading `design` alone, over throwaway topics, with a parser that can be slow. */
 async function withRequests(fn, { checkMs, writeWaitMs = 1000, onResolve, limits } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-reference-requests-'));
-  const context = path.join(root, 'p', 'context');
-  fs.mkdirSync(context, { recursive: true });
+  const topicsDir = path.join(root, 'p', 'design');
+  fs.mkdirSync(topicsDir, { recursive: true });
   const dbPath = path.join(root, 'flowboard.db');
   const db = new Database(dbPath);
   db.exec('PRAGMA journal_mode=WAL');
@@ -182,7 +182,7 @@ async function withRequests(fn, { checkMs, writeWaitMs = 1000, onResolve, limits
     return { designs: items.map(item => req.taskDesign.fields(item, before).design), warnings: req.taskDesign.answer().warnings };
   };
   try {
-    await fn({ context, db, dbPath, reader, versions, ask, write: (id, text) => fs.writeFileSync(path.join(context, `${id}-x.md`), text) });
+    await fn({ topicsDir, db, dbPath, reader, versions, ask, write: (id, text) => fs.writeFileSync(path.join(topicsDir, `${id}-x.md`), text) });
   } finally {
     reader.close();
     db.close();
@@ -276,8 +276,8 @@ async function reading() {
       assert.deepEqual([...await waits || []], ['loan']);
     } finally { Date.now = now; }
   }));
-  await check('a version that is first seen when a task refers to it keeps the checksums of its images', () => withRequests(async ({ ask, context, db, reader, write }) => {
-    const image = path.join(context, 'x.png');
+  await check('a version that is first seen when a task refers to it keeps the checksums of its images', () => withRequests(async ({ ask, topicsDir, db, reader, write }) => {
+    const image = path.join(topicsDir, 'x.png');
     const rows = () => { try { return db.prepare('SELECT version, path FROM design_images').all().map(r => `${r.version} ${r.path}`); } catch { return []; } };
     write('D-001', LOAN);
     await reader.getTopic('p', 'D-001');
@@ -311,8 +311,8 @@ async function reading() {
     }, { onResolve: () => { inOneGo += 1; all += 1; }, limits: { noteMs: 60000, parseMs: 60000 } });
     assert.ok(most < count, `${most} files looked up in one go`);
   });
-  await check('edits, tasks and every way of reading at once: all are answered, no version is above the current one', () => withRequests(async ({ ask, context, reader, versions, write }) => {
-    fs.writeFileSync(path.join(context, 'x.png'), png());
+  await check('edits, tasks and every way of reading at once: all are answered, no version is above the current one', () => withRequests(async ({ ask, topicsDir, reader, versions, write }) => {
+    fs.writeFileSync(path.join(topicsDir, 'x.png'), png());
     const text = n => `${LOAN}\nText ${n}.\n\n- file: [x](x.png)\n\nfake:slow:${n % 5 ? 1 : 60}\n`;
     write('D-001', text(0));
     await reader.getTopic('p', 'D-001');
@@ -386,10 +386,10 @@ async function requests() {
         { topic: 'D-001', version: 2, element: 'tool', pinned: false });
     });
     await check('the current version is that of the file, also if nobody has read the edit yet', async () => {
-      fs.appendFileSync(path.join(app.context, 'D-002-members.md'), '\nEdited by hand.\n');
+      fs.appendFileSync(path.join(app.topicsDir, 'D-002-members.md'), '\nEdited by hand.\n');
       assert.equal((await create('After an edit', { design: { topic: 'D-002' } })).task.design.version, 2);
       // Now a task holds on to it, so the next edit is a version of its own at once.
-      fs.appendFileSync(path.join(app.context, 'D-002-members.md'), '\nAnd again.\n');
+      fs.appendFileSync(path.join(app.topicsDir, 'D-002-members.md'), '\nAnd again.\n');
       assert.equal((await topic('D-002')).version, 3);
       assert.match((await topic('D-002', '?version=2')).content, /Edited by hand\.\n$/);
     });
@@ -493,8 +493,11 @@ async function requests() {
       await put(task.id, { design: { topic: 'D-001' } });
       const unlinked = (await put(task.id, { specFile: null })).task;
       assert.deepEqual([unlinked.specFile, unlinked.design.topic], [null, 'D-001']);
-      const linked = (await put(task.id, { specFile: 'context/D-002-members.md' })).task;
-      assert.deepEqual([linked.specFile, linked.design.topic], ['context/D-002-members.md', 'D-001']);
+      const linked = (await put(task.id, { specFile })).task;
+      assert.deepEqual([linked.specFile, linked.design.topic], [specFile, 'D-001']);
+      const refused = await app.api('PUT', `${tasks}/${task.id}`, { specFile: 'design/D-002-members.md' });
+      assert.equal(refused.status, 400, 'a topic belongs to no single task');
+      assert.match(refused.body.error, /specs\/ or context\//);
     });
   });
 }
@@ -692,18 +695,15 @@ async function family() {
     });
 
     await check('deleting tasks touches neither topic, versions nor images', async () => {
-      const image = path.join(app.context, 'design-assets', 'D-001', 'loan.png');
+      const image = path.join(app.topicsDir, 'assets', 'D-001', 'loan.png');
       fs.mkdirSync(path.dirname(image), { recursive: true });
       fs.writeFileSync(image, 'png');
       const before = await app.topic('D-001');
-      const files = () => fs.readdirSync(app.context, { recursive: true }).sort();
+      const files = () => fs.readdirSync(app.topicsDir, { recursive: true }).sort();
       const listed = files();
       const [single, parent] = [await parentWith(), await parentWith()];
       await child(parent);
-      const linked = await parentWith();
-      await put(linked, { specFile: 'context/D-001-loans.md' });
       await ok('DELETE', `${tasks}/${single}`);
-      await ok('DELETE', `${tasks}/${linked}`);
       await ok('DELETE', `${tasks}/${parent}?mode=all`, { confirmation: 'delete-task-cascade' });
       const thrown = await parentWith();
       await app.trash(thrown);
@@ -718,21 +718,21 @@ async function family() {
 async function outages() {
   console.log('# 5. a missing topic or missing versions never block a task');
   await withProject(async app => {
-    const { create, put, sql, dbPath, context } = app;
+    const { create, put, sql, dbPath, topicsDir } = app;
     const { id } = (await create('Before', { design: { topic: 'D-001', version: 2, element: 'loan' } })).task;
     await check('a topic whose file is gone: its last version, with a notice', async () => {
-      fs.rmSync(path.join(context, 'D-002-members.md'));
+      fs.rmSync(path.join(topicsDir, 'D-002-members.md'));
       const { task, warnings } = await create('Gone', { design: { topic: 'D-002' } });
       assert.deepEqual(task.design, { topic: 'D-002', version: 1, pinned: false });
       assert.ok(has(warnings, /file of D-002 is gone or cannot be read/));
     });
     await check('a file that cannot be read: the last version FlowBoard has', async () => {
-      fs.renameSync(path.join(context, 'D-001-loans.md'), path.join(context, 'aside'));
-      fs.writeFileSync(path.join(context, 'D-001-loans.md'), Buffer.alloc(6 * 1024 * 1024, 'x'));
+      fs.renameSync(path.join(topicsDir, 'D-001-loans.md'), path.join(topicsDir, 'aside'));
+      fs.writeFileSync(path.join(topicsDir, 'D-001-loans.md'), Buffer.alloc(6 * 1024 * 1024, 'x'));
       const large = await create('Large', { design: { topic: 'D-001', element: 'loan' } });
       assert.equal(large.task.design.version, 3);
       assert.ok(has(large.warnings, /file of D-001 is gone or cannot be read/));
-      fs.renameSync(path.join(context, 'aside'), path.join(context, 'D-001-loans.md'));
+      fs.renameSync(path.join(topicsDir, 'aside'), path.join(topicsDir, 'D-001-loans.md'));
     });
     await check('versions out of reach: saved with a notice, what the task had stays', async () => {
       sql(dbPath, 'ALTER TABLE design_versions RENAME TO aside; CREATE TABLE design_versions (something TEXT)');
@@ -769,7 +769,7 @@ async function restarts() {
     app.sql(app.dbPath, 'DROP TABLE design_versions');
     assert.equal((await app.topic('D-001')).version, 4);
     assert.equal((await app.topic('D-002')).version, 2, 'the trash counts');
-    fs.rmSync(path.join(app.context, 'D-003-short.md'));
+    fs.rmSync(path.join(app.topicsDir, 'D-003-short.md'));
     assert.equal((await app.ok('POST', '/projects/p/design', { title: 'New' })).id, 'D-004', 'so does a deleted task');
   };
   try {

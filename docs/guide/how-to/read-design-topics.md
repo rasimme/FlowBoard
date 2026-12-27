@@ -57,7 +57,7 @@ The page has a fixed order, whatever the order in the file: Why, Screens, Behavi
 - **Decisions** were made by people. **Assumptions** were made by agents to keep going, and nobody has decided them yet.
 - Underlined names lead to that part, also in another topic.
 - Select an image to see it large. Images from the internet are named, not loaded.
-- Markdown files in `context/` open under Files, with a way back. FlowBoard cannot show HTML drafts, `.pen` files and places in the code: copy their path and open them in the program they belong to.
+- Markdown files of the project, in `design/`, `context/` and `specs/`, open under Files, with a way back. FlowBoard cannot show HTML drafts, `.pen` files and places in the code: copy their path and open them in the program they belong to.
 - Below the goal are state, version and the date of the version. **Open file** shows the topic under Files, where you can [edit it](browse-and-edit-files.md#edit).
 
 ## The tasks of a topic
@@ -103,7 +103,7 @@ Select **New topic** in the list, enter a title and, best, a goal of one or two 
 
 If the connection is lost, what you typed stays, and FlowBoard says that nobody knows yet whether the topic was created. Try again: it first looks whether the topic is there. In rare cases, if the first attempt arrives very late, there can still be two; delete one of the files then.
 
-You can also ask your agent for a design topic. For new work that needs several tasks, and where it is still open how the result should look or behave, agents suggest one themselves, once, also if you asked for tasks. They do not if you say that you want tasks without a design first. If you say no, they create the tasks right away and note it in the main task, so that nobody asks again for this work. Or write a Markdown file yourself, name it `D-001-name.md` with the next free number, and upload it to `context/` on the Files page.
+You can also ask your agent for a design topic. For new work that needs several tasks, and where it is still open how the result should look or behave, agents suggest one themselves, once, also if you asked for tasks. They do not if you say that you want tasks without a design first. If you say no, they create the tasks right away and note it in the main task, so that nobody asks again for this work. Or write a Markdown file yourself, name it `D-001-name.md` with the next free number, and upload it on the Files page: with such a name it goes to `design/`.
 
 ## Plan tasks
 

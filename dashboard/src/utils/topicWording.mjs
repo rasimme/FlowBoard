@@ -1,7 +1,7 @@
 import { apiFetch } from './apiFetch.js';
 
 /** The id of the design topic a file is by its name (T-543-16), or null. The server says whether it is one. */
-export const topicOfFile = path => /^context\/(D-\d+)-[^/]+\.md$/.exec(path || '')?.[1] ?? null;
+export const topicOfFile = path => /^design\/(D-\d+)-[^/]+\.md$/.exec(path || '')?.[1] ?? null;
 
 // What FlowBoard says itself when it failed and has written nothing. Any other failure
 // can come from in between, such as a proxy, after the text was saved.

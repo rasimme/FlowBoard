@@ -92,8 +92,10 @@ One tool, one member.
 - belongs to: [Member](D-001#member)
 - leads to: [Nothing](#nothing)
 - file: [opening hours](opening-hours.md)
-- file: [drawing](design-assets/D-002/drawing.pen)
-- file: [spec](../specs/x.md)
+- file: [house rules](../context/house-rules.md)
+- file: [plan for lending](../specs/lend.md)
+- file: [drawing](assets/D-002/drawing.pen)
+- file: [spec](../specs/old/x.md)
 - file: [hosts](/etc/hosts)
 - code: \`src/loans/\`, \`POST /loans\`
 
@@ -111,32 +113,38 @@ ${'A thing with a label.\n\n'.repeat(60)}
 
 Decides the order.
 
-- file: [list.png](design-assets/D-002/list.png)
+- file: [list.png](assets/D-002/list.png)
 
 ### Return dialog
 
-- file: [dialog](design-assets/D-002/dialog.html)
+- file: [dialog](assets/D-002/dialog.html)
 
 ### Label
 
-- file: [label.png](design-assets/D-002/label.png)
+- file: [label.png](assets/D-002/label.png)
 `;
+
+/** A project per walk to upload into. */
+const DROPS = ['drop-one', 'drop-two', 'drop-three'];
+const drops = [...DROPS];
 
 /** Everything the walk needs in one project, and one without topics. */
 async function seed(api, projects, external) {
-  for (const name of ['library', 'empty']) assert.equal((await api('POST', '/projects', { name })).status, 201);
+  for (const name of ['library', 'empty', ...DROPS]) assert.equal((await api('POST', '/projects', { name })).status, 201);
   assert.equal((await api('PUT', '/projects/library/overview', { version: 1, layout: 'grid', widgets: [{ id: 'q', type: 'quick-links', grid: { x: 0, y: 0, w: 4, h: 2 } }] })).status, 200);
-  const context = path.join(projects, 'library/context');
+  const topicsDir = path.join(projects, 'library/design');
   const write = (file, content) => {
-    fs.mkdirSync(path.dirname(path.join(context, file)), { recursive: true });
-    fs.writeFileSync(path.join(context, file), content);
+    fs.mkdirSync(path.dirname(path.join(topicsDir, file)), { recursive: true });
+    fs.writeFileSync(path.join(topicsDir, file), content);
   };
   write('D-001-members.md', '# Members\n\nEverybody is in a List<String>.\n\n## Parts\n\n### Before\n\n' + 'Text.\n\n'.repeat(80) + '### Member\n\nA person.\n\n### After\n\n' + 'Text.\n\n'.repeat(80));
   write('D-002-loans.md', loans(external));
   write('opening-hours.md', '# Opening hours\n\nSaturday.\n');
-  write('design-assets/D-002/list.png', png({ width: 640, height: 400 }));
-  write('design-assets/D-002/dialog.html', '<p>draft</p>');
-  write('design-assets/D-002/drawing.pen', '{}');
+  write('../context/house-rules.md', '# House rules\n\nNo shoes.\n');
+  write('../specs/lend.md', '# Lend\n\nOne step.\n');
+  write('assets/D-002/list.png', png({ width: 640, height: 400 }));
+  write('assets/D-002/dialog.html', '<p>draft</p>');
+  write('assets/D-002/drawing.pen', '{}');
   write('D-003-huge.md', `# Huge\n\n${'A long line of text. '.repeat(30000)}\n`); // over what is interpreted
   write('D-004-bare.md', '# Bare title\n');
   await api('POST', '/projects/library/canvas/notes', { text: 'A loose idea', x: 80, y: 60, color: 'blue' });
@@ -151,8 +159,8 @@ async function seed(api, projects, external) {
     assert.equal(done.status, 200, JSON.stringify(done.body));
   }
   await task('D-004');
-  fs.appendFileSync(path.join(context, 'D-002-loans.md'), '\nA later sentence.\n');
-  return context;
+  fs.appendFileSync(path.join(topicsDir, 'D-002-loans.md'), '\nA later sentence.\n');
+  return topicsDir;
 }
 
 // The clipboard belongs to whoever runs this test: nothing is written to it.
@@ -309,16 +317,16 @@ async function walk(page, view, outside) {
       await page.evaluate((id, label) => document.querySelector(`[data-design-element="${id}"] [aria-label="Copy path ${label}"]`).click(), element, name);
     };
     await page.evaluate(() => { window.copied.length = 0; });
-    await copy('return-dialog', 'context/design-assets/D-002/dialog.html');
+    await copy('return-dialog', 'design/assets/D-002/dialog.html');
     await d.has('[data-design-element="return-dialog"] button', 'Copied');
-    await copy('loan', 'context/design-assets/D-002/drawing.pen');
+    await copy('loan', 'design/assets/D-002/drawing.pen');
     await copy('loan', 'src/loans/');
     await page.waitForFunction(() => window.copied.length === 3, WAIT);
-    assert.deepEqual(await page.evaluate(() => window.copied), ['context/design-assets/D-002/dialog.html', 'context/design-assets/D-002/drawing.pen', 'src/loans/']);
-    await copy('loan', 'specs/x.md');
+    assert.deepEqual(await page.evaluate(() => window.copied), ['design/assets/D-002/dialog.html', 'design/assets/D-002/drawing.pen', 'src/loans/']);
+    await copy('loan', 'specs/old/x.md');
     await copy('loan', '/etc/hosts');
     await page.waitForFunction(() => window.copied.length === 5, WAIT);
-    assert.deepEqual(await page.evaluate(() => window.copied.slice(3)), ['specs/x.md', '/etc/hosts']);
+    assert.deepEqual(await page.evaluate(() => window.copied.slice(3)), ['specs/old/x.md', '/etc/hosts']);
     assert.match((await d.texts('[data-design-element="loan"] .design-references'))[0], /\/etc\/hosts ?\(outside the project\)/);
     assert.doesNotMatch((await d.texts('[data-design-element="loan"] .design-references'))[0], /x\.md ?\(outside/);
     await page.evaluate(() => { window.refuseCopy = true; });
@@ -334,15 +342,18 @@ async function walk(page, view, outside) {
     });
     assert.equal(before, 500);
     await page.waitForFunction(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))), WAIT);
-    await d.click('[data-design-element="loan"] .design-link', 'opening hours');
-    await d.has('.md-content', 'Saturday.');
-    await d.click('.file-back-btn', 'Back to Design');
-    await page.waitForFunction(() => document.querySelector('.design-scroll-inner')?.scrollTop === 500, WAIT);
+    for (const [name, file, text] of [['opening hours', 'design/opening-hours.md', 'Saturday.'], ['house rules', 'context/house-rules.md', 'No shoes.'], ['plan for lending', 'specs/lend.md', 'One step.']]) {
+      await d.click('[data-design-element="loan"] .design-link', name);
+      await d.has('.md-content', text);
+      await d.has('.file-preview-name', file);
+      await d.click('.file-back-btn', 'Back to Design');
+      await page.waitForFunction(() => document.querySelector('.design-scroll-inner')?.scrollTop === 500, WAIT);
+    }
     await d.has('.design-topic h1', 'Loans');
   });
   await step(`${view}: "Open file" opens the topic in Files`, async () => {
     await d.click('.design-crumbs button', 'Open file');
-    await d.has('.file-preview-name', 'context/D-002-loans.md');
+    await d.has('.file-preview-name', 'design/D-002-loans.md');
     await d.tab('ideas');
     await d.has('.design-topic h1', 'Loans');
   });
@@ -445,11 +456,32 @@ async function walk(page, view, outside) {
     await d.click('.design-switch button', 'Topics');
     await d.has('.design-empty', 'D-001-name.md');
     await readable(page, view, 'no topics');
+    await d.has('.design-empty', 'with that name it goes to design/');
     await d.click('.design-empty button', 'Open Files');
     await d.has('.file-upload-btn', 'Upload .md to context/');
     await d.tab('ideas');
     await d.click('.design-switch button', 'Ideas');
     await page.waitForSelector('[data-react-canvas] .note', WAIT);
+  });
+  await step(`${view}: an uploaded file with the name of a topic is one, in design/; any other goes to context/`, async () => {
+    await d.project(drops.shift());
+    await d.tab('files');
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-design-drop-'));
+    try {
+      for (const [name, where] of [['D-001-loans.md', 'design'], ['D-001.md', 'context'], ['notes.md', 'context']]) {
+        const file = path.join(folder, name);
+        fs.writeFileSync(file, `# From ${name}\n\nA goal.\n`);
+        await (await page.waitForSelector('.file-upload-area input[type="file"]', WAIT)).uploadFile(file);
+        await d.has('.toast', `${name} uploaded to ${where}/`);
+        await d.has('.file-preview-name', `${where}/${name}`);
+        await d.has('.md-content', `From ${name}`);
+      }
+    } finally {
+      fs.rmSync(folder, { recursive: true, force: true });
+    }
+    assert.deepEqual((await d.texts('.tree-item .tree-name')).filter(name => /^(?:context|design|D-.*|notes\.md)$/.test(name)), ['context', 'D-001.md', 'notes.md', 'design', 'D-001-loans.md']);
+    await d.tab('ideas');
+    await d.has('[data-topic="D-001"]', 'From D-001-loans.md');
   });
 }
 
@@ -644,7 +676,7 @@ async function olderWays(page) {
 }
 
 /** What can go wrong. Requests are held or answered here. */
-async function troubles(page, context) {
+async function troubles(page, topicsDir) {
   const d = driver(page);
   let answer = null; // (request) => handled
   await page.setRequestInterception(true);
@@ -704,14 +736,14 @@ async function troubles(page, context) {
     answer = null;
   });
   await step('a replaced image is marked at the image', async () => {
-    fs.writeFileSync(path.join(context, 'design-assets/D-002/list.png'), png({ width: 320, height: 200 }));
+    fs.writeFileSync(path.join(topicsDir, 'assets/D-002/list.png'), png({ width: 320, height: 200 }));
     await d.list();
     await d.topic('D-002');
     await d.has('[data-design-element="counter-list"]', 'Replaced outside FlowBoard');
   });
   await step('a topic whose file is gone: the page says so and shows the stored version', async () => {
     await d.list();
-    fs.rmSync(path.join(context, 'D-004-bare.md'));
+    fs.rmSync(path.join(topicsDir, 'D-004-bare.md'));
     await page.evaluate(() => document.querySelector('[data-topic="D-004"] button').click());
     await d.has('[role="alert"]', 'Its file was deleted or renamed');
     await d.click('[role="alert"] button', 'Show version 1');
@@ -720,15 +752,15 @@ async function troubles(page, context) {
     assert.deepEqual(await d.texts('.design-crumbs button'), ['All topics']);
   });
   await step('a link to a part that was added since the topic was last open goes there', async () => {
-    fs.appendFileSync(path.join(context, 'D-001-members.md'), '\n### Added later\n\nNew.\n');
-    fs.appendFileSync(path.join(context, 'D-002-loans.md'), '\nSee [the new part](D-001#added-later).\n');
+    fs.appendFileSync(path.join(topicsDir, 'D-001-members.md'), '\n### Added later\n\nNew.\n');
+    fs.appendFileSync(path.join(topicsDir, 'D-002-loans.md'), '\nSee [the new part](D-001#added-later).\n');
     await d.list();
     await d.topic('D-002');
     await d.click('.design-topic a', 'the new part');
     await d.at('added-later');
   });
   await step('HTML in a text is shown as the text it is, a footnote leads to its place', async () => {
-    fs.writeFileSync(path.join(context, 'D-005-odd.md'), ['# Odd <Box>', '', 'Goal with `code`, <Button> and Map<K>.', '', '## Behavior', '',
+    fs.writeFileSync(path.join(topicsDir, 'D-005-odd.md'), ['# Odd <Box>', '', 'Goal with `code`, <Button> and Map<K>.', '', '## Behavior', '',
       '- Returns List<String> to **<b>callers</b>**[^1].', '', '<details>', '<summary>More</summary>', 'Hidden before.', '</details>', '',
       '<script>window.hacked = 1</script>', '', '[^1]: The note.', '', '## Parts', '', '### Set<T>', '', '<!-- a remark -->', ''].join('\n'));
     await d.list();
@@ -747,7 +779,7 @@ async function troubles(page, context) {
     assert.equal((await page.browser().pages()).length, pages, 'no new tab');
   });
   await step('a text nested too deeply is shown as it is written, and everything around it stays', async () => {
-    fs.writeFileSync(path.join(context, 'D-006-deep.md'), `# Deep\n\nA goal.\n\n## Why\n\n${'>'.repeat(3000)} at the bottom\n\n## Limits\n\n- Still here.\n`);
+    fs.writeFileSync(path.join(topicsDir, 'D-006-deep.md'), `# Deep\n\nA goal.\n\n## Why\n\n${'>'.repeat(3000)} at the bottom\n\n## Limits\n\n- Still here.\n`);
     await d.list();
     await d.topic('D-006');
     await d.has('[data-section="Why"] .md-raw', 'at the bottom');
@@ -758,7 +790,7 @@ async function troubles(page, context) {
     await d.has('.file-preview .md-content h1', 'Members');
     await d.tab('ideas');
     await page.waitForSelector('.design-topic', WAIT);
-    for (const name of ['D-005-odd.md', 'D-006-deep.md']) fs.rmSync(path.join(context, name));
+    for (const name of ['D-005-odd.md', 'D-006-deep.md']) fs.rmSync(path.join(topicsDir, name));
   });
   await step('a note of another project is looked for only once that project is there', async () => {
     await d.project('empty');
@@ -791,14 +823,14 @@ async function troubles(page, context) {
   });
   await step('a file that is gone is named when a link leads to it', async () => {
     await d.list();
-    fs.rmSync(path.join(context, 'opening-hours.md'));
+    fs.rmSync(path.join(topicsDir, 'opening-hours.md'));
     await d.topic('D-002');
     await d.click('[data-design-element="loan"] .design-link', 'opening hours');
-    await d.has('.toast', 'context/opening-hours.md is not there any more');
+    await d.has('.toast', 'design/opening-hours.md is not there any more');
   });
   await step('many topics, one with very many and very long entries', async () => {
-    for (let i = 10; i < 70; i++) fs.writeFileSync(path.join(context, `D-0${i}-t.md`), `# Topic ${i}\n\nGoal ${i}.\n`);
-    fs.writeFileSync(path.join(context, 'D-070-many.md'), `# Many\n\n${'Long goal. '.repeat(400)}\n\n## Why\n\n${'word '.repeat(30000)}\n\n## Parts\n\n${
+    for (let i = 10; i < 70; i++) fs.writeFileSync(path.join(topicsDir, `D-0${i}-t.md`), `# Topic ${i}\n\nGoal ${i}.\n`);
+    fs.writeFileSync(path.join(topicsDir, 'D-070-many.md'), `# Many\n\n${'Long goal. '.repeat(400)}\n\n## Why\n\n${'word '.repeat(30000)}\n\n## Parts\n\n${
       Array.from({ length: 400 }, (_, i) => `### Part ${i}\n\nText.\n\n- next: [Last](#part-399)\n`).join('\n')}`);
     await d.tab('ideas');
     await d.list();
@@ -824,7 +856,7 @@ async function main() {
   const elsewhere = await listen((req, res) => { outside.push(req.url); res.writeHead(404); res.end(); });
   try {
     const result = await withDashboard(async ({ api, page, base }) => {
-      const context = await seed(api, projects, `http://127.0.0.1:${elsewhere.address().port}/tracker.png`);
+      const topicsDir = await seed(api, projects, `http://127.0.0.1:${elsewhere.address().port}/tracker.png`);
       await fakeClipboard(page);
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
@@ -853,7 +885,7 @@ async function main() {
 
       await page.bringToFront();
       await olderWays(page);
-      await troubles(page, context);
+      await troubles(page, topicsDir);
       r.ok(errors.length === 0, `no script error on any page ${errors.join(' | ')}`);
     }, { env: { FLOWBOARD_PROJECTS_DIR: projects } });
     if (result.skipped) r.skip(result.reason);

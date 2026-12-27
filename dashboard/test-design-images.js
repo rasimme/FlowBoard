@@ -46,7 +46,7 @@ const upload = (app, filename, bytes, id = 'D-001') => app.api('POST', `/${id}/a
 const asset = (app, file, id = 'D-001') => app.api('GET', `/${id}/assets?path=${encodeURIComponent(file)}`);
 const bytesOf = answer => Buffer.from(answer.body.contentBase64, 'base64');
 const put = (app, file, bytes) => {
-  const target = path.join(app.context, file);
+  const target = path.join(app.topicsDir, file);
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, bytes);
 };
@@ -58,22 +58,22 @@ async function uploading() {
   console.log('# 1. upload: PNG, JPEG and WebP up to 5 MB, by content');
   await withDesignApp(async app => {
     app.write('D-001-a.md', '# A\n');
-    const folder = path.join(app.context, 'design-assets/D-001');
+    const folder = path.join(app.topicsDir, 'assets/D-001');
 
-    await check('the three types are stored below design-assets/D-<number>/', async () => {
+    await check('the three types are stored below assets/D-<number>/', async () => {
       for (const [name, bytes, mime] of [['a.png', png(), 'image/png'], ['b.jpg', jpeg(), 'image/jpeg'], ['c.webp', webp(), 'image/webp'], ['d.JPEG', jpeg(), 'image/jpeg']]) {
         const answer = await upload(app, name, bytes);
         assert.equal(answer.status, 201, JSON.stringify(answer.body));
         assert.deepEqual([answer.body.path, answer.body.file, answer.body.mime, answer.body.size, answer.body.warnings],
-          [`design-assets/D-001/${name}`, `context/design-assets/D-001/${name}`, mime, bytes.length, []]);
+          [`assets/D-001/${name}`, `design/assets/D-001/${name}`, mime, bytes.length, []]);
         assert.ok(fs.readFileSync(path.join(folder, name)).equals(bytes));
       }
     });
     await check('the content decides, not the ending: the stored name ends in what it is', async () => {
-      assert.equal((await upload(app, 'jpeg-inside.png', jpeg())).body.path, 'design-assets/D-001/jpeg-inside.jpg');
-      assert.equal((await upload(app, 'no-ending', png())).body.path, 'design-assets/D-001/no-ending.png');
+      assert.equal((await upload(app, 'jpeg-inside.png', jpeg())).body.path, 'assets/D-001/jpeg-inside.jpg');
+      assert.equal((await upload(app, 'no-ending', png())).body.path, 'assets/D-001/no-ending.png');
       const odd = await upload(app, 'drawing.svg', png());
-      assert.equal(odd.body.path, 'design-assets/D-001/drawing.svg.png');
+      assert.equal(odd.body.path, 'assets/D-001/drawing.svg.png');
       assert.ok(has(odd.body.warnings, /stored as drawing\.svg\.png/));
     });
     await check('anything else is refused with a clear message and nothing is written', async () => {
@@ -104,22 +104,22 @@ async function uploading() {
       }
       assert.equal((await upload(app, 'x.png', png(), 'D-009')).status, 404, 'no such topic');
       assert.equal((await upload(app, 'x.png', png(), 'nonsense')).status, 404);
-      assert.ok(!fs.existsSync(path.join(app.context, 'x.png')));
+      assert.ok(!fs.existsSync(path.join(app.topicsDir, 'x.png')));
     });
     await check('other characters become plain ones, so that the path can be written as a link', async () => {
       const answer = await upload(app, 'Über uns (neu) #2%20.png', png());
-      assert.equal(answer.body.path, 'design-assets/D-001/Uber-uns-neu-2-20.png');
+      assert.equal(answer.body.path, 'assets/D-001/Uber-uns-neu-2-20.png');
     });
   });
 
   console.log('# 2. a name is never written twice');
   await withDesignApp(async app => {
     app.write('D-001-a.md', '# A\n');
-    const file = path.join(app.context, 'design-assets/D-001/list.png');
+    const file = path.join(app.topicsDir, 'assets/D-001/list.png');
     await upload(app, 'list.png', png());
 
     await check('a taken name answers 409 with a free one, and the file stays', async () => {
-      put(app, 'design-assets/D-001/list-2.png', png());
+      put(app, 'assets/D-001/list-2.png', png());
       const answer = await upload(app, 'list.png', png({ color: [0, 0, 250] }));
       assert.deepEqual([answer.status, answer.body.code, answer.body.suggestion], [409, 'ASSET_EXISTS', 'list-3.png']);
       assert.match(answer.body.error, /never overwritten/);
@@ -127,7 +127,7 @@ async function uploading() {
       assert.equal((await upload(app, answer.body.suggestion, png())).status, 201);
     });
     await check('a name whose image a version knows stays taken after the file is gone, except for that image', async () => {
-      app.write('D-001-a.md', topicText('design-assets/D-001/list.png'));
+      app.write('D-001-a.md', topicText('assets/D-001/list.png'));
       await get(app, '/D-001');
       fs.rmSync(file);
       const other = await upload(app, 'list.png', png({ color: [0, 0, 250] }));
@@ -136,20 +136,20 @@ async function uploading() {
       assert.equal((await upload(app, 'list.png', png())).status, 201, 'the image of that name may come back');
     });
     await check('a link in the place of the name is not written through', async () => {
-      const outside = path.join(app.context, '..', 'outside.png');
-      fs.symlinkSync(outside, path.join(app.context, 'design-assets/D-001/link.png'));
+      const outside = path.join(app.topicsDir, '..', 'outside.png');
+      fs.symlinkSync(outside, path.join(app.topicsDir, 'assets/D-001/link.png'));
       const answer = await upload(app, 'link.png', png());
       assert.ok([403, 409].includes(answer.status), `${answer.status}`);
       assert.ok(!fs.existsSync(outside));
     });
-    await check('a design-assets folder that leads out of context/ is refused', async () => {
-      const away = path.join(app.context, '..', 'away');
+    await check('an assets folder that leads out of design/ is refused', async () => {
+      const away = path.join(app.topicsDir, '..', 'away');
       fs.mkdirSync(away);
-      fs.rmSync(path.join(app.context, 'design-assets'), { recursive: true });
-      fs.symlinkSync(away, path.join(app.context, 'design-assets'));
+      fs.rmSync(path.join(app.topicsDir, 'assets'), { recursive: true });
+      fs.symlinkSync(away, path.join(app.topicsDir, 'assets'));
       const answer = await upload(app, 'x.png', png());
       assert.deepEqual([answer.status, answer.body.code], [403, 'ASSET_NOT_WRITABLE']);
-      assert.ok(!answer.body.error.includes(app.context), 'no path of the server');
+      assert.ok(!answer.body.error.includes(app.topicsDir), 'no path of the server');
       assert.deepEqual(fs.readdirSync(away), []);
     });
   });
@@ -158,9 +158,9 @@ async function uploading() {
 async function delivering() {
   console.log('# 3. delivery: only images a topic refers to');
   await withDesignApp(async app => {
-    const project = path.dirname(app.context);
+    const project = path.dirname(app.topicsDir);
     put(app, 'shots/one.png', png());
-    put(app, 'design-assets/D-001/two two.webp', webp());
+    put(app, 'assets/D-001/two two.webp', webp());
     put(app, 'unused.png', png());
     put(app, 'big.png', png({ size: 5 * MB + 1 }));
     put(app, 'fake.png', Buffer.from(`<svg>${SECRET}</svg>`));
@@ -168,15 +168,15 @@ async function delivering() {
     put(app, 'photo.bin', jpeg());
     put(app, 'other.png', png());
     fs.writeFileSync(path.join(project, 'secret.png'), Buffer.concat([png(), Buffer.from(SECRET)]));
-    fs.symlinkSync(path.join(project, 'secret.png'), path.join(app.context, 'leak.png'));
-    fs.symlinkSync(path.join(project, 'nothing-there.png'), path.join(app.context, 'dangling.png'));
-    fs.symlinkSync(project, path.join(app.context, 'up'));
-    app.write('D-001-a.md', topicText('shots/one.png', 'design-assets/D-001/two%20two.webp#part', 'big.png', 'fake.png',
+    fs.symlinkSync(path.join(project, 'secret.png'), path.join(app.topicsDir, 'leak.png'));
+    fs.symlinkSync(path.join(project, 'nothing-there.png'), path.join(app.topicsDir, 'dangling.png'));
+    fs.symlinkSync(project, path.join(app.topicsDir, 'up'));
+    app.write('D-001-a.md', topicText('shots/one.png', 'assets/D-001/two%20two.webp#part', 'big.png', 'fake.png',
       'notes.txt', 'photo.bin', 'leak.png', 'dangling.png', 'up/secret.png', '../secret.png', 'gone.png'));
     app.write('D-002-b.md', topicText('other.png'));
 
-    await check('a referenced image comes with type, size and content, wherever it lies in context/', async () => {
-      for (const [file, bytes, mime] of [['shots/one.png', png(), 'image/png'], ['design-assets/D-001/two two.webp', webp(), 'image/webp'], ['photo.bin', jpeg(), 'image/jpeg']]) {
+    await check('a referenced image comes with type, size and content, wherever it lies in design/', async () => {
+      for (const [file, bytes, mime] of [['shots/one.png', png(), 'image/png'], ['assets/D-001/two two.webp', webp(), 'image/webp'], ['photo.bin', jpeg(), 'image/jpeg']]) {
         const answer = await asset(app, file);
         assert.equal(answer.status, 200, `${file}: ${JSON.stringify(answer.body)}`);
         assert.deepEqual(Object.keys(answer.body).sort(), ['contentBase64', 'mime', 'replaced', 'size']);
@@ -203,7 +203,7 @@ async function delivering() {
       const big = await asset(app, 'big.png');
       assert.deepEqual([big.status, big.body.code], [413, 'ASSET_TOO_LARGE']);
     });
-    await check('nothing outside context/ is read, and the answer tells nothing about it', async () => {
+    await check('nothing outside design/ is read, and the answer tells nothing about it', async () => {
       const answers = [];
       for (const file of ['leak.png', 'dangling.png', 'up/secret.png', 'gone.png']) {
         const answer = await asset(app, file);
@@ -223,7 +223,7 @@ async function delivering() {
       const [listed] = (await get(app, '')).topics;
       assert.deepEqual(listed.images, topic.images);
       assert.deepEqual(topic.images.map(image => image.path),
-        ['shots/one.png', 'design-assets/D-001/two two.webp', 'big.png', 'fake.png', 'photo.bin']);
+        ['shots/one.png', 'assets/D-001/two two.webp', 'big.png', 'fake.png', 'photo.bin']);
       assert.ok(has(topic.warnings, /"big\.png" is larger than 5 MB/));
       assert.ok(has(topic.warnings, /"fake\.png" is not a PNG, JPEG or WebP image/));
       assert.ok(!has(topic.warnings, /notes\.txt/), 'other files are none of the images');
@@ -251,7 +251,7 @@ async function delivering() {
       assert.equal((await asset(app, 'old.png')).status, 200);
     });
     await check('also after the topic file is gone', async () => {
-      fs.rmSync(path.join(app.context, 'D-001-a.md'));
+      fs.rmSync(path.join(app.topicsDir, 'D-001-a.md'));
       assert.equal((await asset(app, 'old.png')).status, 200);
       assert.equal((await asset(app, 'new.png')).status, 200);
       assert.equal((await asset(app, 'never.png')).status, 404);
@@ -275,7 +275,7 @@ async function delivering() {
 async function checksums() {
   console.log('# 5. versions keep the checksums of their images');
   await withDesignApp(async app => {
-    const file = path.join(app.context, 'a.png');
+    const file = path.join(app.topicsDir, 'a.png');
     put(app, 'a.png', png());
     put(app, 'b.png', png({ color: [1, 2, 3] }));
     app.write('D-001-a.md', topicText('a.png', 'b.png'));
@@ -336,7 +336,7 @@ async function checksums() {
       fs.writeFileSync(file, png({ size: 5 * MB + 1 }));
       assert.ok(has((await get(app, '/D-001')).warnings, /"a\.png" was replaced/));
       fs.rmSync(file);
-      fs.symlinkSync(path.join(app.context, '..', 'x.png'), file);
+      fs.symlinkSync(path.join(app.topicsDir, '..', 'x.png'), file);
       assert.ok(has((await get(app, '/D-001')).warnings, /"a\.png" that this topic had is gone/));
       fs.rmSync(file);
     });
@@ -389,7 +389,7 @@ async function checksums() {
       await new Promise(resolve => setTimeout(resolve, 2100));
       const answer = await upload(app, 'other.png', png());
       assert.deepEqual([answer.status, answer.body.code], [503, 'VERSIONS_UNAVAILABLE']);
-      assert.ok(!fs.existsSync(path.join(app.context, 'design-assets/D-001/other.png')));
+      assert.ok(!fs.existsSync(path.join(app.topicsDir, 'assets/D-001/other.png')));
     });
   });
 }
@@ -430,10 +430,10 @@ async function cost() {
     }
 
     await check('a request does not wait long: the rest goes on and is there the next time', async () => {
-      for (const file of files) fs.utimesSync(path.join(app.context, file), new Date(), new Date(Date.now() + 5000));
+      for (const file of files) fs.utimesSync(path.join(app.topicsDir, file), new Date(), new Date(Date.now() + 5000));
       const versions = createDesignVersions({ getDb: () => app.db });
       const reader = createDesignReader({
-        projectsDir: path.dirname(path.dirname(app.context)),
+        projectsDir: path.dirname(path.dirname(app.topicsDir)),
         resolveFile: (projectDir, file) => ({ ok: true, resolved: path.join(projectDir, file) }),
         versions,
         images: createDesignImages({ resolveFile: () => null, versions }),
@@ -451,7 +451,7 @@ async function cost() {
     });
 
     await check('the server keeps answering while it reads them', async () => {
-      for (const file of files) fs.utimesSync(path.join(app.context, file), new Date(), new Date(Date.now() + 9000));
+      for (const file of files) fs.utimesSync(path.join(app.topicsDir, file), new Date(), new Date(Date.now() + 9000));
       const { most, hashed } = await bytesPerTurn(async () => {
         assert.deepEqual(about((await looked(app, '/D-001')).warnings), []);
       });
@@ -623,11 +623,11 @@ async function halfCopies() {
       app.write('D-001-a.md', '# A\n');
       const photo = Buffer.concat([jpeg(), Buffer.from('maker data')]);
       await upload(app, 'photo.jpg', photo);
-      app.write('D-001-a.md', topicText('design-assets/D-001/photo.jpg'));
+      app.write('D-001-a.md', topicText('assets/D-001/photo.jpg'));
       await get(app, '/D-001');
-      fs.utimesSync(path.join(app.context, 'design-assets/D-001/photo.jpg'), new Date(), new Date(Date.now() + 5000));
+      fs.utimesSync(path.join(app.topicsDir, 'assets/D-001/photo.jpg'), new Date(), new Date(Date.now() + 5000));
       const topic = await get(app, '/D-001');
-      assert.deepEqual([topic.images[0].replaced, (await asset(app, 'design-assets/D-001/photo.jpg')).body.replaced], [false, false]);
+      assert.deepEqual([topic.images[0].replaced, (await asset(app, 'assets/D-001/photo.jpg')).body.replaced], [false, false]);
     });
   });
 
@@ -636,14 +636,14 @@ async function halfCopies() {
       app.write('D-001-a.md', '# A\n');
       await upload(app, 'up.png', png());
       put(app, 'copied.png', png());
-      app.write('D-001-a.md', topicText('design-assets/D-001/up.png', 'copied.png'));
+      app.write('D-001-a.md', topicText('assets/D-001/up.png', 'copied.png'));
       await get(app, '/D-001');
-      assert.deepEqual(noted(app), ['1 design-assets/D-001/up.png']);
+      assert.deepEqual(noted(app), ['1 assets/D-001/up.png']);
     });
   }, { limits: { settleMs: 60000 } });
 
   await withDesignApp(async app => {
-    const file = path.join(app.context, 'a.png');
+    const file = path.join(app.topicsDir, 'a.png');
     app.write('D-001-a.md', topicText('a.png'));
     const changedOnce = async (when) => {
       let changed = false;
@@ -763,7 +763,7 @@ async function afterReview() {
 
   console.log('# 10. smaller gaps');
   await withDesignApp(async app => {
-    const file = path.join(app.context, 'locked.png');
+    const file = path.join(app.topicsDir, 'locked.png');
     put(app, 'locked.png', png());
     app.write('D-001-a.md', topicText('locked.png'));
     // Root and Windows read it anyway.
@@ -787,8 +787,8 @@ async function afterReview() {
       const answer = await replacing(fs, 'linkSync', failing('link'), () => replacing(fs, 'renameSync', failing('rename'),
         () => upload(app, 'full.png', png())));
       assert.deepEqual([answer.status, answer.body.code], [500, 'ASSET_WRITE_FAILED']);
-      assert.ok(!JSON.stringify(answer.body).includes(path.dirname(path.dirname(app.context))), answer.body.error);
-      assert.deepEqual(fs.readdirSync(path.join(app.context, 'design-assets/D-001')), []);
+      assert.ok(!JSON.stringify(answer.body).includes(path.dirname(path.dirname(app.topicsDir))), answer.body.error);
+      assert.deepEqual(fs.readdirSync(path.join(app.topicsDir, 'assets/D-001')), []);
     });
   });
 
@@ -868,8 +868,8 @@ async function throughTheServer() {
       assert.equal((await api('POST', '/projects/nothing/design/D-001/assets', body)).status, 404);
     });
 
-    const file = path.join(projectsDir, 'shots/context/D-001-screens.md');
-    fs.writeFileSync(file, topicText('design-assets/D-001/full.png'));
+    const file = path.join(projectsDir, 'shots/design/D-001-screens.md');
+    fs.writeFileSync(file, topicText('assets/D-001/full.png'));
 
     const adapter = createFlowBoardAdapter({ dashboardBaseUrl: base }, { fetch: onlyFetch(base) });
     assert.equal(adapter.dashboardUrl(), base);
@@ -885,7 +885,7 @@ async function throughTheServer() {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, filename: 'again.png' }),
       });
       assert.equal(stored.status, 201, await stored.clone().text().then(text => text.slice(0, 200)));
-      const answer = await transport('/api/projects/shots/design/D-001/assets?path=design-assets%2FD-001%2Ffull.png');
+      const answer = await transport('/api/projects/shots/design/D-001/assets?path=assets%2FD-001%2Ffull.png');
       assert.equal(answer.status, 200);
       assert.ok(Buffer.from((await answer.json()).contentBase64, 'base64').equals(full));
       const [sent, received] = sizes;

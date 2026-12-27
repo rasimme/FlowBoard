@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { withDesignApp } = require('./test-support/design-app.js');
 
-const EXAMPLE = fs.readFileSync(path.join(__dirname, '..', 'docs/reference/design-topic-example/context/D-002-loans.md'), 'utf8');
+const EXAMPLE = fs.readFileSync(path.join(__dirname, '..', 'docs/reference/design-topic-example/design/D-002-loans.md'), 'utf8');
 
 let passed = 0, failed = 0;
 async function check(name, fn) {
@@ -172,17 +172,17 @@ async function served() {
       assert.deepEqual((await changes('from=2&to=1')).changes[0].before, list[0].after);
     });
     await check('an element with other images names the old and the new ones, any other change none (T-543-13)', async () => {
-      const second = `# Second\n\nGoal.\n\n## Screens\n\n### List\n\nText.\n\n- file: [old](design-assets/D-003/old.png)\n\n### Same\n\n- file: [same](design-assets/D-003/same.png)\n\n### Gone\n\n- file: [gone](design-assets/D-003/gone.webp)\n- file: [draft](design-assets/D-003/draft.html)\n`;
+      const second = `# Second\n\nGoal.\n\n## Screens\n\n### List\n\nText.\n\n- file: [old](assets/D-003/old.png)\n\n### Same\n\n- file: [same](assets/D-003/same.png)\n\n### Gone\n\n- file: [gone](assets/D-003/gone.webp)\n- file: [draft](assets/D-003/draft.html)\n`;
       app.write('D-003-second.md', second);
       const { body } = await app.api('GET', '/D-003');
       await app.api('PUT', '/D-003', { expectedRevision: body.revision, content: second
-        .replace('[old](design-assets/D-003/old.png)', '[new](./design-assets/D-003/new%20one.png)').replace('### List', '### The list').replace('### Same\n', '### Same\n\nMore.\n')
+        .replace('[old](assets/D-003/old.png)', '[new](./assets/D-003/new%20one.png)').replace('### List', '### The list').replace('### Same\n', '### Same\n\nMore.\n')
         .replace(/### Gone[\s\S]*/, '### Added\n\n- file: [added](/etc/added.jpg)\n') });
       const { body: answer } = await app.api('GET', '/D-003/changes?from=1');
       assert.deepEqual(answer.changes.map(({ change, title, images }) => [change, title, images]), [
-        ['changed', 'The list', { before: [{ name: 'old', path: 'design-assets/D-003/old.png' }], after: [{ name: 'new', path: 'design-assets/D-003/new one.png' }] }],
+        ['changed', 'The list', { before: [{ name: 'old', path: 'assets/D-003/old.png' }], after: [{ name: 'new', path: 'assets/D-003/new one.png' }] }],
         ['changed', 'Same', undefined],
-        ['removed', 'Gone', { before: [{ name: 'gone', path: 'design-assets/D-003/gone.webp' }], after: [] }],
+        ['removed', 'Gone', { before: [{ name: 'gone', path: 'assets/D-003/gone.webp' }], after: [] }],
         ['added', 'Added', { before: [], after: [{ name: 'added', path: '/etc/added.jpg' }] }],
       ]);
       assert.equal(diff(second, second.replace('old.png', 'new.png')).changes[0].images, undefined, 'only for the view');

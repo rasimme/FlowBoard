@@ -61,18 +61,18 @@ ${more}`;
 /** The same topics in two projects, so that each view changes its own files. */
 async function seed(api, projects, name) {
   assert.equal((await api('POST', '/projects', { name })).status, 201);
-  const context = path.join(projects, name, 'context');
-  fs.mkdirSync(context, { recursive: true });
-  const write = (file, text) => fs.writeFileSync(path.join(context, file), text);
+  const topicsDir = path.join(projects, name, 'design');
+  fs.mkdirSync(topicsDir, { recursive: true });
+  const write = (file, text) => fs.writeFileSync(path.join(topicsDir, file), text);
   write('D-001-members.md', `# Members\n\nEverybody has a card.\n\n## Parts\n\n### Before\n\n${lines('Before', 40)}\n\n### Member\n\n${lines('Member line', 40)}\n\n- borrows: [Loan](D-002#loan)\n`);
   write('D-002-loans.md', loans());
   write('D-003-gone.md', '# Gone soon\n\nIt was here.\n');
   write('notes.md', '# Notes\n\nFirst.\n');
   await api('GET', `/projects/${name}/design`); // versions
-  fs.rmSync(path.join(context, 'D-003-gone.md'));
+  fs.rmSync(path.join(topicsDir, 'D-003-gone.md'));
   const { task } = (await api('POST', `/projects/${name}/tasks`, { title: `Repair the shed of ${name}` })).body;
   assert.equal(task.id, 'T-001', 'the same number in every project');
-  return { name, context, write, task: task.id, api };
+  return { name, topicsDir, write, task: task.id, api };
 }
 
 async function searching(d, view, { name, task }, other) {
@@ -265,7 +265,7 @@ async function goingBack(d, view, { name, task }, other) {
     await d.title('Loans');
     await d.scroll(400);
     await d.click('.design-crumbs button', 'Open file');
-    await d.has('.file-preview-name', 'context/D-002-loans.md');
+    await d.has('.file-preview-name', 'design/D-002-loans.md');
     await d.back();
     await d.title('Loans');
     await d.scrolled(400);
@@ -586,7 +586,7 @@ async function hosted(d, { name }) {
   });
 }
 
-async function changes(d, view, { name, context, write, api }) {
+async function changes(d, view, { name, topicsDir, write, api }) {
   const { page, asked } = d;
   const requests = part => asked.filter(url => url.includes(part)).length;
 
@@ -615,7 +615,7 @@ async function changes(d, view, { name, context, write, api }) {
     for (let i = 0; i < 4; i++) await d.look();
     assert.equal(requests('/design/D-002'), topic);
     assert.equal(asked.filter(url => url.endsWith('/design')).length, list);
-    fs.appendFileSync(path.join(context, 'D-002-loans.md'), '\nOne more.\n');
+    fs.appendFileSync(path.join(topicsDir, 'D-002-loans.md'), '\nOne more.\n');
     await d.look();
     await d.has('.design-topic', 'One more.');
     for (let i = 0; i < 4; i++) await d.look();
@@ -623,7 +623,7 @@ async function changes(d, view, { name, context, write, api }) {
   });
   await step(`${view}: a change shows up while somebody types in the search`, async () => {
     await d.search('nothing');
-    fs.appendFileSync(path.join(context, 'D-002-loans.md'), '\nMeanwhile.\n');
+    fs.appendFileSync(path.join(topicsDir, 'D-002-loans.md'), '\nMeanwhile.\n');
     await d.look();
     await d.has('.design-topic', 'Meanwhile.');
     assert.equal(await page.evaluate(() => document.activeElement.value), 'nothing');
@@ -632,7 +632,7 @@ async function changes(d, view, { name, context, write, api }) {
   await step(`${view}: a change that cannot be read says so and is read by itself a little later`, async () => {
     let refused = 0;
     d.answer = (request, url) => url.split('?')[0].endsWith('/design/D-002') && refused === 0 && (refused += 1) && d.reply(request, 500, { error: 'Not now' });
-    fs.appendFileSync(path.join(context, 'D-002-loans.md'), '\nSecond try.\n');
+    fs.appendFileSync(path.join(topicsDir, 'D-002-loans.md'), '\nSecond try.\n');
     await d.look();
     await d.has('.design-topic [role="alert"]', 'Not now');
     await d.has('.design-topic', 'Second try.');
@@ -696,7 +696,7 @@ async function changes(d, view, { name, context, write, api }) {
     assert.ok(asked.length > count);
   });
   await step(`${view}: a topic whose file goes away says so, and is back when the file is`, async () => {
-    const file = path.join(context, 'D-002-loans.md');
+    const file = path.join(topicsDir, 'D-002-loans.md');
     const text = fs.readFileSync(file);
     fs.rmSync(file);
     await d.look();
@@ -741,14 +741,14 @@ async function changes(d, view, { name, context, write, api }) {
     await d.open({ project: name, topic: 'D-001' });
     await d.title('Members');
     await d.click('.design-crumbs button', 'Open file');
-    await d.has('.file-preview-name', 'context/D-001-members.md');
+    await d.has('.file-preview-name', 'design/D-001-members.md');
     await page.waitForSelector('.file-preview-actions button[title="Edit"]', WAIT);
     await page.click('.file-preview-actions button[title="Edit"]');
     await page.waitForSelector('.cm-content', WAIT);
     await page.click('.cm-content');
     await page.keyboard.type('My own words. ');
     await d.has('.cm-content', 'My own words.');
-    fs.appendFileSync(path.join(context, 'D-001-members.md'), '\nFrom elsewhere.\n');
+    fs.appendFileSync(path.join(topicsDir, 'D-001-members.md'), '\nFrom elsewhere.\n');
     for (let i = 0; i < 3; i++) await d.look();
     const text = await d.text('.cm-content');
     assert.ok(text.includes('My own words.') && !text.includes('From elsewhere.'));

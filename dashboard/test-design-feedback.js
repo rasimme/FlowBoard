@@ -45,7 +45,7 @@ async function withProject(fn, { restartFrom, faultFile } = {}) {
     };
     const app = {
       ...server, ok, tasks,
-      file: path.join(projectsDir, 'p', 'context', 'D-001-loans.md'),
+      file: path.join(projectsDir, 'p', 'design', 'D-001-loans.md'),
       topic: (id = 'D-001', query = '') => ok('GET', `/projects/p/design/${id}${query}`),
       listed: async id => (await ok('GET', '/projects/p/design')).topics.find(t => t.id === id),
       create: async (title, more = { design: { topic: 'D-001' } }) => (await ok('POST', tasks, { title, status: 'open', ...more })).task,

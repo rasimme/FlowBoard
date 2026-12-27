@@ -2,7 +2,7 @@
 
 ## Purpose
 
-A design topic says what should be true in the end, tasks say what to do next. Each topic is one Markdown file, `context/D-<number>-<name>.md`. Its id is `D-` and the number: `D-001`.
+A design topic says what should be true in the end, tasks say what to do next. Each topic is one Markdown file, `design/D-<number>-<name>.md`. Its id is `D-` and the number: `D-001`.
 
 Topics are never required, work without a topic is normal. When to suggest one: `api-access` § New work. What goes where: `files`.
 
@@ -69,7 +69,7 @@ The goal in 1-2 sentences.
 
 ### List
 
-- file: [list.png](design-assets/D-002/list.png)
+- file: [list.png](assets/D-002/list.png)
 - shows: [Member](D-001#member)
 
 ## Parts
@@ -95,4 +95,4 @@ Nobody can today, so tools come back late.
 Recommended: Members, once per loan.
 ```
 
-Section names are fixed and English, all are optional, leave out empty ones. Every third-level heading is an element and occurs once. `- label: [Name](#element)` relates it to another element, `D-001#element` to one in another topic: one link per list item, nothing after it. Images the same way, not with `![…](…)`. File paths are relative to `context/`. More: `docs/reference/design-topics.md` of FlowBoard.
+Section names are fixed and English, all are optional, leave out empty ones. Every third-level heading is an element and occurs once. `- label: [Name](#element)` relates it to another element, `D-001#element` to one in another topic: one link per list item, nothing after it. Images the same way, not with `![…](…)`. File paths are relative to `design/`. More: `docs/reference/design-topics.md` of FlowBoard.

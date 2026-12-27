@@ -18,9 +18,9 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { byCodePoint, leavesContext, scanTopics, stateOf } = require('./design-files.js');
-const { acceptImage } = require('./design-images.js');
-const { contextPath, filesOf } = require('./design-reader.js');
+const { DESIGN_DIR, byCodePoint, fromTopic, leavesArea, scanTopics, stateOf, topicPath } = require('./design-files.js');
+const { ASSETS, acceptImage } = require('./design-images.js');
+const { filesOf } = require('./design-reader.js');
 const { RAW_BODY_LIMIT } = require('./project-bundle-import-preview.js');
 const {
   LIMITS, NEEDS_TOPIC_SUPPORT, canonicalPieces, countContent, normalizeRelativePath, payloadForChecksum,
@@ -31,15 +31,16 @@ const { moveToNewName } = require('./spec-links.js');
 
 /** Together, for interpreting the topics of one bundle. */
 const INTERPRET_MS = 8000;
-const ASSETS = 'context/design-assets';
+const ASSETS_DIR = `${DESIGN_DIR}/${ASSETS}`;
 const IMAGE_NAME = /\.(?:png|jpe?g|webp)$/i;
+const MARKDOWN_NAME = /\.md$/i;
 /** Of a path that is only named. */
 const SHOWN_PATH = 1000;
 
 /** Why something a topic needs is not in a bundle. The dashboard has the words. */
 const REASONS = Object.freeze({
   MISSING: 'MISSING',                 // not there, or it cannot be read
-  OUTSIDE: 'OUTSIDE',                 // the reference leads out of context/
+  OUTSIDE: 'OUTSIDE',                 // the reference leads out of design/
   NOT_AN_IMAGE: 'NOT_AN_IMAGE',
   TOO_LARGE: 'TOO_LARGE',
   NAME: 'NAME',                       // a name or folder that bundles do not carry
@@ -48,7 +49,7 @@ const REASONS = Object.freeze({
   FILE_TYPE: 'FILE_TYPE',             // neither an image nor Markdown
   NO_TOPIC: 'NO_TOPIC',               // no topic of the bundle refers to it
   NOT_INTERPRETED: 'NOT_INTERPRETED', // the topic itself: its references are not known
-  NOT_IN_BUNDLE: 'NOT_IN_BUNDLE',     // import: the bundle does not say why
+  NOT_IN_BUNDLE: 'NOT_IN_BUNDLE',     // Markdown that does not come along; import: the bundle does not say why
 });
 const READ_FAILURES = { ASSET_NOT_IMAGE: REASONS.NOT_AN_IMAGE, ASSET_TOO_LARGE: REASONS.TOO_LARGE };
 
@@ -145,7 +146,7 @@ function createBundleDesign({ projectsDir, reader, images, limits = {} }) {
     const files = entries.filter(entry => isObject(entry) && typeof entry.path === 'string' && typeof entry.content === 'string')
       .sort((a, b) => byCodePoint(a.path, b.path));
     for (const { path: file, content } of files) {
-      if (path.posix.dirname(file) !== 'context') continue;
+      if (path.posix.dirname(file) !== DESIGN_DIR) continue;
       const id = rules.readTopicFileName(path.posix.basename(file))?.id;
       if (!id) continue;
       if (topics.has(id)) topics.get(id).duplicates.push(file);
@@ -153,7 +154,7 @@ function createBundleDesign({ projectsDir, reader, images, limits = {} }) {
     }
     return topics;
   }
-  const topicsOf = bundle => topicsIn([...listOf(bundle?.files), ...listOf(bundle?.specs)]);
+  const topicsOf = bundle => topicsIn(listOf(bundle?.files));
 
   /** `parsed` for every topic, null where the text is not interpreted in time. */
   async function interpret(topics) {
@@ -171,20 +172,20 @@ function createBundleDesign({ projectsDir, reader, images, limits = {} }) {
     for (const { id, file, parsed } of topics.values()) {
       if (!parsed) { omitted.add(file, id, REASONS.NOT_INTERPRETED); continue; }
       for (const { path: written, kind } of filesOf(parsed)) {
-        const relative = contextPath(written);
-        const name = `context/${relative}`;
-        if (relative === null) omitted.add(written, id, REASONS.OUTSIDE);
+        const relative = topicPath(written);
+        const name = relative === null ? null : fromTopic(relative);
+        if (name === null) omitted.add(written, id, REASONS.OUTSIDE);
         else if (kind === 'image') { if (!wanted.has(name)) wanted.set(name, id); }
-        else if (!carried.has(name)) omitted.add(name, id, REASONS.FILE_TYPE);
+        else if (!carried.has(name)) omitted.add(name, id, MARKDOWN_NAME.test(name) ? REASONS.NOT_IN_BUNDLE : REASONS.FILE_TYPE);
       }
     }
     return wanted;
   }
 
-  // The topic whose folder in design-assets/ a path lies in, or null.
-  const folderTopic = name => (name.startsWith(`${ASSETS}/`) && rules.normalizeTopicId(name.split('/')[2])) || null;
+  // The topic whose folder in design/assets/ a path lies in, or null.
+  const folderTopic = name => (name.startsWith(`${ASSETS_DIR}/`) && rules.normalizeTopicId(name.split('/')[2])) || null;
 
-  // Everything in design-assets/, also what no text refers to at the moment.
+  // Everything in design/assets/, also what no text refers to at the moment.
   async function storedAssets(projectDir) {
     const found = [];
     const walk = async folder => {
@@ -196,7 +197,7 @@ function createBundleDesign({ projectsDir, reader, images, limits = {} }) {
         else found.push(`${folder}/${entry.name}`);
       }
     };
-    if (!leavesContext(projectDir, ASSETS)) await walk(ASSETS);
+    if (!leavesArea(projectDir, ASSETS_DIR)) await walk(ASSETS_DIR);
     return found.sort(byCodePoint);
   }
 
@@ -268,6 +269,8 @@ function createBundleDesign({ projectsDir, reader, images, limits = {} }) {
       for (const name of await storedAssets(projectDir)) {
         if (wanted.has(name) || carried.has(name)) continue;
         const topic = folderTopic(name);
+        // Without topics, the folder and what is in it belong to the project, not to FlowBoard.
+        if (!topic && !topics.size && !without.size) continue;
         const other = names.get(sameFile(name));
         if (other && await inode(path.join(projectDir, other)) === await inode(path.join(projectDir, name))) continue;
         if (!topics.has(topic)) omitted.add(name, topic, REASONS.NO_TOPIC);
@@ -292,7 +295,7 @@ function createBundleDesign({ projectsDir, reader, images, limits = {} }) {
         if (taken.length >= LIMITS.designImages) { leave(REASONS.NO_ROOM); continue; }
         let image;
         try {
-          image = await images.read(projectName, topic, projectDir, name.slice('context/'.length));
+          image = await images.read(projectName, topic, projectDir, name.slice(DESIGN_DIR.length + 1));
         } catch (error) {
           if (!error.details) throw error;
           leave(READ_FAILURES[error.code] || REASONS.MISSING);
@@ -307,10 +310,13 @@ function createBundleDesign({ projectsDir, reader, images, limits = {} }) {
 
       const left = omitted.list();
       if (taken.length || left.length) bundle.designImages = { images: taken.sort((a, b) => byCodePoint(a.path, b.path)), omitted: left };
-      if (bundle.designTopics || taken.length || bundle.tasks.some(task => task.design)) {
+      const hasDesign = bundle.files.some(entry => entry.path.startsWith(`${DESIGN_DIR}/`));
+      if (hasDesign || bundle.tasks.some(task => task.design)) {
         bundle.manifest.warnings = [...(bundle.manifest.warnings || []), {
           code: NEEDS_TOPIC_SUPPORT,
-          message: 'FlowBoard versions without design topics import this bundle without the images of topics, their version numbers and the references of tasks to them.',
+          message: hasDesign
+            ? `FlowBoard versions without design topics refuse this bundle, because they do not know the directory ${DESIGN_DIR}/.`
+            : 'FlowBoard versions without design topics import this bundle without the references of tasks to topics.',
         }];
       }
       bundle.manifest.counts = countContent(bundle);
@@ -345,6 +351,16 @@ function createBundleDesign({ projectsDir, reader, images, limits = {} }) {
       const errors = [];
       const findings = [];
       await interpret(topics);
+
+      // Imported without the file, the topic and what tasks say about it would be lost.
+      listOf(bundle?.designTopics).forEach(({ id }, index) => {
+        if (typeof id !== 'string' || topics.has(id)) return;
+        errors.push({
+          code: 'DESIGN_TOPIC_FILE_MISSING',
+          path: `designTopics[${index}].id`,
+          message: `the bundle names a version of ${shown(id)}, but has no file of this topic in ${DESIGN_DIR}/`,
+        });
+      });
 
       const carried = new Set([...listOf(bundle?.files), ...listOf(bundle?.specs)].map(entry => entry.path));
       const wanted = referredImages(topics, carried, omitted);

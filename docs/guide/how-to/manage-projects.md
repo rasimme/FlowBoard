@@ -29,7 +29,7 @@ If the project has [design topics](../../concepts/design-topics.md), their versi
 numbers, their images and the references of tasks to them are included. The dialog
 lists every image and file of a topic that is missing, with the reason. Results of
 design checks and the texts of earlier versions are not included. FlowBoard 5.4.3
-imports such a bundle too, but without versions, images and references.
+has no design topics and refuses such a bundle: update it first.
 
 Images make a bundle large. Up to 72 MB can be imported again; images beyond that
 are left out and named. Inside OpenClaw the limit is 16 MB in both directions:

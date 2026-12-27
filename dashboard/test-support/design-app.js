@@ -14,10 +14,11 @@ const express = require('express');
 const Database = require('libsql');
 const { registerDesignRoutes } = require('../design-routes.js');
 
-// The rule the design modules rely on: the real file lies in context/.
+// The rule the design modules rely on: the real file lies in the directory
+// of the project its path begins with.
 function resolveFile(projectDir, filePath, { forWrite }) {
   const target = path.join(projectDir, filePath);
-  const area = path.join(fs.realpathSync(projectDir), 'context');
+  const area = path.join(fs.realpathSync(projectDir), filePath.split('/')[0]);
   let real;
   try { real = fs.realpathSync(forWrite ? path.dirname(target) : target); } catch { return forWrite ? { ok: true, resolved: target } : { ok: false, code: 404 }; }
   if (forWrite && fs.lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) return { ok: false, code: 403, error: 'link' };
@@ -28,8 +29,8 @@ function resolveFile(projectDir, filePath, { forWrite }) {
 async function withDesignApp(fn, { taskReferences, taskStandings, taskDeviations, answerTasks, planTasks, planOptions, onResolve, limits = { settleMs: 0 } } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-design-app-'));
   const projectsDir = path.join(root, 'projects');
-  const context = path.join(projectsDir, 'p', 'context');
-  fs.mkdirSync(context, { recursive: true });
+  const topicsDir = path.join(projectsDir, 'p', 'design');
+  fs.mkdirSync(topicsDir, { recursive: true });
   const dbPath = path.join(root, 'flowboard.db');
   const db = new Database(dbPath);
   db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;');
@@ -52,8 +53,8 @@ async function withDesignApp(fn, { taskReferences, taskStandings, taskDeviations
   const sql = (text, ...values) => db.prepare(text).all(...values);
   try {
     await fn({
-      api, base, context, db, dbPath, images, projectsDir, reader, search, versions, writer, sql,
-      write: (file, content) => fs.writeFileSync(path.join(context, file), content),
+      api, base, topicsDir, db, dbPath, images, projectsDir, reader, search, versions, writer, sql,
+      write: (file, content) => fs.writeFileSync(path.join(topicsDir, file), content),
       stored: topic => sql('SELECT version, content, source FROM design_versions WHERE topic = ? ORDER BY version', topic)
         .map(row => ({ version: row.version, source: row.source, text: Buffer.from(row.content).toString('utf8') })),
       // While `fn` runs, no change of a version can be committed: the statements

@@ -52,7 +52,7 @@ const SHAPES = {
 
 async function run({ api, base, projectsDir, child }) {
   await api('POST', '/projects', { name: 'limits' });
-  const dir = path.join(projectsDir, 'limits', 'context');
+  const dir = path.join(projectsDir, 'limits', 'design');
   fs.mkdirSync(dir, { recursive: true });
 
   // One request while the health endpoint is asked over and over.
@@ -180,12 +180,12 @@ async function ordinaryTopics(measured, withTopic) {
     resolveFile: (projectDir, file) => ({ ok: true, resolved: path.join(projectDir, file) }),
     limits: { parseMs: 120000 },
   });
-  fs.mkdirSync(path.join(reading, 'p', 'context'), { recursive: true });
+  fs.mkdirSync(path.join(reading, 'p', 'design'), { recursive: true });
   try {
     for (const size of [100 * 1024, 500 * 1024]) {
       const { content, count } = build(size);
       await check(`an ordinary topic of ${size / 1024} KB is interpreted in full`, async () => {
-        fs.writeFileSync(path.join(reading, 'p', 'context', 'D-001-x.md'), content);
+        fs.writeFileSync(path.join(reading, 'p', 'design', 'D-001-x.md'), content);
         const from = performance.now();
         const topic = await reader.getTopic('p', 'D-001');
         console.log(`     ${Math.round(performance.now() - from)} ms; ${topic.elements.length} of ${count} elements`);

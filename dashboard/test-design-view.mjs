@@ -31,7 +31,7 @@ const read = (text) => {
 }
 
 check('the page of the example has its sections in the order of the page', () => {
-  const topic = read(readFileSync(new URL('../docs/reference/design-topic-example/context/D-002-loans.md', import.meta.url), 'utf8'))
+  const topic = read(readFileSync(new URL('../docs/reference/design-topic-example/design/D-002-loans.md', import.meta.url), 'utf8'))
   const page = pageSections(topic)
   assert.deepEqual(page.map(section => section.title), SECTION_ORDER)
   const loan = page.find(section => section.title === 'Parts').elements[0]
@@ -60,13 +60,18 @@ check('links are read as the server reads them', () => {
   for (const href of ['', undefined, 'javascript:alert(1)', 'data:text/html,x', 'file:///etc/hosts', '.']) assert.equal(lead(href).type, 'none', String(href))
   assert.deepEqual(lead('./a/../no%20such.md#part'), { type: 'file', path: 'no such.md' })
   assert.deepEqual(lead('../specs/x.md'), { type: 'file', path: '../specs/x.md' })
+  assert.deepEqual(lead('a/../../context/no%20such.md#part'), { type: 'file', path: '../context/no such.md' })
   assert.deepEqual(readTarget('#loan', 'D-002'), { type: 'element', topic: 'D-002', element: 'loan' })
   assert.equal(readTarget(null, 'D-002').type, 'none')
 })
 const { isEditorVisible } = visibility
-check('only Markdown directly in context/ opens in Files, as the file API allows', () => {
-  for (const file of ['notes.md', 'NOTES.MD', 'a b.md', 'design-assets/D-002/x.md', 'x.html', 'x.pen', 'x.json', '../specs/T-001.md', 'a\\b.md']) {
-    assert.equal(fileAction(file) === 'open', isEditorVisible(`context/${file}`) && !file.includes('\\'), file)
+check('Markdown directly in design/, context/ and specs/ opens in Files, as the file API allows, and nothing else', () => {
+  const opens = { 'notes.md': 'design/notes.md', 'NOTES.MD': 'design/NOTES.MD', 'a b.md': 'design/a b.md', '../specs/T-001.md': 'specs/T-001.md', '../context/a.md': 'context/a.md' }
+  for (const [file, path] of Object.entries(opens)) {
+    assert.deepEqual([fileAction(file), projectPath(file).path, isEditorVisible(path)], ['open', path, true], file)
+  }
+  for (const file of ['assets/D-002/x.md', 'x.html', 'x.pen', 'x.json', '../specs/sub/T-001.md', '../context/x.html', '../PROJECT.md', '../other/x.md', '../../context/x.md', '/context/x.md', 'a\\b.md']) {
+    assert.equal(fileAction(file), 'copy', file)
   }
   assert.equal(fileAction('a/list.png', [{ path: 'a/list.png' }]), 'show')
   assert.equal(fileAction('a/list.png', []), 'copy')
@@ -78,7 +83,7 @@ check('a copied path cannot press Enter in a terminal or read as another one', (
 })
 check('a reference is a path in the project, or said to be outside of it', () => {
   for (const [reference, path, outside] of [
-    ['a/b.html', 'context/a/b.html', false], ['./a/../b.html', 'context/b.html', false], ['../specs/x.md', 'specs/x.md', false],
+    ['a/b.html', 'design/a/b.html', false], ['./a/../b.html', 'design/b.html', false], ['../specs/x.md', 'specs/x.md', false],
     ['/etc/hosts', '/etc/hosts', true], ['../../other/x.md', '../../other/x.md', true], ['..', '..', true],
   ]) assert.deepEqual(projectPath(reference), { path, outside }, reference)
 })

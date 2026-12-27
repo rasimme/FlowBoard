@@ -13,7 +13,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { readTopicFile, refusal, stateOf } = require('./design-files.js');
+const { DESIGN_DIR, readTopicFile, refusal, stateOf } = require('./design-files.js');
 const { moveToNewName, replaceFileSynced, syncDirectory, writeNewFileSynced } = require('./spec-links.js');
 
 /** The largest text that is written; larger files are still read. */
@@ -30,6 +30,15 @@ const invalid = message => refusal(400, 'TOPIC_INVALID', message);
 function fileNamePart(title) {
   return title.toLowerCase().replace(/ß/g, 'ss').normalize('NFKD').replace(/\p{M}/gu, '')
     .replace(/[^a-z0-9]+/g, '-').slice(0, 60).replace(/^-+|-+$/g, '') || 'topic';
+}
+
+function namesNow(directory) {
+  try {
+    return fs.readdirSync(directory);
+  } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  }
 }
 
 /** @param {object} options reader and versions: see their modules */
@@ -78,15 +87,17 @@ function createDesignWriter({ projectsDir, resolveFile, reader, versions }) {
       const after = newState(hasContent ? content : firstText(rules, title, goal?.trim()));
 
       const projectDir = path.join(projectsDir, projectName);
-      const contextDir = path.join(projectDir, 'context');
+      const designDir = path.join(projectDir, DESIGN_DIR);
       const target = fileName => {
-        const safe = resolveFile(projectDir, `context/${fileName}`, { forWrite: true });
+        const safe = resolveFile(projectDir, `${DESIGN_DIR}/${fileName}`, { forWrite: true });
         if (!safe.ok) throw refusal(safe.code, 'TOPIC_NOT_WRITABLE', safe.error);
         return safe.resolved;
       };
       const write = id => {
         const file = target(`${id}-${fileNamePart(title)}.md`);
-        const draft = path.join(contextDir, `._topic.${process.pid}.tmp`);
+        // The folder is there from the first topic on, not before.
+        if (fs.mkdirSync(designDir, { recursive: true })) syncDirectory(projectDir);
+        const draft = path.join(designDir, `._topic.${process.pid}.tmp`);
         try {
           fs.rmSync(draft, { force: true });
           writeNewFileSynced(draft, after.bytes);
@@ -94,14 +105,13 @@ function createDesignWriter({ projectsDir, resolveFile, reader, versions }) {
         } finally {
           fs.rmSync(draft, { force: true });
         }
-        syncDirectory(contextDir);
+        syncDirectory(designDir);
       };
 
       target('D-000-check.md');
       try {
-        fs.mkdirSync(contextDir, { recursive: true });
         // Every name with a number counts, also a second file or a directory.
-        let highestInFiles = fs.readdirSync(contextDir).map(name => rules.readTopicFileName(name)).filter(Boolean)
+        let highestInFiles = namesNow(designDir).map(name => rules.readTopicFileName(name)).filter(Boolean)
           .reduce((max, { id }) => (BigInt(id.slice(2)) > max ? BigInt(id.slice(2)) : max), 0n);
         for (;;) {
           try {

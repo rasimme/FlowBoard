@@ -60,9 +60,9 @@ bundle contains Markdown written by somebody else.
 Bundles carry the version numbers and images of design topics
 ([ADR-0049](0049-design-topics-are-files.md)) in two optional sections,
 `designTopics` and `designImages`, and the reference of a task as an optional field
-of the task. The format version stays 1: importers without these sections accept
-the bundle and ignore them, and a warning in the manifest tells the people using
-them. Images are the only content that is not text. They pass the check of an
+of the task. The format version stays 1. Topics lie in `design/` (T-543-21), which
+importers without topics do not write to: they refuse the bundle, and a warning in
+the manifest tells the people using them why. Images are the only content that is not text. They pass the check of an
 upload and are only written where a topic of the bundle refers to them. What is
 missing is listed by name; results of design checks and texts of earlier versions
 are not portable.

@@ -78,7 +78,7 @@ function References({ references }) {
           <span className="design-hint">{label}</span>{' '}
           {kind === 'code' && <CopyPath path={path} />}
           {kind !== 'code' && (fileAction(path) === 'open'
-            ? <button type="button" className="design-link" onClick={() => openFile(`context/${path}`)}>{name || path}</button>
+            ? <button type="button" className="design-link" onClick={() => openFile(projectPath(path).path)}>{name || path}</button>
             : <CopyPath {...projectPath(path)} />)}
         </li>
       ))}

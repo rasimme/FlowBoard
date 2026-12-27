@@ -4,7 +4,7 @@
  * T-375-1 — Project file-editor visibility allowlist.
  *
  * The file editor surfaces the *knowledge layer* only: Markdown documents
- * (PROJECT.md, SESSIONS.md, DECISIONS.md, context/*.md, specs/*.md). Everything
+ * (PROJECT.md, SESSIONS.md, DECISIONS.md, context/*.md, design/*.md, specs/*.md). Everything
  * else — operational JSON (overview.json, specs/_index.json, canvas.json) and
  * migration/backup/tmp artifacts (*.pre-db.bak, *.migrated, *.tmp) — is hidden
  * by default so the tree stays clean and the root doesn't accumulate clutter.
@@ -21,8 +21,7 @@
 function isEditorVisible(relPath) {
   const normalized = String(relPath || '').replace(/\\/g, '/').replace(/^\/+/, '');
   if (/^(PROJECT|SESSIONS|DECISIONS)\.md$/i.test(normalized)) return true;
-  if (/^context\/[^/]+\.md$/i.test(normalized)) return true;
-  if (/^specs\/[^/]+\.md$/i.test(normalized)) return true;
+  if (/^(?:context|design|specs)\/[^/]+\.md$/i.test(normalized)) return true;
   return false;
 }
 

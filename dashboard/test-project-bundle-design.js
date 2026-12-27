@@ -100,13 +100,13 @@ const rowsOf = (ctx, sql, ...values) => {
 };
 
 /** A bundle made by hand. Its form is right unless `extra` says otherwise. */
-const craft = ({ design = { topic: 'D-001', version: 2, pinned: false }, text = topicText('Loans', ['design-assets/D-001/list.png']), files = [], images, omitted = [], designTopics = [{ id: 'D-001', version: 2 }], slug = 'crafted' } = {}) => createBundle({
+const craft = ({ design = { topic: 'D-001', version: 2, pinned: false }, text = topicText('Loans', ['assets/D-001/list.png']), files = [], images, omitted = [], designTopics = [{ id: 'D-001', version: 2 }], slug = 'crafted' } = {}) => createBundle({
   project: { slug, displayName: 'Crafted', description: '', taskDiscipline: 'list' },
   tasks: [{
     id: 'T-001', title: 'A task', status: 'open', priority: 'medium', created: '2026-08-01', completed: null,
     enteredStatusAt: '2026-08-01T10:00:00.000Z', order: null, workState: 'working', design,
   }],
-  files: [...(text === null ? [] : [{ path: 'context/D-001-loans.md', content: text }]), ...files],
+  files: [...(text === null ? [] : [{ path: 'design/D-001-loans.md', content: text }]), ...files],
   designTopics,
   ...(images || omitted.length ? { designImages: { images: images || [], omitted } } : {}),
 }, { bundleId: 'crafted', createdAt: '2026-08-26T10:00:00.000Z' });
@@ -166,13 +166,13 @@ async function units() {
     assert.equal('design' in toPortableTask({ id: 'T-001', title: 'T', design: null }), false);
   });
   await check('checksums over images are those the previous release calculates', () => {
-    const bundle = craft({ images: [image('context/design-assets/D-001/list.png'), image('context/"q".png')] });
+    const bundle = craft({ images: [image('design/assets/D-001/list.png'), image('design/"q".png')] });
     assert.equal(canonicalPieces(bundle).join(''), canonicalJson(bundle));
     assert.equal(sha256Canonical(bundle), previous.sha256(previous.canonicalJson(bundle)));
     assert.equal(bundle.manifest.checksums.payload, previous.sha256(previous.payloadForChecksum(bundle)));
   });
   await check('a bundle without topics is what it was before', () => {
-    const input = { project: { slug: 'plain', displayName: 'Plain', taskDiscipline: 'list' }, tasks: [{ id: 'T-001', title: 'T', design: null }], files: [{ path: 'context/A.md', content: 'x' }] };
+    const input = { project: { slug: 'plain', displayName: 'Plain', taskDiscipline: 'list' }, tasks: [{ id: 'T-001', title: 'T', design: null }], files: [{ path: 'design/A.md', content: 'x' }] };
     const options = { bundleId: 'same', createdAt: '2026-08-26T10:00:00.000Z' };
     assert.deepEqual(createBundle(input, options), previous.createBundle(input, options));
   });
@@ -307,16 +307,16 @@ async function units() {
     assert.equal(accepted, false);
     assert.ok(errors.some(error => error.code === code), JSON.stringify(errors));
   });
-  for (const name of ['../out.png', '/etc/a.png', 'context/../../a.png', 'context\\a.png', 'C:/a.png', 'context/./a.png', 'context//a.png',
-    'specs/a.png', 'a.png', 'Context/a.png', 'context/a.svg', 'context/a.png/', 'context/.hidden.png', 'context/.x/a.png', 'context/a\u0000.png',
-    'context/a\n.png', 'context/credentials/a.png', 'context/D-009-x.md', `context/${'n'.repeat(600)}.png`, '', 7, null]) {
+  for (const name of ['../out.png', '/etc/a.png', 'design/../../a.png', 'context\\a.png', 'C:/a.png', 'design/./a.png', 'design//a.png',
+    'specs/a.png', 'a.png', 'Design/a.png', 'context/a.png', 'design/a.svg', 'design/a.png/', 'design/.hidden.png', 'design/.x/a.png', 'design/a\u0000.png',
+    'design/a\n.png', 'design/credentials/a.png', 'design/D-009-x.md', `design/${'n'.repeat(600)}.png`, '', 7, null]) {
     await check(`an image cannot be called ${JSON.stringify(String(name).slice(0, 40))}`, () => {
-      const { ok: accepted } = validateBundle(tamper(craft({ images: [image('context/a.png')] }), copy => { copy.designImages.images[0].path = name; }));
+      const { ok: accepted } = validateBundle(tamper(craft({ images: [image('design/a.png')] }), copy => { copy.designImages.images[0].path = name; }));
       assert.equal(accepted, false);
     });
   }
-  await refused('two images with one name', craft({ images: [image('context/a.png'), image('context/a.png')] }), 'DUPLICATE_CONTENT_PATH');
-  await refused('names that are one file on some volumes', craft({ images: [image('context/\u00dc.png'), image('context/u\u0308.PNG')] }), 'DUPLICATE_CONTENT_PATH');
+  await refused('two images with one name', craft({ images: [image('design/a.png'), image('design/a.png')] }), 'DUPLICATE_CONTENT_PATH');
+  await refused('names that are one file on some volumes', craft({ images: [image('design/\u00dc.png'), image('design/u\u0308.PNG')] }), 'DUPLICATE_CONTENT_PATH');
   await refused('a topic that is named twice', craft({ designTopics: [{ id: 'D-001', version: 2 }, { id: 'D-001', version: 5 }] }), 'DUPLICATE_ID');
   for (const version of [0, -3, 2.5, '2', null, MAX_ADOPTED_VERSION + 1, Number.MAX_SAFE_INTEGER]) {
     await check(`version ${JSON.stringify(version)} of a topic`, () => assert.equal(validateBundle(craft({ designTopics: [{ id: 'D-001', version }] })).ok, false));
@@ -327,19 +327,19 @@ async function units() {
   for (const id of ['D-1', 'D-0001', 'd-001', '../D-001', 'D-001/x', `D-1${'0'.repeat(300)}`, '', 4]) {
     await check(`a topic called ${JSON.stringify(String(id).slice(0, 20))}`, () => assert.equal(validateBundle(craft({ designTopics: [{ id, version: 1 }] })).ok, false));
   }
-  await refused('an image over 5 MB', craft({ images: [image('context/a.png', 'A'.repeat(Math.ceil(5 * MB / 3) * 4 + 4))] }), 'LIMIT_EXCEEDED');
-  await refused('more images than allowed', craft({ images: Array.from({ length: 10001 }, (_, i) => image(`context/${i}.png`, 'AAAA')) }), 'LIMIT_EXCEEDED');
+  await refused('an image over 5 MB', craft({ images: [image('design/a.png', 'A'.repeat(Math.ceil(5 * MB / 3) * 4 + 4))] }), 'LIMIT_EXCEEDED');
+  await refused('more images than allowed', craft({ images: Array.from({ length: 10001 }, (_, i) => image(`design/${i}.png`, 'AAAA')) }), 'LIMIT_EXCEEDED');
   await refused('sections of another form', tamper(craft(), copy => { copy.designImages = []; copy.designTopics = {}; }), 'TYPE_INVALID');
 }
 
 async function sourceProject(ctx) {
   await ok(ctx.api('POST', '/projects', { name: 'source', displayName: 'Source' }), 201);
-  const text = extra => topicText('Loans', ['design-assets/D-001/list.png', 'screens/%C3%9Cber%20uns.jpg'], extra);
+  const text = extra => topicText('Loans', ['assets/D-001/list.png', 'screens/%C3%9Cber%20uns.jpg'], extra);
   await ok(ctx.api('POST', '/projects/source/design', { title: 'Loans', content: text('') }), 201);
   await ok(ctx.api('POST', '/projects/source/design', { title: 'Members', content: '# Members\n\n## Parts\n\n### Member\n' }), 201);
   await ok(ctx.api('POST', '/projects/source/design/D-001/assets', { filename: 'list.png', contentBase64: png().toString('base64') }), 201);
   await ok(ctx.api('POST', '/projects/source/design/D-001/assets', { filename: 'not-linked-yet.webp', contentBase64: webp().toString('base64') }), 201);
-  putFile(ctx, 'source', 'context/screens/Über uns.jpg', jpeg());
+  putFile(ctx, 'source', 'design/screens/Über uns.jpg', jpeg());
 
   const task = async body => (await ok(ctx.api('POST', '/projects/source/tasks', body))).task.id;
   await task({ title: 'Pinned at version 1', design: { topic: 'D-001' } });
@@ -368,7 +368,7 @@ async function travelling() {
   await check('the bundle has the version of every topic and its images in a section of their own', () => {
     assert.deepEqual(bundle.designTopics, [{ id: 'D-001', version: 3 }, { id: 'D-002', version: 1 }]);
     assert.deepEqual(bundle.designImages.images.map(({ path: name }) => name),
-      ['context/design-assets/D-001/list.png', 'context/design-assets/D-001/not-linked-yet.webp', 'context/screens/Über uns.jpg']);
+      ['design/assets/D-001/list.png', 'design/assets/D-001/not-linked-yet.webp', 'design/screens/Über uns.jpg']);
     assert.deepEqual(bundle.designImages.omitted, []);
     assert.equal(validateBundle(bundle).ok, true);
     assert.deepEqual([bundle.manifest.counts.designTopics, bundle.manifest.counts.designImages], [2, 3]);
@@ -383,7 +383,7 @@ async function travelling() {
 
     await check('the preview names the topics and says what stays behind', async () => {
       const { design, counts, manifestWarnings } = await ok(preview(ctx, bundle));
-      assert.deepEqual(design.topics, [{ id: 'D-001', file: 'context/D-001-loans.md', version: 3 }, { id: 'D-002', file: 'context/D-002-members.md', version: 1 }]);
+      assert.deepEqual(design.topics, [{ id: 'D-001', file: 'design/D-001-loans.md', version: 3 }, { id: 'D-002', file: 'design/D-002-members.md', version: 1 }]);
       assert.deepEqual([design.images, design.omitted, counts.designImages], [3, [], 3]);
       assert.deepEqual(design.notIncluded, ['earlier-versions', 'check-results']);
       assert.deepEqual(design.warnings.map(({ code }) => code), ['DESIGN_EARLIER_VERSION']);
@@ -437,22 +437,84 @@ async function travelling() {
   });
 
   console.log('# 5. the previous release');
-  await check('it accepts the bundle, with its own code', () => {
-    const { ok: accepted, preview: shown, errors } = previous.previewBundle(bundle, { targetName: 'copy' });
-    assert.equal(accepted, true, JSON.stringify(errors));
-    assert.deepEqual([shown.canImport, shown.format.status, shown.counts.tasks], [true, 'compatible', 6]);
-    assert.ok(shown.manifestWarnings.some(({ code }) => code === 'DESIGN_NEEDS_TOPIC_SUPPORT'), 'it says that something needs a newer version');
+  const needs = ({ manifest }) => manifest.warnings.filter(({ code }) => code === 'DESIGN_NEEDS_TOPIC_SUPPORT').map(({ message }) => message);
+  await check('it refuses the bundle instead of losing the topics, with its own code, and the bundle says why', () => {
+    const { ok: accepted, errors } = previous.previewBundle(bundle, { targetName: 'copy' });
+    assert.equal(accepted, false);
+    assert.deepEqual([...new Set(errors.map(({ code }) => code))], ['IMPORT_PATH_FORBIDDEN'], 'and for no other reason');
+    assert.match(needs(bundle)[0], /refuse this bundle.* design\//);
   });
-  await check('its own bundle can be imported, and the images it lacks are named', async () => {
-    const { designTopics, designImages, ...rest } = craft();
+  await check('a bundle without topics it still accepts, with tasks that refer to one, or with a design/ that is no concern of FlowBoard', async () => {
+    await withIsolatedDashboard(async ctx => {
+      for (const name of ['refers', 'own']) await ok(ctx.api('POST', '/projects', { name, displayName: name }), 201);
+      putFile(ctx, 'refers', 'design/D-001-loans.md', '# Loans\n');
+      await ok(ctx.api('POST', '/projects/refers/tasks', { title: 'Refers', design: { topic: 'D-001' } }));
+      fs.rmSync(path.join(ctx.projectsDir, 'refers/design'), { recursive: true });
+      const empty = await ok(ctx.api('GET', '/projects/own/export'));
+      for (const [file, content] of [['design/notes.md', '# Notes\n'], ['design/assets/logo.png', png()], ['design/d-1-x.md', 'x'], ['design/.hidden.md', 'x']]) putFile(ctx, 'own', file, content);
+      const own = await ok(ctx.api('GET', '/projects/own/export'));
+      const refers = await ok(ctx.api('GET', '/projects/refers/export'));
+      const still = ({ manifest: { bundleId, createdAt, checksums, ...manifest }, ...rest }) => ({ manifest, ...rest });
+      assert.deepEqual(still(own), still(empty), 'nothing of it is in the bundle, as before there were topics');
+      assert.match(needs(refers)[0], /without the references of tasks/);
+      for (const accepted of [own, refers]) assert.equal(previous.previewBundle(accepted, { targetName: 'copy' }).ok, true);
+    });
+  });
+  await check('its own bundle can be imported, and a file of it in context/ is an ordinary one', async () => {
+    const { designTopics, designImages, ...rest } = craft({ text: null, files: [{ path: 'context/D-001-loans.md', content: topicText('Loans', ['list.png']) }] });
     const old = previous.createBundle(rest, { bundleId: 'old', createdAt: '2026-08-26T10:00:00.000Z' });
     assert.ok(!('design' in old.tasks[0]) && !old.designTopics);
     await withIsolatedDashboard(async ctx => {
       const { design, canImport } = await ok(preview(ctx, old));
       assert.equal(canImport, true);
-      assert.deepEqual(design.omitted, [{ path: 'context/design-assets/D-001/list.png', topic: 'D-001', reason: 'NOT_IN_BUNDLE' }]);
+      assert.equal(design, null);
       await ok(importAs(ctx, old, 'copy'), 201);
-      assert.equal((await topicOf(ctx, 'copy', 'D-001')).version, 1);
+      assert.deepEqual((await ok(ctx.api('GET', '/projects/copy/design'))).topics, []);
+      assert.ok(fs.existsSync(path.join(ctx.projectsDir, 'copy/context/D-001-loans.md')) && !fs.existsSync(path.join(ctx.projectsDir, 'copy/design')));
+    });
+  });
+  await check('a bundle that lacks an image and does not say so: the preview names it', async () => {
+    await withIsolatedDashboard(async ctx => {
+      const { design, canImport } = await ok(preview(ctx, craft()));
+      assert.equal(canImport, true);
+      assert.deepEqual(design.omitted, [{ path: 'design/assets/D-001/list.png', topic: 'D-001', reason: 'NOT_IN_BUNDLE' }]);
+    });
+  });
+  await check('a bundle that has the version or the images of a topic, but its file elsewhere, is refused: nothing is lost silently (T-543-21)', async () => {
+    await withIsolatedDashboard(async ctx => {
+      const elsewhere = { text: null, files: [{ path: 'context/D-001-loans.md', content: topicText('Loans', ['design-assets/D-001/list.png']) }] };
+      for (const [name, given, code] of [
+        ['version', craft(elsewhere), 'DESIGN_TOPIC_FILE_MISSING'],
+        ['images', craft({ ...elsewhere, designTopics: [], images: [image('context/design-assets/D-001/list.png')] }), 'PATH_INVALID'],
+      ]) {
+        const looked = await preview(ctx, given);
+        assert.equal(looked.status, 422, name);
+        assert.ok(JSON.stringify(looked.body).includes(code), JSON.stringify(looked.body));
+        assert.equal((await importAs(ctx, given, name)).status, 422, name);
+        assert.ok(!fs.existsSync(path.join(ctx.projectsDir, name)), 'nothing was written');
+      }
+    });
+  });
+  await check('what a topic links in context/ and specs/ travels, and a spec that does not is named', async () => {
+    await withIsolatedDashboard(async ctx => {
+      await ok(ctx.api('POST', '/projects', { name: 'links', displayName: 'Links' }), 201);
+      const { task } = await ok(ctx.api('POST', '/projects/links/tasks', { title: 'Lend', spec: '# Lend\n' }));
+      putFile(ctx, 'links', 'context/hours.md', '# Hours\n');
+      putFile(ctx, 'links', 'specs/loose.md', '# Loose\n');
+      putFile(ctx, 'links', 'context/plan.png', png());
+      putFile(ctx, 'links', 'design/notes/more.md', '# More\n');
+      putFile(ctx, 'links', 'design/D-001-loans.md', topicText('Loans', ['../context/hours.md', `../${task.specFile}`, '../specs/loose.md', '../context/plan.png', 'notes/more.md']));
+      const linked = await ok(ctx.api('GET', '/projects/links/export'));
+      assert.deepEqual(linked.designImages, { images: [], omitted: [
+        { path: '../context/plan.png', topic: 'D-001', reason: 'OUTSIDE' },
+        { path: 'specs/loose.md', topic: 'D-001', reason: 'NOT_IN_BUNDLE' },
+      ] });
+      assert.deepEqual(linked.files.map(file => file.path).filter(name => name.includes('/')).sort(), ['context/hours.md', 'design/D-001-loans.md', 'design/notes/more.md']);
+      await ok(importAs(ctx, linked, 'links-copy'), 201);
+      const { warnings } = await topicOf(ctx, 'links-copy', 'D-001');
+      assert.deepEqual(warnings.map(text => text.replace(/^Line \d+: /, '')), [
+        'The referenced file "../specs/loose.md" does not exist.', 'The reference "../context/plan.png" leads outside design/.',
+      ]);
     });
   });
 }
@@ -463,16 +525,16 @@ async function missing() {
     await ok(ctx.api('POST', '/projects', { name: 'gaps', displayName: 'Gaps' }), 201);
     const secret = pngSaying(`token=${TOKEN}`);
     putFile(ctx, 'gaps', 'outside.png', png());
-    putFile(ctx, 'gaps', 'context/D-001-loans.md', topicText('Loans', [
+    putFile(ctx, 'gaps', 'design/D-001-loans.md', topicText('Loans', [
       'gone.png', '../outside.png', 'link.png', 'text.png', 'huge.png', 'credentials/form.png', 'secret-text.png', 'draft.html', 'manual.pdf', 'D-003-x.md', 'good.png',
     ]));
-    putFile(ctx, 'gaps', 'context/D-002-keys.md', `# Keys\n\ntoken: ${TOKEN}\n\n## Screens\n\n### One\n\n- file: [x](design-assets/D-002/key.png)\n- file: [y](only-in-keys.png)\n- file: [z](good.png)\n`);
-    putFile(ctx, 'gaps', 'context/D-003-x.md', '# X\n');
-    putFile(ctx, 'gaps', 'context/D-004-long.md', `# Long\n\n${'word '.repeat(110 * 1024)}\n`);
-    fs.symlinkSync(path.join(ctx.projectsDir, 'gaps', 'outside.png'), path.join(ctx.projectsDir, 'gaps', 'context', 'link.png'));
+    putFile(ctx, 'gaps', 'design/D-002-keys.md', `# Keys\n\ntoken: ${TOKEN}\n\n## Screens\n\n### One\n\n- file: [x](assets/D-002/key.png)\n- file: [y](only-in-keys.png)\n- file: [z](good.png)\n`);
+    putFile(ctx, 'gaps', 'design/D-003-x.md', '# X\n');
+    putFile(ctx, 'gaps', 'design/D-004-long.md', `# Long\n\n${'word '.repeat(110 * 1024)}\n`);
+    fs.symlinkSync(path.join(ctx.projectsDir, 'gaps', 'outside.png'), path.join(ctx.projectsDir, 'gaps', 'design', 'link.png'));
     for (const [name, content] of [['text.png', 'no image'], ['huge.png', png({ size: 5 * MB + 1 })], ['credentials/form.png', png()], ['secret-text.png', secret],
-      ['draft.html', '<p>'], ['good.png', png()], ['only-in-keys.png', png()], ['design-assets/D-002/key.png', png()], ['design-assets/D-001/notes.txt', 'x'],
-      ['design-assets/D-001/.draft.png', png()], [`design-assets/D-001/${TOKEN}.png`, png()]]) putFile(ctx, 'gaps', `context/${name}`, content);
+      ['draft.html', '<p>'], ['good.png', png()], ['only-in-keys.png', png()], ['assets/D-002/key.png', png()], ['assets/D-001/notes.txt', 'x'],
+      ['assets/D-001/.draft.png', png()], [`assets/D-001/${TOKEN}.png`, png()]]) putFile(ctx, 'gaps', `design/${name}`, content);
     await ok(ctx.api('POST', '/projects/gaps/tasks', { title: 'Keys', design: { topic: 'D-002' } }));
 
     const response = await fetch(`${ctx.base}/api/projects/gaps/export`);
@@ -481,27 +543,27 @@ async function missing() {
     const expected = [
       ['../outside.png', 'D-001', 'OUTSIDE'],
       ['[redacted]', 'D-001', 'SENSITIVE'],
-      ['context/D-004-long.md', 'D-004', 'NOT_INTERPRETED'],
-      ['context/credentials/form.png', 'D-001', 'NAME'],
-      ['context/design-assets/D-001/notes.txt', 'D-001', 'FILE_TYPE'],
-      ['context/design-assets/D-002/key.png', 'D-002', 'NO_TOPIC'],
-      ['context/draft.html', 'D-001', 'FILE_TYPE'],
-      ['context/gone.png', 'D-001', 'MISSING'],
-      ['context/huge.png', 'D-001', 'TOO_LARGE'],
-      ['context/link.png', 'D-001', 'MISSING'],
-      ['context/manual.pdf', 'D-001', 'FILE_TYPE'],
-      ['context/only-in-keys.png', 'D-002', 'NO_TOPIC'],
-      ['context/secret-text.png', 'D-001', 'SENSITIVE'],
-      ['context/text.png', 'D-001', 'NOT_AN_IMAGE'],
+      ['design/D-004-long.md', 'D-004', 'NOT_INTERPRETED'],
+      ['design/assets/D-001/notes.txt', 'D-001', 'FILE_TYPE'],
+      ['design/assets/D-002/key.png', 'D-002', 'NO_TOPIC'],
+      ['design/credentials/form.png', 'D-001', 'NAME'],
+      ['design/draft.html', 'D-001', 'FILE_TYPE'],
+      ['design/gone.png', 'D-001', 'MISSING'],
+      ['design/huge.png', 'D-001', 'TOO_LARGE'],
+      ['design/link.png', 'D-001', 'MISSING'],
+      ['design/manual.pdf', 'D-001', 'FILE_TYPE'],
+      ['design/only-in-keys.png', 'D-002', 'NO_TOPIC'],
+      ['design/secret-text.png', 'D-001', 'SENSITIVE'],
+      ['design/text.png', 'D-001', 'NOT_AN_IMAGE'],
     ];
     const plain = list => list.map(({ path: name, topic, reason }) => [name, topic, reason]);
     await check('the export names every image and file with the reason', () => {
       assert.equal(response.status, 200, text.slice(0, 300));
       assert.deepEqual(plain(bundle.designImages.omitted), expected);
-      assert.deepEqual(bundle.designImages.images.map(({ path: name }) => name), ['context/good.png']);
+      assert.deepEqual(bundle.designImages.images.map(({ path: name }) => name), ['design/good.png']);
     });
     await check('a topic with a credential is left out like any other file, and the credential appears nowhere', () => {
-      assert.ok(bundle.manifest.warnings.some(({ code, path: name }) => code === 'SENSITIVE_CONTENT_EXCLUDED' && name === 'context/D-002-keys.md'));
+      assert.ok(bundle.manifest.warnings.some(({ code, path: name }) => code === 'SENSITIVE_CONTENT_EXCLUDED' && name === 'design/D-002-keys.md'));
       assert.ok(!text.includes(TOKEN) && !text.includes(secret.toString('base64')));
       assert.ok(!ctx.readLogs().includes(TOKEN));
     });
@@ -516,40 +578,40 @@ async function missing() {
       assert.deepEqual(plain(design.omitted), expected);
       assert.equal((await taskOf(ctx, 'gaps-copy', 'T-001')).design.topic, 'D-002');
     });
-    await check('an image that is only linked to from outside context/ was not read', () => assert.ok(!bundle.designImages.images.some(({ path: name }) => name.includes('link'))));
+    await check('an image that is only linked to from outside design/ was not read', () => assert.ok(!bundle.designImages.images.some(({ path: name }) => name.includes('link'))));
   });
 
   await withIsolatedDashboard(async ctx => {
     const make = async (name, files) => {
       await ok(ctx.api('POST', '/projects', { name, displayName: name }), 201);
-      for (const [file, content] of Object.entries(files)) putFile(ctx, name, `context/${file}`, content);
+      for (const [file, content] of Object.entries(files)) putFile(ctx, name, `design/${file}`, content);
       return ok(ctx.api('GET', `/projects/${name}/export`));
     };
     await check('without any topic in the bundle the preview still names the images', async () => {
-      for (const [name, topicFile] of [['no-file', {}], ['left-out', { 'D-001-a.md': topicText('A', ['design-assets/D-001/a.png', 'b.png'], `\ntoken: ${TOKEN}\n`) }]]) {
-        const bundle = await make(name, { ...topicFile, 'design-assets/D-001/a.png': png(), 'b.png': png() });
+      for (const [name, topicFile] of [['no-file', {}], ['left-out', { 'D-001-a.md': topicText('A', ['assets/D-001/a.png', 'b.png'], `\ntoken: ${TOKEN}\n`) }]]) {
+        const bundle = await make(name, { ...topicFile, 'assets/D-001/a.png': png(), 'b.png': png() });
         assert.ok(!bundle.designTopics && !bundle.tasks.length);
         const { design } = await ok(preview(ctx, bundle));
-        const names = [...(name === 'left-out' ? ['context/b.png'] : []), 'context/design-assets/D-001/a.png'];
+        const names = ['design/assets/D-001/a.png', ...(name === 'left-out' ? ['design/b.png'] : [])];
         assert.deepEqual(design?.omitted, names.map(file => ({ path: file, topic: 'D-001', reason: 'NO_TOPIC' })), name);
       }
       assert.equal((await ok(preview(ctx, await make('nothing', { 'NOTES.md': 'x' })))).design, null);
     });
     await check('an image that comes along with another topic is not called missing', async () => {
       const bundle = await make('shared', {
-        'D-001-a.md': topicText('A', ['design-assets/D-001/linked.png']),
-        'D-002-b.md': topicText('B', ['design-assets/D-001/linked.png', 'design-assets/D-001/extra.png', 'design-assets/D-001/gone.png', 'b.png'], `\ntoken: ${TOKEN}\n`),
-        'design-assets/D-001/linked.png': png(), 'design-assets/D-001/extra.png': png(), 'b.png': png(),
+        'D-001-a.md': topicText('A', ['assets/D-001/linked.png']),
+        'D-002-b.md': topicText('B', ['assets/D-001/linked.png', 'assets/D-001/extra.png', 'assets/D-001/gone.png', 'b.png'], `\ntoken: ${TOKEN}\n`),
+        'assets/D-001/linked.png': png(), 'assets/D-001/extra.png': png(), 'b.png': png(),
       });
-      assert.deepEqual(bundle.designImages.images.map(({ path: file }) => file), ['extra', 'linked'].map(file => `context/design-assets/D-001/${file}.png`));
-      const missing = ['context/b.png', 'context/design-assets/D-001/gone.png'].map(file => ({ path: file, topic: 'D-002', reason: 'NO_TOPIC' }));
+      assert.deepEqual(bundle.designImages.images.map(({ path: file }) => file), ['extra', 'linked'].map(file => `design/assets/D-001/${file}.png`));
+      const missing = ['design/assets/D-001/gone.png', 'design/b.png'].map(file => ({ path: file, topic: 'D-002', reason: 'NO_TOPIC' }));
       assert.deepEqual(bundle.designImages.omitted, missing);
       assert.deepEqual((await ok(preview(ctx, bundle))).design.omitted, missing);
     });
     await check('two spellings of one name: one image travels, the other name is said', async () => {
       const bundle = await make('spelling', { 'D-001-a.md': topicText('A', ['a.png', 'A.PNG']), 'a.png': png() });
-      assert.deepEqual(bundle.designImages.images.map(({ path: file }) => file), ['context/a.png']);
-      assert.deepEqual(bundle.designImages.omitted, [{ path: 'context/A.PNG', topic: 'D-001', reason: 'NAME' }]);
+      assert.deepEqual(bundle.designImages.images.map(({ path: file }) => file), ['design/a.png']);
+      assert.deepEqual(bundle.designImages.omitted, [{ path: 'design/A.PNG', topic: 'D-001', reason: 'NAME' }]);
       assert.equal((await ok(preview(ctx, bundle))).canImport, true);
     });
 
@@ -557,21 +619,21 @@ async function missing() {
     await check('a JPEG with the usual code tables travels; a token in it is found, also right beside a table', async () => {
       assert.ok(scanSensitiveContent(usualJpeg().toString('latin1')).length, 'the image has to have what looks like a token');
       const bundle = await make('jpegs', { ...files, 'D-001-a.md': topicText('A', Object.keys(files)) });
-      assert.deepEqual(bundle.designImages.images.map(({ path: file }) => file), ['context/usual.jpg']);
+      assert.deepEqual(bundle.designImages.images.map(({ path: file }) => file), ['design/usual.jpg']);
       assert.deepEqual(bundle.designImages.omitted.map(({ path: file, reason }) => [file, reason]),
-        ['after', 'before', 'comment'].map(file => [`context/${file}.jpg`, 'SENSITIVE']));
+        ['after', 'before', 'comment'].map(file => [`design/${file}.jpg`, 'SENSITIVE']));
     });
     await check('the same for the recommended import', async () => {
-      const bundle = craft({ text: topicText('A', Object.keys(files)), images: Object.entries(files).map(([file, bytes]) => image(`context/${file}`, bytes)) });
+      const bundle = craft({ text: topicText('A', Object.keys(files)), images: Object.entries(files).map(([file, bytes]) => image(`design/${file}`, bytes)) });
       const { securityWarnings } = await ok(preview(ctx, bundle, 'jpegs-in'));
       assert.deepEqual([...new Set(securityWarnings.map(({ path: place }) => place))], [1, 2, 3].map(index => `designImages.images[${index}]`));
       const { design } = await ok(importAs(ctx, bundle, 'jpegs-in'), 201);
       assert.deepEqual([design.images, design.omitted.length], [1, 3]);
-      assert.ok(fs.readFileSync(path.join(ctx.projectsDir, 'jpegs-in/context/usual.jpg')).equals(usualJpeg()));
+      assert.ok(fs.readFileSync(path.join(ctx.projectsDir, 'jpegs-in/design/usual.jpg')).equals(usualJpeg()));
     });
     await check('in a text, or in another kind of image, the same characters count', async () => {
       const table = `&'()*456789:CDEFGHIJSTUVWXYZcdefghijstuvwxyz\x83`;
-      const bundle = craft({ text: topicText('A', ['a.png'], `\n${table}\n`), images: [image('context/a.png', pngSaying(table))] });
+      const bundle = craft({ text: topicText('A', ['a.png'], `\n${table}\n`), images: [image('design/a.png', pngSaying(table))] });
       const { securityWarnings } = await ok(preview(ctx, bundle, 'table'));
       assert.deepEqual(securityWarnings.map(({ path: place }) => place), ['designImages.images[0]', 'files[0].content']);
     });
@@ -579,18 +641,18 @@ async function missing() {
 
   await withDesignApp(async app => {
     app.write('D-001-a.md', topicText('A', ['1.png', '2.png', '3.png']));
-    for (const name of ['1.png', '2.png', '3.png']) fs.writeFileSync(path.join(app.context, name), png({ size: 30000 }));
+    for (const name of ['1.png', '2.png', '3.png']) fs.writeFileSync(path.join(app.topicsDir, name), png({ size: 30000 }));
     const bundles = createBundleDesign({ projectsDir: app.projectsDir, reader: app.reader, images: app.images, limits: { bundleBytes: 100000 } });
     await check('images that would make the bundle too large to import are named, the others travel', async () => {
       await bundles.ready();
-      const bundle = createBundle({ project: { slug: 'p', displayName: 'P', taskDiscipline: 'list' }, files: [{ path: 'context/D-001-a.md', content: fs.readFileSync(path.join(app.context, 'D-001-a.md'), 'utf8') }] });
+      const bundle = createBundle({ project: { slug: 'p', displayName: 'P', taskDiscipline: 'list' }, files: [{ path: 'design/D-001-a.md', content: fs.readFileSync(path.join(app.topicsDir, 'D-001-a.md'), 'utf8') }] });
       await bundles.addImages('p', bundle);
-      assert.deepEqual(bundle.designImages.images.map(({ path: name }) => name), ['context/1.png', 'context/2.png']);
-      assert.deepEqual(bundle.designImages.omitted, [{ path: 'context/3.png', topic: 'D-001', reason: 'NO_ROOM' }]);
+      assert.deepEqual(bundle.designImages.images.map(({ path: name }) => name), ['design/1.png', 'design/2.png']);
+      assert.deepEqual(bundle.designImages.omitted, [{ path: 'design/3.png', topic: 'D-001', reason: 'NO_ROOM' }]);
       assert.ok(Buffer.byteLength(JSON.stringify(bundle)) < 100000);
     });
     await check('a topic that changes while it is read stops the export, not the server', () => {
-      assert.throws(() => bundles.topicVersions('p', [{ path: 'context/D-001-a.md', content: '# Older\n' }]), { code: 'PROJECT_CHANGED' });
+      assert.throws(() => bundles.topicVersions('p', [{ path: 'design/D-001-a.md', content: '# Older\n' }]), { code: 'PROJECT_CHANGED' });
     });
   });
 }
@@ -598,7 +660,7 @@ async function missing() {
 async function hostile() {
   console.log('# 7. a bundle from outside is not trusted');
   await withIsolatedDashboard(async ctx => {
-    const list = 'context/design-assets/D-001/list.png';
+    const list = 'design/assets/D-001/list.png';
     const gone = name => assert.ok(!fs.existsSync(path.join(ctx.projectsDir, name)), `${name} must not be there`);
 
     for (const [what, content, code] of [
@@ -626,12 +688,12 @@ async function hostile() {
       gone('bad');
     });
     await check('an image no topic refers to is not written, and is named', async () => {
-      const bundle = craft({ images: [image(list), image('context/elsewhere.png'), image('context/design-assets/D-009/x.png')] });
+      const bundle = craft({ images: [image(list), image('design/elsewhere.png'), image('design/assets/D-009/x.png')] });
       const { design } = await ok(importAs(ctx, bundle, 'places'), 201);
       assert.deepEqual(design.omitted.map(({ path: name, reason }) => [name, reason]),
-        [['context/design-assets/D-009/x.png', 'NO_TOPIC'], ['context/elsewhere.png', 'NO_TOPIC']]);
-      gone('places/context/elsewhere.png');
-      gone('places/context/design-assets/D-009');
+        [['design/assets/D-009/x.png', 'NO_TOPIC'], ['design/elsewhere.png', 'NO_TOPIC']]);
+      gone('places/design/elsewhere.png');
+      gone('places/design/assets/D-009');
       assert.ok(fs.existsSync(path.join(ctx.projectsDir, 'places', list)));
     });
     await check('references that lead nowhere are named, and a version the topic does not have raises nothing', async () => {
@@ -649,14 +711,15 @@ async function hostile() {
       assert.equal((await change(ctx, 'refs', 'D-001', '# Next\n')).version, 3);
     });
     await check('two files with the number of a topic: the first counts, and it is said', async () => {
-      const bundle = craft({ files: [{ path: 'context/D-001-zebra.md', content: '# Zebra\n' }] });
+      const bundle = craft({ files: [{ path: 'design/D-001-zebra.md', content: '# Zebra\n' }] });
       const { design } = await ok(importAs(ctx, bundle, 'twice'), 201);
-      assert.ok(design.warnings.some(({ code, message }) => code === 'DESIGN_TOPIC_NUMBER_TWICE' && message.includes('context/D-001-loans.md')));
+      assert.ok(design.warnings.some(({ code, message }) => code === 'DESIGN_TOPIC_NUMBER_TWICE' && message.includes('design/D-001-loans.md')));
       const topic = await topicOf(ctx, 'twice', 'D-001');
       assert.deepEqual([topic.title, topic.version], ['Loans', 2]);
     });
-    await check('a version without its text is not entered', async () => {
-      await ok(importAs(ctx, craft({ text: null, designTopics: [{ id: 'D-001', version: 2 }] }), 'no-text'), 201);
+    await check('a version without its text is refused, and nothing is entered', async () => {
+      const answer = await importAs(ctx, craft({ text: null, designTopics: [{ id: 'D-001', version: 2 }] }), 'no-text');
+      assert.deepEqual([answer.status, fs.existsSync(path.join(ctx.projectsDir, 'no-text'))], [422, false]);
       assert.deepEqual(rowsOf(ctx, "SELECT 1 FROM design_versions WHERE project = 'no-text'"), []);
     });
     await check('the highest number that is accepted leaves room for changes and for the next export', async () => {
@@ -701,20 +764,20 @@ async function hostile() {
       }
     });
     await check('files in the place of a folder and names that are too long are refused by the preview', async () => {
-      const name = size => `context/design-assets/D-001/${'n'.repeat(size - 4)}.png`;
+      const name = size => `design/assets/D-001/${'n'.repeat(size - 4)}.png`;
       for (const [what, bundle, code] of [
-        ['images', craft({ images: [image('context/a.png'), image('context/a.png/b.png')] }), 'PATH_CONFLICT'],
-        ['a text and an image', craft({ files: [{ path: 'context/A.md', content: 'x' }], images: [image('context/a.md/b.png')] }), 'PATH_CONFLICT'],
-        ['texts', craft({ files: [{ path: 'context/a.md', content: 'x' }, { path: 'context/a.md/b.md', content: 'x' }] }), 'PATH_CONFLICT'],
+        ['images', craft({ images: [image('design/a.png'), image('design/a.png/b.png')] }), 'PATH_CONFLICT'],
+        ['a text and an image', craft({ files: [{ path: 'design/A.md', content: 'x' }], images: [image('design/a.md/b.png')] }), 'PATH_CONFLICT'],
+        ['texts', craft({ files: [{ path: 'design/a.md', content: 'x' }, { path: 'design/a.md/b.md', content: 'x' }] }), 'PATH_CONFLICT'],
         ['a file of the server', craft({ files: [{ path: 'specs/_index.json/b.md', content: 'x' }] }), 'PATH_CONFLICT'],
         ['an image', craft({ images: [image(name(256))] }), 'PATH_TOO_LONG'],
-        ['a text', craft({ files: [{ path: `context/${'n'.repeat(253)}.md`, content: 'x' }] }), 'PATH_TOO_LONG'],
-        ['a folder', craft({ files: [{ path: `context/${'n'.repeat(256)}/a.md`, content: 'x' }] }), 'PATH_TOO_LONG'],
+        ['a text', craft({ files: [{ path: `design/${'n'.repeat(253)}.md`, content: 'x' }] }), 'PATH_TOO_LONG'],
+        ['a folder', craft({ files: [{ path: `design/${'n'.repeat(256)}/a.md`, content: 'x' }] }), 'PATH_TOO_LONG'],
       ]) {
         const { errors } = await ok(preview(ctx, bundle, 'places-no'), 422);
         assert.ok(errors.some(error => error.code === code), `${what}: ${JSON.stringify(errors)}`);
       }
-      const longest = `context/${'n'.repeat(252)}.md`;
+      const longest = `design/${'n'.repeat(252)}.md`;
       await ok(importAs(ctx, craft({ files: [{ path: longest, content: 'x' }], images: [image(name(255))] }), 'places-yes'), 201);
       for (const file of [longest, name(255)]) assert.ok(fs.existsSync(path.join(ctx.projectsDir, 'places-yes', file)), file.slice(0, 40));
     });
@@ -722,10 +785,10 @@ async function hostile() {
     console.log('# 8. credentials in a bundle');
     const secret = pngSaying(`token=${TOKEN}`);
     const leaking = craft({
-      text: topicText('Loans', ['design-assets/D-001/list.png', 'design-assets/D-001/ok.png'], `\napi_key: ${TOKEN}\n`),
+      text: topicText('Loans', ['assets/D-001/list.png', 'assets/D-001/ok.png'], `\napi_key: ${TOKEN}\n`),
       design: { topic: 'D-001', version: 2, element: TOKEN, pinned: false },
-      images: [image(list, secret), image('context/design-assets/D-001/ok.png'), image(`context/design-assets/D-001/${TOKEN}.png`)],
-      omitted: [{ path: `context/${TOKEN}.png`, topic: 'D-001', reason: 'MISSING' }],
+      images: [image(list, secret), image('design/assets/D-001/ok.png'), image(`design/assets/D-001/${TOKEN}.png`)],
+      omitted: [{ path: `design/${TOKEN}.png`, topic: 'D-001', reason: 'MISSING' }],
     });
     await check('the preview says where, never what', async () => {
       const answer = await ok(preview(ctx, leaking, 'leak'));
@@ -740,11 +803,11 @@ async function hostile() {
       const answer = await ok(importAs(ctx, leaking, 'leak'), 201);
       assert.ok(!JSON.stringify(answer).includes(TOKEN));
       gone(`leak/${list}`);
-      assert.ok(fs.existsSync(path.join(ctx.projectsDir, 'leak', 'context/design-assets/D-001/ok.png')));
+      assert.ok(fs.existsSync(path.join(ctx.projectsDir, 'leak', 'design/assets/D-001/ok.png')));
       const { content, version } = await topicOf(ctx, 'leak', 'D-001');
       assert.ok(!content.includes(TOKEN) && /REDACTED/.test(content));
       assert.equal(version, 2);
-      assert.deepEqual(fs.readdirSync(path.join(ctx.projectsDir, 'leak/context/design-assets/D-001')), ['ok.png']);
+      assert.deepEqual(fs.readdirSync(path.join(ctx.projectsDir, 'leak/design/assets/D-001')), ['ok.png']);
     });
     await check('unchanged only with the confirmation', async () => {
       const only = craft({ images: [image(list, secret)] });
@@ -768,7 +831,7 @@ async function hostile() {
         await ok(importAs(ctx, bundle, target), 201);
         assert.equal((await topicOf(ctx, target, 'D-001')).version, 2);
         assert.equal((await taskOf(ctx, target, 'T-001')).design.version, 2);
-        assert.deepEqual(fs.readdirSync(path.join(ctx.projectsDir, target, 'context/design-assets/D-001')), ['list.png']);
+        assert.deepEqual(fs.readdirSync(path.join(ctx.projectsDir, target, 'design/assets/D-001')), ['list.png']);
       });
     }
     await check('another image that took the place meanwhile is not accepted as the one of the bundle', async () => {
@@ -793,13 +856,17 @@ async function hostile() {
     });
     await check('a link put in the way meanwhile is not followed', async () => {
       const bundle = craft({ images: [image(list)] });
-      await importAs(ctx, bundle, 'linked', '', { 'X-FlowBoard-Test-Import-Failure': 'file' });
-      const away = path.join(ctx.tempRoot, 'away');
-      fs.mkdirSync(away);
-      fs.symlinkSync(away, path.join(ctx.projectsDir, 'linked/context/design-assets'));
-      const answer = await importAs(ctx, bundle, 'linked');
-      assert.deepEqual([answer.status, answer.body.code], [422, 'PATH_SYMLINK']);
-      assert.deepEqual(fs.readdirSync(away), []);
+      for (const [name, link] of [['linked', 'design/assets'], ['linked-all', 'design']]) {
+        await importAs(ctx, bundle, name, '', { 'X-FlowBoard-Test-Import-Failure': 'file' });
+        const away = path.join(ctx.tempRoot, `away-${name}`);
+        fs.mkdirSync(away);
+        const inTheWay = path.join(ctx.projectsDir, name, link);
+        fs.mkdirSync(path.dirname(inTheWay), { recursive: true });
+        fs.symlinkSync(away, inTheWay);
+        const answer = await importAs(ctx, bundle, name);
+        assert.deepEqual([answer.status, answer.body.code], [422, 'PATH_SYMLINK'], link);
+        assert.deepEqual(fs.readdirSync(away), [], link);
+      }
     });
   }, { env: { NODE_ENV: 'test' } });
 }

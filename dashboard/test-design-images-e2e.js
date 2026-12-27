@@ -22,7 +22,7 @@ const { png } = require('./test-support/images.js');
 process.exitCode = 1; // until the end is reached: a promise that never settles ends the process
 
 const r = reporter('Topic images in the file view (T-543-6)');
-const TOPIC = 'context/D-001-screens.md';
+const TOPIC = 'design/D-001-screens.md';
 
 const base64 = bytes => bytes.toString('base64');
 
@@ -61,7 +61,7 @@ async function fileView(page, view, outsideRequests) {
 
   await step(`${view}: the tree lists the images a topic refers to, and no others`, async () => {
     await waitForTree(page, 'big.png');
-    await clickTree(page, 'design-assets');
+    await clickTree(page, 'assets');
     await waitForTree(page, 'D-001');
     await clickTree(page, 'D-001');
     await waitForTree(page, 'list.png');
@@ -118,8 +118,8 @@ async function main() {
         title: 'Screens',
         content: [
           '# Screens', '', 'The look.', '', `![Somewhere else](${external})`, '', '## Screens', '', '### List', '', 'The list.', '',
-          '- file: [list](design-assets/D-001/list.png)', '- file: [big](big.png)', '- file: [broken](broken.png)',
-          '- file: [changed](design-assets/D-001/changed.png)', '',
+          '- file: [list](assets/D-001/list.png)', '- file: [big](big.png)', '- file: [broken](broken.png)',
+          '- file: [changed](assets/D-001/changed.png)', '',
         ].join('\n'),
       });
       assert.equal(created.status, 201, JSON.stringify(created.body));
@@ -128,13 +128,13 @@ async function main() {
         const uploaded = await api('POST', '/projects/shots/design/D-001/assets', { filename: name, contentBase64: base64(image) });
         assert.equal(uploaded.status, 201, JSON.stringify(uploaded.body));
       }
-      const context = path.join(projects, 'shots/context');
-      fs.writeFileSync(path.join(context, 'big.png'), png({ size: 5 * 1024 * 1024 + 1 }));
-      fs.writeFileSync(path.join(context, 'broken.png'), Buffer.concat([image.subarray(0, 8), Buffer.from('cut off')]));
+      const topicsDir = path.join(projects, 'shots/design');
+      fs.writeFileSync(path.join(topicsDir, 'big.png'), png({ size: 5 * 1024 * 1024 + 1 }));
+      fs.writeFileSync(path.join(topicsDir, 'broken.png'), Buffer.concat([image.subarray(0, 8), Buffer.from('cut off')]));
       assert.ok(fs.existsSync(path.join(projects, 'shots', TOPIC)));
       // Read once, so that the checksums are noted; then one image is replaced.
       assert.equal((await api('GET', '/projects/shots/design/D-001')).status, 200);
-      fs.writeFileSync(path.join(context, 'design-assets/D-001/changed.png'), png({ width: 64, height: 48 }));
+      fs.writeFileSync(path.join(topicsDir, 'assets/D-001/changed.png'), png({ width: 64, height: 48 }));
 
       await page.goto(`${dashboard}/?agentId=e2e`, { waitUntil: 'networkidle2' });
       await fileView(page, 'dashboard', outsideRequests);
@@ -151,7 +151,7 @@ async function main() {
         await page.waitForSelector('#tabBar .tab[data-tab="files"]', { timeout: 8000 });
         await page.click('#tabBar .tab[data-tab="files"]');
         await waitForImage(page, 120);
-        assert.equal(await page.$eval('.file-preview-name', node => node.textContent), 'context/design-assets/D-001/list.png');
+        assert.equal(await page.$eval('.file-preview-name', node => node.textContent), 'design/assets/D-001/list.png');
       };
       await step('dashboard: an open image is still open after the page was loaded again', async () => {
         await page.reload({ waitUntil: 'networkidle2' });

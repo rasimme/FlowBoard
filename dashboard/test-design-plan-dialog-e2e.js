@@ -77,14 +77,14 @@ async function seed(api, projects, name, fake) {
   const s = { name, other: `${name}-other`, ok, api, fake, tasks: `/projects/${name}/tasks` };
   for (const project of [s.name, s.other]) {
     await ok('POST', '/projects', { name: project });
-    const context = path.join(projects, project, 'context');
-    fs.mkdirSync(context, { recursive: true });
-    fs.writeFileSync(path.join(context, 'D-001-members.md'), '# Members\n\nEverybody has a card.\n');
-    fs.writeFileSync(path.join(context, 'D-002-loans.md'), LOANS);
-    fs.writeFileSync(path.join(context, 'D-003-unbroken.md'), `# Unbroken${'x'.repeat(132)}\n\nA title without a space.\n`);
+    const topicsDir = path.join(projects, project, 'design');
+    fs.mkdirSync(topicsDir, { recursive: true });
+    fs.writeFileSync(path.join(topicsDir, 'D-001-members.md'), '# Members\n\nEverybody has a card.\n');
+    fs.writeFileSync(path.join(topicsDir, 'D-002-loans.md'), LOANS);
+    fs.writeFileSync(path.join(topicsDir, 'D-003-unbroken.md'), `# Unbroken${'x'.repeat(132)}\n\nA title without a space.\n`);
     await ok('GET', `/projects/${project}/design`);
   }
-  s.write = text => fs.writeFileSync(path.join(projects, name, 'context', 'D-002-loans.md'), text);
+  s.write = text => fs.writeFileSync(path.join(projects, name, 'design', 'D-002-loans.md'), text);
   s.all = async () => (await ok('GET', s.tasks)).tasks;
   s.task = async id => (await ok('GET', `${s.tasks}/${id}`)).task;
   s.create = async (title, more = {}) => (await ok('POST', s.tasks, { title, description: 'Lend it at the counter.\n\n## Done when\n\n- It is lent.', status: 'open', design: { topic: 'D-002' }, ...more })).task;

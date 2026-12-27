@@ -29,20 +29,20 @@ const LIMIT = 100 * 1024;
 
 async function dashboard({ api, base, projectsDir, dbPath, cacheDbPath }) {
   await api('POST', '/projects', { name: 'demo' });
-  const context = path.join(projectsDir, 'demo', 'context');
-  const read = file => fs.readFileSync(path.join(context, file), 'utf8');
+  const topicsDir = path.join(projectsDir, 'demo', 'design');
+  const read = file => fs.readFileSync(path.join(topicsDir, file), 'utf8');
   const url = '/projects/demo/design';
   const put = (id, body) => api('PUT', `${url}/${id}`, body);
   const get = async id => (await api('GET', `${url}/${id}`)).body;
 
   console.log('# 1. creating');
-  await check('title and goal make a topic without notices, also in a project without context/', async () => {
-    fs.rmSync(context, { recursive: true, force: true });
+  await check('title and goal make a topic without notices, also in a project without design/', async () => {
+    fs.rmSync(topicsDir, { recursive: true, force: true });
     const answer = await api('POST', url, { title: '  Über die Ausleihe  ', goal: 'See which tool is out.\n' });
     assert.equal(answer.status, 201, JSON.stringify(answer.body));
     const { versionAt, ...rest } = answer.body;
     assert.deepEqual(rest, {
-      ok: true, id: 'D-001', title: 'Über die Ausleihe', file: 'context/D-001-uber-die-ausleihe.md',
+      ok: true, id: 'D-001', title: 'Über die Ausleihe', file: 'design/D-001-uber-die-ausleihe.md',
       revision: sha(read('D-001-uber-die-ausleihe.md')), version: 1, warnings: [],
     });
     assert.ok(Date.parse(versionAt));
@@ -57,7 +57,7 @@ async function dashboard({ api, base, projectsDir, dbPath, cacheDbPath }) {
       assert.equal(status, 201, title);
       assert.equal(body.title, title.replace(/[\s\u0000]+/g, ' ').trim());
       assert.deepEqual(body.warnings, [], title);
-      assert.match(body.file, /^context\/D-\d{3}-[a-z0-9-]+\.md$/);
+      assert.match(body.file, /^design\/D-\d{3}-[a-z0-9-]+\.md$/);
     }
     assert.equal(read('D-005-snake-case.md'), '# snake_case\n');
   });
@@ -70,12 +70,12 @@ async function dashboard({ api, base, projectsDir, dbPath, cacheDbPath }) {
     assert.ok(has(both.warnings, /goal was not used/) && has(both.warnings, /no title/));
   });
   await check('what cannot be a topic is refused and leaves nothing behind', async () => {
-    const before = fs.readdirSync(context).sort();
+    const before = fs.readdirSync(topicsDir).sort();
     for (const body of [undefined, {}, [], 'x', { title: ' \n' }, { title: 5 }, { title: 'x'.repeat(201) }, { title: 'x', goal: 5 }, { title: 'x', content: {} }]) {
       const answer = await api('POST', url, body);
       assert.equal(answer.status, 400, JSON.stringify(body));
     }
-    assert.deepEqual(fs.readdirSync(context).sort(), before);
+    assert.deepEqual(fs.readdirSync(topicsDir).sort(), before);
     assert.equal((await api('POST', '/projects/nothing/design', { title: 'x' })).status, 404);
   });
 
@@ -105,10 +105,10 @@ async function dashboard({ api, base, projectsDir, dbPath, cacheDbPath }) {
     assert.equal(sha(read(file)), last.revision);
   });
   await check('the same content writes nothing', async () => {
-    const before = fs.statSync(path.join(context, file));
+    const before = fs.statSync(path.join(topicsDir, file));
     const { body } = await put(topic.id, { content: read(file), expectedRevision: last.revision });
     assert.deepEqual([body.version, body.revision, body.versionAt], [2, last.revision, last.versionAt]);
-    const after = fs.statSync(path.join(context, file));
+    const after = fs.statSync(path.join(topicsDir, file));
     assert.deepEqual([after.mtimeMs, after.ino], [before.mtimeMs, before.ino]);
   });
   await check('editorial: the text of the version is replaced, its number and date stay', async () => {
@@ -215,7 +215,7 @@ async function unusual() {
   console.log('# 5. files on disk');
   await withDesignApp(async app => {
     app.write('real.md', '# Real\n');
-    fs.symlinkSync('real.md', path.join(app.context, 'D-001-link.md'));
+    fs.symlinkSync('real.md', path.join(app.topicsDir, 'D-001-link.md'));
     app.write('D-002-huge.md', 'x'.repeat(5 * 1024 * 1024 + 1));
     const get = async id => (await app.api('GET', `/${id}`)).body;
     await check('a link is read but not written through', async () => {
@@ -223,7 +223,7 @@ async function unusual() {
       assert.deepEqual([topic.title, topic.version], ['Real', 1]);
       const answer = await app.api('PUT', '/D-001', { content: 'x', expectedRevision: topic.revision });
       assert.deepEqual([answer.status, answer.body.code], [403, 'TOPIC_NOT_WRITABLE']);
-      assert.equal(fs.readFileSync(path.join(app.context, 'real.md'), 'utf8'), '# Real\n');
+      assert.equal(fs.readFileSync(path.join(app.topicsDir, 'real.md'), 'utf8'), '# Real\n');
     });
     await check('a file that is not read has no version and is not replaced', async () => {
       const topic = await get('D-002');
@@ -234,14 +234,14 @@ async function unusual() {
     await check('a topic without a file is not written, its versions stay', async () => {
       app.write('D-003-x.md', '# X\n');
       const { revision } = await get('D-003');
-      fs.rmSync(path.join(app.context, 'D-003-x.md'));
+      fs.rmSync(path.join(app.topicsDir, 'D-003-x.md'));
       const answer = await app.api('PUT', '/D-003', { content: 'x', expectedRevision: revision });
       assert.deepEqual([answer.status, answer.body.code, answer.body.version], [404, 'TOPIC_NOT_FOUND', 1]);
     });
     await check('a name that is taken by another file is passed over', async () => {
-      const taken = path.join(app.context, 'd-004-same.md');
+      const taken = path.join(app.topicsDir, 'd-004-same.md');
       fs.writeFileSync(taken, 'not a topic\n');
-      const insensitive = fs.existsSync(path.join(app.context, 'D-004-same.md'));
+      const insensitive = fs.existsSync(path.join(app.topicsDir, 'D-004-same.md'));
       const { status, body } = await app.api('POST', '', { title: 'Same' });
       assert.deepEqual([status, body.id], [201, insensitive ? 'D-005' : 'D-004']);
       assert.equal(fs.readFileSync(taken, 'utf8'), 'not a topic\n');
@@ -250,25 +250,25 @@ async function unusual() {
       if (process.getuid?.() === 0) return;
       app.write('D-010-y.md', '# Y\n');
       const { revision } = await get('D-010');
-      const [names, rows] = [fs.readdirSync(app.context), app.sql('SELECT count(*) AS n FROM design_versions')[0].n];
-      fs.chmodSync(app.context, 0o500);
+      const [names, rows] = [fs.readdirSync(app.topicsDir), app.sql('SELECT count(*) AS n FROM design_versions')[0].n];
+      fs.chmodSync(app.topicsDir, 0o500);
       try {
         for (const [method, url, body] of [['POST', '', { title: 'Z' }], ['PUT', '/D-010', { content: 'z', expectedRevision: revision }]]) {
           const answer = await app.api(method, url, body);
           assert.deepEqual([answer.status, answer.body.code], [500, 'TOPIC_WRITE_FAILED'], method);
-          assert.ok(!answer.body.error.includes(app.context) && /EACCES|EPERM/.test(answer.body.error), answer.body.error);
+          assert.ok(!answer.body.error.includes(app.topicsDir) && /EACCES|EPERM/.test(answer.body.error), answer.body.error);
         }
       } finally {
-        fs.chmodSync(app.context, 0o700);
+        fs.chmodSync(app.topicsDir, 0o700);
       }
-      assert.deepEqual(fs.readdirSync(app.context), names);
+      assert.deepEqual(fs.readdirSync(app.topicsDir), names);
       assert.equal(app.sql('SELECT count(*) AS n FROM design_versions')[0].n, rows);
     });
-    await check('a context/ that leads elsewhere is not written to', async () => {
-      const elsewhere = path.join(app.context, '..', '..', '..', 'elsewhere');
-      fs.renameSync(app.context, `${app.context}-kept`);
+    await check('a design/ that leads elsewhere is not written to', async () => {
+      const elsewhere = path.join(app.topicsDir, '..', '..', '..', 'elsewhere');
+      fs.renameSync(app.topicsDir, `${app.topicsDir}-kept`);
       fs.mkdirSync(elsewhere);
-      fs.symlinkSync(elsewhere, app.context);
+      fs.symlinkSync(elsewhere, app.topicsDir);
       const answer = await app.api('POST', '', { title: 'Out' });
       assert.deepEqual([answer.status, fs.readdirSync(elsewhere)], [403, []]);
     });
@@ -286,7 +286,7 @@ async function together() {
     holdsVersion: () => false,
   };
   await withDesignApp(async app => {
-    const file = path.join(app.context, 'D-001-a.md');
+    const file = path.join(app.topicsDir, 'D-001-a.md');
     const disk = () => fs.readFileSync(file, 'utf8');
     const get = async () => (await app.api('GET', '/D-001')).body;
     const put = (content, expectedRevision) => app.api('PUT', '/D-001', { content, expectedRevision });
@@ -376,7 +376,7 @@ async function together() {
       assert.deepEqual(answers.map(a => a.body.id).sort(), Array.from({ length: 12 }, (_, i) => `D-${String(i + 2).padStart(3, '0')}`));
       for (const { body } of answers) assert.deepEqual((await app.api('GET', `/${body.id}`)).body.warnings, []);
     });
-    await check('no drafts are left behind', () => assert.ok(fs.readdirSync(app.context).every(name => /^D-/.test(name))));
+    await check('no drafts are left behind', () => assert.ok(fs.readdirSync(app.topicsDir).every(name => /^D-/.test(name))));
   }, { taskReferences });
 }
 
@@ -385,7 +385,7 @@ async function whileLookingUp() {
   console.log('# 7. while the references of a topic are looked up');
   const during = { first: null };
   const onResolve = filePath => {
-    if (!filePath.startsWith('context/ref-')) return;
+    if (!filePath.startsWith('design/ref-')) return;
     // Slow enough that the lookups are interrupted several times.
     for (const until = performance.now() + 1; performance.now() < until;);
     const act = during.first;
@@ -432,7 +432,7 @@ async function whileLookingUp() {
 async function nothingLost() {
   console.log('# 8. a saved text stays in the history');
   await withDesignApp(async app => {
-    const file = path.join(app.context, 'D-001-a.md');
+    const file = path.join(app.topicsDir, 'D-001-a.md');
     const disk = () => fs.readFileSync(file, 'utf8');
     const edit = async text => { app.write('D-001-a.md', text); return (await app.api('GET', '/D-001')).body; };
     const put = (content, revision, more) => app.api('PUT', '/D-001', { content, expectedRevision: revision, ...more });
@@ -478,14 +478,14 @@ async function nothingLost() {
       kept('before the failure\n', 'saved now\n', 'by hand after it\n');
     });
     await check('and POST: no topic is made that nobody can name', async () => {
-      const names = fs.readdirSync(app.context);
+      const names = fs.readdirSync(app.topicsDir);
       await app.withoutCommit(async () => {
         const answer = await app.api('POST', '', { title: 'Once' });
         assert.deepEqual([answer.status, answer.body.code], [503, 'VERSIONS_UNAVAILABLE']);
       });
-      assert.deepEqual(fs.readdirSync(app.context), names);
+      assert.deepEqual(fs.readdirSync(app.topicsDir), names);
       const { status, body } = await app.api('POST', '', { title: 'Once' });
-      assert.deepEqual([status, body.id, body.title, body.file, body.version], [201, 'D-002', 'Once', 'context/D-002-once.md', 1]);
+      assert.deepEqual([status, body.id, body.title, body.file, body.version], [201, 'D-002', 'Once', 'design/D-002-once.md', 1]);
       assert.equal(body.revision, sha('# Once\n'));
     });
     await check('a process that dies right before or after the file is replaced loses nothing', async () => {
@@ -530,11 +530,11 @@ async function nothingLost() {
       if (process.getuid?.() === 0) return;
       const { revision, version } = await openEdit('as it was\n');
       const before = app.stored('D-001');
-      fs.chmodSync(app.context, 0o500);
+      fs.chmodSync(app.topicsDir, 0o500);
       try {
         assert.equal((await put('as it was, corrected\n', revision, { editorial: true })).body.code, 'TOPIC_WRITE_FAILED');
       } finally {
-        fs.chmodSync(app.context, 0o700);
+        fs.chmodSync(app.topicsDir, 0o700);
       }
       // Before anything reads the file: a read would record its text again.
       assert.deepEqual(app.stored('D-001'), before);
@@ -545,11 +545,11 @@ async function nothingLost() {
       if (process.getuid?.() === 0) return;
       const { revision } = await openEdit('in the file\n');
       app.db.exec("CREATE TRIGGER no_delete BEFORE DELETE ON design_versions BEGIN SELECT RAISE(ABORT, 'no'); END");
-      fs.chmodSync(app.context, 0o500);
+      fs.chmodSync(app.topicsDir, 0o500);
       try {
         assert.equal((await put('refused\n', revision)).body.code, 'TOPIC_WRITE_FAILED');
       } finally {
-        fs.chmodSync(app.context, 0o700);
+        fs.chmodSync(app.topicsDir, 0o700);
         app.db.exec('DROP TRIGGER no_delete');
       }
       assert.equal((await app.api('GET', '/D-001?version=1')).body.currentVersion, app.stored('D-001').at(-1).version);
@@ -571,7 +571,7 @@ async function projects({ api, base, projectsDir, dbPath }) {
   const { revision } = (await api('POST', design('demo'), { title: 'Old' })).body;
   await api('PUT', design('demo', '/D-001'), { content: '# Old two\n', expectedRevision: revision });
   await api('POST', design('demo'), { title: 'Gone' });
-  fs.rmSync(path.join(projectsDir, 'demo/context/D-002-gone.md'));
+  fs.rmSync(path.join(projectsDir, 'demo/design/D-002-gone.md'));
   const bundle = await (await fetch(`${base}/api/projects/demo/export`)).text();
   const importAs = async (name, headers = {}) => {
     const response = await fetch(`${base}/api/projects/import?targetName=${name}`, {
@@ -588,7 +588,7 @@ async function projects({ api, base, projectsDir, dbPath }) {
     assert.ok(!fs.existsSync(path.join(projectsDir, 'demo')));
   });
   await check('a directory made by hand under that name shows and continues nothing', async () => {
-    fs.mkdirSync(path.join(projectsDir, 'demo/context'), { recursive: true });
+    fs.mkdirSync(path.join(projectsDir, 'demo/design'), { recursive: true });
     for (const end of ['', '/D-001?version=1', '/D-001/changes?from=1&to=2']) assert.equal(await exists('demo', end), 404, end);
     assert.equal((await api('POST', design('demo'), { title: 'New' })).status, 404);
     fs.rmSync(path.join(projectsDir, 'demo'), { recursive: true });
@@ -603,11 +603,11 @@ async function projects({ api, base, projectsDir, dbPath }) {
     assert.equal((await api('POST', design('demo'), { title: 'Next' })).body.id, 'D-003');
   });
   const leaveVersions = async name => {
-    const context = path.join(projectsDir, name, 'context');
-    fs.mkdirSync(context, { recursive: true });
-    fs.writeFileSync(path.join(context, 'D-001-a.md'), '# Not yours\n');
+    const topicsDir = path.join(projectsDir, name, 'design');
+    fs.mkdirSync(topicsDir, { recursive: true });
+    fs.writeFileSync(path.join(topicsDir, 'D-001-a.md'), '# Not yours\n');
     assert.equal(await exists(name, '/D-001'), 200);
-    fs.rmSync(path.dirname(context), { recursive: true });
+    fs.rmSync(path.dirname(topicsDir), { recursive: true });
   };
   // Makes setting versions aside fail and nothing else.
   const cannotSetAside = async fn => {

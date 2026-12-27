@@ -452,8 +452,8 @@ function validateDesignImages(section, bundle, errors) {
       if (name) {
         let normalized = null;
         try { normalized = normalizeRelativePath(name); } catch (error) { addIssue(errors, error.code || 'PATH_UNSAFE', `${path}.path`, error.message); }
-        if (normalized !== null && (normalized !== name || !name.startsWith('context/') || !DESIGN_IMAGE_NAME.test(name) || /\p{Cc}|(?:^|\/)\./u.test(name))) {
-          addIssue(errors, 'PATH_INVALID', `${path}.path`, 'must be the plain path of a PNG, JPEG or WebP file below context/');
+        if (normalized !== null && (normalized !== name || !name.startsWith('design/') || !DESIGN_IMAGE_NAME.test(name) || /\p{Cc}|(?:^|\/)\./u.test(name))) {
+          addIssue(errors, 'PATH_INVALID', `${path}.path`, 'must be the plain path of a PNG, JPEG or WebP file below design/');
         }
         if (taken.has(sameFile(name))) addIssue(errors, 'DUPLICATE_CONTENT_PATH', `${path}.path`, 'is the same file as another entry');
         taken.add(sameFile(name));

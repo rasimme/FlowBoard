@@ -18,7 +18,7 @@ async function check(name, fn) {
   console.log(`  ok - ${name}`)
 }
 
-const path = 'context/D-001-loans.md'
+const path = 'design/D-001-loans.md'
 const UNKNOWN = /^It is not known whether your text was saved: .*Your text is still here\. Save again; nothing is saved twice\.$/
 const answer = (status, body) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status })
 
@@ -43,10 +43,10 @@ function board(text = 'Wich tool is out.', on = (_method, _url, go) => go()) {
 const base = 'Wich tool is out.'
 const content = 'Which tool is out.'
 const save = more => saveWording({ project: 'p', path, content, base, ...more })
-const isPut = (method, url) => method === 'PUT' && url.includes('/design/')
+const isPut = (method, url) => method === 'PUT' && url.includes('/p/design/')
 
 await check('only a file with the name of a topic is one', () => {
-  assert.deepEqual([path, 'context/notes.md', 'specs/D-001-loans.md', 'context/D-001-a/b.md', null].map(topicOfFile), ['D-001', null, null, null, null])
+  assert.deepEqual([path, 'context/notes.md', 'specs/D-001-loans.md', 'design/D-001-a/b.md', 'context/D-001-loans.md', null].map(topicOfFile), ['D-001', null, null, null, null, null])
 })
 await check('the text is replaced as a correction, over the revision it was made from, and the file has its new version', async () => {
   const state = board()
@@ -109,9 +109,9 @@ await check('what FlowBoard refuses, or could not do, was not saved, and it says
     board(base, (method, url, go) => (isPut(method, url) ? answer(status, body) : go()))
     await assert.rejects(save(), { message: `Not saved: ${body.error}`, certain: true })
   }
-  board(base, (_method, url, go) => (url.includes('/design/') ? answer(503, { error: 'Not now' }) : go()))
+  board(base, (_method, url, go) => (url.includes('/p/design/') ? answer(503, { error: 'Not now' }) : go()))
   await assert.rejects(save(), { message: 'Not saved: Not now', certain: false }, 'nothing was sent, but that says nothing about an earlier attempt')
-  board(base, (_method, url, go) => (url.includes('/design/') ? answer(200, '<html>') : go()))
+  board(base, (_method, url, go) => (url.includes('/p/design/') ? answer(200, '<html>') : go()))
   await assert.rejects(save(), { message: 'Not saved: the topic cannot be read', certain: false })
   board('Theirs.', (_method, url, go) => (url.includes('/files/') ? answer(200, '<html>') : go()))
   await assert.rejects(save(), { message: 'Not saved: the file cannot be read', certain: false })

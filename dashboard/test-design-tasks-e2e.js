@@ -52,11 +52,11 @@ Cards get lost.
 
 ### Counter list
 
-- file: [list](design-assets/D-001/list.png)
+- file: [list](assets/D-001/list.png)
 
 ### Old label
 
-- file: [label](design-assets/D-001/label.png)
+- file: [label](assets/D-001/label.png)
 
 ## Behavior
 
@@ -85,10 +85,10 @@ const second = text => text
 async function seed(api, projects, name, outside) {
   const P = `/projects/${name}`;
   assert.equal((await api('POST', '/projects', { name })).status, 201);
-  const context = path.join(projects, name, 'context');
+  const topicsDir = path.join(projects, name, 'design');
   const write = (file, content) => {
-    fs.mkdirSync(path.dirname(path.join(context, file)), { recursive: true });
-    fs.writeFileSync(path.join(context, file), content);
+    fs.mkdirSync(path.dirname(path.join(topicsDir, file)), { recursive: true });
+    fs.writeFileSync(path.join(topicsDir, file), content);
   };
   const colors = { list: [200, 40, 40], 'list-2': [40, 200, 40], label: [40, 40, 200], 'label-2': [200, 200, 40] };
   write('D-001-loans.md', loans(name, outside));
@@ -134,7 +134,7 @@ async function seed(api, projects, name, outside) {
   ids.parent = await create('Parent', { topic: 'D-002' });
   ids.sub = await create('Subtask', null, { parentId: ids.parent });
   ids.gone = await create('About a topic that is gone', { topic: 'D-003' });
-  fs.rmSync(path.join(context, 'D-003-gone.md'));
+  fs.rmSync(path.join(topicsDir, 'D-003-gone.md'));
   ids.free = await create('Without a topic');
   ids.busy = await create('Without a topic, in work');
   await take(ids.busy);
@@ -154,7 +154,7 @@ async function seed(api, projects, name, outside) {
       },
     };
   };
-  return { name, P, api, context, write, create, take, complete, topic, ids };
+  return { name, P, api, topicsDir, write, create, take, complete, topic, ids };
 }
 
 /** Steps on the parts of this task, on top of the shared driver. */
@@ -426,7 +426,7 @@ async function whatChanged(v, view, { name, ids, write }, outside) {
     await v.noPanel();
   });
   await step(`${view}: an image that was replaced says so and is never shown as the old one`, async () => {
-    const replace = (file, color) => write(`design-assets/D-001/${file}.png`, png({ width: 320, height: 200, color }));
+    const replace = (file, color) => write(`assets/D-001/${file}.png`, png({ width: 320, height: 200, color }));
     replace('label', [9, 9, 9]);
     replace('label-2', [250, 250, 250]);
     await v.section(ids.first);
