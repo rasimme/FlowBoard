@@ -10,7 +10,7 @@ The dashboard has a meaningful client runtime (React over a legacy bridge), a RE
 
 ## How it works
 
-- **Real-browser E2E:** `test-support/browser-harness.js` exposes `withDashboard(fn)`, which boots the server and drives a real Edge/Chromium instance against the live DOM. UI behavior is proven by asserting what actually renders, not by mocking. Render tests are named `test-<feature>-e2e.js` and wired into `npm test`. The harness degrades gracefully when no browser binary is available.
+- **Real-browser E2E:** `test-support/browser-harness.js` exposes `withDashboard(fn)`, which boots the server and drives a real Edge/Chromium instance against the live DOM. UI behavior is proven by asserting what actually renders, not by mocking. Render tests are named `test-<feature>-e2e.js` and wired into `npm test`. The harness degrades gracefully when no browser binary is available. Tests that also cover the page inside OpenClaw need `npm run build:plugin`: without it their last line says `NOT TESTED`, and with `CI` set they fail.
 - **Runtime guardrails:** `test-runtime-guardrails.mjs` enforces the frontend architecture invariants (no reintroduced `window.*` globals, one task-state mutation path) from [ADR-0026](../adr/0026-frontend-architecture-invariants.md).
 - **Drift tests:** see [Docs-drift enforcement](docs-drift-enforcement.md) — mechanical checks that fail the gate when code and its documentation/registry diverge.
 - **The gate:** `cd dashboard && npm test` must be green (suite exit 0) before commit. Browser tests can be timing-flaky; a single failure is re-run in isolation before being treated as real.
