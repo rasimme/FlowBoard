@@ -66,6 +66,12 @@ function firstTagAt(text) {
  * HTML too, such as a comment or `<details>`, or with a sentence about a tag. `text` was
  * read as UTF-8, so UTF-16 has a zero in every other place. Every step looks at each
  * character once, because the file can have 15 MB.
+ *
+ * What a sentence is stays a guess: words or a punctuation mark right after the tag, and no end
+ * tag anywhere. In doubt it is HTML, and the agent gets its name instead of its text. That also
+ * happens to a sentence with an end tag later on, such as in a code block, to one that goes on
+ * in the next line, and to a text that begins with an indented example. The other way round, a
+ * document that begins with a tag and words and has no end tag at all counts as a sentence.
  */
 function isHtml(names, text) {
   if (names.some(name => /\.(?:[xs]?html?|mht(?:ml)?)(?:\.txt)?$/i.test(name))) return true;
@@ -73,7 +79,7 @@ function isHtml(names, text) {
   const at = firstTagAt(plain);
   const beginsWith = pattern => { pattern.lastIndex = at; return pattern.test(plain); };
   if (!beginsWith(/<(?:!doctype\s+html[\s>]|(?:html|head|body|style|script)[\s>/]|meta[\s/])/iy)) return false;
-  const isSentence = beginsWith(/<[^>]*>[ \t]+\p{L}/uy) && !plain.includes('</');
+  const isSentence = beginsWith(/<[^>]*>(?:[ \t]+\p{L}|[,;:.!?](?:\s|$))/uy) && !plain.includes('</');
   return !isSentence;
 }
 

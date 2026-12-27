@@ -220,7 +220,9 @@ async function agents() {
   });
   await check('Markdown is not taken for HTML, however it begins', () => {
     for (const text of ['# Goal\n\n<html>', '<details>\n<summary>More</summary>\n\ntext\n</details>', '<!-- planned by team -->\n\n# Goal\n\n<body>', '<!-- never closed\n<html>', '```html\n<!doctype html>\n<html></html>\n```',
-      '<header>Goal</header>', '<metadata>', '<p align="center">Goal</p>\n\n# Goal', '<!doctype html> is missing in the export.', '<head> needs a title, <body> does not.', '<https://example.org>', '---\ntitle: x\n---\n<html>', '', Buffer.from('\uFEFF# Goal\n\n<html>', 'utf16le').toString('utf8')]) assert.ok(!isHtml(['a.md'], text), text);
+      '<header>Goal</header>', '<metadata>', '<p align="center">Goal</p>\n\n# Goal', '<!doctype html> is missing in the export.', '<head> needs a title, <body> does not.', '<body>, <head> and so on', '<style>: remove it', 'The end is missing: <html>', '<html>.',  '<https://example.org>', '---\ntitle: x\n---\n<html>', '', Buffer.from('\uFEFF# Goal\n\n<html>', 'utf16le').toString('utf8')]) assert.ok(!isHtml(['a.md'], text), text);
+    // In doubt it is HTML (T-543-26): a mark that belongs to the code, or an end tag anywhere.
+    for (const text of ['<style>:root{--a:1px}', '<script>;(() => {})()', '<style>.a{}</style>', '<body>, <head> and `</body>`', '<body> must scroll.\n\n```\n</div>\n```', '<body>\nmust scroll.']) assert.ok(isHtml(['a.md'], text), text);
     for (const name of ['html.md', 'html/a.md', 'a.html.md', 'whtml', 'a.txt']) assert.ok(!isHtml([name], 'x'), name);
   });
   await check('and that takes no time that grows faster than the file', () => {
