@@ -155,8 +155,8 @@ check('the names of earlier answers are short, and two different ones are told a
   assert.ok(texts(...far).every(name => name.length < 65))
 })
 check('a mark is kept without a text, and is forgotten before anything somebody typed (T-543-26)', () => {
-  keepDraft('answer', 'marked', { images: { a: null }, goesFirst: true })
   for (let i = 0; i < 29; i++) keepDraft('comment', `c${i}`, `Text ${i}`)
+  keepDraft('answer', 'marked', { images: { a: null }, goesFirst: true })
   assert.ok(draftOf('answer', 'marked') && draftOf('comment', 'c0'))
   keepDraft('comment', 'c29', 'One more')
   assert.deepEqual([draftOf('answer', 'marked'), draftOf('comment', 'c0'), draftOf('comment', 'c29')], [null, 'Text 0', 'One more'])

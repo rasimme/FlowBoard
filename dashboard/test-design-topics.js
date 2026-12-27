@@ -364,7 +364,7 @@ Is it right?
   await check('a link that is not right below its assumption is named in a notice, and stays what it is (T-543-26)', async () => {
     const { warnings, assumptions } = await read('# T\n\n## Parts\n\n### List\n\n## Assumptions\n\n- One.\n- shows: [List](#list)\n- Two.\n  - Because:\n    - shows: [List](#list)\n- Three, as in [List](#list)\n- more: [B](https://example.org)\n');
     assert.deepEqual(warnings, [
-      'Line 10: This link is read as an assumption of its own; if it belongs to the one above, indent it by two spaces.',
+      'Line 10: This link is read as an assumption of its own; if it belongs to the one above, indent it as far as the text of that one.',
       'Line 13: This link is kept as text; to belong to an assumption, it has to be an item right below it.',
     ]);
     assert.deepEqual(assumptions.map(({ text }) => text.split('\n')[0]), ['One.', 'shows: [List](#list)', 'Two.', 'Three, as in [List](#list)', 'more: [B](https://example.org)']);
@@ -396,6 +396,14 @@ Is it right?
     // A path no file can have takes no room from those that come after it.
     const { openQuestions: [first, second] } = resolve(`# T\n\n## Open questions\n\n### Q?\n\n- file: [x](${'x'.repeat(20000)}.png)\n- file: [a.png](a.png)\n\n### R?\n\n- file: [b.png](b.png)\n`);
     assert.deepEqual([first.images.map(({ path: file }) => file), first.moreImages, second.images.map(({ path: file }) => file)], [['a.png'], 1, ['b.png']]);
+    // The same file counts once, however it is written, and so does a path no file can have.
+    const twice = (count, more = '') => {
+      const element = before => `${more}${Array.from({ length: count }, (_, i) => `- file: [f](${before}a${i}.png)`).join('\n')}`;
+      const { openQuestions: [question] } = resolve(`# T\n\n## Screens\n\n### A\n\n${element('')}\n\n### B\n\n${element('./x/../')}\n\n## Open questions\n\n### Q?\n\n- shows: [A](#a)\n- shows: [B](#b)\n`);
+      return [question.images.length, question.moreImages ?? 0];
+    };
+    assert.deepEqual(twice(12), [12, 0], 'none is left out');
+    assert.deepEqual(twice(3, `- file: [x](${'x'.repeat(2000)}.png)\n`), [3, 1], 'only the long one is');
     // One element with very many images, named by very many questions.
     const started = performance.now();
     const text = `# T\n\n## Screens\n\n### All\n\n${files(4000, 60)}\n\n## Open questions\n\n${Array.from({ length: 4000 }, (_, i) => `### Q${i}?\n\n- shows: [All](#all)`).join('\n\n')}\n`;

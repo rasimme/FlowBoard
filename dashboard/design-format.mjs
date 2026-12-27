@@ -626,7 +626,7 @@ export function parseTopic(text) {
       } else if (!above && leadsToElement(linked.url)) {
         // Easily written at the left edge by mistake (T-543-26). It stays what it is: somebody may have settled it.
         note(node, direct
-          ? 'This link is read as an assumption of its own; if it belongs to the one above, indent it by two spaces.'
+          ? 'This link is read as an assumption of its own; if it belongs to the one above, indent it as far as the text of that one.'
           : 'This link is kept as text; to belong to an assumption, it has to be an item right below it.')
       }
     } else if (linked && !inElement) {
@@ -765,17 +765,27 @@ export function resolveTopic(parsed, { id, elementsOf, file, topicAt }) {
     }
     return pictures.get(element)
   }
+  // One file can be written in several ways, and is still one image. Without looking for it.
+  const plain = (written) => {
+    const parts = []
+    for (const part of decodePercent(written.split('#')[0]).split('/')) {
+      if (part === '..' && parts.length && parts.at(-1) !== '..') parts.pop()
+      else if (part && part !== '.') parts.push(part)
+    }
+    return parts.join('/')
+  }
   const imagesFor = (relations, question = null) => {
     const found = new Map()
+    const tooLong = new Set()
     let more = 0
     const add = (topic, element, titleOf) => {
       const { first, count } = picturesOf(element)
       more += count - first.length
       for (const reference of first) {
-        if (reference.path.length > LIMITS.imagePath) { more += 1; continue }
+        if (reference.path.length > LIMITS.imagePath) { tooLong.add(`${topic}/${reference.path}`); continue }
         // Only one that can be named is looked for: nobody else gets an answer while that goes on.
         const { path } = room > 0 && found.size < LIMITS.images ? file(reference.path) : reference
-        const key = `${topic}/${path}`
+        const key = `${topic}/${plain(path)}`
         if (!found.has(key)) found.set(key, { topic, path, title: shortened(titleOf(reference, count), 200) })
       }
     }
@@ -795,7 +805,7 @@ export function resolveTopic(parsed, { id, elementsOf, file, topicAt }) {
       if (room < 0) break
       images.push(image)
     }
-    more += found.size - images.length
+    more += found.size - images.length + tooLong.size
     // Most have none, and nothing is said about it then: the list of topics has all of them.
     return { ...(images.length ? { images } : {}), ...(more ? { moreImages: more } : {}) }
   }
