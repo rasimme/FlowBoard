@@ -10,9 +10,12 @@ const JOINS = new Set(['and', 'und', 'task', 'tasks']);
  * The tasks a text names: `{ named: [{ id, project }], only }`, each once. `project` is null
  * for the one the text belongs to. `only` says that there is nothing but tasks in it. If the
  * text speaks of another project, nobody can tell whose the numbers are: then none is named.
+ * Projects are known by their names, however somebody writes them (T-543-26).
  */
 export function tasksNamedIn(text, { project = null, projects = [] } = {}) {
-  const others = new Set(projects.filter(name => name !== project));
+  const isThis = name => name.toLowerCase() === project?.toLowerCase();
+  const others = new Map(projects.filter(name => !isThis(name)).map(name => [name.toLowerCase(), name]));
+  const otherOf = word => others.get(word.toLowerCase());
   const named = new Map();
   const rest = [];
   for (const word of String(text || '').split(/[\s,;&+()]+/)) {
@@ -20,12 +23,12 @@ export function tasksNamedIn(text, { project = null, projects = [] } = {}) {
     const bare = word.replace(/^["'“”„‘’]+|["'“”„‘’.:!?]+$/g, '');
     if (!bare || JOINS.has(bare.toLowerCase())) continue;
     const [, prefix, id] = NUMBER.exec(bare) || [];
-    if (id && (!prefix || prefix === project || others.has(prefix))) {
-      const where = prefix && prefix !== project ? prefix : null;
+    if (id && (!prefix || isThis(prefix) || otherOf(prefix))) {
+      const where = (prefix && otherOf(prefix)) || null;
       named.set(`${where || ''}/${id}`, { id, project: where });
     } else rest.push(bare);
   }
-  if (rest.some(word => others.has(word))) return { named: [], only: false };
+  if (rest.some(otherOf)) return { named: [], only: false };
   return { named: [...named.values()], only: named.size > 0 && !rest.length };
 }
 

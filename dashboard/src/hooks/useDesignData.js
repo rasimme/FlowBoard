@@ -49,7 +49,8 @@ export function useDesignStamp(project) {
  * fails; only a 404 replaces it. `unfinished(data)` says that the server was
  * not done with everything: it is asked again, a few times. With another
  * `stamp` it is read again beside what is shown (T-543-11), one request after
- * the other, however often that comes.
+ * the other, however often that comes. `readWith` is the stamp of the request that brought
+ * what is shown.
  */
 export function useDesignData(url, { unfinished, stamp } = {}) {
   const [state, setState] = useState({ url: null });
@@ -69,7 +70,8 @@ export function useDesignData(url, { unfinished, stamp } = {}) {
     const load = async (left, live) => {
       busy = true;
       again = false;
-      readFor.current = latest.current;
+      const readWith = latest.current;
+      readFor.current = readWith;
       let answer;
       try { answer = await readDesign(url, { signal }); } catch { return; }
       if (signal.aborted) return;
@@ -77,7 +79,7 @@ export function useDesignData(url, { unfinished, stamp } = {}) {
       if (answer.data) keep(url, answer.text);
       else if (answer.error.status === 404) answers.delete(url);
       const data = known(url);
-      setState({ url, data, error: answer.error || null, loading: false });
+      setState({ url, data, error: answer.error || null, loading: false, readWith });
       if (again) load(AGAIN_AT_MOST, true);
       else if (left > 0 && (answer.data ? unfinished?.(data) : live && data)) timer = setTimeout(load, AGAIN_AFTER_MS, left - 1, live);
     };
@@ -104,5 +106,5 @@ export function useDesignData(url, { unfinished, stamp } = {}) {
 
   const reload = useCallback(() => setRound(n => n + 1), []);
   const current = state.url === url ? state : { data: known(url), error: null, loading: Boolean(url) };
-  return { data: current.data, error: current.error, loading: current.loading, reload };
+  return { data: current.data, error: current.error, loading: current.loading, readWith: current.readWith, reload };
 }

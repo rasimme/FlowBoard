@@ -11,6 +11,7 @@ export function useVisibleArea(ref, active) {
     const view = window.visualViewport;
     if (!active || !view) return undefined;
     let last = '';
+    let room = null; // how much can be seen, whichever part it is
     const fit = () => {
       const area = ref.current;
       if (!area) return;
@@ -23,6 +24,10 @@ export function useVisibleArea(ref, active) {
       if (padding === last) return;
       last = padding;
       area.style.padding = padding;
+      // Where somebody only moves what can be seen, they want to read there (T-543-26).
+      const before = room;
+      room = Math.round(view.height * view.scale);
+      if (room === before) return;
       // What somebody is typing in stays in sight.
       const field = document.activeElement;
       if (field?.matches('textarea, input') && area.contains(field)) field.scrollIntoView({ block: 'nearest' });

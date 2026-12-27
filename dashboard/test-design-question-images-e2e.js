@@ -253,6 +253,32 @@ async function pictures(d, view, s, h) {
       ], ['Ja, aber', from, 'Show Zustände der Design-Zeile large'], how);
     }
   });
+  await step(`${view}: closing the dialog leads back to its row, and the list stays where it was (T-543-26)`, async () => {
+    await s.fresh(page);
+    await h.open(LOOK);
+    // Meanwhile the row is out of sight, as after a change of the list or a turned phone.
+    const at = () => page.evaluate((selector) => {
+      let area = document.querySelector(selector).parentElement;
+      while (area && !(area.scrollHeight > area.clientHeight + 200 && /auto|scroll/.test(getComputedStyle(area).overflowY))) area = area.parentElement;
+      return area && Math.round(area.scrollTop);
+    }, ROW);
+    const down = await page.evaluate((selector) => {
+      const row = document.querySelector(selector);
+      const spacer = document.createElement('div');
+      spacer.style.cssText = 'height:3000px;flex-shrink:0';
+      row.parentElement.append(spacer);
+      let area = row.parentElement;
+      while (area && !(area.scrollHeight > area.clientHeight + 200 && /auto|scroll/.test(getComputedStyle(area).overflowY))) area = area.parentElement;
+      area.scrollTop = 1500;
+      return Math.round(area.scrollTop);
+    }, ROW);
+    assert.ok(down > 1000, `it scrolls: ${down}`);
+    await page.keyboard.press('Escape');
+    await h.noDialog();
+    await page.waitForFunction((selector, text) => document.activeElement?.matches(selector) && document.activeElement.textContent.includes(text), WAIT, ROW, LOOK);
+    await d.frames();
+    assert.equal(await at(), down);
+  });
   await step(`${view}: more than four images are shown on request, and one that is not there says so`, async () => {
     await h.open('Which of these?');
     await h.images(4);
@@ -365,6 +391,9 @@ async function reaching(d, view, s, h, phone) {
     await h.open('assumptions to confirm');
     await h.images(1);
     assert.deepEqual(await page.$$eval('.design-point-list > li', nodes => nodes.map(node => node.querySelectorAll('.design-shown li').length)), [1, 0]);
+    // What is shown beside it is not said once more as a link (T-543-26).
+    const words = await d.text('.design-point-list > li');
+    assert.ok(words.includes('The line comes right below the title.') && !words.includes('shows:'), words);
     await d.click('.design-point-list > li button', 'Decide differently');
     await d.frames();
     if (phone) await h.keyboard(KEYBOARD);
@@ -442,6 +471,25 @@ async function typing(d, view, s, h) {
     assert.ok((await box('[data-modal]')).bottom > height - KEYBOARD, 'it takes the room back');
     assert.equal(await h.reach('Open topic'), 'yes');
   });
+  await step(`${view}: with the keyboard open, moving what can be seen leaves the text where it is read (T-543-26)`, async () => {
+    await s.fresh(page);
+    await h.open(LOOK);
+    await h.images(2);
+    await page.focus(FIELD);
+    await h.keyboard(KEYBOARD);
+    assert.ok(await h.top() > 0, 'the keyboard brings the field in sight');
+    await h.scroll(0);
+    const height = () => page.$eval('.modal-fitted', node => [node.style.padding, node.clientHeight - parseFloat(node.style.paddingTop) - parseFloat(node.style.paddingBottom)]);
+    const [before, room] = await height();
+    for (const down of [6, 60, 0]) {
+      await page.evaluate(to => window.moveView(to), down);
+      await h.frames();
+      assert.equal(await h.top(), 0, `moved by ${down}`);
+      const [padding, now] = await height();
+      assert.deepEqual([padding === before, now], [down === 0, room], 'the dialog goes along');
+    }
+    await h.keyboard(0);
+  });
   await step(`${view}: with the keyboard open, the first tap on a button counts`, async () => {
     const { width, height, ...more } = page.viewport();
     const value = () => page.$eval(FIELD, node => node.value);
@@ -500,10 +548,9 @@ async function main() {
     const result = await withDashboard(async ({ api, page: first, base }) => {
       const errors = [];
       const views = [{ view: 'dashboard', base, prefix: '', name: 'library' }];
-      const dir = bundleDir();
+      const dir = bundleDir(r);
       const host = dir ? await pageHost(dir, base) : null;
       if (host) views.push({ view: 'Control UI page', base: `http://127.0.0.1:${host.address().port}`, prefix: 'p.', name: 'archive', theme: 'light' });
-      else console.log('  skip - Control UI page: not built (npm run build:plugin)');
       try {
         for (const { view, name, ...where } of views) {
           const s = await seed(api, projects, name);
@@ -514,9 +561,11 @@ async function main() {
             // The keyboard of a phone: it covers the window and does not make it smaller.
             await page.evaluateOnNewDocument(() => {
               let covered = 0;
+              let moved = 0; // how far it was moved over the page, as a finger does it
               const seen = new EventTarget();
-              Object.defineProperties(seen, { height: { get: () => innerHeight - covered }, width: { get: () => innerWidth }, offsetTop: { get: () => 0 }, scale: { get: () => 1 } });
+              Object.defineProperties(seen, { height: { get: () => innerHeight - covered }, width: { get: () => innerWidth }, offsetTop: { get: () => moved }, scale: { get: () => 1 } });
               Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => seen });
+              window.moveView = (down) => { moved = down; seen.dispatchEvent(new Event('scroll')); };
               window.cover = (lower) => { covered = lower; seen.dispatchEvent(new Event('resize')); };
             });
             const d = driver(page, { ...where, asked: [] });

@@ -75,7 +75,10 @@ export default function TaskDesign({ project, task, tasks, parentDesign, dialogO
   const stamp = useDesignStamp(project);
   const { design } = task;
   const topicId = design?.topic;
-  const { data: topic, error, loading, reload } = useDesignData(design ? `/api/projects/${project}/design/${encodeURIComponent(design.topic)}` : null, { stamp });
+  // A report changes what the topic says about this task, so it is read again with it (T-543-26).
+  const report = task.designCheck?.at || '';
+  const { data: topic, error, loading, readWith, reload } = useDesignData(design ? `/api/projects/${project}/design/${encodeURIComponent(design.topic)}` : null, { stamp: stamp && `${stamp} ${report}` });
+  const knowsReport = !readWith || readWith.endsWith(` ${report}`);
   const [dialog, setDialog] = useState(null);
   const [menuAt, setMenuAt] = useState(null);
   const [saving, setSaving] = useState(null); // the topic on its way, 'none' for removing
@@ -100,14 +103,18 @@ export default function TaskDesign({ project, task, tasks, parentDesign, dialogO
   const point = deviations.find(({ deviation }) => deviation.task.id === task.id) || null;
   const [compared, setCompared] = useState(null); // stays while its dialog says that it was settled
   const readAgain = useCallback((id) => { if (id === topicId) reload(); }, [topicId, reload]);
-  useSettled(project, readAgain);
+  const answered = useRef(false); // here, and the keyboard has to go on somewhere
+  useSettled(project, (id, key) => {
+    if (id === topicId && key === compared?.key) answered.current = true;
+    readAgain(id);
+  });
   useReread(project, readAgain);
 
   const element = topic?.elements.find(({ id }) => id === design?.element) || null;
   const partUnsure = Boolean(topic && (!topic.interpreted || topic.elements.length >= LIMITS.elements));
   const lost = settled && topic && design?.element && !element ? design.element : null;
   const notice = design && (!loading || error) ? designNotice(task, {
-    current, waits: topic ? Boolean(point) : null, gone, kept: error?.version, failed: Boolean(error), read: Boolean(topic), lostPart: partUnsure ? null : lost,
+    current, waits: topic && (point || knowsReport) ? Boolean(point) : null, gone, kept: error?.version, failed: Boolean(error), read: Boolean(topic), lostPart: partUnsure ? null : lost,
   }) : null;
   const from = design ? comparedFrom(task) : null;
   const comparable = isEarlier({ version: from }, latest);
@@ -151,6 +158,16 @@ export default function TaskDesign({ project, task, tasks, parentDesign, dialogO
   }
 
   const closeCompared = useCallback(() => { dialogOpen.current = null; setDialog(null); }, [dialogOpen]);
+
+  // "Compare" goes with the answer, and the focus with it: it goes on at the line.
+  const line = useRef(null);
+  useEffect(() => {
+    if (!answered.current || dialog) return;
+    const at = document.activeElement;
+    if (at?.closest('.design-task-notice')) return; // it is still there
+    answered.current = false;
+    if (at === document.body) line.current?.focus({ preventScroll: true });
+  });
 
   const menuButton = useRef(null);
   const openMenu = () => { dialogOpen.current = 'menu'; setMenuAt(menuButton.current.getBoundingClientRect()); };
@@ -197,7 +214,7 @@ export default function TaskDesign({ project, task, tasks, parentDesign, dialogO
   return (
     <section className="design-task" aria-label="Design" data-task-design={design.topic}>
       <div className="design-task-line">
-        <button type="button" className="design-task-open" onClick={() => onOpenTopic(design.topic, element?.id || null)}>
+        <button ref={line} type="button" className="design-task-open" onClick={() => onOpenTopic(design.topic, element?.id || null)}>
           <span className="design-task-label">Design</span>
           <span className="design-task-name">
             {name}
@@ -206,7 +223,7 @@ export default function TaskDesign({ project, task, tasks, parentDesign, dialogO
           </span>
           {!topic && !error && <span className="design-hint" role="status">Loading…</span>}
         </button>
-        <button ref={menuButton} type="button" className="design-task-more" aria-label="More about the design" aria-expanded={Boolean(menuAt)} aria-haspopup="true" onClick={openMenu}>
+        <button ref={menuButton} type="button" className="design-task-more" aria-label="More about the design" aria-expanded={Boolean(menuAt)} onClick={openMenu}>
           <MoreVertical size={16} aria-hidden="true" />
         </button>
       </div>

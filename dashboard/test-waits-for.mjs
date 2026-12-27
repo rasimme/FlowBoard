@@ -41,6 +41,10 @@ check('a number of another project is never taken for one of this project', () =
   assert.deepEqual(waitsFor('library/T-1', tasks, where).rows, [{ id: 'T-1', project: 'library', task: null }])
   assert.deepEqual([ids('T-1 in library'), only('T-1 in library')], [[], false], 'nobody can tell')
   assert.deepEqual(ids('elsewhere/T-1'), [], 'no such project')
+  // However the name is written (T-543-26).
+  assert.deepEqual([ids('Library T-1'), ids('T-1 in LIBRARY')], [[], []])
+  assert.deepEqual([ids('Library/T-1, GARDEN/T-2'), only('Library/T-1, GARDEN/T-2')], [['library/T-1', 'T-2'], true], 'and it is the project it is')
+  assert.deepEqual([ids('Garden T-2'), only('Garden T-2')], [['T-2'], false], 'its own name leaves no doubt')
 })
 check('one, several and finished ones are counted in words', () => {
   assert.deepEqual(['T-2', 'T-2, T-2-1', 'T-1, T-2', 'T-1, T-4', 'T-1'].map(label), ['Waits for 1 task', 'Waits for 2 tasks', 'Waits for 2 tasks, 1 done', 'Waits for 2 tasks, all done', 'Waits for 1 task, done'])
