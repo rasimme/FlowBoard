@@ -81,21 +81,31 @@ const INSTEAD = {
   silent: `The prototype could not be started, so you see the preview image. Reload the page and open it again. ${WHERE}`,
 };
 
+const VIEWS = [['phone', 'Phone'], ['desktop', 'Desktop']];
+
 /** One run of a prototype. What is around it stays usable whatever the prototype does. */
-function Run({ project, topic, prototype, view }) {
+function Run({ project, topic, prototype }) {
   const { title: name, preview, path } = prototype;
   const frame = useRef(null);
   const { phase, error } = usePrototype(frame, { project, topic, path });
   const [stage, space] = useSize();
+  const [view, setView] = useState(() => (window.matchMedia('(max-width: 900px)').matches ? 'phone' : 'desktop'));
   if (INSTEAD[phase] || phase === 'failed') {
     return <Preview project={project} topic={topic} preview={preview} name={name}>{INSTEAD[phase] || `The prototype cannot be loaded: ${error}`}</Preview>;
   }
   const size = space && fit(view, space);
   return (
     <>
+      <div className="design-prototype-bar">
+        <Badge />
+        <span className="design-hint">Only a draft, not FlowBoard itself. Never enter a password in it.</span>
+        <div className="design-switch design-sides" role="group" aria-label="Width of the prototype">
+          {VIEWS.map(([id, label]) => <button key={id} type="button" className={`design-switch-option${view === id ? ' is-active' : ''}`} aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}
+        </div>
+      </div>
       <div className="design-prototype-stage" ref={stage}>
         {size && (
-          <div className={`design-prototype-paper is-${view}`} style={{ width: size.width * size.scale, height: size.height * size.scale }}>
+          <div className="design-prototype-paper" style={{ width: size.width * size.scale, height: size.height * size.scale }}>
             {/* Never more rights than these: allow-same-origin would give it everything FlowBoard can do. */}
             <iframe
               ref={frame}
@@ -119,21 +129,11 @@ function Run({ project, topic, prototype, view }) {
   );
 }
 
-const VIEWS = [['phone', 'Phone'], ['desktop', 'Desktop']];
-
 /** A prototype as large as the window allows, in the width of a phone or of a computer. */
 export function PrototypeDialog({ project, topic, prototype, onClose }) {
-  const [view, setView] = useState(() => (window.matchMedia('(max-width: 900px)').matches ? 'phone' : 'desktop'));
   return (
     <Modal open size="full" title={prototype.title} showClose onClose={onClose} actions={<Button className="design-outline" variant="secondary" onClick={onClose}>Close</Button>}>
-      <div className="design-prototype-bar">
-        <Badge />
-        <span className="design-hint">Only a draft, not FlowBoard itself. Never enter a password in it.</span>
-        <div className="design-switch design-sides" role="group" aria-label="Width of the prototype">
-          {VIEWS.map(([id, label]) => <button key={id} type="button" className={`design-switch-option${view === id ? ' is-active' : ''}`} aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}
-        </div>
-      </div>
-      <Run key={prototype.path} project={project} topic={topic} prototype={prototype} view={view} />
+      <Run key={prototype.path} project={project} topic={topic} prototype={prototype} />
     </Modal>
   );
 }

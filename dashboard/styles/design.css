@@ -267,7 +267,7 @@
 .design-prototype-paper:has(.is-waiting) { background: var(--bg-elevated); }
 .design-prototype-wait { position: absolute; inset: 0; display: grid; place-content: center; padding: 12px; text-align: center; font-size: 13px; color: var(--text); }
 .design-prototype-notice { margin-bottom: 10px; padding: 10px 12px; border: 1px solid var(--warn-border); border-radius: var(--radius-md); background: var(--warn-subtle); font-size: 13px; line-height: 1.45; color: var(--text); }
-.design-image-large.has-notice { max-height: calc(100dvh - 330px); }
+.design-image-large.has-notice { max-height: calc(100dvh - 290px); }
 .design-image-large.has-notice img { max-height: none; }
 @media (max-width: 600px) { .design-prototype-stage { height: calc(100dvh - 330px); } }
 
@@ -465,7 +465,7 @@
   .design-switch-option { min-height: 40px; padding: 10px 16px; }
   .design-crumbs button { padding: 10px 4px; }
   .design-task .design-link, .design-meta .design-link { padding: 8px 0; }
-  .design-aside .design-link, .design-of-topic .design-link { display: inline-block; padding: 10px 0; }
+  .design-aside .design-link, .design-of-topic .design-link, .design-prototype-line .design-link { display: inline-block; padding: 10px 0; }
   .design-bar-action { min-height: 40px; }
   .design-point-form .design-actions button, .design-left .design-actions button, .design-plan .design-actions button { min-height: 40px; }
   .design-plan-task label, .design-compare label { padding: 8px 0; }
