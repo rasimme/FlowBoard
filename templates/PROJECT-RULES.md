@@ -12,6 +12,7 @@ Use your own injected `# Active Project: <name>` / `# No Active Project` plus `#
 
 ## Tasks → `agent-bridge`, `api-access`
 
+- New work with several tasks and an open result: suggest a design topic once, before you create the tasks (`api-access` § New work). A no holds for all of this work.
 - Break work into tasks before execution, except for quick questions. One task in progress at a time; all active work, also design and research, belongs to it.
 - `POST /api/workflows/start` gives you your task with its full assignment; `claim` takes a specific one. Claim before you checkpoint.
 - Re-read the assignment after your conversation was summarized and before you complete.

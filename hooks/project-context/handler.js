@@ -369,7 +369,7 @@ function buildCompactParts(header, agentId, projectName, dashboardBaseUrl) {
   return [
     header,
     `## Identity\n\nYour \`agentId\` is: \`${agentId}\`\n`,
-    `## Project Rules (lazy-load)\n\nRead a section before acting: \`GET ${joinApiPath(dashboardBaseUrl, `${project}/rules/{section}`)}\` (e.g. \`api-access\`, \`agent-bridge\`).\n`,
+    `## Project Rules (lazy-load)\n\nRead a section before acting: \`GET ${joinApiPath(dashboardBaseUrl, `${project}/rules/{section}`)}\` (e.g. \`api-access\` before planning or creating tasks, \`agent-bridge\` before working on one).\n`,
     `## Task State\n\nFetch it live: \`GET ${joinApiPath(dashboardBaseUrl, `${project}/tasks`)}\`\n`,
   ];
 }

@@ -6,7 +6,7 @@ Specify is the structured path from an idea (canvas note or chat input) to spec 
 
 ## Overview
 
-It runs as a guided session with user confirmation before anything is written. FlowBoard owns the session state machine; OpenClaw runs the worker; dashboard and chat are transports over the same workflow. Specify is optional: agents may create tasks directly (`api-access`), and it is not an authorization gate.
+It runs as a guided session with user confirmation before anything is written. FlowBoard owns the session state machine; OpenClaw runs the worker; dashboard and chat are transports over the same workflow. Specify is optional: agents may create tasks directly (`api-access`), and it is not an authorization gate. When a design topic comes first: `files` § Which file takes what.
 
 ## Sessions
 

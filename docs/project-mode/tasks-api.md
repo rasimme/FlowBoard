@@ -4,6 +4,22 @@
 
 Reference for FlowBoard's task API. All task changes go through it — never write HZL state directly. Tasks live in HZL (event-sourced SQLite), not in per-project files.
 
+## New work
+
+Before you create tasks for new work, suggest once to settle the design first and derive the tasks from it. Do so only if all of this holds:
+
+- You are talking with the user. A cron run, a subagent or an agent that took over a planned task suggests nothing and does not wait.
+- The work needs two or more tasks, and it is open how the result should look or behave: you would have to ask the user or assume it.
+- No design topic covers it (`GET /projects/:name/design`), and no main task of this work says `No design topic`.
+
+Suggest nothing for a bug fix, a single task or maintenance without a visible change (updates, refactoring), nor if the user described the result exactly, asked for tasks or started Specify.
+
+- **Yes:** load `design`, write the topic with the user, propose its tasks and create them once the user agrees.
+- **No, or the user goes on without it:** create the tasks right away, under one main task with `No design topic (<user>, <date>)` in its `description`. That holds for all of this work, also for later agents.
+- **A topic covers it already:** use that one (`design`).
+
+A topic is never required, and nothing waits for one.
+
 ## Task Model
 
 These are the names the API returns. The project is the `:name` in the path.
@@ -51,7 +67,7 @@ Write requests with a body must send `Content-Type: application/json` (`415 CONT
 
 ### Create Task
 
-Agents may create tasks directly.
+Agents may create tasks directly. For new work see § New work first.
 
 ```
 POST /projects/:name/tasks

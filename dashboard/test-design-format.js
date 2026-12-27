@@ -169,6 +169,15 @@ async function served({ api }) {
   ok(says(part(rule, 'Check'), /does not stop you/i, /complet/i), 'a deviation does not block the task');
   ok(says(part(rule, 'Check'), /checkpoint/, /256 characters/, /comment/), 'the short result goes in the checkpoint, the details in a comment');
   ok(says(rule, /never|not/i, /required|prerequisite/i) && says(rule, /without a topic/i), 'it says that work without a topic is normal');
+  const asking = part(rule, 'Questions and assumptions');
+  ok(says(asking, /only what the user has to decide/i, /goal/, /behavior/, /look/, /cost/, /risk/) && says(asking, /technical details/i, /task, spec or ADR/) && says(asking, /assumption/, /notice/, /result/),
+    'only what the user has to decide becomes a question, and only what the user would notice an assumption (T-543-22)');
+  ok(says(asking, /without background/, /everyday words/, /two or three answers/, /what follows/, /Recommended:/) && /### Who may extend[^#]*\n- [^\n]+: [^\n]+\n- [^\n]+: [^\n]+\n\nRecommended: /.test(rule),
+    'a question is understood without background, and the example shows how (T-543-22)');
+  ok(says(asking, /raise/i, /affect your work/, /in the chat/, /not as a bare list/, /asks back, explain/, /only the outcome/, /No answer: go on/)
+    && says(asking, /question entered as a decision is none/i, /answer it in the chat/, /open question again/, /background/) && says(part(rule, 'Change'), /also from the chat/, /under Decisions with date and name/, /same write/, /remove/, /adjust the rest/),
+    'open questions are raised in the chat, and an answer there is entered in one write (T-543-22)');
+  ok(says(asking, /settles a question/, /show the result/, /consent/, /enter no decision/, /nobody there/i, /recommendation below it/), 'what a test settled is confirmed before it is a decision (T-543-22)');
   const manifest = JSON.parse(read('docs/reference/api-manifest.json')).endpoints.map(e => `${e.method} ${e.path}`);
   const named = [...rule.matchAll(/`(GET|POST|PUT|DELETE) (\/api\/projects\/:name\/design[^`]*)`/g)].map(m => `${m[1]} ${m[2].replace('<id>', ':topicId').split('?')[0]}`);
   ok(new Set(named).size === 8 && named.every(endpoint => manifest.includes(endpoint)), `it names the design endpoints that exist (${named.join(', ')})`);

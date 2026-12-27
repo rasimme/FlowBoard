@@ -107,6 +107,25 @@ function textsStayTrue() {
     says('tasks-api', /trash/i, /parent/i, /subtask/i, /\b(leaves?|keeps?|not|never|stays?)\b/i),
     claims([/trash/i, /parent/i, /subtask/i], /\b(leaves?|keeps?|not|never|stays?)\b/i).length === 0);
 
+  // T-543-22: when a design topic is suggested, and that nothing waits for one.
+  const newWork = read(rulePath('tasks-api')).split('\n## New work\n')[1]?.split('\n## ')[0] || '';
+  const inNewWork = (...terms) => newWork.split(/\n\s*\n|\n(?=- )/).map(plain).some(part => terms.every(term => term.test(part)));
+  guard('new work: a design topic is suggested once, before the tasks, and only to somebody who is there',
+    inNewWork(/before you create tasks/i, /suggest once/i, /only if all/i),
+    inNewWork(/talking with the user/i, /cron/i, /subagent/i, /took over/i, /suggests nothing/i, /not wait/i),
+    inNewWork(/two or more tasks/i, /open/i, /look or behave/i),
+    inNewWork(/no design topic covers it/i, /GET \/projects\/:name\/design/, /says No design topic/),
+    inNewWork(/suggest nothing/i, /bug fix/i, /single task/i, /maintenance/i, /described the result exactly/i, /asked for tasks/i),
+    read(rulePath('tasks-api')).indexOf('\n## New work\n') < read(rulePath('tasks-api')).indexOf('\n### Create Task\n'));
+  guard('new work: a no is kept in the main task, for later agents too, and a topic is never required',
+    inNewWork(/\bNo\b/, /right away/i, /main task/i, /No design topic \(/, /description/, /later agents/i),
+    inNewWork(/\bYes\b/, /design/, /once the user agrees/i),
+    inNewWork(/never required/i, /nothing waits/i),
+    claims([/topic/i, /do not ask for one|only if the user wants it/i]).length === 0,
+    says('project-files', /topic/i, /New work/, /comes first/i),
+    saysInBlock('specify-workflow', /design topic comes first/i, /files/),
+    matching(sentences('templates/PROJECT-RULES.md'), [/New work/, /suggest a design topic once/i]).length > 0);
+
   guard('release: back to open or backlog',
     says('agent-bridge', /releas/i, /\bopen\b/, /backlog/),
     claims([/releas/i, /\bready\b/i, /task/i]).length === 0);

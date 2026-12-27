@@ -63,6 +63,27 @@ await withIsolatedDashboard(async ({ api, base, projectsDir }) => {
     assert.ok(before[name].includes(before.rules.split('\n')[0]) && before[name].includes('- `design` — '), 'with the rules manifest')
   }
 
+  // T-543-22: what has an agent suggest a topic for new work is fixed text, also where only
+  // the short form of the document fits, and the same in a project with topics and without.
+  const started = async (project, cfg) => {
+    const agent = `reader-of-${project}`
+    await ok('PUT', '/status', { agentId: agent, project })
+    const event = { type: 'agent', action: 'bootstrap', context: { agentId: agent, cfg, bootstrapFiles: [] } }
+    await handler(event)
+    return event.context.bootstrapFiles[0].content.replaceAll(agent, 'AGENT').replaceAll(project, 'PROJECT')
+  }
+  const rulesOf = text => text.split('## Project Rules')[1].split('\n## Task State')[0]
+  await ok('POST', '/projects', { name: 'with-topics' })
+  await ok('POST', '/projects', { name: 'topicless' })
+  await ok('POST', '/projects/with-topics/design', { title: 'Loans', content: '# Loans\n\n## Open questions\n\n### Who?\n' })
+  for (const [form, cfg] of [['whole', undefined], ['short', { agents: { defaults: { bootstrapMaxChars: 1800 } } }]]) {
+    const [one, other] = [rulesOf(await started('with-topics', cfg)), rulesOf(await started('topicless', cfg))]
+    assert.equal(one, other, `${form}: the same in both`)
+    assert.match(one, /api-access.*planning|planning.*api-access/, `${form}: planning leads to api-access`)
+    assert.equal(one.includes('When to load what'), form === 'whole')
+  }
+  console.log('  ok - planning leads to the rule on new work, with the same words in every project')
+
   const layer = async key => (await ok('GET', `/status?agentId=${AGENT}&sessionKey=${key}`)).binding
   for (const key of [SESSION, ...Object.values(UNBOUND)]) assert.equal(await layer(key), key === SESSION ? 'session' : 'agent')
 
