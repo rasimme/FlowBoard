@@ -12,10 +12,10 @@ const START_MS = 10000;
 /**
  * T-543-24 (ADR-0052): runs the prototype at `path` in `frame`, a ref to an iframe with
  * the page of prototype-frame.mjs. The HTML is loaded only after that page has said that
- * the browser isolates it. `{ phase, error }`:
+ * the browser isolates it. `{ phase, error, reason }`:
  *
  *   checking → loading → starting → shown   (starting → stuck, if it takes long)
- *   blocked   the browser does not isolate it: nothing was loaded
+ *   blocked   the browser does not isolate it, `reason` says what was missing: nothing was loaded
  *   silent    the page did not answer: nothing was loaded
  *   failed    the HTML could not be loaded, `error` says why
  */
@@ -53,7 +53,7 @@ export function usePrototype(frame, { project, topic, path }) {
       const message = readMessage(event, frame.current);
       if (message?.state === 'ready' && phase === 'checking') {
         if (message.isolated) load();
-        else go('blocked');
+        else go('blocked', { reason: message.reason });
       } else if (message?.state === 'shown' && (phase === 'starting' || phase === 'stuck')) go('shown');
     };
     setState({ phase });

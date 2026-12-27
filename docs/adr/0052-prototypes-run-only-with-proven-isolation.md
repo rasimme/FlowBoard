@@ -49,8 +49,9 @@ of a task would leave no room for the task.
    seconds, there is no prototype. The browser is not guessed by its name, and no setting
    switches this off.
 3. **Without the proof the HTML is not even loaded.** The preview image is
-   shown, and that the prototype can be used on a computer in Microsoft Edge. That is
-   every WebKit browser today, so every iPhone.
+   shown, and that the prototype works in a current Edge, Chrome or Opera. Measured on
+   macOS, Edge 159, Chrome 159 and Opera 142 give the proof and Firefox 162 does not. No WebKit
+   browser does today, so no iPhone. The notice names what was missing, which decides nothing.
 4. **No address runs the HTML.** It comes as base64 in a JSON answer behind the same
    sign-in as everything else, and goes to the page as a message. The page checks who sent it
    (the window around it), what it looks like, and takes one. FlowBoard listens only to
@@ -139,8 +140,8 @@ sandbox. A hostile prototype can put what was typed into it in the address.
 - **Escape does not close it** once the prototype has the focus.
 - **`Connection-Allowlist` is young**, and Edge calls its implementation a prototype. A
   bug in the browser itself is not covered by any of this.
-- Not tested: dragging with a real mouse, an iPhone (only WebKit on macOS), the Telegram apps, Android, Firefox, other
-  versions of Edge, and OpenClaw behind HTTPS, a proxy or a base path. Without
+- Not tested: dragging with a real mouse, an iPhone (only WebKit on macOS), the Telegram apps, Android, Windows, other
+  versions of these browsers, and OpenClaw behind HTTPS, a proxy or a base path. Without
   the proof none of them runs a prototype.
 
 ## Alternatives considered

@@ -201,13 +201,14 @@ async function walk(page, view, address, front) {
       assert.match(await (await card(page, 'gone', '.is-prototype')).evaluate(node => node.textContent), /The file is not there/);
     });
 
-    for (const [how, strip] of [['does not know the allowlist', 'drop'], ['only reports what it would block', 'report'], ['is given a list that is not empty', 'some']]) {
+    for (const [how, strip, reason] of [['does not know the allowlist', 'drop', 'no-report'], ['only reports what it would block', 'report', 'not-enforced'], ['is given a list that is not empty', 'some', 'not-enforced']]) {
       await step(`${at}: a browser that ${how} loads no HTML and runs nothing: the preview image says where it works`, async () => {
         front.strip = strip;
         await openTopic(page, address);
         front.requests.length = 0;
         await (await card(page, 'list', '.is-prototype .design-image-open')).click();
-        await says(page, '[data-modal] .design-prototype-notice', 'on a computer in Microsoft Edge');
+        await says(page, '[data-modal] .design-prototype-notice', 'in a current Microsoft Edge, Chrome or Opera');
+        assert.match(await textOf(page, '[data-modal] .design-prototype-notice'), new RegExp(`\\(${reason}, \\w+ \\d+\\)$`));
         await page.waitForFunction(() => document.querySelector('[data-modal] .design-image-large img')?.naturalWidth === 120, WAIT);
         await new Promise(resolve => setTimeout(resolve, 500));
         assert.equal(loaded(), 0, 'the HTML was asked for');
@@ -220,7 +221,7 @@ async function walk(page, view, address, front) {
         assert.equal(await refuses(page), 'false,false', 'and closed');
         await (await card(page, 'no-image', '.design-prototype-line button')).click();
         await says(page, '[data-modal]', 'no preview image yet');
-        await says(page, '[data-modal]', 'on a computer in Microsoft Edge');
+        await says(page, '[data-modal]', 'in a current Microsoft Edge, Chrome or Opera');
         await closeDialog(page);
       });
     }
@@ -232,6 +233,7 @@ async function walk(page, view, address, front) {
     front.requests.length = 0;
     await (await card(page, 'list', '.design-prototype-line button')).click();
     await says(page, '[data-modal] .design-prototype-notice', 'Reload the page and open it again');
+    assert.match(await textOf(page, '[data-modal] .design-prototype-notice'), /\(no-answer, \w+ \d+\)$/);
     assert.equal(loaded(), 0);
     await closeDialog(page);
   });

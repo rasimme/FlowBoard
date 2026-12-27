@@ -5,12 +5,13 @@ import Modal from '../Modal.jsx';
 import { REPLACED as IMAGE_REPLACED } from '../DesignImagePreview.jsx';
 import { useDesignImage } from '../../hooks/useDesignImage.js';
 import { usePrototype } from '../../hooks/usePrototype.js';
+import { browserName } from '../../utils/browserName.mjs';
 import { fit, prototypeFrame } from '../../utils/prototype.mjs';
 import { useNear } from './TopicImage.jsx';
 
 const REPLACED = 'Replaced outside FlowBoard: this is not the prototype first seen under this name. A new state needs a new file name.';
 const NO_PREVIEW = 'This prototype has no preview image yet.';
-const WHERE = 'You can use the prototype on a computer in Microsoft Edge.';
+const WHERE = 'It works in a current Microsoft Edge, Chrome or Opera, not in Firefox or Safari.';
 
 const Badge = () => <span className="design-prototype-badge"><MousePointerClick size={12} aria-hidden="true" />Prototype</span>;
 
@@ -107,12 +108,14 @@ function useNoDrops(frame) {
 function Run({ project, topic, prototype }) {
   const { title: name, preview, path } = prototype;
   const frame = useRef(null);
-  const { phase, error } = usePrototype(frame, { project, topic, path });
+  const { phase, error, reason } = usePrototype(frame, { project, topic, path });
   useNoDrops(frame);
   const [stage, space] = useSize();
   const [view, setView] = useState(() => (window.matchMedia('(max-width: 900px)').matches ? 'phone' : 'desktop'));
   if (INSTEAD[phase] || phase === 'failed') {
-    return <Preview project={project} topic={topic} preview={preview} name={name}>{INSTEAD[phase] || `The prototype cannot be loaded: ${error}`}</Preview>;
+    // What to pass on when it should have worked: which check failed, and in which browser.
+    const details = INSTEAD[phase] ? ` (${reason || 'no-answer'}, ${browserName()})` : '';
+    return <Preview project={project} topic={topic} preview={preview} name={name}>{INSTEAD[phase] ? INSTEAD[phase] + details : `The prototype cannot be loaded: ${error}`}</Preview>;
   }
   const size = space && fit(view, space);
   return (

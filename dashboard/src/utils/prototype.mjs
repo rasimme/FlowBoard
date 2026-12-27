@@ -1,6 +1,6 @@
 // T-543-24 (ADR-0052): FlowBoard's side of an HTML prototype. The page it runs in,
 // dashboard/prototype-frame.mjs, says what it waits for, and gets the HTML once.
-import { PROTOTYPE_FRAME_PATH } from '../../prototype-frame.mjs';
+import { NO_PROOF, PROTOTYPE_FRAME_PATH } from '../../prototype-frame.mjs';
 
 const TYPE = 'flowboard:prototype';
 
@@ -13,7 +13,7 @@ export function setPrototypeFrame(address) {
 export const prototypeFrame = () => frameAddress;
 
 /**
- * What a message says, if it is one of that page: `{ state: 'ready', isolated }` or
+ * What a message says, if it is one of that page: `{ state: 'ready', isolated, reason? }` or
  * `{ state: 'shown' }`, else null. A prototype can send messages too, so it counts who
  * sent it: the window of the frame itself, which has no origin. Its prototype lies one
  * frame deeper.
@@ -21,7 +21,9 @@ export const prototypeFrame = () => frameAddress;
 export function readMessage({ source, origin, data }, frame) {
   if (!frame?.contentWindow || source !== frame.contentWindow || origin !== 'null') return null;
   if (data === null || typeof data !== 'object' || data.type !== TYPE) return null;
-  if (data.state === 'ready' && typeof data.isolated === 'boolean') return { state: 'ready', isolated: data.isolated };
+  if (data.state === 'ready' && typeof data.isolated === 'boolean') {
+    return { state: 'ready', isolated: data.isolated, ...(!data.isolated && NO_PROOF.includes(data.reason) ? { reason: data.reason } : {}) };
+  }
   return data.state === 'shown' ? { state: 'shown' } : null;
 }
 

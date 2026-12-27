@@ -72,7 +72,7 @@ The page has a fixed order, whatever the order in the file: Why, Screens, Behavi
 
 A prototype is an HTML file you can click through. Select its image, or **Open prototype**, and it opens large. **Phone** and **Desktop** change its width without starting it again; if the window is too narrow, it is shown smaller. **Show image** shows the image alone.
 
-**It works on a computer in Microsoft Edge.** FlowBoard runs a prototype only where the browser proves that it keeps it from connecting to anything by itself. It gets no access to FlowBoard or your data. Everywhere else, also on an iPhone and in Safari, you see its preview image and a notice, and nothing of the HTML is loaded. There is no setting for this.
+**It works in a current Microsoft Edge, Chrome or Opera.** FlowBoard runs a prototype only where the browser proves that it keeps it from connecting to anything by itself. It gets no access to FlowBoard or your data. Everywhere else, also in Firefox, in Safari and on an iPhone, you see its preview image and a notice, and nothing of the HTML is loaded. The notice ends with what was missing and the browser, such as `(no-report, Firefox 162)`; pass that on if it should have worked. There is no setting for this.
 
 **Click normally, without holding a key, and enter nothing confidential.** It is only a draft, also if it looks like FlowBoard, so never enter a password in it. Some things the browser does for you, and there a prototype made to harm can send what you typed to somebody else:
 

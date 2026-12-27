@@ -21,6 +21,14 @@
 export const PROTOTYPE_FRAME_PATH = '/prototype-frame';
 export const PLUGIN_FRAME_PATH = '/plugins/flowboard/prototype-frame';
 
+/**
+ * Why there is no proof, for the notice in FlowBoard only: nothing is decided by it.
+ *   no-webrtc, no-observer  the browser lacks what the proof needs, or it is switched off
+ *   no-report               it did not say that it blocked the connection
+ *   not-enforced            it only reported it, or the list that arrived was not the empty one
+ */
+export const NO_PROOF = ['no-webrtc', 'no-observer', 'no-report', 'not-enforced'];
+
 /** How long the browser has for its report. It takes about 50 ms where there is one. */
 const PROOF_MS = 1500;
 
@@ -78,17 +86,22 @@ const SCRIPT = `(() => {
   const first = ${JSON.stringify(`<!doctype html>${BASE}<script>${LINKS_STAY}</script>`).replaceAll('<', '\\u003c')};
   let isolated = false;
   let taken = false;
+  let reason = 'no-report';
 
   // True only if the browser reports that it blocked a connection because the list is
   // empty, and that it did not merely report it.
   const proof = new Promise(resolve => {
     setTimeout(resolve, ${PROOF_MS}, false);
+    if (typeof ReportingObserver !== 'function') reason = 'no-observer';
+    else if (typeof RTCPeerConnection !== 'function') reason = 'no-webrtc';
     try {
       new ReportingObserver(reports => {
         for (const { type, body } of reports) {
           if (type !== 'connection-allowlist') continue;
           const { connection, allowlist, disposition } = body.toJSON ? body.toJSON() : body;
-          if (connection === 'webrtc' && disposition === 'enforce' && allowlist.length === 0) resolve(true);
+          if (connection !== 'webrtc') continue;
+          if (disposition === 'enforce' && allowlist.length === 0) resolve(true);
+          else reason = 'not-enforced';
         }
       }, { buffered: true }).observe();
       const peer = new RTCPeerConnection();
@@ -107,7 +120,7 @@ const SCRIPT = `(() => {
     frame.srcdoc = first + data.html;
     document.body.append(frame);
   });
-  proof.then(found => { isolated = found === true; say({ state: 'ready', isolated }); });
+  proof.then(found => { isolated = found === true; say({ state: 'ready', isolated, ...(isolated ? {} : { reason }) }); });
 })();`;
 
 const PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Prototype</title>

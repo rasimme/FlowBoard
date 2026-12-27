@@ -176,6 +176,9 @@ async function framePage() {
     const allowed = [...sources.matchAll(/\ballow(?:=|', ?)(["'{][^"'}]*)/g)].map(match => match[1]);
     assert.deepEqual(allowed, ['"'], 'the frame passes no permission on');
     assert.doesNotMatch(sources, /userAgent/i, 'the browser is not guessed by its name');
+    // Its name is shown, and only in the notice that nothing runs: nothing else asks for it.
+    const asked = sources.split('\n').filter(line => /browserName/.test(line) && !/^import /.test(line)).map(line => line.trim());
+    assert.deepEqual(asked, ["const details = INSTEAD[phase] ? ` (${reason || 'no-answer'}, ${browserName()})` : '';"]);
   });
   await check('inside OpenClaw the plugin serves the same page, only to the Control UI', async () => {
     const source = fs.readFileSync(path.join(__dirname, '../openclaw/feature-entry.js'), 'utf8');
@@ -190,10 +193,20 @@ async function framePage() {
     const ready = { type: 'flowboard:prototype', state: 'ready', isolated: true };
     assert.deepEqual(read(ready), { state: 'ready', isolated: true });
     assert.deepEqual(read({ type: 'flowboard:prototype', state: 'shown', more: 1 }), { state: 'shown' });
+    // The reason is only for the notice, and only one of those known.
+    assert.deepEqual(read({ ...ready, isolated: false, reason: 'no-webrtc' }), { state: 'ready', isolated: false, reason: 'no-webrtc' });
+    assert.deepEqual(read({ ...ready, isolated: false, reason: 'call this number' }), { state: 'ready', isolated: false });
+    assert.deepEqual(read({ ...ready, reason: 'no-report' }), { state: 'ready', isolated: true });
     for (const [data, more] of [[ready, { source: {} }], [ready, { source: null }], [ready, { origin: 'http://127.0.0.1' }], [{ ...ready, isolated: 'true' }], [{ ...ready, type: 'x' }], [{ ...ready, state: 'x' }], [null], ['ready'], [undefined]]) {
       assert.equal(read(data, more), null, JSON.stringify([data, more]));
     }
     assert.equal(readMessage({ source: null, origin: 'null', data: ready }, null), null);
+  });
+  await check('the notice names the browser by what it says of itself', async () => {
+    const { browserName } = await import('./src/utils/browserName.mjs');
+    const chromium = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36';
+    assert.deepEqual([`${chromium} Edg/159.0.0.0`, `${chromium} OPR/142.0.0.0`, chromium, 'Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0', 'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15', ''].map(says => browserName(says)),
+      ['Edge 159', 'Opera 142', 'Chrome 159', 'Firefox 162', 'Safari 27', 'unknown browser']);
   });
   await check('the first image of an element stands for its prototype', async () => {
     const { picturesOf } = await import('./src/utils/prototype.mjs');
