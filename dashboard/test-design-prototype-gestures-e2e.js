@@ -252,18 +252,25 @@ async function dragging(root, name, address, listener) {
     await step(`${name}: with a second prototype right after the first, the second is guarded too`, async () => {
       const shown = await page.evaluate(async (selector) => {
         const open = name => document.querySelector(`[data-design-element="${name}"] .design-prototype-line button`).click();
-        const soon = () => new Promise(resolve => setTimeout(resolve, 20));
+        // The frame comes with the next picture the browser draws, which takes longer on a busy computer.
+        // The one before is closed in the same moment, so its frame can still be there.
+        const shownSoon = async (wanted) => {
+          for (const end = performance.now() + 5000; performance.now() < end; await new Promise(resolve => setTimeout(resolve, 5))) {
+            const title = document.querySelector(selector)?.title;
+            if (title === wanted) return title;
+          }
+          return document.querySelector(selector)?.title;
+        };
         const titles = [];
         for (const name of ['swipe', 'second', 'swipe']) {
           open(name);
-          await soon();
-          titles.push(document.querySelector(selector)?.title);
+          titles.push(await shownSoon(`Prototype: ${name}`));
           [...document.querySelectorAll('[data-modal] button')].at(-1).click();
         }
         open('second');
         return titles;
       }, FRAME);
-      assert.ok(shown.every(Boolean), `one was not open: ${shown}`);
+      assert.deepEqual(shown, ['Prototype: swipe', 'Prototype: second', 'Prototype: swipe'], 'each was open, and then closed at once');
       await page.waitForSelector(`${FRAME}:not(.is-waiting)`, WAIT);
       await wait(600);
       assertNothing(await dragOut(place, listener));
