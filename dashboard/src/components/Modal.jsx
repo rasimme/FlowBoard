@@ -102,6 +102,12 @@ export default function Modal({
     if (e.target === overlayRef.current && dismissible) onClose?.();
   };
 
+  // While somebody types there is more room for the text (see `.modal-fitted`). A press on a button
+  // takes the focus from the field first, and the button would move away before it is let go.
+  const keepTyping = (e) => {
+    if (document.activeElement?.matches('textarea') && e.target.closest('button')) e.preventDefault();
+  };
+
   if (!open) return null;
 
   return createPortal(
@@ -115,6 +121,7 @@ export default function Modal({
         role="dialog"
         data-modal=""
         aria-modal="true"
+        onMouseDown={fitted ? keepTyping : undefined}
         aria-labelledby={title ? titleId : undefined}
         tabIndex={-1}
         className={`bg-card border border-border rounded-lg shadow-lg w-full ${widths[size] || widths.md} mx-4 overflow-visible animate-scale-in outline-none`}

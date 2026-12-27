@@ -173,6 +173,15 @@ function helpers(d, s) {
       if (top < 0 || top + height > window.visualViewport.height + 0.5) return `at ${Math.round(top)}, ${window.visualViewport.height} to be seen`;
       return document.elementFromPoint(left + width / 2, top + height / 2)?.closest('button') === button ? 'yes' : 'covered';
     }, text),
+    // As a finger does it: press and let go at the same place. `click()` would find a button that moves away.
+    tap: async (text, selector = '[data-modal] button') => {
+      const at = await page.evaluate((target, wanted) => {
+        const { left, top, width, height } = [...document.querySelectorAll(target)].find(node => !wanted || node.textContent === wanted).getBoundingClientRect();
+        return [left + width / 2, top + height / 2];
+      }, selector, text);
+      await page.touchscreen.tap(...at);
+      await h.frames();
+    },
     scroll: top => page.evaluate(async (selector, to) => { document.querySelector(selector).scrollTop = to; for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame); }, AREA, top),
     top: () => page.$eval(AREA, node => Math.round(node.scrollTop)),
     end: () => page.$eval(AREA, node => node.scrollHeight - node.clientHeight),
@@ -432,6 +441,42 @@ async function typing(d, view, s, h) {
     await h.keyboard(0);
     assert.ok((await box('[data-modal]')).bottom > height - KEYBOARD, 'it takes the room back');
     assert.equal(await h.reach('Open topic'), 'yes');
+  });
+  await step(`${view}: with the keyboard open, the first tap on a button counts`, async () => {
+    const { width, height, ...more } = page.viewport();
+    const value = () => page.$eval(FIELD, node => node.value);
+    // Upright and across; the second leaves less than any phone does upright.
+    for (const [size, covered] of [[{ width, height }, height - 330], [{ width: 844, height: 390 }, 160]]) {
+      const at = `${size.width} x ${size.height - covered}`;
+      await page.setViewport({ ...size, ...more });
+      try {
+        await s.fresh(page);
+        await h.open(LOOK);
+        await h.images(2);
+        await page.focus(FIELD);
+        await h.keyboard(covered);
+        await h.tap('Use recommendation');
+        assert.equal(await value(), 'Ja, alles so.', `${at}: Use recommendation`);
+        await page.focus(FIELD);
+        await h.frames();
+        await h.tap('Clear');
+        assert.equal(await value(), '', `${at}: Clear`);
+        await page.focus(FIELD);
+        await page.keyboard.type('Ja.');
+        await h.frames();
+        await h.scroll(0);
+        await h.tap(null, `${SHOWN} button`);
+        await page.waitForSelector(LARGE, { ...WAIT, timeout: 3000 }).catch(() => assert.fail(`${at}: an image`));
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(selector => !document.querySelector(selector), WAIT, LARGE);
+        assert.equal(await value(), 'Ja.', `${at}: what was typed is still there`);
+        await page.focus(FIELD);
+        await h.still();
+        await h.tap('Save answer');
+        await page.waitForFunction(selector => !document.querySelector(selector), { ...WAIT, timeout: 5000 }, DIALOG).catch(() => assert.fail(`${at}: Save answer`));
+        assert.ok((await s.topic()).elements.some(({ kind, title }) => kind === 'decision' && title === LOOK), `${at}: saved`);
+      } finally { await page.setViewport({ width, height, ...more }); }
+    }
   });
   await step(`${view}: the same where the window itself gets smaller`, async () => {
     await s.fresh(page);
