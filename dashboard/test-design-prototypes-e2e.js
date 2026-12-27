@@ -79,7 +79,16 @@ async function tap(page, selector) {
   await page.mouse.click(frame.x + at.x * frame.width, frame.y + at.y * frame.width);
 }
 const running = page => page.waitForSelector(`${FRAME}:not(.is-waiting)`, WAIT);
-const says = (page, selector, text) => page.waitForFunction((where, what) => document.querySelector(where)?.textContent.includes(what), WAIT, selector, text);
+// If the words do not come, the failure tells what was there instead (T-543-31).
+const says = (page, selector, text) => page.waitForFunction((where, what) => document.querySelector(where)?.textContent.includes(what), WAIT, selector, text).catch(async (error) => {
+  const seen = await page.evaluate(() => ({
+    dialog: document.querySelector('[data-modal]')?.innerText.slice(0, 300) ?? null,
+    frame: document.querySelector('[data-modal] iframe')?.className ?? null,
+    images: [...document.querySelectorAll('.design-image-open img')].map(({ naturalHeight }) => naturalHeight),
+    focus: document.activeElement?.outerHTML.slice(0, 120),
+  }));
+  throw new Error(`${error.message}: "${text}" is not in ${selector}, but there is ${JSON.stringify(seen)}`);
+});
 const closeDialog = async (page) => {
   await (await page.$$('[data-modal] button')).at(-1).click();
   await page.waitForFunction(() => !document.querySelector('[data-modal]'), WAIT);
