@@ -340,6 +340,20 @@ async function run({ api, restart, root, base, faultFile, projectsDir, workspace
     'the file is replaced as a whole: a reader of the old one still sees it whole');
   fs.closeSync(held);
 
+  const { advanceMtime } = require('./spec-links.js');
+  const uneven = path.join(path.dirname(keptFile), 'uneven.txt');
+  fs.writeFileSync(uneven, 'x');
+  const stuck = [];
+  for (let i = 0; i < 200; i++) { // Linux stores some of them a little below, macOS none
+    const at = new Date(1900000000000 + i);
+    fs.utimesSync(uneven, at, at);
+    const before = fs.statSync(uneven).mtimeMs;
+    advanceMtime(uneven, before);
+    if (!(fs.statSync(uneven).mtimeMs > before)) stuck.push(before);
+  }
+  fs.rmSync(uneven);
+  ok(stuck.length === 0, `also from one that is stored a little below a whole millisecond (${stuck.length} of 200 stayed)`);
+
   console.log('# whatever can be read and created can be changed (S7)');
   await projects('size');
   const grown = await create('size', { title: 'Grown', spec: 'small' });

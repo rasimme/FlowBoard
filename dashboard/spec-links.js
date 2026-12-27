@@ -159,7 +159,9 @@ function fileVersion(stat, readBytes) {
 /** A rewritten file never keeps or goes back to its earlier modification time. */
 function advanceMtime(filePath, previousMs) {
   if (fs.statSync(filePath).mtimeMs > previousMs) return;
-  const later = new Date(previousMs + 1);
+  // Whole milliseconds, and one more than needed: a Date drops the fraction, and Linux can store
+  // the time a little below what was asked for (T-543-31).
+  const later = new Date(Math.ceil(previousMs) + 1);
   fs.utimesSync(filePath, later, later);
 }
 
