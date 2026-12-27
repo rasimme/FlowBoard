@@ -56,7 +56,7 @@ function NoTopics({ onNewTopic, onOpenFiles }) {
       </p>
       <p>
         To start one, a title is enough, best with a goal. You can also ask your agent, or write a Markdown file yourself,
-        name it <code>D-001-name.md</code>, and upload it to <code>context/</code> under Files.
+        name it <code>D-001-name.md</code>, and upload it under Files: with that name it goes to <code>design/</code>.
       </p>
       <div className="design-actions">
         <Button className="design-outline" variant="secondary" onClick={onNewTopic}>New topic</Button>

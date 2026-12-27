@@ -52,7 +52,7 @@ const DESIGN_COUNTS = ['designTopics', 'designImages'];
 // REASONS in project-bundle-design.js: why something a topic needs is missing.
 const OMISSION_REASONS = Object.freeze({
   MISSING: 'the file is not there or cannot be read',
-  OUTSIDE: 'the topic refers to a place outside context/',
+  OUTSIDE: 'the topic refers to a place outside design/',
   NOT_AN_IMAGE: 'its content is not a PNG, JPEG or WebP image',
   TOO_LARGE: 'larger than 5 MB',
   NAME: 'its name or folder cannot be part of a bundle, or another file has the same name',

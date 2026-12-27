@@ -109,7 +109,7 @@ export function withExplanations(sections, { state, file, interpreted, currentVe
 /**
  * Where a link in the text of the topic `topicId` leads:
  * `web`, `element` (`topic`, `element` or null for the whole topic), `file`
- * (`path` relative to context/, or as written if it leads out of it) or `none`.
+ * (`path` relative to design/, or as written if it leads out of the project) or `none`.
  */
 export function readLink(href, topicId) {
   if (!href) return { type: 'none' };
@@ -121,29 +121,29 @@ export function readLink(href, topicId) {
   const written = decodePercent(href.split('#')[0]);
   const { path, outside } = projectPath(written);
   if (outside) return written ? { type: 'file', path: written } : { type: 'none' };
-  if (path === 'context') return { type: 'none' };
-  return { type: 'file', path: path.startsWith('context/') ? path.slice('context/'.length) : written };
+  if (path === 'design') return { type: 'none' };
+  return { type: 'file', path: path.startsWith('design/') ? path.slice('design/'.length) : `../${path}` };
 }
 
 /** `D-001#member` or `#loan`, as the API gives the target of a relation. */
 export const readTarget = (target, topicId) => (target ? readLink(target, topicId) : { type: 'none' });
 
 /**
- * What a click on a referenced file can do. The file view reads Markdown that
- * lies directly in context/ (see file-visibility.js); everything else is opened
- * in another program, so its path is copied.
+ * What a click on a referenced file (relative to design/) can do. The file view reads
+ * Markdown that lies directly in design/, context/ or specs/ (see file-visibility.js);
+ * everything else is opened in another program, so its path is copied.
  */
 export function fileAction(path, images = []) {
   if (images.some(image => image.path === path)) return 'show';
-  return /^[^/\\]+\.md$/i.test(path) ? 'open' : 'copy';
+  return /^(?:context|design|specs)\/[^/\\]+\.md$/i.test(projectPath(path).path) ? 'open' : 'copy';
 }
 
 /**
- * A reference path (relative to context/) as a path in the project. One that
+ * A reference path (relative to design/) as a path in the project. One that
  * leads out of the project stays as it is written and is `outside`.
  */
 export function projectPath(reference) {
-  const parts = ['context'];
+  const parts = ['design'];
   for (const part of reference.split('/')) {
     if (part === '..') {
       if (!parts.length) return { path: reference, outside: true };

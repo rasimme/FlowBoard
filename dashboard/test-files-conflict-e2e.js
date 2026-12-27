@@ -103,7 +103,7 @@ async function main() {
       await has('.md-content', 'First.');
 
       await step('saving sends the version the text was made from', async () => {
-        const { version } = (await api('GET', '/projects/p/files/context/D-001-loans.md')).body;
+        const { version } = (await api('GET', '/projects/p/files/design/D-001-loans.md')).body;
         await edit('mine');
         await save();
         await saved();

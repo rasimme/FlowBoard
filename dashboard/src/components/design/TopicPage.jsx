@@ -198,7 +198,7 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
         return;
       }
       const action = fileAction(link.path, topic.images);
-      if (action === 'open') onOpenFile(`context/${link.path}`);
+      if (action === 'open') onOpenFile(projectPath(link.path).path);
       else if (action === 'show') setImage({ path: link.path, name: link.path.split('/').pop() });
       else {
         const { path: found, outside } = projectPath(link.path);
@@ -237,7 +237,7 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
             title={`${topicId} is not there`}
             action={error.version && <Button className="design-outline" variant="secondary" size="sm" onClick={() => setVersion(error.version)}>Show version {error.version}</Button>}
           >
-            {error.version ? 'Its file was deleted or renamed. FlowBoard kept the text of its versions.' : 'There is no file for this topic in context/.'}
+            {error.version ? 'Its file was deleted or renamed. FlowBoard kept the text of its versions.' : 'There is no file for this topic in design/.'}
           </Alert></div>
         )}
         {waiting.length > 0 && <ScrollArea className="design-scroll mt-3" innerClassName="design-scroll-inner"><div className="design-side"><DeviationPanels project={project} points={waiting} /></div></ScrollArea>}
