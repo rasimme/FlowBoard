@@ -62,9 +62,8 @@ async function run() {
     await page.goto(base + '/', { waitUntil: 'networkidle2' });
     await page.evaluate((p) => { window.appState.viewedProject = p; window.appState.currentTab = 'ideas'; window.dispatchEvent(new CustomEvent('appstate:change')); }, PROJECT);
     await page.waitForSelector('.note', { timeout: 8000 });
-    await new Promise(r => setTimeout(r, 500));
 
-    const truncated = await page.$eval('[data-note-body]', el => el.classList.contains('truncated'));
+    const truncated = await waitFor(() => page.$('[data-note-body].truncated'), 'note truncated').catch(() => null);
     ok(truncated, 'long note starts truncated (sidebar branch)');
 
     const nb = await (await page.$('.note')).boundingBox();
@@ -114,9 +113,8 @@ async function run() {
     ok(textPuts.length === 1, `outside-click close fires exactly ONE text PUT (got ${textPuts.length})`);
 
     // And the now-short note is no longer truncated.
-    await new Promise(r => setTimeout(r, 300));
-    const stillTruncated = await page.$eval('[data-note-body]', el => el.classList.contains('truncated')).catch(() => null);
-    ok(stillTruncated === false, 'shortened note is no longer truncated (inline-edit branch again)');
+    const short = await waitFor(() => page.$('[data-note-body]:not(.truncated)'), 'note no longer truncated').catch(() => null);
+    ok(short, 'shortened note is no longer truncated (inline-edit branch again)');
   } finally {
     await closeBrowser(browser);
     await stopProcessTree(child);

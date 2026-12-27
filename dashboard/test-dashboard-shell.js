@@ -454,11 +454,10 @@ async function run() {
       return b.scrollTop > 0;
     });
     ok(scrolled, 'backlog column is scrollable and was scrolled');
-    await new Promise(r => setTimeout(r, 300)); // let the debounced persist fire
-    const savedScroll = await page.evaluate((proj) => {
-      try { return JSON.parse(sessionStorage.getItem('flowboard.kanban.view.' + proj) || 'null'); } catch { return null; }
-    }, PROJECT);
-    ok(savedScroll?.cols?.backlog >= 100, 'column scroll persisted to sessionStorage');
+    const savedScroll = await waitFor(() => page.evaluate((proj) => { // the persist is debounced
+      try { return JSON.parse(sessionStorage.getItem('flowboard.kanban.view.' + proj) || 'null')?.cols?.backlog >= 100; } catch { return false; }
+    }, PROJECT), 'column scroll persisted').catch(() => false);
+    ok(savedScroll, 'column scroll persisted to sessionStorage');
     await page.click('#tabBar .tab[data-tab="ideas"]');
     await waitFor(() => page.$('[data-react-canvas]'), 'on ideas again');
     await page.click('#tabBar .tab[data-tab="tasks"]');

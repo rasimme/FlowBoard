@@ -29,12 +29,12 @@ async function run() {
     await page.waitForFunction((p) => window.appState?.viewedProject === p, { timeout: 8000 }, PROJECT);
     await page.evaluate(() => { const t = document.querySelector('#tabBar .tab[data-tab="overview"]'); t && t.click(); });
     await page.waitForSelector('.ms-focus', { timeout: 8000 });
-    await new Promise(res2 => setTimeout(res2, 400));
 
-    const switchVisible = await page.evaluate(() => {
+    // The card learns its size after it is there.
+    const switchVisible = await page.waitForFunction(() => {
       const sw = document.querySelector('.ms-switch');
       return !!sw && getComputedStyle(sw).display !== 'none';
-    });
+    }, { timeout: 8000 }).then(() => true, () => false);
     r.ok(switchVisible, 'switcher is visible on a 3x2 card with 2 active milestones');
 
     const snap = () => page.evaluate(() => ({
@@ -44,7 +44,7 @@ async function run() {
     }));
     const before = await snap();
     await page.evaluate(() => { const btns = document.querySelectorAll('.ms-switch-btn'); btns[btns.length - 1]?.click(); });
-    await new Promise(res2 => setTimeout(res2, 200));
+    await page.waitForFunction(name => document.querySelector('.ms-focus .ms-name')?.textContent !== name, { timeout: 8000 }, before.name).catch(() => {});
     const after = await snap();
     r.ok(before.name && after.name && before.name !== after.name, `next button switches the shown milestone (${before.name.trim()} -> ${after.name.trim()})`);
     // the progress bar must be full-width, NOT sized to the milestone-name text

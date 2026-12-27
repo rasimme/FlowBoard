@@ -87,7 +87,8 @@ const closeDialog = async (page) => {
 const openTopic = async (page, address) => {
   await page.goto('about:blank');
   await page.goto(address, { waitUntil: 'load' });
-  await page.waitForSelector('[data-design-element="list"] .design-image-open img', WAIT);
+  // Until the image has its height, the button below it moves away from a click.
+  await page.waitForFunction(() => document.querySelector('[data-design-element="list"] .design-image-open img')?.naturalHeight > 0, WAIT);
 };
 const fits = (page, selector) => page.$eval(selector, (node) => {
   const { left, right, top, bottom, width } = node.getBoundingClientRect();

@@ -55,7 +55,8 @@ async function runAllowedCase() {
   try {
     const res = await withDashboard(async ({ page }) => {
       await page.goto(hostOrigin, { waitUntil: 'networkidle2', timeout: 15000 }).catch(() => {});
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+      // The dashboard builds its app after the frame has loaded.
+      for (const end = Date.now() + 15000; Date.now() < end && !(await readIframeState(page)).hasApp;) await new Promise((resolve) => setTimeout(resolve, 100));
       const { url, hasApp } = await readIframeState(page);
       r.ok(!!url && url.startsWith(dashboardBase),
         `allow-listed origin: iframe navigates to the dashboard (url=${url})`);
