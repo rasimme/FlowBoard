@@ -56,6 +56,12 @@ section('initial state & reducer');
   ok(reloaded.selectedIds.has('a') && !reloaded.selectedIds.has('gone'),
     'reload prunes selection of vanished notes (vanilla refreshCanvas after promote)');
 
+  const starting = canvasReducer(s0, { type: 'load-start' });
+  const mine = canvasReducer(starting, { type: 'loaded', project: 'garden', notes: [], connections: [] });
+  ok(s0.loadedFor === null && starting.loadedFor === null && mine.loadedFor === 'garden', 'it is known whose notes are there, and that none are before (T-543-32)');
+  ok(canvasReducer(mine, { type: 'loaded', notes: [] }).loadedFor === 'garden' && canvasReducer(mine, { type: 'reset' }).loadedFor === null, 'a reload keeps that, another project starts again');
+  ok(canvasReducer(starting, { type: 'load-error', project: 'garden', error: 'boom' }).loadedFor === 'garden', 'also if they could not be loaded: a new note is possible then');
+
   const err = canvasReducer({ ...s0, loading: true }, { type: 'load-error', error: 'boom' });
   ok(err.error === 'boom' && err.notes.length === 0, 'load-error keeps canvas empty (vanilla: empty arrays + toast)');
 

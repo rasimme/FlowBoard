@@ -21,6 +21,7 @@ export function initialCanvasState() {
     editingId: null,
     sidebarNoteId: null,
     loading: false,
+    loadedFor: null, // the project whose notes these are; null until they are there
     error: null,
   };
 }
@@ -41,12 +42,13 @@ export function canvasReducer(state, action) {
         connections: action.connections || [],
         selectedIds,
         loading: false,
+        loadedFor: action.project ?? state.loadedFor,
         error: null,
       };
     }
     case 'load-error':
       // Vanilla loadCanvas: toast + empty arrays — the canvas renders empty.
-      return { ...state, notes: [], connections: [], loading: false, error: action.error };
+      return { ...state, notes: [], connections: [], loading: false, loadedFor: action.project ?? state.loadedFor, error: action.error };
     case 'viewport':
       return { ...state, pan: action.pan, scale: action.scale };
     case 'reset':

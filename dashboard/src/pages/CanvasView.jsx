@@ -240,23 +240,25 @@ export default function CanvasView() {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         if (cancelled) return;
-        dispatch({ type: 'loaded', notes: data.notes || [], connections: data.connections || [] });
+        dispatch({ type: 'loaded', project: viewedProject, notes: data.notes || [], connections: data.connections || [] });
       } catch (err) {
         if (cancelled) return;
         if (window.showToast) window.showToast('Failed to load canvas', 'error');
-        dispatch({ type: 'load-error', error: err.message });
+        dispatch({ type: 'load-error', project: viewedProject, error: err.message });
       }
     })();
     return () => { cancelled = true; };
   }, [viewedProject, applyTransform, cancelLinkOpen]);
 
-  // Overview quick action "New Note" — consume the navigation intent (T-356).
+  // Overview quick action "New Note" — consume the navigation intent (T-356). Only once the
+  // notes of this project are there: `loading` is still false when the view has just opened, and
+  // a list that arrives after the new note would take its place (T-543-32).
   useEffect(() => {
-    if (navIntent.pendingNewNote && viewedProject && !canvas.loading) {
+    if (navIntent.pendingNewNote && viewedProject && canvas.loadedFor === viewedProject) {
       clearPendingNewNote();
       onAddNote();
     }
-  }, [navIntent.pendingNewNote, viewedProject, canvas.loading]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [navIntent.pendingNewNote, viewedProject, canvas.loadedFor]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Search-navigation (T-351/T-356): consume the scrollToNote intent set by the
   // header search. Pan/zoom the camera onto the note and flash a 2s highlight —
