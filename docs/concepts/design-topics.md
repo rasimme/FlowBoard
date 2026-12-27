@@ -60,6 +60,8 @@ Without a fixed place, the intended result is spread over chats, tasks, specs an
 - What was typed as an answer is kept per point, outside the components. If the point goes away or changes meanwhile, list and page show the text and say why it was not saved.
 - The [search](smart-search.md) knows titles, goals and element headings from memory and reads only files that changed.
 - Agents learn from the `design` rule section when to read a topic, how to change one and how to check their result against it. The rules manifest, `/api/status` and the external trigger lead there.
+- For new work with several tasks and an open result, agents suggest a topic once (T-543-22). The rule is in `api-access` § New work, because whoever is about to create tasks reads that section; the line in the rules manifest leads there as soon as somebody plans, and is the same in every project. A no is a sentence in the description of the main task: every later agent reads it, and no field or table is needed.
+- A question has to be understood before it is answered. So its text comes with the list, from the same reading of the file as its `revision`: an answer to a text that has changed since is refused. The dialog shows it like an assumption, without links, images or HTML. `Recommended:` fills the field and nothing else.
 
 ## Consequences
 

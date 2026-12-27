@@ -34,7 +34,11 @@ Each entry names its topic. Select it to answer it there. The page of a topic ha
 |---|---|
 | An agent built something different | **Update design**: what was built counts. It becomes a decision, with the task, its report and the part it is about. **Keep design, reopen task**: the task goes back to work, also if it was done already. Whoever takes it next gets your reason. |
 | An assumption | **Confirm**: it becomes a decision as it stands. **Decide differently**: your decision takes its place. |
-| An open question | **Answer**: question and answer become a decision. |
+| An open question | **Save answer**: question and answer become a decision. |
+
+An open question is something agents need you to decide. Select it to read what it is about, which answers there are and what is recommended. **Use recommendation** puts the recommended answer in the field, where you can change it; nothing is saved until you select **Save answer**. If the question has no explanation, FlowBoard says so and leads to the topic. Whatever you type there, or under **Decide differently**, is entered as a decision as it is. So if you want to ask something back first, ask your agent in the chat. You can decide there too: it enters the outcome in the topic.
+
+Your answer informs nobody and starts no agent. Agents read it the next time they work with the topic.
 
 Every decision is dated and stands under Decisions in the file. FlowBoard changes nothing else there: the next agent that works with the topic adjusts the rest of the text to it, and so can you.
 
@@ -99,7 +103,7 @@ Select **New topic** in the list, enter a title and, best, a goal of one or two 
 
 If the connection is lost, what you typed stays, and FlowBoard says that nobody knows yet whether the topic was created. Try again: it first looks whether the topic is there. In rare cases, if the first attempt arrives very late, there can still be two; delete one of the files then.
 
-You can also ask your agent for a design topic. Or write a Markdown file yourself, name it `D-001-name.md` with the next free number, and upload it to `context/` on the Files page.
+You can also ask your agent for a design topic. For new work that needs several tasks, and where it is still open how the result should look or behave, agents suggest one themselves, once. If you say no, they create the tasks right away and note it in the main task, so that nobody asks again for this work. Or write a Markdown file yourself, name it `D-001-name.md` with the next free number, and upload it to `context/` on the Files page.
 
 ## Plan tasks
 
