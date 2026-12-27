@@ -46,6 +46,7 @@ const EXCLUDED = new Map([
   ['GET /api/projects/:name/rules/:section', 'agent context'],
   ['GET /api/projects/:name/tasks/:id/handoff', 'agent context'],
   ['POST /api/projects/:name/sessions', 'agent session log'],
+  ['POST /api/projects/:name/design/:topicId/prototypes', 'agents upload prototypes; the dashboard only shows them'],
   ['POST /api/projects/:name/tasks/:id/deviation/screenshots', 'agents add screenshots of what they built; the dashboard only shows them'],
   ['PUT /api/projects/:name/specs/:taskId', 'agent spec update; the dashboard editor writes through the file API'],
   ['POST /api/projects/:name/heal', 'operator repair'],
@@ -137,6 +138,12 @@ async function allowListTests() {
       for (const request of [all, one, `${one}/changes`]) if (verdict({ method, path: request }, true).ok) written.push(`${method} ${request}`);
     }
     assert.deepEqual(written, [`POST ${all}`, `PUT ${one}`]);
+  });
+  await check('topic prototypes can only be read (T-543-24)', () => {
+    const prototypes = '/api/projects/demo/design/D-002/prototypes';
+    assert.equal(verdict({ path: `${prototypes}?path=assets%2FD-002%2Flist.html` }, false).ok, true);
+    for (const method of ['POST', 'PUT', 'DELETE']) assert.equal(verdict({ method, path: prototypes, body: '{}' }, true).code, 'GATEWAY_PATH_NOT_ALLOWED', method);
+    assert.equal(verdict({ path: `${prototypes}/list.html` }, false).code, 'GATEWAY_PATH_NOT_ALLOWED');
   });
   await check('topic images can be read and uploaded, nothing else (T-543-6)', () => {
     const assets = '/api/projects/demo/design/D-002/assets';
