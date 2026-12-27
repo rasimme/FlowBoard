@@ -141,11 +141,11 @@ function SetupChip({ chip, onClick }) {
   const classes = ['migration-chip'];
   if (chip.variant === 'info') classes.push('migration-chip-info');
   return (
-    <button className={classes.join(' ')} onClick={onClick} title={chip.text}>
+    <button className={classes.join(' ')} onClick={onClick} title={chip.text} aria-label={chip.text}>
       <span className="migration-chip-icon">
         {chip.variant === 'warn' ? <AlertTriangle size={13} /> : <Sparkles size={13} />}
       </span>
-      <span>{chip.text}</span>
+      <span className="migration-chip-text">{chip.text}</span>
     </button>
   );
 }

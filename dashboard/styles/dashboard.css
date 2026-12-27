@@ -2256,6 +2256,14 @@
       .header { padding: calc(8px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) 8px calc(12px + env(safe-area-inset-left, 0px)); }
       .header-logo { display: none; }
 
+      /* T-543-27: what does not fit makes the whole page wider than the window, and
+         cuts off every dialog. The chip keeps its name for screen readers. */
+      .header { gap: 10px; }
+      .header > :first-child, .header .migration-chip { flex-shrink: 0; }
+      .header .migration-chip { width: 36px; height: 36px; padding: 0; justify-content: center; }
+      .header .migration-chip-text, .header .header-divider { display: none; }
+      .header-viewed { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
       /* Sidebar toggle: more prominent */
       .sidebar-toggle {
         width: 36px; height: 36px;

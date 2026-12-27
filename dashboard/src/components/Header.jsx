@@ -42,11 +42,11 @@ export default function Header() {
           <div className="header-subtitle">Project Management</div>
         </div>
       </div>
-      <div className="flex items-center gap-2.5" id="headerRight">
+      <div className="flex items-center gap-2.5 min-w-0" id="headerRight">
         <SearchButton projects={state.projects} />
         <SnippetUpgrade />
         {state.viewedProject ? (
-          <span className="text-[13px] tracking-[0.02em]">
+          <span className="header-viewed text-[13px] tracking-[0.02em]" title={formatDisplayName(state.viewedProject, state.projects)}>
             <span className="text-muted font-normal mr-1">Project:</span>
             <span className="font-semibold text-text-strong">
               {formatDisplayName(state.viewedProject, state.projects)}
