@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Maximize2 } from 'lucide-react';
 import Button from '../Button.jsx';
 import Checkbox from '../Checkbox.jsx';
@@ -10,9 +10,11 @@ const DESIGN = 0;
 const BUILT = 1;
 
 /** One of the two images. Only the server's words and the names of files say what is wrong with it. */
-function Side({ project, topic, side, usable = null, near, isShown, onOpen, onRatio, onSeen }) {
+function Side({ project, point, side, usable = null, near, isShown, onOpen, onRatio, onSeen }) {
   const { label, path, name, gone } = side;
-  const { src, replaced, sha256, problem, loaded, onDamaged } = useDesignImage(project, { topic, path, size: null, replaced: usable, round: roundOf(project, topic, path) }, near);
+  const { src, replaced, sha256, problem, loaded, onDamaged } = useDesignImage(project, { topic: point.topic, path, size: null, replaced: usable, round: roundOf(project, point, path) }, near);
+  const figure = useRef(null);
+  const [trying, setTrying] = useState(false);
   const [drawn, setDrawn] = useState(null);
   const [long, setLong] = useState(false);
   const lost = Boolean(gone && src && replaced);
@@ -23,9 +25,21 @@ function Side({ project, topic, side, usable = null, near, isShown, onOpen, onRa
     else if (src && replaced) onSeen?.({ wrong: 'replaced' });
     else if (src && drawn === src) onSeen?.(sha256 ? { sha256 } : { wrong: 'failed' });
   }, [loaded, drawn]);
-  const again = <Button className="design-outline" variant="secondary" size="sm" onClick={() => tryImageAgain(project, topic, path)}>Try again</Button>;
+  // The button stays while the image is loaded again. Where it goes, the keyboard goes on at
+  // the image, or at the button that stands there now.
+  useEffect(() => {
+    if (!trying || !(problem || src)) return;
+    setTrying(false);
+    if (document.activeElement === document.body) figure.current.querySelector('[data-again], .design-image-open')?.focus();
+  }, [loaded]);
+  const tryAgain = () => {
+    if (trying) return;
+    setTrying(true);
+    tryImageAgain(project, point, path);
+  };
+  const again = <Button className="design-outline" variant="secondary" size="sm" data-again aria-disabled={trying || undefined} onClick={tryAgain}>Try again</Button>;
   return (
-    <figure className={`design-compare-side${isShown ? ' is-shown' : ''}`} data-side={gone ? 'design' : 'built'}>
+    <figure ref={figure} className={`design-compare-side${isShown ? ' is-shown' : ''}`} data-side={gone ? 'design' : 'built'}>
       <figcaption>{label}</figcaption>
       <div className="design-image-frame">
         {src && !lost ? (
@@ -38,7 +52,7 @@ function Side({ project, topic, side, usable = null, near, isShown, onOpen, onRa
             />
             <span className="design-compare-open"><Maximize2 size={14} aria-hidden="true" /></span>
           </button>
-        ) : <span className="design-image-note" role="status">{problem || lost ? <><strong>{file}</strong>{problem || gone}{problem && again}</> : 'Loading image…'}</span>}
+        ) : <span className="design-image-note" role="status">{problem || lost ? <><strong>{file}</strong>{problem || gone}</> : 'Loading image…'}{(problem || (trying && !src)) && again}</span>}
       </div>
       {long && !lost && !problem && <p className="design-image-hint">This is only the top. Open it to see the rest.</p>}
       {src && replaced && !gone && <p className="design-image-hint is-warn">The file was replaced since the agent sent it: this is not the screenshot that was reported.</p>}
@@ -50,12 +64,13 @@ function Side({ project, topic, side, usable = null, near, isShown, onOpen, onRa
 /**
  * One screenshot of what was built beside the image of the design it belongs to, and below
  * them what is different. Side by side where there is room, else one at a time in the same
- * place. `choice` is what was chosen for this image, null if nothing can be chosen. It stays
+ * place. `choice` is whether it was chosen, null if it cannot be: `{ chosen, moved }`, `moved`
+ * is the title of the image it was chosen for before the agent assigned it to this one. It stays
  * whatever happens to the screenshot meanwhile, so that nobody accepts without it unawares. The
  * screenshots of a deviation are loaded together (`wanted`, `onNear`), because all of them
  * have to be on screen before they can be taken.
  */
-function Compared({ project, deviation, shot, choice, disabled, wanted, onNear, onChoose }) {
+function Compared({ project, point, deviation, shot, choice, disabled, wanted, onNear, onChoose }) {
   const [ref, near] = useNear();
   useEffect(() => { if (near) onNear(); }, [near]);
   const [side, setSide] = useState(BUILT);
@@ -75,7 +90,7 @@ function Compared({ project, deviation, shot, choice, disabled, wanted, onNear, 
   const known = Object.values(ratios);
   const frame = known.length ? { '--ratio': Math.min(2.4, Math.max(0.55, Math.min(...known))) } : undefined;
   const show = index => (
-    <Side project={project} topic={topic} side={sides[index]} near={near || (index === BUILT && wanted)} usable={index === BUILT ? shot.usable : null} onSeen={index === BUILT ? now => sawImage(project, topic, path, now) : undefined} isShown={!of || side === index} onOpen={() => setLarge(index)} onRatio={ratio => setRatios(before => ({ ...before, [index]: ratio }))} />
+    <Side project={project} point={point} side={sides[index]} near={near || (index === BUILT && wanted)} usable={index === BUILT ? shot.usable : null} onSeen={index === BUILT ? now => sawImage(project, point, path, now) : undefined} isShown={!of || side === index} onOpen={() => setLarge(index)} onRatio={ratio => setRatios(before => ({ ...before, [index]: ratio }))} />
   );
   return (
     <section className="design-compare" ref={ref} aria-label={`Design and result: ${name}`} data-screenshot={path} style={frame}>
@@ -91,7 +106,7 @@ function Compared({ project, deviation, shot, choice, disabled, wanted, onNear, 
       {of && changed === false && places?.length === 0 && <p className="design-hint">Only decisions of the topic still show this image. They keep it, because they say what was agreed then. So the screenshot cannot take its place.</p>}
       {agent && deviation.agent && agent !== deviation.agent && <p className="design-hint" data-sent-by>Last sent by {agent}. The deviation was reported by {deviation.agent}.</p>}
       {choice !== null && (
-        <Checkbox checked={choice} disabled={disabled} onChange={event => onChoose(event.target.checked)} label="When you update the design, use this screenshot as its new image" />
+        <Checkbox checked={choice.chosen} disabled={disabled} onChange={event => onChoose(event.target.checked)} label={choice.moved === null ? 'When you update the design, use this screenshot as its new image' : `Chosen for “${choice.moved || 'Untitled'}”, which it does not belong to any more`} />
       )}
       {large !== null && (
         <ImageDialog
@@ -126,18 +141,23 @@ export default function Comparisons({ project, point, gone }) {
   const { chosen: images, opened } = useImages(project, point);
   const { deviation } = point;
   const shots = deviation.screenshots || [];
-  const chosen = new Set(images.map(({ path }) => path));
+  const choiceOf = ({ path, of, usable }) => {
+    const chosen = images.find(image => image.path === path);
+    if (!point.accept || gone || !(chosen || (of && (usable || opened.offered.includes(path))))) return null;
+    return { chosen: Boolean(chosen), moved: chosen?.moved ? chosen.title || '' : null };
+  };
   return shots.map(shot => (
     <Compared
       key={shot.path}
       project={project}
+      point={point}
       deviation={deviation}
       shot={shot}
-      choice={opened.boxes.includes(shot.path) && point.accept && !gone ? chosen.has(shot.path) : null}
+      choice={choiceOf(shot)}
       disabled={Boolean(sending)}
       wanted={wanted}
       onNear={() => setWanted(true)}
-      onChoose={wanted => chooseImage(project, point, shot.of, wanted ? shot.path : null)}
+      onChoose={wanted => chooseImage(project, point, shot, wanted)}
     />
   ));
 }

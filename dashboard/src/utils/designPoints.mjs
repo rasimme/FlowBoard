@@ -90,56 +90,75 @@ export function waitingSentence({ needs, assumed, left = 0 }) {
 const screenshotsOf = ({ deviation, accept }) => (accept ? deviation?.screenshots || [] : []).filter(({ of }) => of !== null);
 
 /**
- * T-543-23: what can be chosen for the images of the design, as it is when somebody opens a
- * deviation: `first` has for each image the screenshot that is chosen beforehand, the first the
- * agent sent for it, or null if that one cannot be taken; `boxes` are all that can. While it is
- * open, `before` is handed in: whatever happens to a screenshot, what was chosen stays, and no
- * other one takes its place by itself. Only what came since is added.
+ * T-543-23: the images of the design a deviation is about, as they are while somebody has it
+ * open. `first` has for each the screenshot that is chosen beforehand: the first the agent sent
+ * for it, or null if that one cannot be taken. That is settled once: only what comes later is
+ * added, and a screenshot that is known already is never chosen for another image by itself.
+ * `images` are title and places of each, `known` and `offered` the screenshots there were and
+ * those that could be taken.
  */
-export function openedImages(point, before = { first: {}, boxes: [] }) {
-  const first = { ...before.first };
-  const boxes = new Set(before.boxes);
-  for (const { of, path, usable } of screenshotsOf(point)) {
-    if (!Object.hasOwn(first, of)) first[of] = usable ? path : null;
-    if (usable) boxes.add(path);
+export function openedImages(point, { first = {}, images = {}, known = [], offered = [] } = {}) {
+  const now = { first: { ...first }, images: { ...images }, known: [...known], offered: [...offered] };
+  for (const { of, path, title, places, usable } of screenshotsOf(point)) {
+    if (!Object.hasOwn(first, of) && !Object.hasOwn(now.first, of)) now.first[of] = usable && !known.includes(path) ? path : null;
+    now.images[of] = { title, places: places || [title] };
+    if (!known.includes(path)) now.known.push(path);
+    if (usable && !offered.includes(path)) now.offered.push(path);
   }
-  return { first, boxes: [...boxes] };
+  return now;
 }
 
 /**
  * The screenshots that take the place of images of the design when a deviation is accepted,
- * `[{ of, path, title, places }]`. `choice` is what somebody chose, by the image of the
- * design: a screenshot, or null to keep that image. For every other image it is the one that
- * was chosen beforehand, see openedImages.
+ * `[{ of, path, title, places, usable, moved }]`. `choice` is what somebody chose, by the image
+ * of the design: a screenshot, or null to keep that image. For every other image it is `first`
+ * of openedImages. It is chosen until somebody chooses otherwise, whatever happens to it:
+ * `moved` says that the agent has assigned it to another image since, to `{ title }`.
  */
 export function chosenImages(point, choice = {}, opened = openedImages(point)) {
-  const wanted = { ...opened.first, ...choice };
-  return screenshotsOf(point).filter(({ of, path }) => wanted[of] === path && opened.boxes.includes(path))
-    .map(({ of, path, title, places, usable }) => ({ of, path, title, places: places || [title], usable }));
+  if (!point.accept) return [];
+  const shots = new Map((point.deviation.screenshots || []).map(shot => [shot.path, shot]));
+  return Object.entries({ ...opened.first, ...choice }).filter(([, path]) => shots.has(path)).map(([of, path]) => {
+    const shot = shots.get(path);
+    const stays = shot.of === of;
+    const { title = null, places = [] } = opened.images[of] || {};
+    return { of, path, title, places: stays ? places : [], usable: Boolean(stays && shot.usable), moved: stays ? null : { title: shot.of ? shot.title : null } };
+  });
 }
 
 const PLACES_NAMED = 5;
 const listed = names => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]);
 const quoted = title => `“${title || 'Untitled'}”`;
 
+/** Places by their titles, up to a number: those with the same title are different ones all the same. */
+function placesNamed(titles, name = quoted) {
+  const count = new Map();
+  for (const title of titles) count.set(name(title), (count.get(name(title)) || 0) + 1);
+  const first = [...count].slice(0, PLACES_NAMED);
+  const more = titles.length - first.reduce((sum, [, number]) => sum + number, 0);
+  const names = first.map(([one, number]) => (number > 1 ? `${one} (${number} places)` : one));
+  return listed(more ? [...names, countOf(more, 'more place')] : names);
+}
+
 /**
- * What becomes of the images of the design when this is accepted, or '' if none is concerned.
- * It names the places in the topic that change, up to a number, and the images that stay.
+ * What is said about the images when a deviation is accepted: `button` is what the button does,
+ * `kept` which images of the design stay, `taken` which places get a new one. The last two are
+ * empty if there is nothing to say.
  */
-export function imagesSentence(point, choice, opened) {
-  const concerned = new Map(screenshotsOf(point).map(({ of, title }) => [of, title]));
-  if (!concerned.size) return '';
+export function imagesSaid(point, choice, opened = openedImages(point)) {
   const chosen = chosenImages(point, choice, opened);
-  if (!chosen.length) return concerned.size === 1 ? 'Its image stays.' : 'Its images stay.';
-  const count = new Map(); // places with the same title are different ones all the same
-  for (const title of chosen.flatMap(image => (image.places.length ? image.places : [image.title]))) count.set(quoted(title), (count.get(quoted(title)) || 0) + 1);
-  const all = [...count.values()].reduce((sum, number) => sum + number, 0);
-  const names = [...count].slice(0, PLACES_NAMED).map(([name, number]) => (number > 1 ? `${name} (${number} places)` : name));
-  const more = all - [...count.values()].slice(0, PLACES_NAMED).reduce((sum, number) => sum + number, 0);
+  const shots = screenshotsOf(point).length;
+  const button = shots && !chosen.length ? `Update design without ${shots > 1 ? 'screenshots' : 'screenshot'}` : 'Update design';
+  const changed = chosen.flatMap(({ places, title }) => (places.length ? places : [title]));
+  // An image without a place in the topic is not there any more, so it does not stay either.
+  const staying = Object.keys(opened.images).filter(of => !chosen.some(image => image.of === of)).flatMap(of => opened.images[of].places);
+  const names = staying.length ? placesNamed(staying, title => `${changed.includes(title) ? 'another ' : ''}${quoted(title)}`) : '';
   const several = chosen.length > 1;
-  const kept = [...concerned].filter(([of]) => !chosen.some(image => image.of === of)).map(([, title]) => quoted(title));
-  return `${listed(more ? [...names, countOf(more, 'more place')] : names)} ${all > 1 ? 'get' : 'gets'} the ${several ? 'screenshots' : 'screenshot'} as ${all > 1 ? 'their' : 'its'} new ${several ? 'images' : 'image'}. Earlier versions keep the old ${several ? 'ones' : 'one'}.`
-    + (kept.length ? ` ${listed(kept)} ${kept.length > 1 ? 'keep their images' : 'keeps its image'}.` : '');
+  return {
+    button,
+    kept: names && `${names[0].toUpperCase()}${names.slice(1)} ${staying.length > 1 ? 'keep their images' : 'keeps its image'}.`,
+    taken: changed.length ? `${placesNamed(changed)} ${changed.length > 1 ? 'get' : 'gets'} the ${several ? 'screenshots' : 'screenshot'} as ${changed.length > 1 ? 'their' : 'its'} new ${several ? 'images' : 'image'}. Earlier versions keep the old ${several ? 'ones' : 'one'}.` : '',
+  };
 }
 
 /**
@@ -156,11 +175,14 @@ export function imagesProblem(chosen) {
     const names = chosen.filter(image => image.state === state).map(({ title, path }) => (title ? quoted(title) : path.split('/').pop()));
     return names.length ? [`${names.length > 1 ? 'The screenshots' : 'The screenshot'} of ${listed(names)} ${names.length > 1 ? many : one}.`] : [];
   });
+  const moved = chosen.filter(({ state }) => state === 'moved').map(({ title, path, moved: to }) => `The screenshot chosen for ${title ? quoted(title) : path.split('/').pop()} ${to.title ? `belongs to ${quoted(to.title)}` : 'does not belong to it any more'}${to.title ? ' now' : ''}.`);
+  if (moved.length) moved.push(`Take ${moved.length > 1 ? 'their marks' : 'its mark'} away, then choose again.`);
   if (said.length) {
     const again = chosen.some(({ state }) => ['failed', 'replaced'].includes(state));
     const one = chosen.filter(({ state }) => Object.hasOwn(wrong, state)).length === 1;
-    return [...said, `${again ? `Try again at the ${one ? 'image' : 'images'}, or take` : 'Take'} ${one ? 'its mark away to update the design without it' : 'their marks away to update the design without them'}.`];
+    return [...said, `${again ? 'Try again at “Built”, or take' : 'Take'} ${one ? 'its mark away to update the design without it' : 'their marks away to update the design without them'}.`, ...moved];
   }
+  if (moved.length) return moved;
   return chosen.some(({ state }) => state !== 'ready') ? ['The screenshots are still loading. You can update the design once you see them, or take their marks away.'] : [];
 }
 

@@ -5,8 +5,8 @@ import MarkdownPreview from '../MarkdownPreview.jsx';
 import Modal from '../Modal.jsx';
 import ScrollArea from '../ScrollArea.jsx';
 import Textarea from '../Textarea.jsx';
-import { answerId, answerNewText, answerOf, askAgain, closeAnswer, dropAnswer, isOutdated, leftAnswers, onAnswers, onReread, onSettled, openAnswer, openImages, sendAnswer, showAnswer, startOver, typeAnswer } from '../../utils/designAnswers.mjs';
-import { imagesProblem, imagesSentence, limitOf, reportedBy, topicsOf } from '../../utils/designPoints.mjs';
+import { answerId, answerNewText, answerOf, askAgain, closeAnswer, dropAnswer, isOutdated, leftAnswers, onAnswers, onReread, onSettled, openAnswer, openImages, sendAgain, sendAnswer, showAnswer, startOver, typeAnswer } from '../../utils/designAnswers.mjs';
+import { imagesProblem, imagesSaid, limitOf, reportedBy, topicsOf } from '../../utils/designPoints.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
 import { copyText } from '../../utils/clipboard.js';
 import { showToast } from '../../utils/toast.js';
@@ -81,13 +81,14 @@ export function PointForm({ project, point, open = null, gone = false }) {
   const { kind: chosen, text, open: unknown, sending, problem, images } = form;
   const waiting = Boolean(sending);
   const { chosen: screenshots, opened } = useImages(project, point);
-  const taken = imagesSentence(point, images, opened);
+  const said = imagesSaid(point, images, opened);
   const waits = imagesProblem(screenshots);
   const outdated = !gone && !waiting && isOutdated(form, point);
   const kind = FIELDS[chosen] ? chosen : open;
   const fieldId = useId();
   const fieldRef = useRef(null);
   const actionsRef = useRef(null);
+  const rootRef = useRef(null);
   const [wasOpened, setWasOpened] = useState(false);
   useEffect(() => showAnswer(id), [id]);
   useEffect(() => { if (wasOpened) fieldRef.current?.focus(); }, [wasOpened, kind]);
@@ -109,7 +110,12 @@ export function PointForm({ project, point, open = null, gone = false }) {
     setWasOpened(false);
     requestAnimationFrame(() => actionsRef.current?.querySelector('button')?.focus());
   };
-  const direct = next => sendAnswer(project, point, next);
+  // Exactly what the button said when it was pressed.
+  const direct = next => sendAnswer(project, point, next, next === 'accept' ? screenshots : []);
+  const again = () => {
+    rootRef.current.focus({ preventScroll: true }); // the notice with this button goes
+    sendAgain(project, point);
+  };
   const type = (words) => {
     if (kind !== chosen) openAnswer(project, point, kind);
     typeAnswer(project, point, words);
@@ -133,10 +139,10 @@ export function PointForm({ project, point, open = null, gone = false }) {
   const { label, send, about, hint } = FIELDS[kind] || {};
   const sendLabel = send || (working ? 'Send reason' : 'Reopen task');
   return (
-    <div className="design-point-form" data-point={point.key}>
+    <div ref={rootRef} tabIndex={-1} className="design-point-form" data-point={point.key}>
       {(!kind || what === 'deviation' || what === 'assumption') && !(open && kind === open) && (
         <div className="design-actions" ref={actionsRef}>
-          {what === 'deviation' && accept && <Button {...outline} disabled={outline.disabled || waits.length > 0} title="Enter what was built as a decision of this topic" onClick={() => direct('accept')}>{sending === 'accept' ? 'Saving…' : 'Update design'}</Button>}
+          {what === 'deviation' && accept && <Button {...outline} disabled={outline.disabled || waits.length > 0} title="Enter what was built as a decision of this topic" onClick={() => direct('accept')}>{sending === 'accept' ? 'Saving…' : said.button}</Button>}
           {what === 'deviation' && reopen && <Button {...outline} aria-expanded={kind === 'reopen'} onClick={() => choose('reopen')}>{working ? 'Keep design' : 'Keep design, reopen task'}</Button>}
           {what === 'assumption' && <Button {...outline} onClick={() => direct('confirm')}>{sending === 'confirm' ? 'Saving…' : 'Confirm'}</Button>}
           {what === 'assumption' && <Button {...outline} aria-expanded={kind === 'decide'} onClick={() => choose('decide')}>Decide differently</Button>}
@@ -144,9 +150,10 @@ export function PointForm({ project, point, open = null, gone = false }) {
         </div>
       )}
       {what === 'deviation' && accept && !gone && waits.length > 0 && <p className={waits.length > 1 ? 'design-image-hint is-warn' : 'design-hint'} role="status" data-waits>{waits.join(' ')}</p>}
+      {what === 'deviation' && !gone && said.kept && <p className="design-hint" data-kept>{said.kept}</p>}
       {what === 'deviation' && !gone && (
         <ul className="design-answers">
-          {accept && <li><strong>Update design</strong>: what the task built becomes a decision in the topic, the rest of its text stays as it is for now.{taken && ` ${taken}`}</li>}
+          {accept && <li><strong>Update design</strong>: what the task built becomes a decision in the topic, the rest of its text stays as it is for now.{said.taken && ` ${said.taken}`}</li>}
           {reopen && <li><strong>Keep design</strong>: {working ? 'whoever works on the task gets your reason.' : 'the task goes back to work with your reason.'}</li>}
         </ul>
       )}
@@ -156,7 +163,12 @@ export function PointForm({ project, point, open = null, gone = false }) {
         <Problem
           problem={problem}
           typed={Boolean(kind && text)}
-          action={unknown.length > 0 && <Button {...outline} title="Forget the earlier answer. Look at the decisions of the topic first" onClick={() => startOver(id)}>Start over</Button>}
+          action={unknown.length > 0 && (
+            <div className="design-actions">
+              {problem.type !== 'first' && <Button {...outline} title="Send the same answer once more. Nothing is entered twice" onClick={again}>Try again</Button>}
+              <Button {...outline} title="Forget the earlier answer. Look at the decisions of the topic first" onClick={() => startOver(id)}>Start over</Button>
+            </div>
+          )}
         />
       )}
       {outdated && <Problem problem={{ type: 'outdated' }} typed action={<Button {...outline} onClick={goOn}>Answer the new text</Button>} />}

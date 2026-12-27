@@ -29,38 +29,39 @@ export const answersChanged = () => changes;
 
 // T-543-23: only an image somebody has seen takes the place of one of the design.
 const opened = new Map(); // id -> what could be chosen when it was opened, see openedImages
-const onScreen = new Map(); // project, topic and path -> { sha256 } of what is on screen, or { wrong }
-const rounds = new Map(); // the same -> how often it was loaded again
+// Of a deviation and one of its images, because two of them can have the same file:
+const onScreen = new Map(); // -> { sha256 } of what is on screen, or { wrong }
+const rounds = new Map(); // -> how often it was loaded again
 const rereads = new Set();
-const imageId = (project, topic, path) => JSON.stringify([project, topic, path]);
+const imageId = (project, point, path) => JSON.stringify([answerId(project, point), path]);
 
 /** A screenshot is on screen now: `{ sha256 }`, or cannot be taken: `{ wrong }`, `failed` or `replaced`. */
-export function sawImage(project, topic, path, now) {
-  onScreen.set(imageId(project, topic, path), now);
+export function sawImage(project, point, path, now) {
+  onScreen.set(imageId(project, point, path), now);
   notify();
 }
-export const roundOf = (project, topic, path) => rounds.get(imageId(project, topic, path)) || 0;
+export const roundOf = (project, point, path) => rounds.get(imageId(project, point, path)) || 0;
 /** Load an image again: until it is there, nobody has seen it. */
-function loadAgain(project, topic, path) {
-  const id = imageId(project, topic, path);
+function loadAgain(project, point, path) {
+  const id = imageId(project, point, path);
   onScreen.delete(id);
   rounds.set(id, (rounds.get(id) || 0) + 1);
 }
 /** Somebody wants to see an image again: what FlowBoard says about it is read again too. */
-export function tryImageAgain(project, topic, path) {
-  loadAgain(project, topic, path);
+export function tryImageAgain(project, point, path) {
+  loadAgain(project, point, path);
   notify();
-  rereads.forEach(listener => listener(project, topic));
+  rereads.forEach(listener => listener(project, point.topic));
 }
 /** Hears `(project, topic)` when a topic has to be read again, though nothing was settled. */
 export function onReread(listener) {
   rereads.add(listener);
   return () => rereads.delete(listener);
 }
-/** Somebody opens a deviation: nothing from the last time counts but what they chose. */
+/** Somebody opens a deviation: nothing from the last time counts but what they chose, or sent. */
 export function openImages(project, point) {
   opened.delete(answerId(project, point));
-  for (const { path } of point.deviation.screenshots || []) onScreen.delete(imageId(project, point.topic, path));
+  for (const { path } of point.deviation.screenshots || []) onScreen.delete(imageId(project, point, path));
 }
 /**
  * The images of a deviation as they are now: `chosen` as chosenImages has it, each with its
@@ -71,9 +72,10 @@ export function imagesOf(project, point) {
   const now = openedImages(point, opened.get(id));
   opened.set(id, now);
   const chosen = chosenImages(point, answerOf(id).images, now).map((image) => {
-    const { sha256, wrong } = onScreen.get(imageId(project, point.topic, image.path)) || {};
+    const { sha256, wrong } = onScreen.get(imageId(project, point, image.path)) || {};
     let state = wrong || (sha256 && image.usable ? 'ready' : 'loading');
-    if (!image.usable && !image.places.length) state = 'no-place';
+    if (image.moved) state = 'moved';
+    else if (!image.usable && !image.places.length) state = 'no-place';
     return { ...image, sha256, state };
   });
   return { chosen, opened: now };
@@ -144,10 +146,12 @@ export const isOutdated = ({ text, basis }, point) => Boolean(text.trim() && bas
 export const answerNewText = (project, point) => change(answerId(project, point), { basis: point.basis, problem: doubt(answerOf(answerId(project, point)).open) });
 /** Close the field and forget what was typed there. What was sent stays open. */
 export const closeAnswer = id => change(id, { ...NOTHING, open: answerOf(id).open, images: answerOf(id).images, problem: doubt(answerOf(id).open) });
-/** `path` takes the place of the image `of` when the deviation is accepted; null: that image stays. */
-export const chooseImage = (project, point, of, path) => {
-  const { images } = answerOf(answerId(project, point));
-  change(answerId(project, point), { images: { ...images, [of]: path } }, aboutOf(point));
+/** Shall the screenshot `shot` take the place of its image when the deviation is accepted? */
+export const chooseImage = (project, point, { of, path }, wanted) => {
+  const { chosen } = imagesOf(project, point);
+  // Also where it was chosen for the image it belonged to before.
+  const images = { ...answerOf(answerId(project, point)).images, ...Object.fromEntries(chosen.filter(image => image.path === path).map(image => [image.of, null])) };
+  change(answerId(project, point), { images: wanted ? { ...images, [of]: path } : images }, aboutOf(point));
 };
 /** Forget everything, also the requests nobody knows the outcome of. */
 export const dropAnswer = id => change(id, NOTHING);
@@ -245,7 +249,7 @@ async function send(project, point, request, { ask = false } = {}) {
   else if (!shown.get(id)) showToast(`${SAID[problem.type] || NOT_SAVED}, for ${where}: ${about.point}`, 'warn');
   // One of the files is another one now: that is what has to be on screen.
   if (body?.code === 'SCREENSHOT_NOT_USABLE') {
-    for (const { path } of request.images || []) loadAgain(project, point.topic, path);
+    for (const { path } of request.images || []) loadAgain(project, point, path);
     notify();
   }
   if (said.type === 'changed' || ['NOT_ENTERED', 'SCREENSHOT_NOT_USABLE'].includes(body?.code) || GONE.has(body?.code)) refresh();
@@ -254,20 +258,28 @@ async function send(project, point, request, { ask = false } = {}) {
 
 /**
  * Settle a point: `kind` as in the API. The text comes from the form. Nothing is sent
- * while another request about the same point is on its way.
+ * while another request about the same point is on its way. `images` are the chosen ones an
+ * acceptance showed when it was asked for, see imagesOf: exactly those are sent.
  */
-export async function sendAnswer(project, point, kind) {
+export async function sendAnswer(project, point, kind, images = []) {
   const form = answerOf(answerId(project, point));
   const { text: typed, open, sending } = form;
   if (WITH_TEXT.has(kind) && isOutdated(form, point)) return;
   const text = WITH_TEXT.has(kind) ? typed.trim() : undefined;
   if (sending || text === '') return;
   // Never without one that is chosen: it is taken, or somebody takes its mark away first.
-  const images = kind === 'accept' ? imagesOf(project, point).chosen : [];
   if (images.some(({ state }) => state !== 'ready')) return;
   const chosen = images.map(({ of, path, sha256 }) => ({ of, path, sha256 }));
+  // What was sent was chosen by somebody, whatever becomes of the request.
+  if (kind === 'accept') change(answerId(project, point), { images: { ...imagesOf(project, point).opened.first, ...form.images } }, aboutOf(point));
   await send(project, point, open.find(request => request.kind === kind && request.text === text && inOrderAsSeen(request.images) === inOrderAsSeen(chosen))
     || { kind, target: point.target, text, expectedRevision: point.revision ?? undefined, ...(chosen.length ? { images: chosen } : {}) });
+}
+
+/** Send the last request nobody knows the outcome of once more: that very one, whatever was changed since. */
+export async function sendAgain(project, point) {
+  const { open, sending } = answerOf(answerId(project, point));
+  if (!sending && open.length) await send(project, point, open.at(-1));
 }
 
 /**

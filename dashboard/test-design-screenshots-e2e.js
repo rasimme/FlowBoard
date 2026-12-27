@@ -137,19 +137,19 @@ function helpers(d, s) {
     dialogs: count => page.waitForFunction((selector, wanted) => document.querySelectorAll(selector).length === wanted, WAIT, DIALOG, count),
     /** Accept, once every screenshot that is chosen is on screen. */
     update: async (where) => {
-      const button = text => [...document.querySelectorAll(text)].find(node => node.textContent === 'Update design');
+      const button = text => [...document.querySelectorAll(text)].find(node => node.textContent.startsWith('Update design'));
       await page.waitForFunction(`(${button})(${JSON.stringify(`${where} button`)})?.disabled === false`, WAIT);
       await d.click(`${where} button`, 'Update design');
     },
     choices: where => page.$$eval(`${where} .design-compare input`, nodes => nodes.map(node => node.checked)),
-    /** The next answer waits: `{ body, go, lose }`. `unseen`: from now on the page does not look for changes. */
+    /** The next answer waits: `{ body, go, drop, lose }`. `unseen`: from now on the page does not look for changes. */
     hold: ({ unseen = false } = {}) => new Promise((resolve) => {
       const looks = request => unseen && d.isSnapshot(request);
       d.answer = (request, url) => {
         if (!url.endsWith('/answers') || !isPost(request)) return looks(request);
         d.answer = unseen ? looks : null;
         const body = bodyOf(request);
-        resolve({ body, go: () => request.continue(), lose: async () => { await s.ok('POST', url.replace('/api', ''), body); await request.abort(); } });
+        resolve({ body, go: () => request.continue(), drop: () => request.abort(), lose: async () => { await s.ok('POST', url.replace('/api', ''), body); await request.abort(); } });
         return true;
       };
     }),
@@ -284,7 +284,8 @@ async function comparing(d, view, s, h, phone) {
     await h.topic();
     await page.$eval(COMPARE, node => node.scrollIntoView());
     await d.click(`${PANEL} .design-compare label`, 'use this screenshot');
-    await d.has(`${PANEL} .design-answers`, 'Its image stays.');
+    await d.has(`${PANEL} button`, 'Update design without screenshot');
+    await d.has(`${PANEL} [data-kept]`, '“List” keeps its image.');
     const held = h.hold();
     await h.update(PANEL);
     const { body, go } = await held;
@@ -398,7 +399,7 @@ async function doubting(d, view, s, h) {
       return true;
     });
     await d.has(`${DIALOG} [role="status"]`, 'The screenshots are still loading.');
-    const disabled = () => page.$$eval(`${DIALOG} button`, nodes => nodes.find(node => node.textContent === 'Update design').disabled);
+    const disabled = () => page.$$eval(`${DIALOG} button`, nodes => nodes.find(node => node.textContent.startsWith('Update design')).disabled);
     assert.equal(await disabled(), true);
     await d.click(`${DIALOG} .design-compare label`, 'use this screenshot');
     assert.equal(await disabled(), false);
@@ -412,7 +413,7 @@ async function doubting(d, view, s, h) {
   });
   // T-543-23, second look: nobody accepts without an image that was chosen unless they say so.
   const wants = file => request => decodeURIComponent(d.prefix ? request.postData() || '' : request.url()).includes(file) && !request.url().endsWith('/answers');
-  const isLocked = where => page.$$eval(`${where} button`, nodes => nodes.find(node => node.textContent === 'Update design').disabled);
+  const isLocked = where => page.$$eval(`${where} button`, nodes => nodes.find(node => node.textContent.startsWith('Update design')).disabled);
   const waits = async (text) => {
     await d.has(`${DIALOG} [data-waits]`, text);
     assert.equal(await isLocked(DIALOG), true, 'nothing can be saved by accident');
@@ -423,8 +424,8 @@ async function doubting(d, view, s, h) {
     await d.frames();
     assert.deepEqual([s.text(), (await s.topic()).deviations.length], [before, 1]);
   };
-  const cannotBeShown = 'The screenshot of “List” cannot be shown. Try again at the image, or take its mark away to update the design without it.';
-  const wasReplaced = 'The screenshot of “List” was replaced since the agent sent it. Try again at the image, or take its mark away to update the design without it.';
+  const cannotBeShown = 'The screenshot of “List” cannot be shown. Try again at “Built”, or take its mark away to update the design without it.';
+  const wasReplaced = 'The screenshot of “List” was replaced since the agent sent it. Try again at “Built”, or take its mark away to update the design without it.';
   for (const phone of [false, true]) {
     await step(`${view}, ${phone ? 375 : 1280} pixels: a chosen screenshot that does not load stays chosen and locks the update, until it is there`, async () => {
       await s.fresh(page);
@@ -459,7 +460,8 @@ async function doubting(d, view, s, h) {
     await waits(cannotBeShown);
     await d.click(`${DIALOG} .design-compare label`, 'use this screenshot');
     assert.deepEqual(await h.choices(DIALOG), [false]);
-    await d.has(`${DIALOG} .design-answers`, 'Its image stays.');
+    await d.has(`${DIALOG} button`, 'Update design without screenshot');
+    await d.has(`${DIALOG} [data-kept]`, '“List” keeps its image.');
     assert.equal(await page.$(`${DIALOG} [data-waits]`), null);
     await d.click(`${DIALOG} .design-compare label`, 'use this screenshot');
     await waits(cannotBeShown);
@@ -511,22 +513,17 @@ async function doubting(d, view, s, h) {
       return [...canvas.getImageData(5, 5, 1, 1).data].slice(0, 3).join();
     }), '1,2,3', 'what is there now');
     await nothingSaved(LOANS);
-    // Opened again it is not chosen any more, and it is said that the image stays.
+    // It was sent, so it is somebody's choice: opened again it is still chosen, and locked.
     d.answer = null;
     await page.keyboard.press('Escape');
     await h.dialogs(0);
     await d.look();
     await d.click('.design-waiting', 'built something');
-    await page.waitForSelector(`${DIALOG} .design-note`, WAIT);
-    await d.has(`${DIALOG} .design-answers`, 'Its image stays.');
-    assert.deepEqual([await h.choices(DIALOG), await page.$(`${DIALOG} [data-waits]`)], [[], null]);
-    await d.has(`${DIALOG} [data-side="built"] button`, 'Try again');
-    // The file it stood for is back: it can be chosen, and is not by itself.
+    await waits(wasReplaced);
+    assert.deepEqual(await h.choices(DIALOG), [true]);
+    // The file it stood for is back.
     fs.writeFileSync(path.join(s.design, list.path), original);
     await d.click(`${DIALOG} [data-side="built"] button`, 'Try again');
-    await page.waitForSelector(`${DIALOG} .design-compare input`, WAIT);
-    assert.deepEqual(await h.choices(DIALOG), [false]);
-    await d.click(`${DIALOG} .design-compare label`, 'use this screenshot');
     await h.update(DIALOG);
     await h.dialogs(0);
     assert.ok(s.text().includes(`](${list.path})`));
@@ -559,6 +556,233 @@ async function doubting(d, view, s, h) {
     assert.ok(s.text().includes(`](${other.path})`));
     d.answer = null;
   });
+  // T-543-23, last look: the button says what it does, and a choice is somebody's until they change it.
+  const reopened = async () => {
+    await page.keyboard.press('Escape');
+    await h.dialogs(0);
+    await d.look();
+    await d.click('.design-waiting', 'built something');
+    await page.waitForSelector(`${DIALOG} .design-compare`, WAIT);
+    await h.still();
+  };
+  const replace = shot => fs.writeFileSync(path.join(s.design, shot.path), png({ width: 640, height: 400, color: [1, 2, 3] }));
+  const toggle = index => page.evaluate((selector, at) => document.querySelectorAll(`${selector} .design-compare input`)[at].click(), DIALOG, index);
+  const button = () => page.$$eval(`${DIALOG} button`, nodes => nodes.find(node => node.textContent.startsWith('Update design')).textContent);
+  const kept = () => page.$eval(DIALOG, node => node.querySelector('[data-kept]')?.textContent ?? null);
+  for (const phone of [false, true]) {
+    const at = `${view}, ${phone ? 375 : 1280} pixels`;
+    const size = () => h.size(phone);
+    await step(`${at}: the button says what it does: with the screenshots, or without, and which images stay`, async () => {
+      await s.fresh(page);
+      await size();
+      const [list, onPhone] = await s.pairs();
+      await s.deviate([list, onPhone]);
+      await h.dialog();
+      assert.deepEqual([await button(), await kept()], ['Update design', null]);
+      await toggle(1);
+      assert.deepEqual([await button(), await kept()], ['Update design', '“On a phone” keeps its image.']);
+      await toggle(0);
+      assert.deepEqual([await button(), await kept()], ['Update design without screenshots', '“List” and “On a phone” keep their images.']);
+      const places = await page.evaluate((selector) => {
+        const row = document.querySelector(`${selector} .design-point-form .design-actions`).getBoundingClientRect();
+        return document.querySelector(`${selector} [data-kept]`).getBoundingClientRect().top - row.bottom;
+      }, DIALOG);
+      assert.ok(places >= 0 && places < 40, 'right at the button');
+      await d.fits(DIALOG);
+      await h.readable(DIALOG);
+      const held = h.hold();
+      await h.update(DIALOG);
+      const { body, go } = await held;
+      assert.equal(body.images, undefined);
+      await go();
+      await h.dialogs(0);
+      // One that cannot be taken from the start.
+      await s.fresh(page);
+      const [other] = await s.pairs();
+      await s.deviate([other]);
+      replace(other);
+      await h.dialog();
+      assert.deepEqual([await button(), await kept()], ['Update design without screenshot', '“List” keeps its image.']);
+      assert.deepEqual(await h.choices(DIALOG), []);
+      await d.has(`${DIALOG} [data-side="built"] button`, 'Try again');
+      fs.writeFileSync(path.join(s.design, other.path), png({ width: 640, height: 400, color: [30, 90, 200] }));
+      await d.click(`${DIALOG} [data-side="built"] button`, 'Try again');
+      await page.waitForSelector(`${DIALOG} .design-compare input`, WAIT);
+      assert.deepEqual(await h.choices(DIALOG), [false], 'it can be chosen again, and is not by itself');
+    });
+    await step(`${at}: what somebody chose is still chosen after closing, also if its file was replaced: the update is locked`, async () => {
+      await s.fresh(page);
+      await size();
+      const [list, other] = await s.pairs();
+      await s.deviate([list, { ...other, of: LIST }]);
+      await h.dialog();
+      await toggle(1);
+      replace(other);
+      await reopened();
+      await waits(wasReplaced);
+      assert.deepEqual(await h.choices(DIALOG), [false, true]);
+      await nothingSaved(LOANS);
+    });
+    await step(`${at}: after a lost answer, closing and a replaced file, “Try again” sends the same request and nothing is saved without the image`, async () => {
+      await s.fresh(page);
+      await size();
+      const [list] = await s.pairs();
+      await s.deviate([list]);
+      await h.dialog();
+      const held = h.hold();
+      await h.update(DIALOG);
+      const { body, drop } = await held;
+      await drop();
+      await d.has(`${DIALOG} [role="alert"]`, 'Nobody knows yet whether this was saved');
+      replace(list);
+      await reopened();
+      await waits(wasReplaced);
+      assert.deepEqual(await h.choices(DIALOG), [true]);
+      const again = h.hold();
+      await d.click(`${DIALOG} [role="alert"] button`, 'Try again');
+      const next = await again;
+      assert.deepEqual(next.body, body, 'that very request');
+      await next.go();
+      await d.has(`${DIALOG} [role="alert"]`, 'Nothing was saved');
+      await waits(wasReplaced);
+      await nothingSaved(LOANS);
+      await d.fits(DIALOG);
+    });
+    await step(`${at}: refused because the file was replaced, it is still locked after closing and opening`, async () => {
+      await s.fresh(page);
+      await size();
+      const [list] = await s.pairs();
+      await s.deviate([list]);
+      await h.dialog();
+      await h.images(DIALOG, 2);
+      const held = h.hold();
+      replace(list);
+      await h.update(DIALOG);
+      await (await held).go();
+      await waits(wasReplaced);
+      await reopened();
+      await waits(wasReplaced);
+      await nothingSaved(LOANS);
+    });
+    await step(`${at}: a chosen screenshot the agent assigns to another image locks the update, until somebody chooses again`, async () => {
+      await s.fresh(page);
+      await size();
+      const [list] = await s.pairs();
+      const { id } = await s.deviate([list]);
+      await h.dialog();
+      await h.images(DIALOG, 2);
+      await s.ok('POST', `${s.tasks}/${id}/deviation/screenshots`, { agent: 'worker', screenshots: [{ path: list.path, of: PHONE_IMAGE }] });
+      await d.look();
+      await waits('The screenshot chosen for “List” belongs to “On a phone” now. Take its mark away, then choose again.');
+      await d.has(`${DIALOG} .design-compare label`, 'Chosen for “List”, which it does not belong to any more');
+      await nothingSaved(LOANS);
+      await d.fits(DIALOG);
+      await toggle(0);
+      assert.deepEqual([await h.choices(DIALOG), await button()], [[false], 'Update design without screenshot']);
+      await toggle(0);
+      await d.has(`${DIALOG} .design-compare label`, 'use this screenshot');
+      assert.deepEqual([await button(), await kept()], ['Update design', '“List” keeps its image.']);
+      await h.update(DIALOG);
+      await h.dialogs(0);
+      assert.ok(s.text().includes(`](${LIST})`) && !s.text().includes(`](${PHONE_IMAGE})`) && s.text().includes(`](${list.path})`));
+    });
+    await step(`${at}: assigned to an image that has a chosen screenshot already, it is not lost without a word either`, async () => {
+      await s.fresh(page);
+      await size();
+      const [list, onPhone] = await s.pairs();
+      const { id } = await s.deviate([list, onPhone]);
+      await h.dialog();
+      await s.ok('POST', `${s.tasks}/${id}/deviation/screenshots`, { agent: 'worker', screenshots: [{ path: list.path, of: PHONE_IMAGE }] });
+      await d.look();
+      await waits('The screenshot chosen for “List” belongs to “On a phone” now.');
+      await toggle(0);
+      assert.deepEqual([await h.choices(DIALOG), await button(), await kept()], [[false, true], 'Update design', '“List” keeps its image.']);
+    });
+    await step(`${at}: the keyboard stays at “Try again” while an image loads, and goes on at the image`, async () => {
+      await s.fresh(page);
+      await size();
+      const [list] = await s.pairs();
+      await s.deviate([list]);
+      const isWanted = wants(list.path);
+      await h.dialog('built something', request => isWanted(request) && (request.abort(), true));
+      await waits(cannotBeShown);
+      const focus = () => page.evaluate(() => [document.activeElement.textContent, document.activeElement.className.includes('design-image-open')]);
+      let waiting = [];
+      const stall = (request) => isWanted(request) && Boolean(waiting.push(request));
+      const retry = async () => {
+        waiting = [];
+        d.answer = stall;
+        await page.keyboard.press('Enter');
+        await d.has(`${DIALOG} [data-side="built"] .design-image-note`, 'Loading image');
+        for (let i = 0; i < 200 && !waiting.length; i++) await new Promise(resolve => setTimeout(resolve, 20));
+        assert.deepEqual(await focus(), ['Try again', false], 'while it loads');
+      };
+      await page.focus(`${DIALOG} [data-side="built"] .design-image-note button`);
+      await retry();
+      for (const request of waiting) await request.abort();
+      await waits(cannotBeShown);
+      assert.deepEqual(await focus(), ['Try again', false], 'in vain');
+      await retry();
+      d.answer = null;
+      for (const request of waiting) await request.continue();
+      await h.images(DIALOG, 2);
+      await d.frames();
+      assert.deepEqual(await focus(), ['', true]);
+    });
+    await step(`${at}: the reason names the side where “Try again” is, also while the other one is shown`, async () => {
+      await s.fresh(page);
+      await size();
+      const [list] = await s.pairs();
+      await s.deviate([list]);
+      await h.dialog();
+      await h.images(DIALOG, 2);
+      if (phone) await d.click(`${DIALOG} .design-sides button`, 'Design, version');
+      replace(list);
+      await d.look();
+      await waits('Try again at “Built”');
+      if (phone) await d.click(`${DIALOG} .design-sides button`, 'Built');
+      assert.ok(await page.$eval(`${DIALOG} [data-side="built"] [data-again]`, node => node.getBoundingClientRect().width > 0));
+    });
+    await step(`${at}: of images that stay only those with a place are named, and another one with the same name as another`, async () => {
+      await s.fresh(page);
+      await size();
+      const twice = LOANS.replace('### On a phone', '### List');
+      s.write(twice);
+      const [list, onPhone] = await s.pairs();
+      await s.deviate([list, onPhone]);
+      await h.dialog();
+      await toggle(1);
+      assert.equal(await kept(), 'Another “List” keeps its image.');
+      await d.has(`${DIALOG} .design-answers`, '“List” gets the screenshot as its new image.');
+      s.write(twice.slice(0, twice.lastIndexOf('### List')) + twice.slice(twice.indexOf('## Open questions')));
+      await reopened();
+      await d.has(`${DIALOG} .design-compare`, 'it does not show this image any more');
+      assert.deepEqual([await button(), await kept()], ['Update design', null]);
+    });
+    await step(`${at}: the same screenshot in another deviation does not lock the first one`, async () => {
+      await s.fresh(page);
+      await size();
+      const [list] = await s.pairs();
+      const { question } = await s.deviate([list]);
+      await h.topic();
+      const first = `[data-point="deviation:${question}"]`;
+      await page.$eval(COMPARE, node => node.scrollIntoView());
+      await h.images(PANEL, 2);
+      const free = () => page.$$eval(`${first} button`, nodes => nodes.find(node => node.textContent.startsWith('Update design')).disabled === false);
+      await page.waitForFunction(selector => [...document.querySelectorAll(selector)].find(node => node.textContent.startsWith('Update design')).disabled === false, WAIT, `${first} button`);
+      const isWanted = wants(list.path);
+      const waiting = [];
+      d.answer = request => isWanted(request) && Boolean(waiting.push(request));
+      await s.deviate([list], 'Print the list');
+      await d.look();
+      await page.waitForFunction(selector => document.querySelectorAll(selector).length === 2, WAIT, PANEL);
+      await d.frames();
+      assert.equal(await free(), true);
+      d.answer = null;
+      for (const request of waiting) await request.continue();
+    });
+  }
+  await h.size(false);
   await step(`${view}: a design image that was replaced outside FlowBoard is not shown as the one of its version, neither small nor large`, async () => {
     await s.fresh(page);
     const [list] = await s.pairs();
