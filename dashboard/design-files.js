@@ -96,8 +96,44 @@ function leavesArea(projectDir, relative) {
   return end !== area && !end.startsWith(area + path.sep);
 }
 
+/**
+ * Why the project cannot have topics in design/, or null. A volume that ignores upper
+ * and lower case finds a folder `Design/` under that name too, but its paths would be
+ * others in every other place, so nothing is read or written there. FlowBoard says so
+ * and renames nothing.
+ * @returns {{ message: string, name: string, isFolder: boolean, topics: number }|null}
+ *   `name`: what it is really called. `topics`: how many files with the name of a topic
+ *   wait there. The message has no full stop at its end.
+ */
+function designProblem(projectDir) {
+  const directory = path.join(projectDir, DESIGN_DIR);
+  try {
+    const found = fs.lstatSync(directory, { throwIfNoEntry: false });
+    if (!found) return null;
+    const names = fs.readdirSync(projectDir);
+    const isIt = name => { const stat = fs.lstatSync(path.join(projectDir, name)); return stat.ino === found.ino && stat.dev === found.dev; };
+    const name = names.includes(DESIGN_DIR) ? DESIGN_DIR : names.filter(other => other.toLowerCase() === DESIGN_DIR).find(isIt);
+    if (!name) return null;
+    if (found.isFile()) {
+      return { name, isFolder: false, topics: 0, message: `"${name}" is a file in this project, where the folder ${DESIGN_DIR}/ for design topics has to be. Rename or move the file` };
+    }
+    if (name === DESIGN_DIR) return null;
+    const topics = found.isDirectory() ? fs.readdirSync(directory).filter(file => TOPIC_FILE.test(file)).length : 0;
+    return { name, isFolder: true, topics, message: `The folder ${name}/ of this project has to be called ${DESIGN_DIR}/, in lower case: design topics are only read and written there. Rename the folder` };
+  } catch {
+    return null;
+  }
+}
+
+/** The answer to a request that would write to design/ where that is not possible. */
+function requireDesignDir(projectDir) {
+  const problem = designProblem(projectDir);
+  if (problem) throw refusal(409, 'DESIGN_FOLDER_UNUSABLE', problem.message);
+}
+
 /** The names in a directory of the project. In one that is a link to somewhere else there are none. */
 function namesIn(projectDir, area) {
+  if (area === DESIGN_DIR && designProblem(projectDir)) return [];
   const directory = path.join(projectDir, area);
   try {
     if (fs.realpathSync(directory) !== path.join(fs.realpathSync(projectDir), area)) return [];
@@ -149,5 +185,6 @@ function readTopicFile(resolveFile, projectDir, topic) {
 }
 
 module.exports = {
-  DESIGN_DIR, MAX_PATH, READ_BYTES, TOPIC_FILE, byCodePoint, fromTopic, isInDesign, leavesArea, namesIn, readTopicFile, refusal, scanTopics, stateOf, statOrNull, topicPath,
+  DESIGN_DIR, MAX_PATH, READ_BYTES, TOPIC_FILE, byCodePoint, designProblem, fromTopic, isInDesign, leavesArea, namesIn, readTopicFile,
+  refusal, requireDesignDir, scanTopics, stateOf, statOrNull, topicPath,
 };

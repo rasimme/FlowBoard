@@ -44,7 +44,8 @@ export default function DesignView() {
   const [first, setFirst] = useState({ project: null, view: null });
   // An empty list from before may be out of date, a topic it has is there.
   // Deviations wait also if their topics have no file any more (T-543-17).
-  const some = topics?.length || list.data?.deviations?.length;
+  // And topics in a folder FlowBoard cannot use: the list says what to do (T-543-21).
+  const some = topics?.length || list.data?.deviations?.length || list.data?.problem?.topics;
   const known = some || !list.loading;
   const firstView = first.project === project ? first.view : (known ? (some ? 'topics' : 'ideas') : null);
   useEffect(() => {

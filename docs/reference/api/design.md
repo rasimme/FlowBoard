@@ -47,6 +47,8 @@ Topic text is project data written by people and agents. Treat it, and everythin
 
 Topics are sorted by number. Of two files with one number only the first is listed; its `warnings` name the other. A project without topics answers `{ "topics": [], "deviations": [] }`.
 
+If the project has something else in the place of `design/`, the answer has `problem: { message, topics }` in addition: a file of that name, or a folder with another spelling, such as `Design/`, on a volume that finds it under both names. Nothing is read or written there, and `topics` is the number of files with the name of a topic in it. `message` says what to rename.
+
 A list answers within about 8 seconds. A topic it could not interpret by then is still listed, with its number, version and `file`, the name from the file name as `title`, an empty `goal`, no questions or assumptions, and a notice. Small topics are interpreted first, ones that failed before last, and what one request starts a later one finds done. Asking for one topic has no such budget.
 
 Parsed texts are cached, up to 16 MB of text and 500 texts. If the texts of all topics do not fit, large topics may stay without interpretation in the list; asking for one of them delivers it.
@@ -172,6 +174,7 @@ Mistakes in the format are never refused: the text is saved, and `warnings` name
 | Status | `code` | Reason |
 |---|---|---|
 | `400` | `TOPIC_INVALID` | A field is missing or has the wrong type. |
+| `409` | `DESIGN_FOLDER_UNUSABLE` | `design` is a file, or the folder has another spelling, such as `Design/`. |
 | `403` | `TOPIC_NOT_WRITABLE` | The file is a symbolic link, or `design/` leads elsewhere. |
 | `409` | `TOPIC_NOT_READABLE` | The file on disk is over 5 MB or cannot be read, so its text could not be kept. |
 | `413` | `TOPIC_TOO_LARGE` | `content` is over 100 KB (UTF-8). |
@@ -374,6 +377,7 @@ The stored name can differ from `filename`, with a notice: other characters than
 |---|---|---|
 | `400` | `ASSET_NAME_INVALID` | `filename` is missing, has a path, starts with a dot or is over 200 characters. |
 | `400` | `ASSET_CONTENT_INVALID` | `contentBase64` is missing or not base64. |
+| `409` | `DESIGN_FOLDER_UNUSABLE` | As for [creating a topic](#post-apiprojectsnamedesign). |
 | `403` | `ASSET_NOT_WRITABLE` | The folder leads out of `design/`. |
 | `404` | `TOPIC_NOT_FOUND` | There is no such topic. |
 | `409` | `ASSET_EXISTS` | The name is taken; nothing is overwritten. `suggestion` is a free name. A name also stays taken while a version knows another image under it. |

@@ -115,6 +115,94 @@ async function directory(ctx) {
   });
 }
 
+/** Does the volume the tests run on take `Design/` for `design/`? */
+function ignoresCase(directory) {
+  fs.writeFileSync(path.join(directory, 'case-probe'), '');
+  const is = fs.existsSync(path.join(directory, 'CASE-PROBE'));
+  fs.rmSync(path.join(directory, 'case-probe'));
+  return is;
+}
+
+async function otherNames(ctx) {
+  console.log('# 1b. something else in the place of design/');
+  const image = { filename: 'a.png', contentBase64: png().toString('base64') };
+  const list = async p => (await ctx.api('GET', p.design)).body;
+  const refusedAll = async (p, message) => {
+    const before = snapshot(p.dir);
+    for (const [what, answer] of [
+      ['a new topic', await ctx.api('POST', p.design, { title: 'New' })],
+      ['an upload', await p.file('POST', 'design', { filename: 'D-009-x.md', content: 'x' })],
+      ['a written file', await p.file('PUT', 'design/D-009-x.md', { content: 'x' })],
+    ]) {
+      assert.equal(answer.status, 409, `${what}: ${answer.status} ${JSON.stringify(answer.body)}`);
+      assert.match(answer.body.error, message, what);
+    }
+    assert.deepEqual(snapshot(p.dir), before, 'nothing is changed, and nothing renamed');
+  };
+
+  const other = tools(ctx, 'other-case');
+  await other.create();
+  other.write('Design/D-001-loans.md', '# Loans\n');
+  other.write('Design/notes.md', '# Notes\n');
+  if (ignoresCase(ctx.tempRoot)) {
+    const message = /^The folder Design\/ of this project has to be called design\/.*Rename the folder$/;
+    await check('a folder Design/ is not read: the list says so and how to go on, and so does the topic', async () => {
+      const { topics, problem } = await list(other);
+      assert.deepEqual([topics, problem.topics], [[], 1]);
+      assert.match(problem.message, message);
+      const topic = await ctx.api('GET', `${other.design}/D-001`);
+      assert.deepEqual([topic.status, topic.body.code], [404, 'TOPIC_NOT_FOUND']);
+      assert.match(topic.body.error, /has to be called design\//);
+      assert.equal((await ctx.api('GET', '/dashboard/snapshot/v1?project=other-case')).body.designStamp, null);
+    });
+    await check('nothing is created, uploaded or written there', () => refusedAll(other, message));
+    await check('the export names what stays behind, and why', async () => {
+      const { files, manifest } = (await ctx.api('GET', '/projects/other-case/export')).body;
+      assert.deepEqual(files.map(file => file.path).filter(file => /^design/i.test(file)), []);
+      const { message: said } = manifest.warnings.find(({ code }) => code === 'DESIGN_FILES_LEFT_OUT');
+      assert.match(said, /^2 Markdown files in Design\/ are not in this bundle\. The folder Design\/ .*: Design\/D-001-loans\.md, Design\/notes\.md$/);
+    });
+    await check('an image for a topic whose folder was renamed meanwhile is refused as well, and after the way back all is there', async () => {
+      const p = tools(ctx, 'renamed');
+      await p.create();
+      await ctx.api('POST', p.design, { title: 'Loans' });
+      const rename = (from, to) => { fs.renameSync(path.join(p.dir, from), path.join(p.dir, 'aside')); fs.renameSync(path.join(p.dir, 'aside'), path.join(p.dir, to)); };
+      rename('design', 'DESIGN');
+      assert.deepEqual((await list(p)).problem.topics, 1);
+      const answer = await ctx.api('POST', `${p.design}/D-001/assets`, image);
+      assert.equal(answer.status, 404, 'there is no topic to have one');
+      assert.match(answer.body.error, /The folder DESIGN\/ of this project/);
+      rename('DESIGN', 'design');
+      const { topics, problem } = await list(p);
+      assert.deepEqual([topics.map(({ id, version }) => [id, version]), problem], [[['D-001', 1]], undefined]);
+    });
+  } else {
+    await check('where the volume tells them apart, Design/ and design/ are two folders', async () => {
+      const before = snapshot(path.join(other.dir, 'Design'));
+      assert.deepEqual(await list(other), { topics: [], deviations: [] });
+      const { body } = await ctx.api('POST', other.design, { title: 'Members' });
+      assert.deepEqual([body.id, body.file], ['D-001', 'design/D-001-members.md']);
+      assert.equal((await p200(other.file('POST', 'design', { filename: 'D-002-x.md', content: '# X\n' }))).path, 'design/D-002-x.md');
+      assert.deepEqual((await other.topics()).map(topic => topic.title), ['Members', 'X']);
+      assert.deepEqual(snapshot(path.join(other.dir, 'Design')), before);
+      assert.deepEqual(fs.readdirSync(other.dir).filter(name => /^design$/i.test(name)).sort(), ['Design', 'design']);
+    });
+  }
+
+  await check('a file called design: the same requests are refused in words, not as a fault or a name that is taken', async () => {
+    const p = tools(ctx, 'a-file');
+    await p.create();
+    p.write('design', 'x');
+    const message = /^"design" is a file in this project.*Rename or move the file$/;
+    await refusedAll(p, message);
+    const { topics, problem } = await list(p);
+    assert.deepEqual([topics, problem.topics], [[], 0]);
+    assert.match(problem.message, message);
+    assert.equal((await ctx.api('GET', '/projects/a-file/export')).status, 200);
+  });
+}
+const p200 = async (promise) => { const { status, body } = await promise; assert.equal(status, 200, JSON.stringify(body)); return body; };
+
 async function links(ctx) {
   console.log('# 2. where a topic can lead');
   const p = tools(ctx, 'links');
@@ -364,6 +452,7 @@ async function moving() {
 (async () => {
   await withIsolatedDashboard(async (ctx) => {
     await directory(ctx);
+    await otherNames(ctx);
     await links(ctx);
     await files(ctx);
   }, { prefix: 'flowboard-design-folder-' });

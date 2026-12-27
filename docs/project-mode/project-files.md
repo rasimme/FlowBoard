@@ -116,7 +116,7 @@ Agents can read and write project files through the API instead of the shell:
 | `PUT` | `/api/projects/:name/files/<path>` | Write a file. Body: `{ content, expectedVersion }`. |
 | `DELETE` | `/api/projects/:name/files/<path>` | Delete a file. |
 | `POST` | `/api/projects/:name/files/context` | Upload a file into `context/`. Body: `{ filename, content }` — `.md` only, **409** on duplicate. |
-| `POST` | `/api/projects/:name/files/design` | The same for the file of a design topic, into `design/`. |
+| `POST` | `/api/projects/:name/files/design` | The same for the file of a design topic, into `design/`. **409** too if the folder has another spelling, such as `Design/`. |
 
 **Write boundary:** `PUT`/`DELETE` only succeed under `context/`, `design/` and `specs/`. Writing anywhere else (e.g. `PROJECT.md`) returns **403** — those files are owned by their conventions, not edited ad hoc. The boundary is checked on the resolved path: a path with `.`/`..` or empty segments (also percent-encoded), a backslash, or a symlink that leaves the area is refused with **403** as well. And **spec files are still never written by hand**: create and change them through `/api/projects/:name/specs/:taskId` (see Spec Index below), not through the file `PUT`. The one exception is a file that route refuses as not the task's own (**409** `SPEC_NOT_OWN`): it is a shared document, so change it with the file `PUT`.
 
