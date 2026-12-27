@@ -252,9 +252,12 @@ export default function CanvasView() {
 
   // Overview quick action "New Note" — consume the navigation intent (T-356). Only once the
   // notes of this project are there: `loading` is still false when the view has just opened, and
-  // a list that arrives after the new note would take its place (T-543-32).
+  // a list that arrives after the new note would take its place (T-543-32). Whoever goes to
+  // another project meanwhile gets no note there.
   useEffect(() => {
-    if (navIntent.pendingNewNote && viewedProject && canvas.loadedFor === viewedProject) {
+    if (!navIntent.pendingNewNote || !viewedProject) return;
+    if (navIntent.pendingNewNote !== viewedProject) clearPendingNewNote();
+    else if (canvas.loadedFor === viewedProject) {
       clearPendingNewNote();
       onAddNote();
     }

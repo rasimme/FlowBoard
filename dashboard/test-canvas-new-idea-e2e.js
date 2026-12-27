@@ -32,7 +32,7 @@ async function step(message, fn) {
   }
 }
 
-async function walk(browser, view, { base, prefix, project, api, errors }) {
+async function walk(browser, view, { base, prefix, project, other, api, errors }) {
   const page = await browser.newPage();
   page.on('pageerror', error => errors.push(`${view}: ${error.message}`));
   await page.setViewport(WIDE);
@@ -42,7 +42,7 @@ async function walk(browser, view, { base, prefix, project, api, errors }) {
   await page.setRequestInterception(true);
   page.on('request', (request) => {
     const url = d.pathOf(request);
-    if (url.endsWith(`/${project}/canvas/notes`)) created += 1;
+    if (url.endsWith('/canvas/notes')) created += 1;
     if (!d.answer?.(request, url)) request.continue().catch(() => {});
   });
   const shown = count => page.waitForFunction((selector, wanted) => document.querySelectorAll(selector).length === wanted, WAIT, NOTE, count);
@@ -83,6 +83,19 @@ async function walk(browser, view, { base, prefix, project, api, errors }) {
     await d.frames();
     assert.deepEqual([created, (await saved()).notes.length], [2, 3]);
   });
+  await step(`${view}: who goes to another project meanwhile gets no note there, and none later`, async () => {
+    const list = await newIdea();
+    await d.project(other);
+    await shown(1);
+    d.reply(list, 200, { notes: [], connections: [] });
+    await d.frames();
+    assert.deepEqual([created, (await saved()).notes.length, (await api('GET', `/projects/${other}/canvas`)).body.notes.length], [2, 3, 1]);
+    await d.tab('overview');
+    await d.tab('ideas');
+    await shown(1);
+    await d.frames();
+    assert.equal((await api('GET', `/projects/${other}/canvas`)).body.notes.length, 1, 'also not when its ideas are opened again');
+  });
   await page.close();
 }
 
@@ -92,18 +105,18 @@ async function main() {
   fs.mkdirSync(projects);
   try {
     const result = await withDashboard(async ({ api, page, base }) => {
-      for (const name of ['garden', 'workshop']) {
+      for (const name of ['garden', 'workshop', 'attic']) {
         assert.equal((await api('POST', '/projects', { name })).status, 201);
         assert.equal((await api('PUT', `/projects/${name}/overview`, { version: 1, layout: 'grid', widgets: [{ id: 'q', type: 'quick-links', grid: { x: 0, y: 0, w: 4, h: 2 } }] })).status, 200);
         await api('POST', `/projects/${name}/canvas/notes`, { text: 'A loose idea', x: 80, y: 60, color: 'blue' });
       }
       const errors = [];
-      await walk(page.browser(), 'dashboard', { base, prefix: '', project: 'garden', api, errors });
+      await walk(page.browser(), 'dashboard', { base, prefix: '', project: 'garden', other: 'attic', api, errors });
       const dir = bundleDir(r);
       if (dir) {
         const host = await pageHost(dir, base);
         try {
-          await walk(page.browser(), 'Control UI page', { base: `http://127.0.0.1:${host.address().port}`, prefix: 'p.', project: 'workshop', api, errors });
+          await walk(page.browser(), 'Control UI page', { base: `http://127.0.0.1:${host.address().port}`, prefix: 'p.', project: 'workshop', other: 'attic', api, errors });
         } finally {
           await close(host);
         }

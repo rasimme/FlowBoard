@@ -502,6 +502,7 @@ export function ProjectGoalsWidget({ widget, editing, onRemove }) {
 /* ---------- quick-links ---------- */
 export function QuickLinksWidget({ widget, editing, onRemove }) {
   const goTab = useGoTab();
+  const { state } = useAppState();
   const { requestNewTask, requestNewNote, requestNewFile } = useNavigation();
   return (
     <OvWidget title={widget?.title || 'Quick Actions'}>
@@ -511,7 +512,7 @@ export function QuickLinksWidget({ widget, editing, onRemove }) {
           <Plus size={15} /><span>New Task</span><span className="sub">Kanban</span>
         </button>
         <button type="button" className="ov-link" title="Create an idea note on the Ideas canvas"
-          onClick={() => { requestNewNote(); goTab('ideas'); }}>
+          onClick={() => { requestNewNote(state?.viewedProject); goTab('ideas'); }}>
           <Lightbulb size={15} /><span>New Idea</span><span className="sub">Ideas canvas</span>
         </button>
         <button type="button" className="ov-link" title="Create a markdown file in context/"

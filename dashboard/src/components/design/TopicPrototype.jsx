@@ -11,7 +11,7 @@ import { useNear } from './TopicImage.jsx';
 
 const REPLACED = 'Replaced outside FlowBoard: this is not the prototype first seen under this name. A new state needs a new file name.';
 const NO_PREVIEW = 'This prototype has no preview image yet.';
-const WHERE = 'It works in a current Microsoft Edge, Chrome or Opera, not in Firefox or Safari.';
+const WHERE = 'It works in a current Microsoft Edge, Chrome or Opera on a computer, not in Firefox or Safari and not on an iPhone.';
 
 const Badge = () => <span className="design-prototype-badge"><MousePointerClick size={12} aria-hidden="true" />Prototype</span>;
 
@@ -114,7 +114,7 @@ function Run({ project, topic, prototype }) {
   const [view, setView] = useState(() => (window.matchMedia('(max-width: 900px)').matches ? 'phone' : 'desktop'));
   if (INSTEAD[phase] || phase === 'failed') {
     // What to pass on when it should have worked: which check failed, and in which browser.
-    const details = INSTEAD[phase] ? ` (${reason || 'no-answer'}, ${browserName()})` : '';
+    const details = INSTEAD[phase] ? ` (${reason || (phase === 'silent' ? 'no-answer' : 'no-proof')}, ${browserName()})` : '';
     return <Preview project={project} topic={topic} preview={preview} name={name}>{INSTEAD[phase] ? INSTEAD[phase] + details : `The prototype cannot be loaded: ${error}`}</Preview>;
   }
   const size = space && fit(view, space);

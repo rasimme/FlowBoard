@@ -79,6 +79,7 @@ for (const file of [...files, ...fs.readdirSync(path.join(__dirname, 'test-suppo
   if (file === own || file === 'test-support/browser-harness.js') continue;
   const text = fs.readFileSync(path.join(__dirname, file), 'utf8');
   assert.ok(!/Microsoft Edge\.app|executablePath: (?!BROWSER\b)/.test(text), `${file} has to take BROWSER from browser-harness.js`);
+  assert.ok(!/test-support\/(?:browser-harness|prototype-browser)/.test(text) || file.startsWith('test-support/') || usesBrowser(file), `${file} names the browser harness, but not as require('./test-support/….js'): test:browser would not run it`);
   assert.ok(!text.includes('puppeteer') || file.startsWith('test-support/') || usesBrowser(file), `${file} uses Puppeteer, but test:browser does not run it`);
 }
 console.log('  ok - every test is in `npm test`, and finds the browser in one place');

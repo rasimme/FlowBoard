@@ -26,7 +26,7 @@ export function NavigationProvider({ children }) {
     scrollToNote: null,
     scrollToColumn: null,
     pendingNewTask: false,
-    pendingNewNote: false,
+    pendingNewNote: null, // the project it was asked for in: the note waits for its canvas (T-543-32)
     pendingNewFile: false,
   });
 
@@ -39,14 +39,14 @@ export function NavigationProvider({ children }) {
     goToNote: (id) => set({ scrollToNote: id }),
     goToColumn: (col) => set({ scrollToColumn: col }),
     requestNewTask: () => set({ pendingNewTask: true }),
-    requestNewNote: () => set({ pendingNewNote: true }),
+    requestNewNote: (project) => set({ pendingNewNote: project || null }),
     requestNewFile: () => set({ pendingNewFile: true }),
     // clearers (consumer calls once it has acted)
     clearScrollToTask: () => set({ scrollToTask: null }),
     clearScrollToNote: () => set({ scrollToNote: null }),
     clearScrollToColumn: () => set({ scrollToColumn: null }),
     clearPendingNewTask: () => set({ pendingNewTask: false }),
-    clearPendingNewNote: () => set({ pendingNewNote: false }),
+    clearPendingNewNote: () => set({ pendingNewNote: null }),
     clearPendingNewFile: () => set({ pendingNewFile: false }),
   }), [intent, set]);
 

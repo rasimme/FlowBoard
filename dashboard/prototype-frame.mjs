@@ -107,7 +107,10 @@ const SCRIPT = `(() => {
       const peer = new RTCPeerConnection();
       peer.createDataChannel('proof');
       peer.createOffer().then(offer => peer.setLocalDescription(offer)).catch(() => {});
-    } catch { resolve(false); }
+    } catch {
+      if (reason === 'no-report') reason = 'no-webrtc'; // it is there, but switched off
+      resolve(false);
+    }
   });
 
   addEventListener('message', ({ source, data }) => {

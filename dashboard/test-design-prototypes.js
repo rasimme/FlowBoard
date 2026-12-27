@@ -178,7 +178,7 @@ async function framePage() {
     assert.doesNotMatch(sources, /userAgent/i, 'the browser is not guessed by its name');
     // Its name is shown, and only in the notice that nothing runs: nothing else asks for it.
     const asked = sources.split('\n').filter(line => /browserName/.test(line) && !/^import /.test(line)).map(line => line.trim());
-    assert.deepEqual(asked, ["const details = INSTEAD[phase] ? ` (${reason || 'no-answer'}, ${browserName()})` : '';"]);
+    assert.deepEqual(asked, ["const details = INSTEAD[phase] ? ` (${reason || (phase === 'silent' ? 'no-answer' : 'no-proof')}, ${browserName()})` : '';"]);
   });
   await check('inside OpenClaw the plugin serves the same page, only to the Control UI', async () => {
     const source = fs.readFileSync(path.join(__dirname, '../openclaw/feature-entry.js'), 'utf8');

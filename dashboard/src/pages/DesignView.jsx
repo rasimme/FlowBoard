@@ -57,7 +57,7 @@ export default function DesignView() {
   // A new note or a note that was searched for is shown by the canvas.
   const { pendingNewNote, scrollToNote } = intent;
   useLayoutEffect(() => {
-    if (pendingNewNote || scrollToNote) openDesign({ view: 'ideas' });
+    if ((pendingNewNote && pendingNewNote === project) || scrollToNote) openDesign({ view: 'ideas' });
   }, [pendingNewNote, scrollToNote, project, openDesign]);
 
   const canvas = useDesignData(project && view === 'topics' && !topicId ? `/api/projects/${project}/canvas` : null);

@@ -49,7 +49,7 @@ of a task would leave no room for the task.
    seconds, there is no prototype. The browser is not guessed by its name, and no setting
    switches this off.
 3. **Without the proof the HTML is not even loaded.** The preview image is
-   shown, and that the prototype works in a current Edge, Chrome or Opera. Measured on
+   shown, and that the prototype works in a current Edge, Chrome or Opera on a computer. Measured on
    macOS, Edge 159, Chrome 159 and Opera 142 give the proof and Firefox 162 does not. No WebKit
    browser does today, so no iPhone. The notice names what was missing, which decides nothing.
 4. **No address runs the HTML.** It comes as base64 in a JSON answer behind the same
@@ -143,6 +143,10 @@ sandbox. A hostile prototype can put what was typed into it in the address.
 - Not tested: dragging with a real mouse, an iPhone (only WebKit on macOS), the Telegram apps, Android, Windows, other
   versions of these browsers, and OpenClaw behind HTTPS, a proxy or a base path. Without
   the proof none of them runs a prototype.
+- In Chrome and Opera only the proof was measured. The hostile prototype and the gestures
+  were tested in Edge alone.
+- On one computer neither Edge nor Opera ran a prototype, and the cause is not known yet. The
+  notice names what was missing since then.
 
 ## Alternatives considered
 - **`srcdoc` or `blob:` directly in the page.** Rejected: they inherit the policy of the
