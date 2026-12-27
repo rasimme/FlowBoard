@@ -177,6 +177,7 @@ async function sending() {
         [[{ path: good, note: 'x' }], /does not say with `of`/, 1],
         [[{ path: good, of: LIST }], /has no note/, 1],
         [[{ path: good, of: LIST, note: 'x'.repeat(900) }], /was shortened after 500 characters/, 1],
+        [[{ path: good, of: LIST, note: 'x' }, { path: good, of: PAGE, note: 'x' }], /named more than once counts as it was named last/, 1],
         [[{ of: LIST }, null, 7], /Screenshot 1 was not used: it needs a path/, 0],
         ['assets/D-001/good.png', /screenshots must be a list/, 0],
         [Array.from({ length: 25 }, () => ({ path: good, of: LIST, note: 'x' })), /Only the first 20 of 25/, 1],

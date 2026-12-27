@@ -141,7 +141,10 @@ function createDesignScreenshots({ projectsDir, reader, versions, images, limits
       return answer({ path: file, of, note, sha: found.sha });
     }));
     for (const { said } of looked) warnings.push(...said);
-    return { screenshots: merged([], looked.map(({ screenshot }) => screenshot).filter(Boolean)), warnings, hasImages };
+    const usable = looked.map(({ screenshot }) => screenshot).filter(Boolean);
+    const screenshots = merged([], usable);
+    if (screenshots.length < usable.length) warnings.push('A screenshot that was named more than once counts as it was named last: upload one file for each image of the design.');
+    return { screenshots, warnings, hasImages };
   }
 
   /**

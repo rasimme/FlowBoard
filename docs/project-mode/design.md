@@ -92,4 +92,4 @@ Today nobody can.
 Recommended: Members.
 ```
 
-Section names are fixed and English, all optional. Every third-level heading is an element and occurs once. `- label: [Name](#element)` relates it to another one, `D-001#element` across topics: one link per item, nothing after it. Images the same way, not as `![…](…)`, with paths relative to `design/`. More: FlowBoard's `docs/reference/design-topics.md`.
+Section names are fixed, English and optional. Every third-level heading is an element and occurs once. `- label: [Name](#element)` relates it to another one, `D-001#element` across topics: one link per item, nothing after it. Images the same way, not as `![…](…)`, with paths relative to `design/`. More: FlowBoard's `docs/reference/design-topics.md`.
