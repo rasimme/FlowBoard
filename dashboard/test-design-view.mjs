@@ -26,7 +26,7 @@ const check = (name, fn) => {
 
 const read = (text) => {
   const parsed = parseTopic(text)
-  const { elements } = resolveTopic(parsed, { id: 'D-002', elementIdsOf: () => new Set(['member']), file: path => ({ state: 'ok', path }), topicAt: () => null })
+  const { elements } = resolveTopic(parsed, { id: 'D-002', elementsOf: () => new Map([['member', { references: [] }]]), file: path => ({ state: 'ok', path }), topicAt: () => null })
   return { ...parsed, elements }
 }
 

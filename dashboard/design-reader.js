@@ -299,8 +299,6 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
       return { id: topic.id, title: topic.name, goal: '', file: topic.file, revision: state.revision || null, version, versionAt, interpreted: false, openQuestions: [], assumptions: [], warnings: notices.strings(), images: [] };
     };
     if (loaded.late) return late();
-    // Copies: the parsed text is shared by every request for the same content.
-    const copies = list => (list || []).map(item => ({ ...item }));
     const result = {
       id: topic.id,
       title: loaded.parsed?.title || topic.name,
@@ -313,17 +311,17 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
       interpreted: Boolean(loaded.parsed),
       elements: [],
       sections: (loaded.parsed?.sections || []).map(({ id, title, text, listed }) => ({ id, title, text, listed })),
-      openQuestions: copies(loaded.parsed?.openQuestions),
-      assumptions: copies(loaded.parsed?.assumptions),
+      openQuestions: [],
+      assumptions: [],
       warnings: [],
       images: [],
     };
     if (loaded.parsed) shownBy.set(result, imagesShownIn(loaded.parsed));
 
     if (loaded.parsed) {
-      // Element ids of the topics that are linked, read before resolving.
+      // Elements of the topics that are linked, read before resolving.
       const linked = new Map();
-      const wanted = new Set(loaded.parsed.elements.flatMap(element => element.relations.map(r => r.topic)));
+      const wanted = new Set([...loaded.parsed.elements, ...loaded.parsed.assumptions].flatMap(({ relations }) => relations.map(r => r.topic)));
       for (const id of wanted) {
         const other = id && id !== topic.id ? topics.get(id) : null;
         if (!other) continue;
@@ -334,7 +332,7 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
             notices: noticeList(), name: other.fileName, deadline, file: path.join(projectDir, other.file),
           });
           if (found.late) return late();
-          shared.set(id, found.parsed ? new Set(found.parsed.elements.map(element => element.id)) : null);
+          shared.set(id, found.parsed ? new Map(found.parsed.elements.map(element => [element.id, element])) : null);
         }
         linked.set(id, shared.get(id));
       }
@@ -344,11 +342,12 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
       await lookUpFiles(loaded.parsed, file);
       const resolved = resolveTopic(loaded.parsed, {
         id: topic.id,
-        elementIdsOf: id => linked.get(id),
+        elementsOf: id => linked.get(id),
         file,
         topicAt: target => (target.length <= MAX_PATH && topicFiles.get(fromTopic(target))) || null,
       });
-      result.elements = resolved.elements;
+      // Copies: the parsed text is shared by every request for the same content.
+      for (const part of ['elements', 'openQuestions', 'assumptions']) result[part] = resolved[part];
       notices.merge(resolved.notices.export());
       const checked = await lookAtImages(scanned, topic.id, state, loaded.parsed, file, imageBudget);
       result.images = checked.images;
