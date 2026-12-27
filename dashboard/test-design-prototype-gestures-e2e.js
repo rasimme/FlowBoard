@@ -9,8 +9,8 @@
  * - Dragging: nothing can be dropped beside a prototype. A control run without that shows
  *   that the address would be called.
  *   Dropped on an error page inside the prototype it is called too, and FlowBoard cannot
- *   change that. The browser refuses this for a real drag, which these tests cannot make:
- *   see ADR-0052.
+ *   change that. By its source code the browser refuses this for a real drag, which these
+ *   tests cannot make and nobody has checked with a mouse: see ADR-0052.
  * - Alt: a known gap, which FlowBoard cannot close and warns of.
  *   Known gaps are noted here and never a failure: if the browser closes one, a note says
  *   what to change.

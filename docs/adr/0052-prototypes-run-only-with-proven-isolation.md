@@ -104,6 +104,7 @@ sandbox. A hostile prototype can put what was typed into it in the address.
   do it without somebody holding the key. **There is no way to close this in FlowBoard. The
   operator accepted the click with Alt as a remaining risk (2026-12-27)**, with the notice
   beside the prototype. Alt and Enter was found after that and is the same way out.
+  **The operator has not decided on it yet.**
 - **Dragging something out of it** onto the tab bar, the address bar, another window or
   another program, or, in Telegram, onto the page around FlowBoard, can open the address.
   This was not measured and has to be expected. Beside the prototype, in FlowBoard and in the

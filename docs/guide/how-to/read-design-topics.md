@@ -74,7 +74,7 @@ A prototype is an HTML file you can click through. Select its image, or **Open p
 **Click normally, without holding a key, and enter nothing confidential.** It is only a draft, also if it looks like FlowBoard, so never enter a password in it. Some things the browser does for you, and there a prototype made to harm can send what you typed to somebody else:
 
 - a click with ⌥ (Alt) held down, or ⌥ and Enter: at once, and FlowBoard cannot prevent it,
-- dragging something out of it onto the tab bar, the address bar or another program. Beside the prototype, in FlowBoard itself, nothing can be dropped,
+- dragging something out of it onto the tab bar, the address bar, another window or another program, or in Telegram onto the page around FlowBoard. Beside the prototype, in FlowBoard itself, nothing can be dropped,
 - reloading a tab with an error that a link in it opened. Close such a tab instead.
 
 A click with Cmd, Ctrl, Shift or the middle button can also open a page of the prototype in a tab of its own. Nothing there says that it is a prototype, and it can look like a sign-in. Close it.

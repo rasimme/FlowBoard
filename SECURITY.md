@@ -402,14 +402,14 @@ of its choice:
 
 A click with Cmd, Ctrl, Shift or the middle button can also open **a page the prototype made
 itself, in a tab of its own and without any mark**. It has no origin, no storage and no
-connection, but it can look like a sign-in.
+connection, except for a click with Alt in it, but it can look like a sign-in.
 
 So click normally, without holding a key, and enter nothing confidential, least of all a
 password. Open prototypes only from sources whose authors you would trust with what you type.
 
 It can also bring the page to a standstill until it is reloaded, look like FlowBoard,
 overwrite the clipboard after a click into it, and have text read aloud by an online voice of
-Microsoft, which gets that text. It gets no access to FlowBoard, its data or the Gateway. The
+Microsoft, which can get that text. It gets no access to FlowBoard, its data or the Gateway. The
 ADR has the whole list, and what was not tested.
 
 ## Installer transparency
