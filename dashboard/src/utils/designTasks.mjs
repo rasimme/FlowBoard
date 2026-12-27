@@ -116,6 +116,38 @@ export function checkSentence(check, current) {
   };
 }
 
+/** The version the result of a task belongs to: the one it holds, or a later one it was found to match. */
+export const comparedFrom = ({ design, designCheck: check }) => Math.max(design.version || 0, (check?.result === 'matches' && check.version) || 0) || null;
+
+/**
+ * The one thing to know about the design of a task (T-543-29), the most urgent first, or null:
+ * `{ kind, tone, text, action }`. `current` is the version the topic has now, null while
+ * that is not known; `waits` whether a deviation of this task waits for an answer, null where
+ * that is not known. `gone`: the file is not there, `kept` its last version. `failed`: the topic
+ * could not be read, `read` that an earlier answer is there. `lostPart` is a part the task is
+ * about and the topic does not have.
+ */
+export function designNotice(task, { current = null, waits = false, gone = false, kept = null, failed = false, read = true, lostPart = null } = {}) {
+  const { design, designCheck: check } = task;
+  if (gone) return { kind: 'gone', tone: 'warn', text: 'Design file is missing', action: kept ? 'Last version' : null };
+  if (failed && !read) return { kind: 'failed', tone: 'warn', text: 'Design cannot be loaded', action: 'Try again' };
+  const deviates = check?.result === 'deviates';
+  if (waits || (deviates && waits === null)) return { kind: 'deviates', tone: 'warn', text: 'Built differently', action: 'Compare' };
+  if (failed) return { kind: 'failed', tone: 'warn', text: 'Design may be out of date', action: 'Try again' };
+  // Accepting it makes a new version, which is no news to this task.
+  if (deviates) return { kind: 'settled', tone: 'none', text: 'Built differently, already decided', action: null };
+  const matches = check?.result === 'matches';
+  if (design.pinned && isEarlier({ version: comparedFrom(task) }, current)) return { kind: 'changed', tone: 'warn', text: 'Design changed since start', action: 'See changes' };
+  if (lostPart) return { kind: 'part', tone: 'warn', text: `“${lostPart}” is no longer in the design`, action: null };
+  if (matches) {
+    // Only a match with the version there is now looks good.
+    return current && check.version === current
+      ? { kind: 'matches', tone: 'ok', text: 'Matches the design', action: null }
+      : { kind: 'matched', tone: 'none', text: 'Matched the design when it was checked', action: null };
+  }
+  return check ? { kind: 'unchecked', tone: 'open', text: 'Not checked against the design', action: null } : null;
+}
+
 /**
  * The version a topic can be compared with on its page: the one that was checked
  * last, if the text is another one by now. A report that nothing was compared is

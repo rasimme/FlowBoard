@@ -668,12 +668,13 @@ export function DashboardProvider({ children }) {
     return (await viewProject(project, patch)) !== null;
   }, [dispatch, staysIn, viewProject]);
 
-  // Open a topic from anywhere: at an element, or at the top.
-  const showTopic = useCallback((project, topic, element = null) => {
+  // Open a topic from anywhere: at an element, or at the top. `kept`: if its file is gone,
+  // the last version at once (T-543-29).
+  const showTopic = useCallback((project, topic, element = null, { kept = false } = {}) => {
     const shown = topicOnScreen(window.appState);
     if (shown) leaveScroll(`${shown.project}/${shown.topic}`);
     restoreScroll(`${project}/${topic}`, 0);
-    return showIn(project, { design: { project, view: 'topics', topic, element, jump: Boolean(element) }, currentTab: 'ideas' });
+    return showIn(project, { design: { project, view: 'topics', topic, element, jump: Boolean(element), ...(kept && { kept }) }, currentTab: 'ideas' });
   }, [showIn]);
 
   /** A view of design topics is on screen, until the returned function is called. */

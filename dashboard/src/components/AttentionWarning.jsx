@@ -1,5 +1,5 @@
 import { AlertTriangle, X } from 'lucide-react';
-import { getStuckIndicator, hasStuckAction } from '../utils/workState.js';
+import { getStuckIndicator, hasStuckAction, saysMoreThanState } from '../utils/workState.js';
 
 /**
  * AttentionWarning — T-452-8. The single, merged attention banner in the
@@ -34,6 +34,11 @@ import { getStuckIndicator, hasStuckAction } from '../utils/workState.js';
  * client-only dismiss operation" — that guarantee is what this banner now
  * inherits, in the one place it renders.
  *
+ * T-543-29: only with a reason that does not stand above it already. A task that
+ * is waiting or blocked says so in its chip, and repeating that is no reason; of
+ * such an indicator only the time of the next check is left, in one quiet line,
+ * because nothing else in the header has it.
+ *
  * Props:
  *   task      — the task object (passed straight to getStuckIndicator)
  *   project   — authoritative project context for the exact action route;
@@ -59,6 +64,9 @@ export default function AttentionWarning({ task, project = null, onDismiss, busy
 
   const detectedAt = displayTime(indicator.detectedAt);
   const checkAgainAt = displayTime(indicator.checkAgainAt);
+  if (!saysMoreThanState(indicator)) {
+    return checkAgainAt && <div className="mt-1.5 text-[11px] text-muted" data-check-again="true">Check again at {checkAgainAt}</div>;
+  }
   const canDismiss = hasStuckAction(indicator, 'clear');
 
   function handleDismiss(e) {

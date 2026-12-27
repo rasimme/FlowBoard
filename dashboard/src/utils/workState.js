@@ -239,6 +239,14 @@ export function getStuckIndicator(task, project = null) {
   };
 }
 
+/**
+ * T-543-29: does the indicator say something the panel does not show anyway? That a task is
+ * waiting or blocked stands in its chip, with what it waits for or what blocks it below.
+ */
+export function saysMoreThanState(indicator) {
+  return isRecord(indicator) && indicator.reason !== 'waiting' && indicator.reason !== 'blocked';
+}
+
 export function hasStuckAction(indicator, action) {
   if (!isRecord(indicator) || !action) return false;
   return Array.isArray(indicator.actions)

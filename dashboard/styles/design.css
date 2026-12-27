@@ -4,7 +4,7 @@
 /* Text beside other text is read here, not only glanced at: the shared --muted is
    too faint for that. Not for the canvas, which looks as before. */
 .design-bar, .design-status, .design-crumbs, .design-scroll, .design-image-large, .design-image-hint, .design-sides,
-.design-task, .design-changes, .design-picker, .design-new, .design-discuss, .design-points {
+.design-task, .design-menu, .design-changes, .design-picker, .design-new, .design-discuss, .design-points {
   --muted: color-mix(in srgb, var(--text) 78%, var(--bg));
 }
 
@@ -339,33 +339,51 @@
 .design-tasks button:hover .design-task-title { color: var(--text-strong); }
 .design-tasks code, .design-choices code { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 11.5px; color: var(--muted); }
 .design-task-status { grid-column: 2 / -1; font-size: 12px; color: var(--muted); }
-.design-view .is-warn:is(span), .design-task .is-warn { color: var(--warn); }
+.design-view .is-warn:is(span) { color: var(--warn); }
 
 /* --- In the panel of a task --- */
-.design-task { display: grid; gap: 8px; padding: 16px; border-bottom: 1px solid var(--border); font-size: 13px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
+.design-task { border-bottom: 1px solid var(--border); font-size: 13px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
+.design-task.is-empty { display: grid; gap: 8px; grid-template-columns: auto auto minmax(0, 1fr); align-items: baseline; padding: 10px 16px; }
 .design-task.is-empty > .design-task-head { display: contents; }
-.design-task.is-empty > .design-task-head > .design-link { order: 3; justify-self: end; }
-.design-task.is-empty { grid-template-columns: auto auto minmax(0, 1fr); align-items: baseline; padding: 10px 16px; }
-.design-task-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-.design-task h3 { font-size: 10px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
-.design-task-head .design-link { font-size: 12px; }
-.design-task-card { position: relative; padding: 11px 13px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); transition: background var(--duration-fast); }
-.design-task-card:hover { background: var(--bg-hover); }
-.design-task-open { padding: 0; cursor: pointer; text-align: left; font-size: 13px; font-weight: 600; color: var(--text-strong); }
-.design-task-open::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
-.design-task-open:focus-visible { outline: none; }
-.design-task-open:focus-visible::after { border-radius: var(--radius-lg); outline: 2px solid var(--accent); outline-offset: 2px; }
-.design-task-goal { margin-top: 3px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
-.design-task-goal .md-content { font-size: 13px; line-height: 1.45; color: var(--text); }
-.design-task-goal .md-content p { margin: 0 0 4px; }
-.design-task-version { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 14px; color: var(--muted); }
-.design-task-version .design-link { color: inherit; }
-.design-task-check { display: grid; gap: 1px; }
-.design-task-check .design-state { font-weight: 400; }
-.design-task-check .design-hint { padding-left: 14px; }
-.design-state.is-check-ok::before { background: var(--ok); }
-.design-state.is-check-warn { color: var(--warn); }
-.design-state.is-check-warn::before { background: var(--warn); }
+.design-task.is-empty > .design-task-head > .design-link { order: 3; justify-self: end; font-size: 12px; }
+.design-task h3, .design-task-label { font-size: 10px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+
+/* One line of 50 pixels, with a second one of 72 (T-543-29). What can be pressed is at least
+   40 pixels high all the same: the action of the second line starts where 40 pixels of the
+   menu end, and reaches a little into the space above the next section. */
+.design-task-line { display: flex; }
+.design-task-open {
+  display: flex; flex: 1; align-items: baseline; gap: 12px; min-width: 0; min-height: 50px; padding: 15px 0 15px 16px;
+  cursor: pointer; text-align: left; line-height: 20px; color: var(--text-strong); transition: background var(--duration-fast);
+}
+.design-task-open:hover { background: var(--bg-hover); }
+.design-task-label { flex: none; }
+.design-task-name { min-width: 0; font-size: 13px; font-weight: 600; }
+.design-task-name svg { margin-left: 8px; vertical-align: -2px; color: var(--muted); }
+.design-task-slash { font-weight: 400; color: var(--muted); }
+.design-task-more { flex: none; display: flex; justify-content: center; align-items: flex-start; width: 46px; height: 50px; padding: 17px 0 0; cursor: pointer; color: var(--muted); }
+.design-task-more:hover, .design-task-more[aria-expanded="true"] { color: var(--text-strong); }
+.design-task-open:focus-visible, .design-task-more:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.design-task-notice { display: flex; justify-content: space-between; gap: 14px; margin-top: -10px; padding: 0 16px 13px; line-height: 19px; }
+.design-task-notice .design-state { min-width: 0; font-weight: 400; }
+.design-task-notice button { position: relative; z-index: 1; flex: none; align-self: flex-start; min-width: 40px; height: 40px; margin-bottom: -21px; padding: 0 0 21px; cursor: pointer; text-align: right; line-height: 19px; color: var(--text-strong); }
+.design-task-notice button span { border-radius: 3px; text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 4px; }
+.design-task-notice button:hover span { text-decoration-color: var(--accent); }
+.design-task-notice button:focus-visible { outline: none; }
+.design-task-notice button:focus-visible span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.design-task-said { padding: 0 16px 14px; }
+.design-state.is-ok::before { background: var(--ok); }
+.design-state.is-warn { color: var(--warn); }
+.design-state.is-warn::before { background: var(--warn); }
+.design-state.is-open { gap: 7px; }
+.design-state.is-open::before { width: 10px; height: 10px; align-self: center; background: none; border: 1.5px solid var(--muted); }
+
+.design-menu { width: 280px; max-width: calc(100vw - 16px); font-size: 12px; line-height: 1.45; color: var(--text); outline: none; }
+.design-menu button { display: block; width: 100%; min-height: 40px; padding: 8px 12px; cursor: pointer; text-align: left; font-size: 13px; color: var(--text-strong); }
+.design-menu button:hover, .design-menu button:focus-visible { background: var(--bg-hover); }
+.design-menu button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.design-menu > div { display: grid; gap: 6px; padding: 9px 12px; color: var(--muted); overflow-wrap: anywhere; }
+.design-menu button + div { border-top: 1px solid var(--border); }
 
 /* --- What changed --- */
 .design-changes.design-changes { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; max-height: calc(100dvh - 190px); padding: 0 14px 0 3px; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }

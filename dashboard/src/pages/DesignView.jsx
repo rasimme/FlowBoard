@@ -94,6 +94,7 @@ export default function DesignView() {
             topicId={topicId}
             element={chosen.jump ? chosen.element : null}
             stamp={now}
+            kept={Boolean(chosen.kept)}
             opened={chosen}
             onAllTopics={() => openDesign({})}
             onOpenTopic={openTopic}
