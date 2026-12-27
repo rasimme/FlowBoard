@@ -115,16 +115,26 @@ function textsStayTrue() {
     inNewWork(/talking with the user/i, /cron/i, /subagent/i, /took over/i, /suggests nothing/i, /not wait/i),
     inNewWork(/two or more tasks/i, /open/i, /look or behave/i),
     inNewWork(/no design topic covers it/i, /GET \/projects\/:name\/design/, /says No design topic/),
-    inNewWork(/suggest nothing/i, /bug fix/i, /single task/i, /maintenance/i, /described the result exactly/i, /asked for tasks/i),
+    inNewWork(/suggest nothing/i, /bug fix/i, /single task/i, /maintenance/i, /described the result exactly/i, /expressly wants tasks without a design first/i),
+    // Asking for tasks is the usual case and no reason to say nothing.
+    inNewWork(/suggest once/i, /also if the user asked for tasks/i),
+    !/(nor if|suggest nothing)[^\n]*\basked for tasks/i.test(newWork),
     read(rulePath('tasks-api')).indexOf('\n## New work\n') < read(rulePath('tasks-api')).indexOf('\n### Create Task\n'));
   guard('new work: a no is kept in the main task, for later agents too, and a topic is never required',
     inNewWork(/\bNo\b/, /right away/i, /main task/i, /No design topic \(/, /description/, /later agents/i),
     inNewWork(/\bYes\b/, /design/, /once the user agrees/i),
     inNewWork(/never required/i, /nothing waits/i),
-    claims([/topic/i, /do not ask for one|only if the user wants it/i]).length === 0,
+    inNewWork(/create one only if the user wants it/i),
+    inNewWork(/cron/i, /subagent/i, /creates no topic/i),
+    says('design', /New topic/, /only if the user wants it/i),
+    claims([/topic/i, /do not ask for one/i]).length === 0,
     says('project-files', /topic/i, /New work/, /comes first/i),
     saysInBlock('specify-workflow', /design topic comes first/i, /files/),
-    matching(sentences('templates/PROJECT-RULES.md'), [/New work/, /suggest a design topic once/i]).length > 0);
+    matching(sentences('templates/PROJECT-RULES.md'), [/New work/, /suggest a design topic once/i, /also if the user asked for tasks/i]).length > 0,
+    matching(sentences('templates/PROJECT-RULES.md'), [/without a design first/i]).length > 0,
+    matching(sentences('templates/PROJECT-RULES.md'), [/created only if the user wants it/i]).length > 0,
+    // The guide, the concept and the changelog say the same.
+    ['docs/guide/how-to/read-design-topics.md', 'docs/concepts/design-topics.md', 'CHANGELOG.md'].every(file => /asked for tasks/.test(read(file)) && /tasks without a design first/.test(read(file))));
 
   guard('release: back to open or backlog',
     says('agent-bridge', /releas/i, /\bopen\b/, /backlog/),

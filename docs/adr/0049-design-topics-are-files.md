@@ -51,8 +51,9 @@ If the topic says something newer than the version the result is about, FlowBoar
 notes that on the task itself instead of relying on the agent to report it.
 
 Agents suggest a topic for larger new work whose result is still open, once, and
-only in a conversation with the user (T-543-22). Point 4 stays as it is: a no holds
-for all of this work, and nothing waits for a topic.
+only in a conversation with the user (T-543-22). They create one only if the user
+wants it. Point 4 stays as it is: a no holds for all of this work, and nothing waits
+for a topic.
 
 This record sets the direction. Reading, versions and the task reference are
 built in separate steps; the `design` rule section describes only what works.
