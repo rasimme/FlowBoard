@@ -21,6 +21,7 @@ const taskDiscipline = require('./task-discipline.js');
 const policyLedger = require('./policy-ledger.js');
 const { stuckIndicatorMateriallyEqual } = require('./hzl-compaction.js');
 const { stageSpecTransfer, syncDirectory, writeNewFileSynced } = require('./spec-links.js');
+const { writeLocked } = require('./sqlite-write.js');
 const designReferences = require('./design-references.js');
 
 // =============================================================================
@@ -1172,11 +1173,11 @@ function getTaskUlid(project, flowboardId) {
 function clearTaskRuntimeStateForMigration(project, flowboardId) {
   const ulid = getTaskUlid(project, flowboardId);
   if (!ulid || !_cacheDb) return null;
-  _cacheDb.prepare(`
+  writeLocked(_cacheDb, () => _cacheDb.prepare(`
     UPDATE tasks_current
        SET agent = NULL, claimed_at = NULL, lease_until = NULL, progress = NULL
      WHERE task_id = ?
-  `).run(ulid);
+  `).run(ulid));
   const current = _taskService.getTaskById(ulid);
   if (current) {
     const flowboard = _clearStuckStateMetadata(current.metadata?.flowboard || {});

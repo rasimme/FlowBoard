@@ -6,7 +6,13 @@
 
 const fs = require('fs');
 
+const { writeLocked } = require('./sqlite-write.js');
+
 let _db = null;
+
+// For every write of a row, see sqlite-write.js. Not for CREATE TABLE IF NOT EXISTS: with the table
+// there it needs no lock, and FlowBoard starts also while the database is locked.
+const _write = sql => ({ run: (...values) => writeLocked(_db, () => _db.prepare(sql).run(...values)) });
 
 const CREATE_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS flowboard_projects (
@@ -167,10 +173,10 @@ function getSetting(key) {
 
 function setSetting(key, value) {
   if (value === null || value === undefined || value === '') {
-    _db.prepare('DELETE FROM flowboard_settings WHERE key = ?').run(key);
+    _write('DELETE FROM flowboard_settings WHERE key = ?').run(key);
     return;
   }
-  _db.prepare(`
+  _write(`
     INSERT INTO flowboard_settings (key, value, updated_at) VALUES (?, ?, ?)
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
   `).run(key, String(value), new Date().toISOString());
@@ -205,7 +211,7 @@ function upsertProject(name, { displayName, status, assignedAgents, config, crea
   const now = new Date().toISOString();
   const existing = getProject(name);
   if (existing && !force) return; // already migrated, skip
-  _db.prepare(`
+  _write(`
     INSERT INTO flowboard_projects (name, display_name, status, assigned_agents, config, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(name) DO UPDATE SET
@@ -362,7 +368,7 @@ function updateProjectMeta(name, patch) {
     else config.github = { repo: String(patch.github.repo || ''), ...(patch.github.branch ? { branch: String(patch.github.branch) } : {}) };
   }
 
-  _db.prepare(`
+  _write(`
     UPDATE flowboard_projects
        SET display_name = ?, status = ?, config = ?, updated_at = ?
      WHERE name = ?
@@ -380,12 +386,12 @@ function deleteProjectMeta(name) {
   if (!_db) throw new Error('[flowboard-meta] Not initialized — call init() first');
   const now = new Date().toISOString();
   const tx = _db.transaction((n) => {
-    _db.prepare('DELETE FROM flowboard_projects WHERE name = ?').run(n);
-    _db.prepare(
+    _write('DELETE FROM flowboard_projects WHERE name = ?').run(n);
+    _write(
       'INSERT OR REPLACE INTO flowboard_deleted_projects (name, deleted_at) VALUES (?, ?)'
     ).run(n, now);
   });
-  tx(name);
+  tx.immediate(name);
 }
 
 /**
@@ -397,7 +403,7 @@ function deleteProjectMeta(name) {
  */
 function restoreProjectMeta(name) {
   if (!_db) throw new Error('[flowboard-meta] Not initialized — call init() first');
-  const info = _db.prepare('DELETE FROM flowboard_deleted_projects WHERE name = ?').run(name);
+  const info = _write('DELETE FROM flowboard_deleted_projects WHERE name = ?').run(name);
   return info.changes > 0;
 }
 
@@ -454,7 +460,7 @@ function createProjectImportJournal({ importId, targetName, bundleDigest, state 
   if (!_db) throw new Error('[flowboard-meta] Not initialized — call init() first');
   if (!importId || !targetName || !bundleDigest) throw new Error('importId, targetName and bundleDigest are required');
   const now = new Date().toISOString();
-  _db.prepare(`
+  _write(`
     INSERT INTO flowboard_project_imports
       (import_id, target_name, bundle_digest, state, progress, error_code, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, NULL, ?, ?)
@@ -499,7 +505,7 @@ function updateProjectImportJournal(importId, { state, progress, errorCode, clea
     : _parseImportProgress(progress);
   const nextState = state === undefined ? current.state : state;
   const nextError = clearError ? null : (errorCode === undefined ? current.error_code : (errorCode || null));
-  _db.prepare(`
+  _write(`
     UPDATE flowboard_project_imports
        SET state = ?, progress = ?, error_code = ?, updated_at = ?
      WHERE import_id = ?
@@ -582,7 +588,7 @@ function countLiveClaims(claims, nowMs) {
 function touchAgentLastSeen(agentId) {
   if (!_db || !agentId) return;
   const now = new Date().toISOString();
-  _db.prepare(`
+  _write(`
     INSERT INTO flowboard_agents (agent_id, active_project, activated_at, last_seen)
     VALUES (?, NULL, ?, ?)
     ON CONFLICT(agent_id) DO UPDATE SET last_seen = excluded.last_seen
@@ -596,7 +602,7 @@ function touchAgentLastSeen(agentId) {
  */
 function touchExistingAgentLastSeen(agentId) {
   if (!_db || !agentId) return false;
-  const res = _db.prepare('UPDATE flowboard_agents SET last_seen = ? WHERE agent_id = ?')
+  const res = _write('UPDATE flowboard_agents SET last_seen = ? WHERE agent_id = ?')
     .run(new Date().toISOString(), agentId);
   return res.changes > 0;
 }
@@ -608,7 +614,7 @@ function touchExistingAgentLastSeen(agentId) {
  */
 function clearAgentActiveProject(agentId) {
   if (!_db || !agentId) return false;
-  const res = _db.prepare('UPDATE flowboard_agents SET active_project = NULL WHERE agent_id = ? AND active_project IS NOT NULL').run(agentId);
+  const res = _write('UPDATE flowboard_agents SET active_project = NULL WHERE agent_id = ? AND active_project IS NOT NULL').run(agentId);
   return res.changes > 0;
 }
 
@@ -624,7 +630,7 @@ function getAgentActiveProject(agentId) {
 function setAgentActiveProject(agentId, projectName) {
   if (!_db) throw new Error('[flowboard-meta] Not initialized — call init() first');
   const now = new Date().toISOString();
-  _db.prepare(`
+  _write(`
     INSERT INTO flowboard_agents (agent_id, active_project, activated_at, last_seen)
     VALUES (?, ?, ?, ?)
     ON CONFLICT(agent_id) DO UPDATE SET
@@ -750,7 +756,7 @@ function getSessionProjectRow(agentId, sessionKey) {
 function setSessionActiveProject(agentId, sessionKey, projectName) {
   if (!_db) throw new Error('[flowboard-meta] Not initialized — call init() first');
   const now = new Date().toISOString();
-  _db.prepare(`
+  _write(`
     INSERT INTO flowboard_session_projects (agent_id, session_key, active_project, activated_at, last_seen)
     VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(agent_id, session_key) DO UPDATE SET
@@ -768,7 +774,7 @@ function setSessionActiveProject(agentId, sessionKey, projectName) {
  */
 function deleteSessionProjectRow(agentId, sessionKey) {
   if (!_db || !agentId || !sessionKey) return false;
-  const res = _db.prepare('DELETE FROM flowboard_session_projects WHERE agent_id = ? AND session_key = ?')
+  const res = _write('DELETE FROM flowboard_session_projects WHERE agent_id = ? AND session_key = ?')
     .run(agentId, sessionKey);
   return res.changes > 0;
 }
@@ -781,7 +787,7 @@ function deleteSessionProjectRow(agentId, sessionKey) {
  */
 function touchSessionLastSeen(agentId, sessionKey) {
   if (!_db || !agentId || !sessionKey) return false;
-  const res = _db.prepare('UPDATE flowboard_session_projects SET last_seen = ? WHERE agent_id = ? AND session_key = ?')
+  const res = _write('UPDATE flowboard_session_projects SET last_seen = ? WHERE agent_id = ? AND session_key = ?')
     .run(new Date().toISOString(), agentId, sessionKey);
   return res.changes > 0;
 }
@@ -813,7 +819,7 @@ function listAllSessionBindings() {
  */
 function deleteSessionBindingsForProject(projectName) {
   if (!_db || !projectName) return 0;
-  return _db.prepare('DELETE FROM flowboard_session_projects WHERE active_project = ?').run(projectName).changes;
+  return _write('DELETE FROM flowboard_session_projects WHERE active_project = ?').run(projectName).changes;
 }
 
 /**
@@ -869,8 +875,8 @@ function deleteAgentRow(agentId) {
   if (!_db) throw new Error('[flowboard-meta] Not initialized — call init() first');
   // T-487-2: the agent's session bindings are bookkeeping for the same agent
   // row — they must not outlive it as orphans.
-  _db.prepare('DELETE FROM flowboard_session_projects WHERE agent_id = ?').run(agentId);
-  const result = _db.prepare('DELETE FROM flowboard_agents WHERE agent_id = ?').run(agentId);
+  _write('DELETE FROM flowboard_session_projects WHERE agent_id = ?').run(agentId);
+  const result = _write('DELETE FROM flowboard_agents WHERE agent_id = ?').run(agentId);
   return result.changes;
 }
 
@@ -881,13 +887,13 @@ function recordRejectedWrite({ project, taskId, agentId, sessionKey = null, acti
   if (!_db) throw new Error('[flowboard-meta] Not initialized — call init() first');
   const at = now.toISOString();
   const text = typeof message === 'string' && message ? message.slice(0, REJECTED_WRITE_MESSAGE_MAX) : null;
-  _db.prepare(`
+  _write(`
     INSERT INTO flowboard_rejected_writes (created_at, project, task_id, agent_id, session_key, action, message)
     VALUES (?, ?, ?, ?, ?, ?, ?)
   `).run(at, project, taskId, agentId, sessionKey || null, action, text);
   const cutoff = new Date(now.getTime() - REJECTED_WRITES_RETENTION_DAYS * 86400000).toISOString();
-  _db.prepare('DELETE FROM flowboard_rejected_writes WHERE created_at < ?').run(cutoff);
-  _db.prepare(`
+  _write('DELETE FROM flowboard_rejected_writes WHERE created_at < ?').run(cutoff);
+  _write(`
     DELETE FROM flowboard_rejected_writes WHERE id <= (
       SELECT id FROM flowboard_rejected_writes ORDER BY id DESC LIMIT 1 OFFSET ?
     )
@@ -897,7 +903,7 @@ function recordRejectedWrite({ project, taskId, agentId, sessionKey = null, acti
 /** The same agent claimed the task: its earlier refusals are resolved. */
 function resolveRejectedWrites(project, taskId, agentId, now = new Date()) {
   if (!_db) return 0;
-  return _db.prepare(`
+  return _write(`
     UPDATE flowboard_rejected_writes SET resolved_at = ?
      WHERE project = ? AND task_id = ? AND agent_id = ? AND resolved_at IS NULL
   `).run(now.toISOString(), project, taskId, agentId).changes;

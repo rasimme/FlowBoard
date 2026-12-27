@@ -24,6 +24,8 @@
  * different alerting setups can wire their own behaviour.
  */
 
+const { writeLocked } = require('./sqlite-write.js');
+
 const WATERMARK_KEY_MAX_ID = 'integrity.events_max_id';
 const WATERMARK_KEY_COUNT = 'integrity.events_count';
 const WATERMARK_KEY_TS = 'integrity.last_check_at';
@@ -77,19 +79,12 @@ function getStoredWatermark(cacheDb) {
  */
 function storeWatermark(cacheDb, current) {
   const ts = new Date().toISOString();
-  // The lock comes first (T-543-30): a prepared write that is refused stays open in the driver
-  // until it is collected as garbage, and no transaction on this connection can commit before that.
-  cacheDb.exec('BEGIN IMMEDIATE');
-  try {
+  writeLocked(cacheDb, () => {
     const stmt = cacheDb.prepare('INSERT OR REPLACE INTO hzl_local_meta (key, value) VALUES (?, ?)');
     stmt.run(WATERMARK_KEY_MAX_ID, String(current.max_id));
     stmt.run(WATERMARK_KEY_COUNT, String(current.count));
     stmt.run(WATERMARK_KEY_TS, ts);
-    cacheDb.exec('COMMIT');
-  } catch (error) {
-    try { cacheDb.exec('ROLLBACK'); } catch { /* SQLite has already done it */ }
-    throw error;
-  }
+  });
 }
 
 /**
