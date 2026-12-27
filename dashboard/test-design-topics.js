@@ -405,13 +405,18 @@ Is it right?
     assert.deepEqual(twice(12), [12, 0], 'none is left out');
     assert.deepEqual(twice(3, `- file: [x](${'x'.repeat(2000)}.png)\n`), [3, 1], 'only the long one is');
     // One element with very many images, named by very many questions.
-    const started = performance.now();
     const text = `# T\n\n## Screens\n\n### All\n\n${files(4000, 60)}\n\n## Open questions\n\n${Array.from({ length: 4000 }, (_, i) => `### Q${i}?\n\n- shows: [All](#all)`).join('\n\n')}\n`;
-    const { openQuestions } = resolve(text);
+    const started = performance.now();
+    const parsed = parseTopic(text);
+    const read = performance.now();
+    const { openQuestions } = resolveTopic(parsed, { id: 'D-001', elementsOf: () => undefined, file: path => ({ state: 'ok', path }), topicAt: () => null });
+    const [reading, resolving] = [read - started, performance.now() - read];
     const listed = openQuestions.flatMap(({ images = [] }) => images);
     assert.ok(listed.reduce((sum, { path: file, title }) => sum + file.length + title.length, 0) <= 16 * 1024 && listed.length > 100);
     assert.equal(openQuestions.at(-1).moreImages, 4000);
-    assert.ok(performance.now() - started < 5000);
+    // Compared on the same computer, however slow it is (T-543-31): 3 percent of the time reading
+    // takes, but 65 if each question looks at each image.
+    assert.ok(resolving < reading / 4, `${Math.round(resolving)} ms, and reading ${Math.round(reading)}`);
   });
   await check('an item that is a relation recommends nothing: only what can be read is offered (T-543-22)', async () => {
     const { openQuestions: [relation, both, file] } = await read('# T\n\n## Parts\n\n### Loan\n\n## Open questions\n\n### A?\n\n- Recommended: [Loan](#loan)\n\n### B?\n\n- Recommended: [Loan](#loan)\n- Recommended: Both\n\n### C?\n\n- Recommended: [a.png](a.png)\n');
