@@ -881,7 +881,10 @@ async function doubting(d, view, s, h) {
         // The buttons of the point leave the lower edge a moment later.
         await page.waitForFunction((selector) => {
           const dialog = document.querySelector(selector);
-          const end = Math.min(dialog.querySelector('.design-points-inner').getBoundingClientRect().bottom, dialog.querySelector('.design-foot.is-stuck')?.getBoundingClientRect().top ?? Infinity);
+          const area = dialog.querySelector('.design-points-inner').getBoundingClientRect();
+          // A jump past their own place leaves them "stuck" but out of sight above, where they cover nothing.
+          const foot = dialog.querySelector('.design-foot.is-stuck')?.getBoundingClientRect();
+          const end = foot && foot.bottom > area.top ? Math.min(area.bottom, foot.top) : area.bottom;
           return [...dialog.querySelectorAll('[role="alert"] button')].every(node => node.getBoundingClientRect().bottom <= end);
         }, WAIT, DIALOG);
       };
