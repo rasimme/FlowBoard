@@ -22,7 +22,7 @@ export const PROTOTYPE_FRAME_PATH = '/prototype-frame';
 export const PLUGIN_FRAME_PATH = '/plugins/flowboard/prototype-frame';
 
 /** How long the browser has for its report. It takes about 50 ms where there is one. */
-const PROOF_MS = 3000;
+const PROOF_MS = 1500;
 
 const CONTENT_POLICY = [
   'sandbox allow-scripts',

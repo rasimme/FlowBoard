@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { apiJson } from '../utils/apiFetch.js';
 import { decodeHtml, messageWith, readMessage } from '../utils/prototype.mjs';
 
-/** The page a prototype runs in answers in 3 seconds, whatever it finds. */
+/** The page a prototype runs in answers within 2 seconds, whatever it finds. */
 const ANSWER_MS = 8000;
 /** Up to 5 MB, also over a slow connection. Every other request keeps its own limit. */
 const LOAD_MS = 60000;
