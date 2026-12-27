@@ -192,7 +192,7 @@ async function structureRows() {
     },
     'A list item directly under Open questions': async () => {
       const topic = await read('# T\n\n## Open questions\n\n- really?\n\n### Why so?\n\nText.\n');
-      assert.deepEqual(topic.openQuestions, [{ id: 'why-so', text: 'Why so?' }]);
+      assert.deepEqual(topic.openQuestions, [{ id: 'why-so', text: 'Why so?', details: 'Text.', recommended: null, cut: false }]);
       assert.equal(topic.warnings.length, 1);
     },
     'A YAML header': async () => {
@@ -274,6 +274,25 @@ async function sectionsAndTexts() {
     assert.deepEqual(cut(topic.sections[0]), ['- One.', '* Two,\r\n  going on.'], 'also over two parts of a section');
     assert.deepEqual(cut(element(topic, 'a')), ['1. to: [B](#b)', '3. code: `x`, `y`']);
     assert.deepEqual([cut(element(topic, 'b')), cut(element(topic, 'not-one'))], [[], []]);
+  });
+  await check('a question comes with its text, without its relations, and with what is recommended (T-543-22)', async () => {
+    const questions = async (...texts) => (await read(`# T\n\n## Open questions\n\n${texts.map((text, i) => `### Q${i}?\n\n${text}`).join('\n\n')}\n\n## Parts\n\n### Loan\n`)).openQuestions;
+    const text = 'What it is about.\n\n- A: safe.\n- B: fast.\n\nRecommended: **B**, once\nper `loan`.\n\nWhy: it is fast.';
+    assert.deepEqual(await questions(`${text}\n\n- concerns: [Loan](#loan)`), [{ id: 'q0', text: 'Q0?', details: text, recommended: 'B, once per loan.', cut: false }]);
+    assert.deepEqual(await questions('- concerns: [Loan](#loan)', ''), [0, 1].map(i => ({ id: `q${i}`, text: `Q${i}?`, details: '', recommended: null, cut: false })), 'a relation explains nothing');
+    // What starts with the word counts, wherever it stands on the first level, and nothing else.
+    const says = async (...texts) => (await questions(...texts)).map(({ recommended }) => recommended);
+    assert.deepEqual(await says('- A\n- **Recommended:** A', 'recommended: A\n\nRecommended: B', 'Not Recommended: A', 'Recommended:', '```\nRecommended: A\n```', '> Recommended: A'), ['A', 'A', null, null, null, null]);
+    assert.equal((await questions('- file: [a.png](a.png)'))[0].details, '- file: [a.png](a.png)', 'an image is part of the explanation');
+  });
+  await check('a long question is cut and says so, and all questions of a topic have a common limit (T-543-22)', async () => {
+    const long = `${'word '.repeat(1000)}\n\nRecommended: yes`;
+    const { openQuestions, elements } = await read(`# T\n\n## Open questions\n\n${Array.from({ length: 40 }, (_, i) => `### Q${i}?\n\n${long}`).join('\n\n')}\n\n### Last?\n\nShort.\n`);
+    assert.ok(openQuestions[0].details.length <= 4000 && openQuestions[0].details.length > 3900 && openQuestions[0].details.endsWith('word'));
+    assert.deepEqual([openQuestions[0].cut, openQuestions[0].recommended], [true, null], 'nobody is offered what cannot be read there');
+    assert.ok(openQuestions.reduce((sum, { details }) => sum + details.length, 0) <= 64 * 1024);
+    assert.deepEqual([openQuestions[40].details, openQuestions[40].cut], ['', true], 'cut is not the same as no explanation');
+    assert.equal(elements[0].text, long, 'the topic has all of it');
   });
   await check('assumptions and list items under Open questions are text of their section', async () => {
     const topic = await read('# T\n\n## Assumptions\n\n- One.\n\n## Open questions\n\n- really?\n\n### Why so?\n');
@@ -368,7 +387,7 @@ async function theExample() {
       const { text, listed } = topic.sections.find(s => s.title === 'Assumptions') || { text: '', listed: [] };
       assert.deepEqual(listed.map(([from, to]) => text.slice(from, to).replace(/^- /, '').replace(/\n {2}/g, '\n')), expected.assumptions, 'where they are in the text');
       assert.ok(topic.assumptions.every(a => /^assumption-[0-9a-f]{12}$/.test(a.id)));
-      assert.deepEqual(topic.openQuestions, expected.elements.filter(e => e.kind === 'question').map(e => ({ id: e.id, text: e.title })));
+      assert.deepEqual(topic.openQuestions.map(({ id, text }) => ({ id, text })), expected.elements.filter(e => e.kind === 'question').map(e => ({ id: e.id, text: e.title })));
     });
   }
 }
