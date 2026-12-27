@@ -37,9 +37,9 @@ async function main() {
   try {
     const result = await withDashboard(async ({ api, page, base }) => {
       await api('POST', '/projects', { name: 'p' });
-      const context = path.join(projects, 'p/context');
-      const file = path.join(context, 'D-001-loans.md');
-      fs.mkdirSync(context, { recursive: true });
+      const topicsDir = path.join(projects, 'p/design');
+      const file = path.join(topicsDir, 'D-001-loans.md');
+      fs.mkdirSync(topicsDir, { recursive: true });
       fs.writeFileSync(file, '# Loans\n\nFirst.\n');
       const onDisk = () => fs.readFileSync(file, 'utf8');
 

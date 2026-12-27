@@ -44,6 +44,7 @@ async function main() {
   try {
     const result = await withDashboard(async ({ api, page: first, base }) => {
       assert.equal((await api('POST', '/projects', { name: 'p' })).status, 201);
+      fs.mkdirSync(topicsDir);
       const browser = first.browser();
       const files = new Map();
       const put = (name, text) => {
