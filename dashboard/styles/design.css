@@ -122,6 +122,11 @@
 .design-left .design-actions, .design-point-field .design-actions { margin-top: 2px; }
 .design-points.design-points { height: auto; }
 .design-points-inner.design-points-inner { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; height: auto; max-height: calc(100dvh - 230px); padding: 3px 14px 3px 3px; line-height: 1.5; overflow-wrap: anywhere; }
+/* Several buttons of a notice stand below its words, whatever the width: beside them, in the
+   panel of a page, nothing would be left for the words. */
+.design-point-form [role="alert"]:has(.design-actions) { flex-wrap: wrap; }
+.design-point-form [role="alert"]:has(.design-actions) > div:first-of-type { flex-basis: calc(100% - 40px); }
+.design-point-form [role="alert"]:has(.design-actions) > div + div { flex-shrink: 1; max-width: calc(100% - 28px); margin-left: 28px; }
 @media (max-width: 600px) {
   /* The words of a notice need the whole width, its button stands below them. */
   .design-point-form [role="alert"] { flex-wrap: wrap; }

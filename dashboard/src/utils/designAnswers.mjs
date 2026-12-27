@@ -180,7 +180,7 @@ function problemOf(status, body, kind, again) {
   const code = body?.code || '';
   const message = body?.error || '';
   // The server knows the request, and the next one has to be the same.
-  if (code === 'ANSWER_NOT_SAVED') return { problem: { type: 'unfinished', message: kind === 'accept' ? 'The design has the decision, but the task does not know it yet. Try again: nothing is entered twice.' : message } };
+  if (code === 'ANSWER_NOT_SAVED') return { problem: { type: 'unfinished', message: kind === 'accept' ? 'The design has the decision, but the task does not know it yet.' : message } };
   // An answer from in between, or none at all: nobody knows.
   if (!status || (status >= 500 && !NOT_WRITTEN.has(code)) || !message) return { problem: { type: 'unknown' } };
   // This attempt was refused. That says nothing about the one before.

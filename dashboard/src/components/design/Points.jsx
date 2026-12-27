@@ -6,7 +6,7 @@ import Modal from '../Modal.jsx';
 import ScrollArea from '../ScrollArea.jsx';
 import Textarea from '../Textarea.jsx';
 import { answerId, answerNewText, answerOf, askAgain, closeAnswer, dropAnswer, isOutdated, leftAnswers, onAnswers, onReread, onSettled, openAnswer, openImages, sendAgain, sendAnswer, showAnswer, startOver, typeAnswer } from '../../utils/designAnswers.mjs';
-import { imagesProblem, imagesSaid, limitOf, reportedBy, topicsOf } from '../../utils/designPoints.mjs';
+import { earlierAnswers, imagesProblem, imagesSaid, limitOf, reportedBy, topicsOf } from '../../utils/designPoints.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
 import { copyText } from '../../utils/clipboard.js';
 import { showToast } from '../../utils/toast.js';
@@ -51,21 +51,23 @@ const PROBLEMS = {
   changed: ['The topic has changed meanwhile', 'Nothing was saved. This is how it is now: look at it, then choose again.'],
   gone: ['This is settled or gone already', 'Nothing was saved.'],
   outdated: ['The topic has changed meanwhile', 'The question has a new text. Read it, then go on with your answer or change it.'],
-  unknown: ['Nobody knows yet whether this was saved', 'Try again: nothing is entered twice.'],
+  unknown: ['Nobody knows yet whether this was saved', ''],
   first: ['This was not saved, and nobody knows whether your earlier answer was', 'The decisions of the topic show it.'],
   unfinished: ['Not finished yet', ''],
   refused: ['Nothing was saved', ''],
 };
 
-function Problem({ problem, typed, action }) {
+/** `earlier` names the answers nobody knows the outcome of, and says what the button does with them. */
+function Problem({ problem, earlier = [], typed, action }) {
   const [title, text] = PROBLEMS[problem.type];
+  const first = problem.type === 'first'; // it is about the later one, so the earlier one comes last
   return (
     <Alert
       variant={problem.type === 'refused' ? 'error' : 'warn'}
       title={title}
       action={action}
     >
-      {[problem.type === 'unknown' && !problem.message && 'FlowBoard did not answer.', problem.message && `${problem.message.replace(/\.$/, '')}.`, text, typed && 'Your text is still here.'].filter(Boolean).join(' ')}
+      {[problem.type === 'unknown' && !problem.message && 'FlowBoard did not answer.', problem.message && `${problem.message.replace(/\.$/, '')}.`, ...(first ? [] : earlier), text, typed && 'Your text is still here.', ...(first ? earlier : [])].filter(Boolean).join(' ')}
     </Alert>
   );
 }
@@ -83,6 +85,7 @@ export function PointForm({ project, point, open = null, gone = false }) {
   const { chosen: screenshots, opened } = useImages(project, point);
   const said = imagesSaid(point, images, opened);
   const waits = imagesProblem(screenshots);
+  const earlier = earlierAnswers(unknown, { kind: FIELDS[chosen] ? chosen : null, text, chosen: screenshots }, point, opened);
   const outdated = !gone && !waiting && isOutdated(form, point);
   const kind = FIELDS[chosen] ? chosen : open;
   const fieldId = useId();
@@ -162,10 +165,11 @@ export function PointForm({ project, point, open = null, gone = false }) {
       {problem && !gone && !(outdated && problem.type === 'changed') && (
         <Problem
           problem={problem}
+          earlier={problem.type === 'first' ? [earlier.said] : [earlier.said, earlier.does]}
           typed={Boolean(kind && text)}
           action={unknown.length > 0 && (
             <div className="design-actions">
-              {problem.type !== 'first' && <Button {...outline} title="Send the same answer once more. Nothing is entered twice" onClick={again}>Try again</Button>}
+              {problem.type !== 'first' && <Button {...outline} onClick={again}>{earlier.other ? 'Send the earlier answer again' : 'Try again'}</Button>}
               <Button {...outline} title="Forget the earlier answer. Look at the decisions of the topic first" onClick={() => startOver(id)}>Start over</Button>
             </div>
           )}
@@ -175,6 +179,7 @@ export function PointForm({ project, point, open = null, gone = false }) {
       {gone && (
         <Problem
           problem={{ type: unknown.length ? 'unknown' : 'gone' }}
+          earlier={unknown.length ? [earlier.said, 'Ask again only finds out: nothing is entered by it.'] : []}
           typed={Boolean(kind && text)}
           action={unknown.length > 0 && <Button {...outline} disabled={waiting} onClick={() => askAgain(project, point)}>Ask again</Button>}
         />

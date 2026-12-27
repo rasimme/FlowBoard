@@ -5,7 +5,7 @@
  * Run: node test-design-points.mjs
  */
 import assert from 'node:assert/strict'
-import { ageOf, chosenImages, imagesProblem, imagesSaid, limitOf, openedImages, pointsOf, reportedBy, topicsOf, waitingIn, waitingSentence } from './src/utils/designPoints.mjs'
+import { ageOf, chosenImages, earlierAnswers, imagesProblem, imagesSaid, limitOf, openedImages, pointsOf, reportedBy, topicsOf, waitingIn, waitingSentence } from './src/utils/designPoints.mjs'
 
 process.exitCode = 1 // until the end is reached
 
@@ -94,6 +94,24 @@ check('only images that still have a place stay, and one with the name of a chan
   assert.equal(said(shot('a1', 'a', ['List']), shot('b1', 'b', ['List'])).kept, 'Another “List” keeps its image.')
   assert.equal(said(shot('a1', 'a', ['List']), shot('b1', 'b', ['Loan', 'List', 'List'])).kept, '“Loan” and another “List” (2 places) keep their images.')
   assert.deepEqual([said(shot('b1', 'b', [])).button, said(shot('b1', 'b', [])).kept], ['Update design without screenshot', ''])
+})
+check('an answer nobody knows the outcome of is named, and whether something else is chosen now (T-543-23)', () => {
+  const shot = (path, of) => ({ path, of, title: `T ${of}`, places: [`T ${of}`], note: '', changed: false, usable: true })
+  const [point] = pointsOf(topic('D-001', 'Loans', { deviations: [deviation(1, 'D-001', { screenshots: [shot('a1', 'a'), shot('b1', 'b')] })] })).deviations
+  const [a, b] = [{ of: 'a', path: 'a1' }, { of: 'b', path: 'b1' }]
+  const said = (request, now = {}, of = point) => { const { said: names, other, does } = earlierAnswers([request].flat(), now, of); return [names, other, does] }
+  const again = 'Try again sends that one once more: nothing is entered twice.'
+  const accept = { kind: 'accept', images: [a, b] }
+  assert.deepEqual(said(accept, { chosen: [b, a] }), ['Your earlier answer was “Update design” with the screenshots for “T a” and “T b”.', false, again])
+  assert.deepEqual(said(accept, { chosen: [a] }).slice(1), [true, 'The button sends that one again, without what you chose since.'])
+  assert.deepEqual(said({ kind: 'accept' }, { chosen: [a] }), ['Your earlier answer was “Update design without screenshots”.', true, 'The button sends that one again, without what you chose since.'])
+  assert.deepEqual(said(accept, { chosen: [a, b], kind: 'reopen' })[1], true, 'another answer is open')
+  assert.deepEqual(said(accept, { chosen: [a, b], kind: 'reopen', text: 'No.' })[2], 'The button sends that one again, without what you typed here.')
+  assert.equal(said({ kind: 'reopen', text: 'Fourteen\n days.' }, { kind: 'reopen', text: 'Fourteen\n days. ' })[1], false)
+  assert.equal(said({ kind: 'reopen', text: 'Fourteen\n days.' })[0], 'Your earlier answer was “Keep design” with the reason “Fourteen days.”.')
+  assert.equal(said({ kind: 'answer', text: 'x'.repeat(200) })[0], `Your earlier answer was “${'x'.repeat(59)}…”.`)
+  assert.deepEqual(said([{ kind: 'confirm' }, { kind: 'decide', text: 'Three.' }], { kind: 'decide', text: 'Four.' }), ['Your earlier answers were “Confirm”, then “Decide differently” with “Three.”.', true, 'The button sends the last one again, without what you typed here.'])
+  assert.deepEqual(said([]), ['', false, ''])
 })
 check('a question has what explains it, from the same answer as the revision it is answered with (T-543-22)', () => {
   const { needs: [full, bare] } = waitingIn({ topics: [topic('D-001', 'Members', { openQuestions: [

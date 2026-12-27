@@ -648,6 +648,125 @@ async function doubting(d, view, s, h) {
       await nothingSaved(LOANS);
       await d.fits(DIALOG);
     });
+    // Whatever is sent again is named before: it can be another answer than the one that is chosen now.
+    const lose = async (press) => {
+      const held = h.hold({ unseen: true });
+      await press();
+      const { body, drop } = await held;
+      await drop();
+      await d.has('[role="alert"]', 'Nobody knows yet whether this was saved');
+      return body;
+    };
+    const notice = () => page.$$eval('.design-point-form [role="alert"]', nodes => [nodes.length, nodes[0].textContent, nodes[0].querySelector('button').textContent]);
+    const says = async (text, name) => {
+      await d.has('.design-point-form [role="alert"]', text);
+      const [count, , first] = await notice();
+      assert.deepEqual([count, first], [1, name]);
+      await h.still();
+      assert.deepEqual(await page.$eval('.design-point-form [role="alert"]', (alert) => {
+        const { right } = alert.getBoundingClientRect();
+        return [...alert.querySelectorAll('*')].filter(node => node.getBoundingClientRect().right > right).map(node => node.textContent);
+      }), [], 'nothing leaves the notice');
+      await h.readable('.design-point-form [role="alert"]');
+    };
+    const sendsAgain = async (body, name) => {
+      const held = h.hold();
+      await d.click('.design-point-form [role="alert"] button', name);
+      const next = await held;
+      assert.deepEqual(next.body, body, 'that very request');
+      await next.go();
+    };
+    const EARLIER = 'Send the earlier answer again';
+    await step(`${at}: after a lost answer somebody opens “Keep design”: the notice names the earlier answer, and its button says that it sends that one`, async () => {
+      await s.fresh(page);
+      await size();
+      const [list] = await s.pairs();
+      await s.deviate([list]);
+      await h.dialog();
+      const body = await lose(() => h.update(DIALOG));
+      await says('Your earlier answer was “Update design” with the screenshot for “List”. Try again sends that one once more: nothing is entered twice.', 'Try again');
+      await d.click(`${DIALOG} button`, 'Keep design, reopen task');
+      await says('Your earlier answer was “Update design” with the screenshot for “List”. The button sends that one again, without what you chose since.', EARLIER);
+      await page.type(`${DIALOG} textarea`, 'As drawn.');
+      await says('The button sends that one again, without what you typed here. Your text is still here.', EARLIER);
+      await sendsAgain(body, EARLIER);
+      await d.toast('What you typed since was not saved.');
+      assert.ok(s.text().includes(`](${list.path})`));
+      d.answer = null;
+    });
+    await step(`${at}: after a lost answer the mark is taken away or set: the notice says that the earlier choice is sent`, async () => {
+      for (const taken of [true, false]) {
+        await s.fresh(page);
+        await size();
+        const [list] = await s.pairs();
+        await s.deviate([list]);
+        await h.dialog();
+        if (!taken) await toggle(0);
+        const body = await lose(() => h.update(DIALOG));
+        assert.equal(Boolean(body.images), taken);
+        await toggle(0);
+        assert.equal(await button(), taken ? 'Update design without screenshot' : 'Update design');
+        await says(`Your earlier answer was ${taken ? '“Update design” with the screenshot for “List”' : '“Update design without screenshot”'}. The button sends that one again, without what you chose since.`, EARLIER);
+        await sendsAgain(body, EARLIER);
+        await h.dialogs(0);
+        assert.equal(s.text().includes(`](${list.path})`), taken);
+      }
+    });
+    await step(`${at}: after a lost answer to a question another text is typed: the notice names the earlier one`, async () => {
+      await s.fresh(page);
+      await size();
+      await d.open({ project: s.name });
+      await d.tab('ideas');
+      await d.click('.design-switch button', 'Topics');
+      await d.has('.design-waiting', 'Who may extend');
+      await page.evaluate(() => document.querySelector('#app')?.classList.add('sidebar-collapsed'));
+      await d.click('.design-waiting', 'Who may extend');
+      await page.waitForSelector(`${DIALOG} textarea`, WAIT);
+      await page.type(`${DIALOG} textarea`, 'Only a volunteer.');
+      const body = await lose(() => d.click(`${DIALOG} button[type="submit"]`, 'Save answer'));
+      await says('Your earlier answer was “Only a volunteer.”. Try again sends that one once more: nothing is entered twice.', 'Try again');
+      await page.type(`${DIALOG} textarea`, ' Or nobody.');
+      await says('Your earlier answer was “Only a volunteer.”. The button sends that one again, without what you typed here. Your text is still here.', EARLIER);
+      await sendsAgain(body, EARLIER);
+      await d.toast('What you typed since was not saved.');
+      assert.ok(s.text().includes('Only a volunteer.') && !s.text().includes('Or nobody.'));
+      d.answer = null;
+    });
+    await step(`${at}: after a lost “Confirm” somebody decides differently: the notice names the earlier answer`, async () => {
+      await s.fresh(page);
+      await size();
+      s.write(`${LOANS}\n## Assumptions\n\n- 2026-03-10, planner: Tools are never sold.\n`);
+      await d.open({ project: s.name, topic: 'D-001' });
+      await d.title('Loans');
+      await page.evaluate(() => document.querySelector('#app')?.classList.add('sidebar-collapsed'));
+      const body = await lose(() => d.click('[data-assumption] button', 'Confirm'));
+      const inAssumption = '[data-assumption] ';
+      await d.has(`${inAssumption}[role="alert"]`, 'Your earlier answer was “Confirm”. Try again sends that one once more: nothing is entered twice.');
+      await d.click(`${inAssumption}button`, 'Decide differently');
+      await page.waitForSelector(`${inAssumption}textarea`, WAIT);
+      await says('Your earlier answer was “Confirm”. The button sends that one again, without what you chose since.', EARLIER);
+      await page.type(`${inAssumption}textarea`, 'Old ones are.');
+      await says('without what you typed here. Your text is still here.', EARLIER);
+      await sendsAgain(body, EARLIER);
+      await d.toast('What you typed since was not saved.');
+      assert.ok(s.text().includes('This was an assumption, now it is decided') && !s.text().includes('Old ones are.'));
+      d.answer = null;
+      await s.fresh(page);
+    });
+    await step(`${at}: a screenshot nobody knows the place of is not taken either, and the button says so`, async () => {
+      await s.fresh(page);
+      await size();
+      const [list] = await s.pairs();
+      await s.deviate([{ path: list.path, note: 'Alone.' }]);
+      await h.dialog();
+      assert.deepEqual([await h.choices(DIALOG), await button(), await kept()], [[], 'Update design without screenshot', null]);
+      const held = h.hold();
+      await h.update(DIALOG);
+      const { body, go } = await held;
+      assert.equal(body.images, undefined);
+      await go();
+      await h.dialogs(0);
+    });
     await step(`${at}: refused because the file was replaced, it is still locked after closing and opening`, async () => {
       await s.fresh(page);
       await size();

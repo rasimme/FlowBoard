@@ -140,6 +140,46 @@ function placesNamed(titles, name = quoted) {
   return listed(more ? [...names, countOf(more, 'more place')] : names);
 }
 
+const withoutScreenshots = count => `Update design without ${count > 1 ? 'screenshots' : 'screenshot'}`;
+const inTopic = (title, path) => (title ? quoted(title) : path.split('/').pop());
+const TEXT_SHOWN = 60;
+const inShort = (text) => {
+  const line = Array.from(text.replace(/\s+/g, ' ').trim());
+  return `“${line.length > TEXT_SHOWN ? `${line.slice(0, TEXT_SHOWN - 1).join('').trimEnd()}…` : line.join('')}”`;
+};
+
+/** A request as somebody would call it: what they pressed, with what they chose or typed. */
+function answerNamed({ kind, text = '', images = [] }, { deviation }, opened) {
+  if (kind === 'answer') return inShort(text);
+  if (kind === 'decide') return `“Decide differently” with ${inShort(text)}`;
+  if (kind === 'reopen') return `“Keep design” with the reason ${inShort(text)}`;
+  if (kind === 'confirm') return '“Confirm”';
+  if (images.length) return `“Update design” with the ${images.length > 1 ? 'screenshots' : 'screenshot'} for ${listed(images.map(({ of }) => inTopic(opened.images[of]?.title, of)))}`;
+  const count = deviation?.screenshots?.length;
+  return `“${count ? withoutScreenshots(count) : 'Update design'}”`;
+}
+
+/**
+ * The answers nobody knows the outcome of, by name, and whether what somebody has chosen,
+ * opened or typed now is another one than the last of them: that one is sent again as it was.
+ * `kind` is the answer whose field is open, `chosen` as chosenImages has it.
+ */
+export function earlierAnswers(open, { kind = null, text = '', chosen = [] }, point, opened = openedImages(point)) {
+  const last = open.at(-1);
+  if (!last) return { said: '', other: false, does: '' };
+  const names = open.map(request => answerNamed(request, point, opened));
+  const typed = text.trim();
+  const pairs = images => JSON.stringify(images.map(({ of, path }) => [of, path]).sort());
+  const other = (kind !== null && kind !== last.kind) || (typed !== '' && typed !== (last.text ?? ''))
+    || (last.kind === 'accept' && pairs(chosen) !== pairs(last.images || []));
+  const which = names.length > 1 ? 'the last one' : 'that one';
+  return {
+    said: names.length > 1 ? `Your earlier answers were ${names.join(', then ')}.` : `Your earlier answer was ${names[0]}.`,
+    other,
+    does: other ? `The button sends ${which} again, without what you ${typed ? 'typed here' : 'chose since'}.` : `Try again sends ${which} once more: nothing is entered twice.`,
+  };
+}
+
 /**
  * What is said about the images when a deviation is accepted: `button` is what the button does,
  * `kept` which images of the design stay, `taken` which places get a new one. The last two are
@@ -147,8 +187,9 @@ function placesNamed(titles, name = quoted) {
  */
 export function imagesSaid(point, choice, opened = openedImages(point)) {
   const chosen = chosenImages(point, choice, opened);
-  const shots = screenshotsOf(point).length;
-  const button = shots && !chosen.length ? `Update design without ${shots > 1 ? 'screenshots' : 'screenshot'}` : 'Update design';
+  // Also one nobody knows the place of: it is on screen, and is not taken.
+  const shots = point.accept ? point.deviation?.screenshots?.length : 0;
+  const button = shots && !chosen.length ? withoutScreenshots(shots) : 'Update design';
   const changed = chosen.flatMap(({ places, title }) => (places.length ? places : [title]));
   // An image without a place in the topic is not there any more, so it does not stay either.
   const staying = Object.keys(opened.images).filter(of => !chosen.some(image => image.of === of)).flatMap(of => opened.images[of].places);
