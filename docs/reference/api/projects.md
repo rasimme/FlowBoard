@@ -206,7 +206,8 @@ stored file no longer validates.
 Downloads a sanitized v1 project review bundle as a `.flowboard.json` file.
 The response is read-only and contains only this project's portable metadata,
 all current and archived tasks, linked specs, canvas, overview and selected
-knowledge Markdown (`PROJECT.md`, `DECISIONS.md`, and safe `context/*.md`).
+knowledge Markdown (`PROJECT.md`, `DECISIONS.md`, safe `context/*.md`, and
+`design/*.md` if the project has design topics).
 Internal HZL identifiers, ownership, claims, leases, routes, sessions,
 credentials, backups, hidden files and executables are excluded. Optional file
 exclusions are recorded as deterministic `manifest.warnings` entries.
@@ -226,21 +227,22 @@ the export fails closed if credential-like content is found.
 
 #### Design topics in a bundle
 
-The texts of [design topics](design.md) are among the Markdown files. A task has
+The texts of [design topics](design.md) are among the Markdown files, below
+`design/`. A task has
 its own reference as `design: { topic, version, element?, pinned }`; an inherited
 one is inherited again after the import. Two optional sections hold the rest:
 
 - `designTopics`: `[{ id, version }]`, the version each topic has.
 - `designImages.images`: `[{ path, encoding: "base64", content }]`, the PNG, JPEG
   and WebP images the topics refer to, and those in
-  `context/design-assets/D-<number>/` that no text refers to at the moment.
+  `design/assets/D-<number>/` that no text refers to at the moment.
 - `designImages.omitted`: `[{ path, topic?, reason }]`, every image and file of a
   topic that is not in the bundle.
 
 | `reason` | Meaning |
 |---|---|
 | `MISSING` | The file is not there, or cannot be read. |
-| `OUTSIDE` | The reference leads out of `context/`. |
+| `OUTSIDE` | The reference leads out of `design/`, and not to Markdown in `context/` or `specs/`. |
 | `NOT_AN_IMAGE`, `TOO_LARGE` | Its content is none of the three types, or over 5 MB. |
 | `NAME` | A name or folder that bundles do not carry, or another file has that name, apart from upper and lower case. |
 | `SENSITIVE` | It contains credential-like text. |
@@ -248,7 +250,7 @@ one is inherited again after the import. Two optional sections hold the rest:
 | `FILE_TYPE` | Neither an image nor Markdown, such as an HTML draft. |
 | `NO_TOPIC` | Its topic is not in the bundle, or no topic refers to it. |
 | `NOT_INTERPRETED` | `path` is the topic itself: its text was not interpreted, so images it refers to outside its own folder are not known. |
-| `NOT_IN_BUNDLE` | Only in a preview: a topic refers to it, and the bundle does not say why it is missing. |
+| `NOT_IN_BUNDLE` | A Markdown file a topic refers to, such as a spec no task links; `manifest.warnings` can say more. In a preview also an image, if the bundle does not say why it is missing. |
 
 A `path` that looks like a credential is given as `[redacted]`. The texts of
 earlier versions and the results of design checks are never in a bundle, not in its
@@ -258,9 +260,11 @@ with `DESIGN_VERSION_UNKNOWN`. Reading the topics for an export records a new te
 as a version, like every other read. A topic that is changed on disk at that very
 moment ends the export with `PROJECT_CHANGED`; ask again.
 
-FlowBoard 5.4.3, which has no design topics, imports such a bundle and ignores both
-sections and the references; its preview shows the warning
-`DESIGN_NEEDS_TOPIC_SUPPORT`.
+FlowBoard 5.4.3, which has no design topics, does not know the directory `design/`
+and refuses a bundle with topics (`IMPORT_PATH_FORBIDDEN`, nothing is imported); its
+preview shows the warning `DESIGN_NEEDS_TOPIC_SUPPORT`, which gives the reason. A
+`design/` in a project without topics is not FlowBoard's and stays out of the bundle,
+so bundles of such projects are the same as before.
 
 ### POST /api/projects/:name/export
 
@@ -311,11 +315,13 @@ their versions, how many images are imported, everything that is missing by name
 (see [above](#design-topics-in-a-bundle)), references of tasks to a topic, version
 or element that is not there, and what never travels. Sensitive images are listed
 as left out, which is what the recommended mode does. A bundle made before
-FlowBoard had topics is looked at the same way.
+FlowBoard had topics is looked at the same way. One that names the version of a topic
+(`designTopics`) without its file in `design/` is refused with **422**
+`DESIGN_TOPIC_FILE_MISSING`, because the topic would be lost.
 
 Content outside the import boundary is a **422** preview error
 (`IMPORT_PATH_FORBIDDEN`): `files` entries must be Markdown (`.md`) at the root
-(`PROJECT.md`, `DECISIONS.md`) or below `context/` / `specs/`, and the spec
+(`PROJECT.md`, `DECISIONS.md`) or below `context/`, `design/` or `specs/`, and the spec
 index (`_index.json`, any case, any section) is server-managed runtime state.
 History in which an answer has no question, or precedes its question in replay
 order, is reported as `REFERENCE_MISSING` / `REFERENCE_ORDER_INVALID`. So is what
@@ -373,7 +379,7 @@ number from 1 to 1,000,000. A reference to a higher version than the topic has i
 imported without a version; one to a topic or element that is not there is kept,
 as it is when the topic goes missing in a project. Images pass the check of an
 [upload](design.md#images) and are only written where a topic of the bundle refers
-to them, or to the folder of one in `context/design-assets/`. An invalid image
+to them, or to the folder of one in `design/assets/`. An invalid image
 refuses the bundle (**422**). The answer contains `design` like the preview, for
 what was imported.
 

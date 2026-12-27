@@ -355,7 +355,7 @@ effect without a restart.
 
 ### `PUT /api/projects/:name/files/<path>`
 
-Write a file below `context/` or `specs/`.
+Write a file below `context/`, `design/` or `specs/`.
 
 **Body:** `{"content": "...", "expectedVersion"?: "<version>"}`. Agents send
 `expectedVersion` whenever they change an existing file — the `version` its
@@ -652,7 +652,7 @@ The assignment can be re-read at any time, always in its current version, with `
     "warnings": [], "truncated": false, "url": "http://127.0.0.1:18700/api/projects/demo/design/D-002/changes?from=1&to=3"
   },
   "content": "# Loans\n...",
-  "screens": [{ "title": "Counter list", "file": "context/design-assets/D-002/loan-list.png", "path": "/.../context/design-assets/D-002/loan-list.png", "url": "http://127.0.0.1:18700/api/projects/demo/design/D-002/assets?path=..." }],
+  "screens": [{ "title": "Counter list", "file": "design/assets/D-002/loan-list.png", "path": "/.../design/assets/D-002/loan-list.png", "url": "http://127.0.0.1:18700/api/projects/demo/design/D-002/assets?path=..." }],
   "truncated": false,
   "url": "http://127.0.0.1:18700/api/projects/demo/design/D-002?version=3"
 }
@@ -661,7 +661,7 @@ The assignment can be re-read at any time, always in its current version, with `
 - `content` is the text of `version`, the one the task holds on to. Before that (`pinned: false`, in a handoff) it is the current one, which a claim would deliver. Text and version are taken in one step, so an edit at the same moment cannot come between.
 - `changes` is `null` if there is nothing different. `entries` are those of [`/changes`](design.md#get-apiprojectsnamedesigntopicidchanges). When a claim holds on to a newer version than the planned one, they lead from the planned to the held version, and `content` has them already (`to` is `version`). Later they lead from the held version to the current one (`from` is `version`), and `content` does not have them.
 - `content` over 16,000 characters is shortened, `truncated` is `true` then. Goal, the element of the reference, Behavior, Limits and Decisions share the room, the rest follows as far as it fits. Every place where something is missing has a note with an address that returns the whole text. A text FlowBoard cannot interpret is cut at the end. `changes` has the same limit: long texts are cut in place, entries that do not fit are counted in its `warnings`, and `url` returns all of it.
-- `screens` are the images of the elements: `path` is absolute on the host FlowBoard runs on, `url` returns the image through the API. Missing images and those outside `context/` are named in `warnings`. The first 100 are looked at, for 0.3 seconds at most, and the list ends after 16,000 characters; `warnings` says how many are not listed.
+- `screens` are the images of the elements: `path` is absolute on the host FlowBoard runs on, `url` returns the image through the API. Missing images and those outside `design/` are named in `warnings`. The first 100 are looked at, for 0.3 seconds at most, and the list ends after 16,000 characters; `warnings` says how many are not listed.
 - `element` and `inheritedFrom` are only there if the reference has them.
 - `warnings` says what is wrong or missing: no such topic, a file that is gone, an element the text does not have, the text of a held version that is lost (the current one is delivered instead), a version that could not be noted, or mistakes in the format, such as an image that is no reference. At most 20 are listed.
 

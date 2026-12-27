@@ -35,7 +35,7 @@ Each concept doc answers five questions:
 - [Docs-Drift Enforcement](docs-drift-enforcement.md) — the drift-test family that ties docs to code
 - [External-Agent Discovery](external-agent-discovery.md) — `/api/info`, the trigger installer, lazy self-registration for non-OpenClaw agents
 - [Snippet Doctor](snippet-doctor.md) — structural-fingerprint drift detection + safe upgrade/migrate of installed trigger snippets
-- [Project File Structure](project-file-structure.md) — `PROJECT.md`/`SESSIONS.md`/`DECISIONS.md`/`context/`/`specs/` roles; files vs. DB-canonical
+- [Project File Structure](project-file-structure.md) — `PROJECT.md`/`SESSIONS.md`/`DECISIONS.md`/`context/`/`design/`/`specs/` roles; files vs. DB-canonical
 - [Design Topics](design-topics.md) — what an area should be in the end, as a file; what a topic is not; current state
 - [Telegram Mini App](telegram-mini-app.md) — phone access via Telegram, HMAC init-data identity, tunnel options
 - [OpenClaw Integration](openclaw-integration.md) — hook, standalone dashboard, native Control UI page in stages; Workboard coexistence; host compatibility; the trust decision behind unsandboxed native code
@@ -61,8 +61,8 @@ Legend: ✅ done · 🔲 planned (tracked task) · ⬜ not yet considered · `�
 | Auth Model | Telegram init-data; ordered bot→agent mapping; JWT rebinding; loopback bypass; `ALLOWED_USER_IDS` | ✅ [auth-model.md](auth-model.md) | ✅ ADR-0028, ADR-0030, ADR-0046 | — |
 | External-Agent Discovery | `/api/info`; self-onboarding snippet; lazy registration | ✅ [external-agent-discovery.md](external-agent-discovery.md) | ✅ ADR-0011 | — |
 | Snippet / Doctor | Drift detection; install-trigger marker injection; legacy advisory | ✅ [snippet-doctor.md](snippet-doctor.md) | ✅ ADR-0006 | — |
-| Project File Structure | `PROJECT.md`, `SESSIONS.md`, `specs/`, `context/` roles | ✅ [project-file-structure.md](project-file-structure.md) | ✅ ADR-0047 (spec changes; file roles predate ADRs) | — |
-| Design Topics | `context/D-*.md` as the measure for results; format; agent rule | ✅ [design-topics.md](design-topics.md) | ✅ ADR-0049 | T-543 |
+| Project File Structure | `PROJECT.md`, `SESSIONS.md`, `specs/`, `design/`, `context/` roles | ✅ [project-file-structure.md](project-file-structure.md) | ✅ ADR-0047 (spec changes; file roles predate ADRs) | — |
+| Design Topics | `design/D-*.md` as the measure for results; format; agent rule | ✅ [design-topics.md](design-topics.md) | ✅ ADR-0049 | T-543 |
 | Telegram Mini App | Mobile UI shell; multi-bot HMAC-SHA256 verification; tunnel options | ✅ [telegram-mini-app.md](telegram-mini-app.md) | ✅ ADR-0028, ADR-0030 | — |
 | Smart Search | Cross-project palette; query parser + operators; typo-tolerant | ✅ [smart-search.md](smart-search.md) | ⬜ none yet | — |
 | Mobile & Touch | Responsive UI; Pointer-Events DnD; full-screen sheets; safe-area | ✅ [mobile-and-touch.md](mobile-and-touch.md) | ⬜ none yet | — |

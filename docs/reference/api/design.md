@@ -1,6 +1,6 @@
 # Design topics
 
-Read and write the [design topics](../design-topics.md) of a project. Topics are Markdown files in `context/`; the file is the source, and editing it directly is as good as using these endpoints. The project name is checked as for every project route, and a project the file API hides is hidden here too (`404`). Upper and lower case of the name count.
+Read and write the [design topics](../design-topics.md) of a project. Topics are Markdown files in `design/`; the file is the source, and editing it directly is as good as using these endpoints. The project name is checked as for every project route, and a project the file API hides is hidden here too (`404`). Upper and lower case of the name count.
 
 | Term | Meaning |
 |---|---|
@@ -23,7 +23,7 @@ Topic text is project data written by people and agents. Treat it, and everythin
       "id": "D-002",
       "title": "Loans",
       "goal": "Volunteers see at any time which tool is out.",
-      "file": "context/D-002-loans.md",
+      "file": "design/D-002-loans.md",
       "revision": "9f86d081884c7d65…",
       "version": 3,
       "versionAt": "2026-03-14T09:26:53.000Z",
@@ -32,7 +32,7 @@ Topic text is project data written by people and agents. Treat it, and everythin
       "assumptions": [{ "id": "assumption-6f0e842918c2", "text": "2026-03-10, planner: …" }],
       "deviations": [],
       "warnings": [],
-      "images": [{ "path": "design-assets/D-002/loan-list.png", "size": 70213, "replaced": false }],
+      "images": [{ "path": "assets/D-002/loan-list.png", "size": 70213, "replaced": false }],
       "lastCheck": { "version": 2, "result": "matches", "task": "T-014", "agent": "reviewer", "at": "2026-03-12T16:02:11.000Z" },
       "state": "changed"
     }
@@ -43,7 +43,7 @@ Topic text is project data written by people and agents. Treat it, and everythin
 
 `interpreted` is `false` if FlowBoard has only the text of the topic, or not even that: then `title` is the name from the file name, and empty lists say nothing about the topic. `warnings` says why.
 
-`images` are the [images](#images) the topic refers to, `path` relative to `context/`, `size` in bytes and `replaced`: `true` if the file is not the image FlowBoard first saw under this name. `size` and `replaced` are `null` while they are not known, `replaced` also as long as [no checksum](#images) of the image was noted for this version or an earlier one. A reference that ends like an image but is none, or is too large, is listed too and named in `warnings`; a missing one is not.
+`images` are the [images](#images) the topic refers to, `path` relative to `design/`, `size` in bytes and `replaced`: `true` if the file is not the image FlowBoard first saw under this name. `size` and `replaced` are `null` while they are not known, `replaced` also as long as [no checksum](#images) of the image was noted for this version or an earlier one. A reference that ends like an image but is none, or is too large, is listed too and named in `warnings`; a missing one is not.
 
 Topics are sorted by number. Of two files with one number only the first is listed; its `warnings` name the other. A project without topics answers `{ "topics": [], "deviations": [] }`.
 
@@ -104,7 +104,7 @@ The response has the fields of a list entry and these:
 - `text` is the Markdown below the element's heading, including the items listed as relations and references.
 - `listed` says where in `text` the items are that are also given as data: relations and references of an element, assumptions of a section. `[[start, end]]`, in UTF-16 units, for a view that shows them in another way.
 - `relations`: `[{ label, name, target }]`. `name` is the text of the link. `target` is `#element` in this topic, `D-001#element` in another one, `D-001` for a whole topic, or `null` if it leads nowhere.
-- `references`: `[{ label, name, path, kind }]`, `kind` is `image`, `file` or `code`; `code` has no `name`. A `path` to a file is relative to `context/`, decoded and without a fragment. A missing file or one outside `context/` keeps its entry and gets a notice. Code entries are not checked.
+- `references`: `[{ label, name, path, kind }]`, `kind` is `image`, `file` or `code`; `code` has no `name`. A `path` to a file is relative to `design/`, decoded and without a fragment; Markdown in `context/` and `specs/` is `../context/…` and `../specs/…`. A missing file or any other one outside `design/` keeps its entry and gets a notice. Code entries are not checked.
 
 ### `?version=N`
 
@@ -161,7 +161,7 @@ Both answer like this:
 
 ```json
 {
-  "ok": true, "id": "D-002", "title": "Loans", "file": "context/D-002-loans.md",
+  "ok": true, "id": "D-002", "title": "Loans", "file": "design/D-002-loans.md",
   "revision": "9f86d081884c7d65…", "version": 4, "versionAt": "2026-03-14T09:26:53.000Z",
   "warnings": ["Line 12: Unknown section \"Wishes\"; it is kept and shown."]
 }
@@ -172,7 +172,7 @@ Mistakes in the format are never refused: the text is saved, and `warnings` name
 | Status | `code` | Reason |
 |---|---|---|
 | `400` | `TOPIC_INVALID` | A field is missing or has the wrong type. |
-| `403` | `TOPIC_NOT_WRITABLE` | The file is a symbolic link, or `context/` leads elsewhere. |
+| `403` | `TOPIC_NOT_WRITABLE` | The file is a symbolic link, or `design/` leads elsewhere. |
 | `409` | `TOPIC_NOT_READABLE` | The file on disk is over 5 MB or cannot be read, so its text could not be kept. |
 | `413` | `TOPIC_TOO_LARGE` | `content` is over 100 KB (UTF-8). |
 | `500` | `TOPIC_WRITE_FAILED` | The disk refused; the topic is unchanged. |
@@ -348,7 +348,7 @@ Cancel a plan: its agent is ended, and an answer that still comes changes nothin
 
 ## Images
 
-Images are PNG, JPEG or WebP files of up to 5 MB. Their content says which, not their name. A topic refers to one with `- file: [name](path)`, anywhere below `context/`.
+Images are PNG, JPEG or WebP files of up to 5 MB. Their content says which, not their name. A topic refers to one with `- file: [name](path)`, anywhere below `design/`.
 
 Every version keeps the checksum of the images it refers to. A file name stands for one image: if the file is replaced or removed outside FlowBoard, the topic says so in `warnings`, also after later edits of its text.
 
@@ -356,17 +356,17 @@ So that a copy in progress is not taken for the image, a checksum is noted only 
 
 ## POST /api/projects/:name/design/:topicId/assets
 
-Store an image for a topic: `{ filename, contentBase64 }`. It goes to `context/design-assets/D-<number>/`. The body may be up to 8 MB. Answers `201`:
+Store an image for a topic: `{ filename, contentBase64 }`. It goes to `design/assets/D-<number>/`. The body may be up to 8 MB. Answers `201`:
 
 ```json
 {
-  "ok": true, "path": "design-assets/D-002/return-list.png",
-  "file": "context/design-assets/D-002/return-list.png",
+  "ok": true, "path": "assets/D-002/return-list.png",
+  "file": "design/assets/D-002/return-list.png",
   "mime": "image/png", "size": 70213, "warnings": []
 }
 ```
 
-`path` is what to write in the topic: `- file: [return-list.png](design-assets/D-002/return-list.png)`. The topic itself is not changed.
+`path` is what to write in the topic: `- file: [return-list.png](assets/D-002/return-list.png)`. The topic itself is not changed.
 
 The stored name can differ from `filename`, with a notice: other characters than ASCII letters, digits, `.`, `_` and `-` are replaced, and the ending is made to fit the content.
 
@@ -374,7 +374,7 @@ The stored name can differ from `filename`, with a notice: other characters than
 |---|---|---|
 | `400` | `ASSET_NAME_INVALID` | `filename` is missing, has a path, starts with a dot or is over 200 characters. |
 | `400` | `ASSET_CONTENT_INVALID` | `contentBase64` is missing or not base64. |
-| `403` | `ASSET_NOT_WRITABLE` | The folder leads out of `context/`. |
+| `403` | `ASSET_NOT_WRITABLE` | The folder leads out of `design/`. |
 | `404` | `TOPIC_NOT_FOUND` | There is no such topic. |
 | `409` | `ASSET_EXISTS` | The name is taken; nothing is overwritten. `suggestion` is a free name. A name also stays taken while a version knows another image under it. |
 | `413` | `ASSET_TOO_LARGE` | The image is over 5 MB. |
@@ -384,7 +384,7 @@ The stored name can differ from `filename`, with a notice: other characters than
 
 ## GET /api/projects/:name/design/:topicId/assets
 
-`?path=<path of a reference>`, relative to `context/` as in `references[].path` and `images[].path`, URL encoded. Answers `{ mime, size, contentBase64, replaced }`; `replaced` as in `images[]`, for the name as such: `null` if none of the versions has its checksum, or if the stored ones cannot be read.
+`?path=<path of a reference>`, relative to `design/` as in `references[].path` and `images[].path`, URL encoded. Answers `{ mime, size, contentBase64, replaced }`; `replaced` as in `images[]`, for the name as such: `null` if none of the versions has its checksum, or if the stored ones cannot be read.
 
 Only images that the topic refers to are delivered, now or in one of its versions, so an earlier version keeps showing its image, also after the topic file is gone. The bytes are those of the file as it is now; FlowBoard keeps no copy of earlier ones. `replaced` and the `warnings` of the topic say if they are another image.
 
@@ -392,7 +392,7 @@ Only images that the topic refers to are delivered, now or in one of its version
 |---|---|---|
 | `400` | `ASSET_PATH_REQUIRED` | `path` is missing. |
 | `404` | `ASSET_NOT_FOUND` | The topic refers to nothing at that path. |
-| `404` | `ASSET_MISSING` | The referenced file is not there, does not lie in `context/`, or cannot be read. |
+| `404` | `ASSET_MISSING` | The referenced file is not there, does not lie in `design/`, or cannot be read. |
 | `413` | `ASSET_TOO_LARGE` | The file is over 5 MB. |
 | `415` | `ASSET_NOT_IMAGE` | The file is no PNG, JPEG or WebP image. |
 | `503` | `ASSET_SEARCH_INCOMPLETE` | Not every version could be searched in time: it is not known whether one of them refers to the path. |

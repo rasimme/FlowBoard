@@ -52,9 +52,11 @@ that is not in it, with the reason, and the import preview works the same list o
 for bundles that have none. Earlier texts of a topic and the results of checks stay
 with the installation they were made in, and both dialogs say so.
 
-The sections are optional on purpose: the format version stays `1`, a FlowBoard
-version without design topics imports the bundle and ignores them, and a bundle of
-a project without topics is the same as before.
+The sections are optional on purpose: the format version stays `1`, and a bundle of
+a project without topics is the same as before, also if the project has a directory
+`design/` of its own. A FlowBoard version without design topics refuses a bundle that
+has some, because it writes nothing to `design/`; the manifest gives the reason. That
+is better than an import that looks complete and has lost them.
 
 Images are the largest part of a bundle. They are read, checked and written one
 after the other, and the checksum is made in pieces, so that other requests are
@@ -142,7 +144,7 @@ bundles and do not expect a review import to restore runtime coordination.
 - `dashboard/project-bundle-safety.js` — lock, journal and recovery invariants.
 - `dashboard/project-bundle-secrets.js` — value-blind sensitive-content scan.
 - `dashboard/server.js` — HTTP routes and media/error contract.
-- `dashboard/test-project-bundle-*.js` — schema, safety, HTTP round-trip, history, design topics and browser coverage; `dashboard/test-fixtures/bundle-5.4.3/` is the unchanged code of that release, to prove that it accepts new bundles.
+- `dashboard/test-project-bundle-*.js` — schema, safety, HTTP round-trip, history, design topics and browser coverage; `dashboard/test-fixtures/bundle-5.4.3/` is the unchanged code of that release, to prove that it accepts new bundles without topics and refuses those with topics.
 
 See [ADR-0036](../adr/0036-portable-project-review-bundles.md) for the
 architectural decision and [Manage projects](../guide/how-to/manage-projects.md)

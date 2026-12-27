@@ -4,7 +4,7 @@ The Files page lets you read and edit a project's knowledge without dropping to 
 
 ## Browse
 
-The file tree shows the project's canonical knowledge Markdown by default — `PROJECT.md`, `SESSIONS.md`, `DECISIONS.md`, plus one-level `specs/*.md` and `context/*.md` files. Select a file to preview it (Markdown is rendered). The view auto-refreshes; if a file changed underneath you while editing, a banner says so, see [below](#if-somebody-else-changed-the-file).
+The file tree shows the project's canonical knowledge Markdown by default — `PROJECT.md`, `SESSIONS.md`, `DECISIONS.md`, plus one-level `specs/*.md`, `context/*.md` and `design/*.md` files. Select a file to preview it (Markdown is rendered). The view auto-refreshes; if a file changed underneath you while editing, a banner says so, see [below](#if-somebody-else-changed-the-file).
 
 ### Show hidden / operational files
 
@@ -18,7 +18,7 @@ PNG, JPEG and WebP images that a [design topic](../../concepts/design-topics.md)
 
 The built-in CodeMirror editor opens on a file's preview. A few rules:
 
-- **Only `context/` and `specs/` are editable.** Writing elsewhere (e.g. `PROJECT.md`) is rejected — those files are owned by their conventions.
+- **Only `context/`, `design/` and `specs/` are editable.** Writing elsewhere (e.g. `PROJECT.md`) is rejected — those files are owned by their conventions.
 - **Save** with `Cmd/Ctrl+S`, cancel with `Esc`. You can also download a file.
 - **Spec files are not hand-written** — they're created by the Specify flow / the API (`POST /api/projects/:name/specs/:taskId`), which names and links them. Edit an existing spec's prose freely; just don't create specs by hand.
 
@@ -42,7 +42,7 @@ If the file was deleted, **Save as a new file** writes your text again. Cancelli
 
 ## Add files
 
-Create a new `.md` file or drag-and-drop uploads into `context/` from the Files page.
+Create a new `.md` file or drag-and-drop uploads into `context/` from the Files page. The file of a [design topic](read-design-topics.md#start-a-topic) is recognized by its name, `D-<number>-<name>.md`, and goes to `design/`.
 
 ## See also
 

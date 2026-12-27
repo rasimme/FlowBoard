@@ -4,11 +4,11 @@ A design topic is a Markdown file that says what should be true in the end. The 
 
 > **State:** FlowBoard reads topics as this page says: the [design endpoints](api/design.md) return their text, elements, relations and notices. They also create and change topics, keep every version, and say from the tasks how far a topic is. The dashboard [shows them](../guide/how-to/read-design-topics.md) under Design.
 
-A complete example lies next to this page: [`D-002-loans.md`](design-topic-example/context/D-002-loans.md) uses everything described here, [`D-001-members.md`](design-topic-example/context/D-001-members.md) is a short topic it links to.
+A complete example lies next to this page: [`D-002-loans.md`](design-topic-example/design/D-002-loans.md) uses everything described here, [`D-001-members.md`](design-topic-example/design/D-001-members.md) is a short topic it links to.
 
 ## File
 
-`context/D-<number>-<name>.md` in the project directory. A file directly in `context/` is a topic if its name matches this pattern, upper and lower case included:
+`design/D-<number>-<name>.md` in the project directory. A file directly in `design/` is a topic if its name matches this pattern, upper and lower case included:
 
 ```
 ^D-([0-9]+)-(.+)\.md$
@@ -18,8 +18,8 @@ A complete example lies next to this page: [`D-002-loans.md`](design-topic-examp
 - **Id:** `D-` and the number with at least three digits. `D-002-loans.md` is `D-002`. Links are read the same way, so `D-2#loan` is `D-002#loan`.
 - A number is used by one topic and never again. A new topic takes the highest number plus one; deleted topics count, as far as FlowBoard has read them or a task refers to them. If two files have the same number, the first file name counts, compared by Unicode code points. The other one is only named in the notice.
 - **Name:** for people, any characters. Lower-case ASCII letters, digits and hyphens cause the least trouble. Renaming the file keeps the topic, as long as the number stays.
-- Every other file is no topic and gets no notice, for example `d-001-loans.md`, `D-001.md`, or a file in a subdirectory.
-- A topic file that is a symbolic link is read only if it leads to a file inside `context/`. Otherwise it is listed without its text, with a notice. A `context/` that is itself a link to another place holds no topics.
+- Every other file is no topic and gets no notice, for example `d-001-loans.md`, `D-001.md`, a file in a subdirectory, or `D-001-loans.md` in `context/`. FlowBoard never changes one of them.
+- A topic file that is a symbolic link is read only if it leads to a file inside `design/`. Otherwise it is listed without its text, with a notice. A `design/` that is itself a link to another place holds no topics.
 - **Text:** UTF-8, read as CommonMark. A byte order mark at the start is skipped. Bytes that are not UTF-8 become replacement characters, with a notice.
 
 ## Structure
@@ -184,9 +184,9 @@ A sentence with a link and no colon before it is ordinary text. In the element o
 | `- shows: [Loan](#loan)` with an item nested in it | text | yes |
 | `- see [Loan](#loan) for more` | text | no |
 | `- source: [Manual](https://example.org)` | text | no |
-| `- file: [List](design-assets/D-002/loan-list.png)` | reference, `image` | no |
+| `- file: [List](assets/D-002/loan-list.png)` | reference, `image` | no |
 | `- file: [Topic](D-001-members.md#member)` | reference, `file` | yes, a topic is linked as `D-001#member` |
-| `- file: ![List](design-assets/D-002/loan-list.png)` | text | yes |
+| `- file: ![List](assets/D-002/loan-list.png)` | text | yes |
 | ``- code: `src/loans/`, `POST /loans` `` | two references, `code` | no |
 | `- code: src/loans/` | text | yes |
 
@@ -195,16 +195,16 @@ A sentence with a link and no colon before it is ordinary text. In the element o
 A reference has the same exact form as a relation, but its target is a file:
 
 ```markdown
-- file: [loan-list.png](design-assets/D-002/loan-list.png)
+- file: [loan-list.png](assets/D-002/loan-list.png)
 ```
 
 The target decides, as it is written, before anything is decoded. It makes a relation if it starts with `#`, or is `D-<number>` with or without `#` and an id. It is a web address if it starts with `//` or with a scheme and a colon, such as `https:` or `mailto:`; a scheme is a letter followed by at least one more letter, digit, `+`, `.` or `-`. Every other target is a path.
 
-- The path is relative to the topic, so it starts in `context/`, and must stay there, also after symbolic links are followed. `%` sequences are decoded once; write spaces as `%20`. Everything from the first `#` on is not part of the path.
+- The path is relative to the topic, so it starts in `design/`, and must stay there, also after symbolic links are followed. The one exception is Markdown (`.md`) in `context/` and `specs/` of the same project, such as `../context/opening-hours.md`. `%` sequences are decoded once; write spaces as `%20`. Everything from the first `#` on is not part of the path.
 - Files ending in `.png`, `.jpg`, `.jpeg` or `.webp`, in upper or lower case, are of kind `image`. All others are of kind `file`: an HTML draft, for example, can be referred to but is not displayed.
 - What is displayed is a PNG, JPEG or WebP image of up to 5 MB, by its content. SVG and HTML are not. See [images](api/design.md#images) for uploading them, and for the checksums versions keep.
 - **An image written as `![…](…)` is no reference, anywhere in a topic.** It stays in the text and gets a notice. Use `- file: […](…)`.
-- Keep the images of a topic in `context/design-assets/D-<number>/`. Never replace an image: a new state gets a new file name, so that older versions of the topic keep theirs.
+- Keep the images of a topic in `design/assets/D-<number>/`, where uploaded ones go. Never replace an image: a new state gets a new file name, so that older versions of the topic keep theirs.
 
 Places in the code are written as code, not as links, separated by commas:
 
@@ -222,7 +222,7 @@ Nothing in this format is enforced. A mistake leads to a notice next to the topi
 - a file that is empty or not readable as text, and a missing title,
 - every case in the table under *Structure*, and an unknown section,
 - a title, section or element whose id was taken, and an element without a usable id,
-- a relation without an element as its target, and a reference to a file that does not exist or lies outside `context/`,
+- a relation without an element as its target, and a reference to a file that does not exist or leads [where it must not](#references),
 - an image that is none of the three types or over 5 MB, and one that was replaced or removed since FlowBoard first saw it,
 - a link to the file of a topic, and an image written as `![…](…)`,
 - a list item that comes close to a relation, a reference or a code entry,
