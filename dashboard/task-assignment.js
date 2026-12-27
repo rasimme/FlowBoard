@@ -9,7 +9,8 @@
  * Claim, workflows/start and the handoff package all deliver this one shape, so
  * what an agent knows does not depend on the route it came in by. The only
  * shortening is a long spec; it says so in place and names a URL that returns
- * the whole file. Of a spec that is an HTML file only name and size are given. A spec that may be another task's says that in place, too.
+ * the whole file. Of a spec that is an HTML file only name and size are given
+ * (T-543-24). A spec that may be another task's says that in place, too.
  */
 
 const { defuseMarker, delimitBlock } = require('./delimited-block.js');

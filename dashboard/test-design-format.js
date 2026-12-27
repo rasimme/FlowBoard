@@ -154,8 +154,11 @@ async function served({ api }) {
   await api('POST', '/projects', { name: project });
   const base = `/projects/${project}`;
   const answer = await api('GET', `${base}/rules/design`);
-  const rule = answer.status === 200 ? String(answer.body) : '';
-  ok(rule.length > 0 && rule.length < 6000, `GET /rules/design answers with a short text (${rule.length} characters)`);
+  const text = answer.status === 200 ? String(answer.body) : '';
+  ok(text.length > 0 && text.length < 6000, `GET /rules/design answers with a short text (${text.length} characters)`);
+  // Only the first address is written out; "…" stands for its beginning in the others (T-543-24).
+  ok(text.indexOf('/api/projects/:name/design') < text.indexOf('…/design'), 'an address is written out before it is shortened');
+  const rule = text.replace(/…(?=\/(?:design|tasks))/g, '/api/projects/:name');
   ok(says(part(rule, 'Read'), /before/i, /task/i) && says(part(rule, 'Read'), /summari[sz]ed/i, /complet/i), 'it says when to read a topic, and to read it again');
   ok(says(part(rule, 'Change'), /never/i, /fit|match/i, /result|built/i) && says(part(rule, 'Change'), /expectedRevision/, /409/, /again/), 'it says when and how to change one');
   ok(['matches', 'deviates', 'unchecked'].every(r => part(rule, 'Check').includes(`\`${r}\``)) && says(part(rule, 'Check'), /deviat/i, /question/i, /user/i), 'it says how to check against one');
