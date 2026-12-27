@@ -2731,6 +2731,8 @@ function moveTaskToProject(project, flowboardId, toProject) {
   for (const t of moving) t.keepLink = _specLinkInDoubt(stored, t.ulid);
   _markRemainingHolders(project, stored, moving.map(t => t.ulid));
 
+  // Deviations from a design topic belong to the topic, which stays (T-543-23).
+  const deviations = designDeviations.list(project).filter(({ task, screenshots }) => screenshots.length && moving.some(({ oldId }) => oldId === task.id));
   const specs = _stageSpecMove(project, toProject, moving);
   let removedReferences;
   try {
@@ -2758,7 +2760,8 @@ function moveTaskToProject(project, flowboardId, toProject) {
   try {
     const lost = specs.skipped.map(s => ` Spec link "${s.link}" of ${s.oldId} was not carried over (${s.reason}).`).join('')
       + specs.kept.map(s => _keptLinkNote(project, s.oldId, s.link)).join('')
-      + removedReferences.map(r => ` The design reference of ${r.oldId} (${designReferences.nameReference(r.design)}) was removed: topics belong to project "${project}".`).join('');
+      + removedReferences.map(r => ` The design reference of ${r.oldId} (${designReferences.nameReference(r.design)}) was removed: topics belong to project "${project}".`).join('')
+      + deviations.map(({ task, topic, screenshots }) => ` The open deviation of ${task.id} from ${topic} is not shown in this project. Its screenshots stay in project "${project}": ${screenshots.map(({ path: file }) => `design/${file}`).join(', ')}.`).join('');
     addComment(toProject, newId, { message: `Moved from project "${project}" (was ${flowboardId}).${lost}`, author: 'system' });
   } catch (e) { console.warn('[move] audit comment failed:', e.message); }
 

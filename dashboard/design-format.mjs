@@ -457,10 +457,13 @@ export function parseTopic(text) {
   }
 
   // T-543-17: where in `text` the points are that can be settled, and where a
-  // section starts and ends, in UTF-16 units. For whoever changes the text.
+  // section starts and ends, in UTF-16 units. For whoever changes the text. `files`
+  // are the links of the references to files (T-543-23): `words` is what stands between
+  // the brackets.
   const skipped = text.length - body.length
   const points = Object.create(null)
   const spans = Object.create(null)
+  const files = []
   for (const [index, node] of blocks.entries()) {
     const { section: within, element: inside } = places[index]
     if (within?.known) {
@@ -525,7 +528,7 @@ export function parseTopic(text) {
     const match = /^([^:]*):\s*$/.exec(label.value)
     if (!match || !match[1].trim()) return null
     if (flatten(link).some(({ node }) => LINKS.has(node.type) && node !== link)) return null
-    return { label: match[1].replace(/\s+/g, ' ').trim(), name: oneLine(visibleText(link, true)), url: link.url }
+    return { label: match[1].replace(/\s+/g, ' ').trim(), name: oneLine(visibleText(link, true)), url: link.url, link }
   }
   const exactCode = item => {
     if (item.children.length !== 1 || item.children[0].type !== 'paragraph') return null
@@ -539,7 +542,7 @@ export function parseTopic(text) {
     return paragraph?.type === 'paragraph' && paragraph.children[0]?.type === 'text' && /^code\s*:/i.test(paragraph.children[0].value)
   }
 
-  const addLinked = (target, node, { label, name, url }) => {
+  const addLinked = (target, node, { label, name, url, link }) => {
     const line = lineOf(node) + lineOffset
     const topic = TOPIC_TARGET.exec(url)
     if (url.startsWith('#') || topic) {
@@ -554,7 +557,10 @@ export function parseTopic(text) {
       })
     }
     const path = decodePercent(url.split('#')[0])
-    return keep(target.references, { label, name, path, kind: IMAGE_PATH.test(path) ? 'image' : 'file', line })
+    if (!keep(target.references, { label, name, path, kind: IMAGE_PATH.test(path) ? 'image' : 'file', line })) return false
+    const last = link.children[link.children.length - 1]
+    files.push({ path, name, title: link.title || null, from: startOf(link) + skipped, to: endOf(link) + skipped, words: body.slice(startOf(link) + 1, last ? endOf(last) : startOf(link) + 1) })
+    return true
   }
 
   for (let i = 1; i < all.length; i++) {
@@ -644,7 +650,7 @@ export function parseTopic(text) {
     openQuestions: openQuestions.map(withText),
     assumptions,
     links,
-    places: { points, spans },
+    places: { points, spans, files },
     notices: notices.export(),
   }
 }

@@ -10,6 +10,10 @@
  * its decision there and only does what is missing. The requests on one topic wait
  * for each other; everything else that changes the file is noticed by its revision.
  *
+ * T-543-23: with a deviation that is accepted, screenshots can take the place of images
+ * of the design. The references lead to them then, in the same text and the same step as
+ * the decision; no image file is changed. Which ones were taken is kept with the request.
+ *
  * Sending a task back changes no file. The task is opened first and the answer with
  * the reason written after it, without anything in between. Should only the second
  * fail, the question stays open, so nobody loses sight of it.
@@ -17,11 +21,13 @@
 
 const crypto = require('node:crypto');
 const { inOneStep } = require('./design-assignment.js');
-const { refusal } = require('./design-files.js');
+const { oneLine } = require('./design-handoff.js');
+const { refusal, topicPath } = require('./design-files.js');
 const { nameReference } = require('./design-references.js');
 const { TOO_LARGE, TOPIC_MAX_BYTES } = require('./design-writer.js');
 
 const TEXT_MAX = 10000;
+const IMAGES_MAX = 20;
 const LIMITS = Object.freeze({
   readMs: 10 * 1000,   // for interpreting the topic as it is and as it will be
   writeWaitMs: 1000,   // for a locked database: the whole server waits with it
@@ -39,6 +45,7 @@ const KINDS = Object.freeze({
 
 // before, after: the revisions of the file. written: the file was written for sure;
 // version: the one it got. Both are noted after the file, so they can be missing.
+// images: `[{ of, path }]` as JSON, those that took the place of others, or NULL.
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS design_answers (
   project    TEXT NOT NULL,
@@ -50,8 +57,18 @@ CREATE TABLE IF NOT EXISTS design_answers (
   written    INTEGER NOT NULL DEFAULT 0,
   version    INTEGER,
   created_at TEXT NOT NULL,
+  images     TEXT,
   PRIMARY KEY (project, topic, request)
 )`;
+// The table can be from before T-543-23.
+function createTable(db) {
+  db.exec(SCHEMA);
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('design_answers') WHERE name = 'images'").all().length) db.exec('ALTER TABLE design_answers ADD COLUMN images TEXT');
+}
+
+// Which images were asked for, or taken, in an order of their own.
+const inOrder = images => images.map(({ of, path }) => ({ of, path })).sort((a, b) => (a.of < b.of ? -1 : 1));
+const sameImages = (a, b) => JSON.stringify(inOrder(a)) === JSON.stringify(inOrder(b));
 
 const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 const invalid = (code, message) => refusal(400, code, message);
@@ -61,6 +78,7 @@ const invalid = (code, message) => refusal(400, code, message);
  * @param {object} deps.reader from createDesignReader
  * @param {object} deps.versions from createDesignVersions
  * @param {object} deps.writer from createDesignWriter
+ * @param {object} deps.screenshots from createDesignScreenshots
  * @param {object} deps.tasks see hzl-service.js
  * @param {(project: string, id: number) => object|null} deps.tasks.deviation
  * @param {(id: number) => object|null} deps.tasks.answerTo
@@ -75,7 +93,7 @@ const invalid = (code, message) => refusal(400, code, message);
  * @param {() => number} [deps.now] for tests
  * @param {object} [deps.limits] overrides for tests
  */
-function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, limits = {} }) {
+function createDesignAnswers({ reader, versions, writer, screenshots, tasks, now = Date.now, limits = {} }) {
   const limit = { ...LIMITS, ...limits };
   const { withDb, inTransaction, rows } = versions.database;
   const entries = () => import('./design-entries.mjs');
@@ -92,11 +110,12 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
   // --- What was entered already ---------------------------------------------
   const noted = (project, topic, request) => withDb(true, db => rows(db,
     'SELECT * FROM design_answers WHERE project = ? AND topic = ? AND request = ?', project, topic, request)[0] || null);
-  const note = (project, topic, request, { decision, before, after }) => withDb(true, db => inTransaction(db, () => {
-    db.exec(SCHEMA);
-    db.prepare(`INSERT OR REPLACE INTO design_answers (project, topic, request, decision, before, after, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)`).run(project, topic, request, decision, before, after, new Date(now()).toISOString());
+  const note = (project, topic, request, { decision, before, after, images = [] }) => withDb(true, db => inTransaction(db, () => {
+    createTable(db);
+    db.prepare(`INSERT OR REPLACE INTO design_answers (project, topic, request, decision, before, after, created_at, images)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(project, topic, request, decision, before, after, new Date(now()).toISOString(), images.length ? JSON.stringify(images) : null);
   }));
+  const imagesOf = row => { try { return JSON.parse(row.images) || []; } catch { return []; } };
   function noteWritten(project, topic, request, version) {
     try {
       withDb(true, db => inTransaction(db, () => db.prepare('UPDATE design_answers SET written = 1, version = ? WHERE project = ? AND topic = ? AND request = ?')
@@ -134,9 +153,38 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
     return { topic, state, version, content, parsed, notices, deadline };
   }
 
+  /**
+   * The text in which the chosen screenshots take the place of images of the design, and
+   * what it says: `{ content, parsed }`. All of them or none.
+   */
+  async function exchange(project, topic, { content, parsed, deadline }, chosen, shots) {
+    const unusable = why => refusal(409, 'SCREENSHOT_NOT_USABLE', `${why}. Nothing was changed; look at the screenshots again`);
+    const next = new Map(chosen.map(({ of, path }) => [of, path]));
+    const newPath = written => next.get(topicPath(written) ?? '');
+    const inText = new Set(parsed.places.files.map(({ path }) => topicPath(path)));
+    for (const { of, path } of chosen) {
+      const shot = shots.find(known => known.path === path && known.of === of);
+      if (!shot) throw unusable(`${path} is no screenshot of this deviation for the image ${of}, or not any more`);
+      if (!inText.has(of)) throw unusable(`The topic does not show the image ${of} any more`);
+      const { problem, sha } = await screenshots.examine(project, path);
+      if (problem) throw unusable(`The screenshot ${path} cannot be used: ${problem}`);
+      if (shot.sha && sha !== shot.sha) throw unusable(`The file ${path} was replaced since the agent sent it`);
+    }
+    const { withImages, onlyImages } = await entries();
+    const text = withImages(parsed, content, newPath);
+    const bytes = Buffer.from(text, 'utf8');
+    if (bytes.length > TOPIC_MAX_BYTES) throw refusal(413, TOO_LARGE.code, TOO_LARGE.message);
+    const { parsed: after } = await reader.read({ bytes, revision: crypto.createHash('sha256').update(bytes).digest('hex') }, topic.fileName, deadline);
+    if (!after || !onlyImages(parsed, after, newPath)) {
+      throw refusal(409, 'ENTRY_NOT_POSSIBLE', 'The image cannot be replaced without changing other parts of this text. Nothing was changed; accept without the screenshot, or change the reference in the file yourself');
+    }
+    return { content: text, parsed: after };
+  }
+
   /** The text with the decision, checked: `{ content, id }`. */
-  async function compose({ topic, state, content, parsed, notices, deadline }, answer) {
+  async function compose(project, { topic, state, content: asItWas, parsed: before, notices, deadline }, answer) {
     const { entryFor, textsWith, onlyThat } = await entries();
+    let [content, parsed] = [asItWas, before];
     if (!parsed) {
       throw refusal(409, 'TOPIC_NOT_INTERPRETED', `FlowBoard cannot enter a decision in a text it does not interpret. ${notices.at(-1) || ''}`.trim());
     }
@@ -145,6 +193,7 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
       throw refusal(409, 'TOPIC_NOT_TEXT', 'The file is not valid UTF-8, so FlowBoard cannot change it without changing the rest. Correct it first');
     }
     if (state.bytes.length > TOPIC_MAX_BYTES) throw refusal(413, TOO_LARGE.code, TOO_LARGE.message);
+    if (answer.images?.length) ({ content, parsed } = await exchange(project, topic, { content, parsed, deadline }, answer.images, answer.screenshots));
     const entry = entryFor(parsed, content, { ...answer, date: new Date(now()).toISOString().slice(0, 10) }, /\r\n|\n|\r/.exec(content)?.[0]);
     if (!entry) throw refusal(404, 'POINT_NOT_FOUND', 'This point is not in the topic any more; read it again');
     for (const text of textsWith(parsed, content, entry)) {
@@ -159,7 +208,7 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
 
   /**
    * Enter the decision, unless this request has done so: `{ decision, version,
-   * revision, warnings, repeated }`. `stillWanted` is asked right before the file is
+   * revision, warnings, repeated }`, for an acceptance with the `images` that were taken. `stillWanted` is asked right before the file is
    * written and throws if something else came first.
    */
   async function enter(project, topicId, request, answer, { expectedRevision, ask }, stillWanted = () => {}) {
@@ -167,7 +216,7 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
     const { state, version, parsed } = found;
     const row = noted(project, topicId, request);
     if (isEntered(row, state, parsed)) {
-      return { ...asItIs(parsed, row.decision), version: row.version || version, revision: state.revision, repeated: true };
+      return { ...asItIs(parsed, row.decision), images: imagesOf(row), version: row.version || version, revision: state.revision, repeated: true };
     }
     if (ask) throw notEntered();
     if (typeof expectedRevision !== 'string' || !expectedRevision) {
@@ -176,14 +225,14 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
     if (expectedRevision !== state.revision) {
       throw refusal(409, 'TOPIC_REVISION_CONFLICT', 'The topic has changed since that revision; read it again', { revision: state.revision, version });
     }
-    const { content, id } = await compose(found, answer);
+    const { content, id } = await compose(project, found, answer);
     const bytes = Buffer.from(content, 'utf8');
     stillWanted();
-    note(project, topicId, request, { decision: id, before: state.revision, after: crypto.createHash('sha256').update(bytes).digest('hex') });
+    note(project, topicId, request, { decision: id, before: state.revision, after: crypto.createHash('sha256').update(bytes).digest('hex'), images: answer.images });
     const saved = await writer.updateTopic(project, topicId, { content, expectedRevision, editorial: Boolean(KINDS[answer.kind].editorial) });
     noteWritten(project, topicId, request, saved.version);
     const { parsed: now } = await reader.read({ bytes, revision: saved.revision }, found.topic.fileName, Date.now() + limit.readMs);
-    return { decision: decisionIn(now, id) || { id, title: null }, version: saved.version, revision: saved.revision, warnings: saved.warnings, repeated: false };
+    return { decision: decisionIn(now, id) || { id, title: null }, images: answer.images || [], version: saved.version, revision: saved.revision, warnings: saved.warnings, repeated: false };
   }
 
   const said = ({ decision, version, revision, warnings, repeated }) => ({
@@ -220,18 +269,28 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
     }
   }
 
-  async function accept(project, topicId, { target, expectedRevision, ask }) {
+  // An acceptance counts once. If somebody chose other images the first time, for example in
+  // another window, those stay, and whoever asks now is told.
+  function withImagesTaken(answer, taken, wanted) {
+    const other = answer.repeated && !sameImages(taken, wanted)
+      ? [`This deviation was accepted before, ${taken.length ? `with ${taken.length === 1 ? 'a new image' : `${taken.length} new images`} for the design` : 'without new images for the design'}. What was chosen now changed nothing.`] : [];
+    return { ...answer, images: taken, warnings: [...answer.warnings, ...other] };
+  }
+
+  async function accept(project, topicId, { target, expectedRevision, ask, images }) {
     const { deviation, design } = questionFor(project, topicId, { kind: 'accept', target });
     if (!deviation) {
       const { parsed, state } = await read(project, topicId);
-      return said({ ...asItIs(parsed, design.decision?.id), version: design.version, revision: state.revision, repeated: true });
+      return withImagesTaken(said({ ...asItIs(parsed, design.decision?.id), version: design.version, revision: state.revision, repeated: true }), design.images || [], images);
     }
     const { task, version, element, scope, note: report } = deviation;
     const entered = await enter(project, topicId, requestOf(target), {
       kind: 'accept',
+      images,
+      screenshots: deviation.screenshots,
       deviation: { task: task.sharesId ? null : task.id, title: task.title, version, element: scope === 'task' ? element : null, note: report },
     }, { expectedRevision, ask }, () => questionFor(project, topicId, { kind: 'accept', target }));
-    const answer = said(entered);
+    const answer = withImagesTaken(said(entered), entered.images, images);
 
     // It took a moment: the task may be gone, or its question answered.
     const still = tasks.deviation(project, target);
@@ -244,10 +303,11 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
     if (ask) throw unfinished();
     try {
       const where = nameReference({ topic: topicId, version: answer.version });
-      answerOnTask(project, still, decision
+      const taken = answer.images.map(({ of, path }) => `\nIn the place of the image ${oneLine(of)} it has the screenshot ${oneLine(path)}.`).join('');
+      answerOnTask(project, still, (decision
         ? `What this task built counts: the design has it as a decision now (${where}${decision.title ? `, “${decision.title}”` : ''}).`
-        : `What this task built counts. The decision was entered in the design (${where}), but it was changed or removed there since.`,
-        { project, topic: topicId, answer: 'accept', decision, version: answer.version });
+        : `What this task built counts. The decision was entered in the design (${where}), but it was changed or removed there since.`) + taken,
+        { project, topic: topicId, answer: 'accept', decision, version: answer.version, ...(answer.images.length ? { images: answer.images } : {}) });
     } catch {
       throw unfinished();
     }
@@ -297,17 +357,23 @@ function createDesignAnswers({ reader, versions, writer, tasks, now = Date.now, 
   }
 
   // --- Requests ---------------------------------------------------------------
+  const areImages = value => Array.isArray(value) && value.length <= IMAGES_MAX
+    && value.every(entry => entry && ['of', 'path'].every(name => typeof entry[name] === 'string' && entry[name] !== '') && entry.of !== entry.path)
+    && ['of', 'path'].every(name => new Set(value.map(entry => entry[name])).size === value.length);
+
   async function understand(body) {
-    const { kind, target, text, expectedRevision, ask = false } = body && typeof body === 'object' ? body : {};
+    const { kind, target, text, expectedRevision, ask = false, images = [] } = body && typeof body === 'object' ? body : {};
     if (!Object.hasOwn(KINDS, kind ?? '')) throw invalid('ANSWER_INVALID', `kind must be one of ${Object.keys(KINDS).join(', ')}`);
     const { onTask, text: needsText } = KINDS[kind];
     if (onTask ? !(Number.isSafeInteger(target) && target > 0) : typeof target !== 'string' || !target) {
       throw invalid('ANSWER_INVALID', onTask ? 'target must be the id of a deviation, a number' : 'target must be the id of a question or an assumption');
     }
     if (typeof ask !== 'boolean') throw invalid('ANSWER_INVALID', 'ask must be true or false');
+    if (images !== null && !areImages(images)) throw invalid('ANSWER_INVALID', `images must be a list of up to ${IMAGES_MAX} { of, path }: the image of the design, each named once, and the screenshot that takes its place`);
+    if (images?.length && kind !== 'accept') throw invalid('ANSWER_INVALID', `${kind} takes no images; they would be lost`);
     if (!needsText) {
       if (text !== undefined && text !== null && text !== '') throw invalid('ANSWER_INVALID', `${kind} takes no text; it would be lost`);
-      return { kind, target, expectedRevision, ask };
+      return { kind, target, expectedRevision, ask, images: inOrder(images || []) };
     }
     const { saysSomething } = await entries();
     if (!saysSomething(text)) throw invalid('ANSWER_TEXT_REQUIRED', `text is required: ${kind === 'reopen' ? 'the reason, for whoever works on the task next' : 'what was decided'}`);

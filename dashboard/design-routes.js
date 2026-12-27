@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * T-543-2, T-543-3, T-543-6, T-543-7, T-543-15, T-543-17: the design topic endpoints. Registered on the app
+ * T-543-2, T-543-3, T-543-6, T-543-7, T-543-15, T-543-17, T-543-23: the design topic endpoints. Registered on the app
  * itself, so the project name validation (`app.param('name')`) applies as for
  * every other project route; a project the file API hides is hidden here too.
  */
@@ -15,6 +15,7 @@ const { designProblem, refusal } = require('./design-files.js');
 const { IMAGE_MAX_BYTES, createDesignImages } = require('./design-images.js');
 const { createDesignPlans } = require('./design-plans.js');
 const { createDesignReader } = require('./design-reader.js');
+const { createDesignScreenshots } = require('./design-screenshots.js');
 const { createDesignSearch } = require('./design-search.js');
 const { designStamp } = require('./design-stamp.js');
 const { createDesignVersions } = require('./design-versions.js');
@@ -68,7 +69,8 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
   const images = createDesignImages({ resolveFile, versions, settleMs: limits?.settleMs });
   const reader = createDesignReader({ projectsDir, resolveFile, versions, images, limits });
   const writer = createDesignWriter({ projectsDir, resolveFile, reader, versions });
-  const answers = createDesignAnswers({ reader, versions, writer, tasks: answerTasks, limits: limits?.answers });
+  const screenshots = createDesignScreenshots({ projectsDir, reader, versions, images, limits: limits?.screenshots });
+  const answers = createDesignAnswers({ reader, versions, writer, screenshots, tasks: answerTasks, limits: limits?.answers });
 
   // The name exactly as the directory is written: versions are kept by name,
   // and a volume may ignore upper and lower case.
@@ -99,8 +101,8 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
   }
 
   // T-543-17: read after the topics, so an answer that is in their text is known here.
-  function withDeviations(project, topics) {
-    const open = taskDeviations(project);
+  async function withDeviations(project, topics) {
+    const open = await screenshots.describe(project, topics, taskDeviations(project));
     for (const topic of topics) topic.deviations = open.filter(deviation => deviation.topic === topic.id);
     return open;
   }
@@ -123,7 +125,7 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
     res.json({
       topics,
       // Those about a topic without a file wait all the same.
-      deviations: withDeviations(name, topics).filter(({ topic }) => !topics.some(({ id }) => id === topic)),
+      deviations: (await withDeviations(name, topics)).filter(({ topic }) => !topics.some(({ id }) => id === topic)),
       ...(message ? { problem: { message, topics: hidden } } : {}),
     });
   }));
@@ -143,9 +145,9 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
       if (error.code !== 'TOPIC_NOT_FOUND') throw error;
       // Its deviations wait all the same, and can still be sent back.
       const id = await reader.topicId(topicId);
-      throw refusal(404, error.code, error.message, { ...error.details, deviations: taskDeviations(name).filter(deviation => deviation.topic === id) });
+      throw refusal(404, error.code, error.message, { ...error.details, deviations: await screenshots.describe(name, [], taskDeviations(name).filter(deviation => deviation.topic === id)) });
     });
-    withDeviations(name, [topic]);
+    await withDeviations(name, [topic]);
     res.json(topic);
   }));
 
@@ -188,6 +190,13 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
     const { name, topicId } = req.params;
     const wanted = req.query.path;
     if (typeof wanted !== 'string' || !wanted) throw refusal(400, 'ASSET_PATH_REQUIRED', 'path is required: the path of a reference of the topic');
+    // A screenshot belongs to its deviation as long as that is open (T-543-23).
+    const id = await reader.topicId(topicId);
+    const shot = taskDeviations(name).filter(({ topic }) => id && topic === id).flatMap(deviation => deviation.screenshots || []).find(({ path: file }) => file === wanted);
+    if (shot) {
+      res.json(await images.read(name, id, path.join(projectsDir, name), shot.path, shot.sha));
+      return;
+    }
     const referring = await reader.referring(name, topicId, wanted);
     if (!referring) throw refusal(404, 'ASSET_NOT_FOUND', 'This topic has no image at that path');
     res.json(await images.read(name, referring.id, referring.projectDir, referring.path));
@@ -202,7 +211,7 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
   const { search } = createDesignSearch({ reader, limits: limits?.search });
   // What a view compares to notice a change, see design-stamp.js.
   const stamp = project => (projectFound(project) ? designStamp(path.join(projectsDir, project), taskStandings(project), taskDeviations(project)) : null);
-  return { reader, writer, versions, images, plans, projectFound, search, stamp };
+  return { reader, writer, versions, images, plans, projectFound, screenshots, search, stamp };
 }
 
 module.exports = { hasOwnParser, registerDesignRoutes };

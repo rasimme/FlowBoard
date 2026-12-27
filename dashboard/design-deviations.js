@@ -12,6 +12,7 @@
  */
 
 const { FINISHED, noteIn } = require('./design-feedback.js');
+const { merged, storedScreenshots } = require('./design-screenshots.js');
 
 // The id FlowBoard lists a task under whose own is shared (T-545).
 const BORROWED_ID = /\.dup_/;
@@ -30,10 +31,11 @@ const parse = data => {
 function createDeviations({ getDb, taskAt }) {
   let db = null;
   let seen = 0;
-  let open = new Map();     // id of the question -> { id, row, at, agent, design, message }
+  let open = new Map();     // id of the question -> { id, row, at, agent, design, message, screenshots }
   const last = "SELECT max(id) AS id FROM events WHERE type = 'comment_added'";
   const news = `SELECT id, task_id, timestamp, data FROM events WHERE type = 'comment_added' AND id > ? AND id <= ?
-    AND (json_extract(data, '$.kind') = 'answer' OR json_extract(data, '$.design.result') = 'deviates') ORDER BY id`;
+    AND (json_extract(data, '$.kind') = 'answer' OR json_extract(data, '$.design.result') = 'deviates'
+      OR json_extract(data, '$.design.screenshots') IS NOT NULL) ORDER BY id`;
 
   function refresh() {
     if (db !== getDb()) {
@@ -47,7 +49,13 @@ function createDeviations({ getDb, taskAt }) {
       const data = parse(stored);
       if (data.kind === 'answer') open.delete(Number(data.questionId));
       else if (data.kind === 'question') {
-        open.set(Number(id), { id: Number(id), row, at: timestamp, agent: data.author || null, design: data.design, message: String(data.text || '') });
+        open.set(Number(id), {
+          id: Number(id), row, at: timestamp, agent: data.author || null, design: data.design, message: String(data.text || ''), screenshots: storedScreenshots(data.design?.screenshots),
+        });
+      } else {
+        // Screenshots that came later (T-543-23).
+        const entry = open.get(Number(data.design?.deviation));
+        if (entry?.row === row) entry.screenshots = merged(entry.screenshots, storedScreenshots(data.design.screenshots));
       }
     }
     seen = until;
@@ -59,7 +67,7 @@ function createDeviations({ getDb, taskAt }) {
     return status === 'archived' && parentStatus === 'archived' ? 'archive' : null;
   }
 
-  function describe({ id, row, at, agent, design, message }, project) {
+  function describe({ id, row, at, agent, design, message, screenshots }, project) {
     const task = taskAt(row);
     // One that moved to another project left its topic behind.
     if (!task || task.project !== project || design.project !== project) return null;
@@ -67,6 +75,7 @@ function createDeviations({ getDb, taskAt }) {
     return {
       id, topic, version, scope, element, agent, at,
       note: noteIn(message),
+      screenshots,
       task: { id: task.id, title: task.title, status: task.status, sharesId: BORROWED_ID.test(task.id) },
       finished: FINISHED.has(task.status),
       keptClosed: keptClosed(task),

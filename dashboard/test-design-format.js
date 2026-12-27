@@ -235,7 +235,7 @@ async function served({ api }) {
   const { version } = holds.body.task.design;
   const completed = await api('POST', `${base}/tasks/${task.id}/complete`, { agent: 'design-reader', design: { result: 'deviates', version, note: 'x' } });
   const asked = (await api('GET', `${base}/questions`)).body.questions;
-  ok(completed.status === 200 && completed.body.warnings.length === 0 && completed.body.task.designCheck.version === version && asked.length === 1 && asked[0].taskId === task.id,
+  ok(completed.status === 200 && completed.body.warnings.length === 1 && /has images, and there is no screenshot/.test(completed.body.warnings[0]) && completed.body.task.designCheck.version === version && asked.length === 1 && asked[0].taskId === task.id,
     'a deviation is sent with complete, stops nothing, and becomes one question');
 }
 

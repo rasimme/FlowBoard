@@ -12,13 +12,19 @@
  * T-543-9: if the topic says something newer than the version a result is about,
  * FlowBoard says so itself, in that comment or question and in the answer.
  *
+ * T-543-23: a deviation can come with screenshots of what was built. They are looked at
+ * before the task is completed (design-screenshots.js) and kept with the question. More
+ * of them can be added as long as it is open.
+ *
  * Nothing here may keep a task from being completed. What cannot be used is named
  * in `warnings`, and no version is put in place of another one unsaid.
  */
 
 const { inOneStep } = require('./design-assignment.js');
 const { oneLine, quoted } = require('./design-handoff.js');
+const { refusal } = require('./design-files.js');
 const { nameReference, ownReference } = require('./design-references.js');
+const { LIMITS: SCREENSHOT_LIMITS, merged, requestFor } = require('./design-screenshots.js');
 const { sameText } = require('./design-versions.js');
 const { cutAt, defuseMarker } = require('./task-assignment.js');
 
@@ -150,9 +156,12 @@ function noteIn(message) {
  * @param {(project: string, id: string, comment: object) => object} deps.tasks.comment
  * @param {() => void} deps.tasks.renewWrites called after `comment` has failed
  * @param {() => object[]} deps.tasks.databases the connections `comment` writes with
+ * @param {(project: string, id: number) => object|null} [deps.tasks.deviation] an open
+ *   one with all its screenshots
+ * @param {object} [deps.screenshots] from createDesignScreenshots; without it none are taken
  * @param {object} [deps.limits] overrides for tests
  */
-function createDesignFeedback({ versions, reader, projectFound, tasks, limits = {} }) {
+function createDesignFeedback({ versions, reader, projectFound, tasks, screenshots: shots = null, limits = {} }) {
   const limit = { ...LIMITS, ...limits };
 
   // The version a result counts for. One that is named but does not exist is
@@ -213,7 +222,7 @@ function createDesignFeedback({ versions, reader, projectFound, tasks, limits = 
     return text;
   }
 
-  function understand(project, task, value, agent) {
+  function understand(project, task, value, agent, prepared) {
     const warnings = [];
     const warn = text => warnings.push(text);
     if (!task.design) return { warnings: ['design was not used: this task refers to no design topic.'] };
@@ -227,7 +236,11 @@ function createDesignFeedback({ versions, reader, projectFound, tasks, limits = 
     if (!SCOPES.includes(scope)) scope = 'task';
     const version = isObject(value) ? settleVersion(project, task.design, given.version, scope, warn) : null;
     const note = settleNote(result, given.note, warn);
-    return { check: { topic, version, result, scope, agent, at: new Date().toISOString() }, element, note, warnings };
+    const check = { topic, version, result, scope, agent, at: new Date().toISOString() };
+    const screenshots = settleScreenshots(project, task, check, given.screenshots, prepared, warn);
+    // Nobody but the agent knows whether this is about the look, so it is only a hint.
+    const missing = result === 'deviates' && !screenshots.length && prepared?.hasImages;
+    return { check, element, note, warnings, screenshots, missing };
   }
 
   // The number of the current version if it is newer than the one the result is
@@ -247,8 +260,29 @@ function createDesignFeedback({ versions, reader, projectFound, tasks, limits = 
     }
   }
 
+  // The screenshots of a deviation as lines of a text, for whoever reads the comments.
+  const screenshotLines = list => list.flatMap(({ path, of, note }) => [
+    `- ${oneLine(`design/${path}`)}${of ? `, beside ${oneLine(`design/${of}`)}` : ''}`,
+    ...(note ? quoted(note).map(line => `  ${defuseMarker(line)}`) : []),
+  ]);
+
+  // Looked at for this very result? The task can have changed meanwhile.
+  function settleScreenshots(project, task, check, given, prepared, warn) {
+    if (given === undefined || given === null) return [];
+    if (check.result !== 'deviates') {
+      warn('design.screenshots were not used: they belong to a result that deviates. Name what shows that it matches in design.note.');
+      return [];
+    }
+    if (!prepared || prepared.topic !== check.topic || prepared.version !== check.version) {
+      warn(`design.screenshots could not be looked at. Add them while the question is open: ${requestFor(project, task.id)}.`);
+      return [];
+    }
+    prepared.warnings.forEach(warn);
+    return prepared.screenshots;
+  }
+
   /** Note and question as text. A note is not trusted: every line is a quotation. */
-  function messageOf({ check, element, note, lost }, changed) {
+  function messageOf({ check, element, note, lost, screenshots = [] }, changed) {
     const { topic, version, result, scope } = check;
     const about = oneLine(nameReference({ topic, version, element: scope === 'task' && element }))
       + (version ? '' : ', version not known');
@@ -259,7 +293,8 @@ function createDesignFeedback({ versions, reader, projectFound, tasks, limits = 
       unchecked: `${said} was not compared with the design (${about}).`,
     }[result];
     if (changed) first += `\n\n${changed}`;
-    if (lost) return `${first}\n\nFlowBoard was stopped before the note of the agent was saved.`;
+    if (lost) return `${first}\n\nFlowBoard was stopped before the note of the agent was saved. If it sent screenshots, they have to be added again.`;
+    if (screenshots.length) first += `\n\nScreenshots of what was built:\n${screenshotLines(screenshots).join('\n')}`;
     return note ? [first, '', REPORTS, ...quoted(note.replace(NO_TEXT, '\uFFFD')).map(defuseMarker)].join('\n') : first;
   }
 
@@ -272,10 +307,28 @@ function createDesignFeedback({ versions, reader, projectFound, tasks, limits = 
 
   const service = {
     /**
-     * What `design` in a request to complete the task means. Synchronous and never
-     * throws. `check` goes to completeTask, the whole to `record` after that.
+     * Look at the screenshots in a request to complete the task, before anything is
+     * written: this takes a while, and the rest is synchronous. The answer is for `read`.
+     * Never rejects.
      */
-    read(project, taskId, body, agent) {
+    async prepare(project, taskId, body) {
+      try {
+        const task = tasks.get(project, taskId);
+        if (!shots || !task?.design || body?.design?.result !== 'deviates') return null;
+        const { check } = understand(project, task, body.design, null, null);
+        return { topic: check.topic, version: check.version, ...await shots.look(project, check.topic, check.version, body.design.screenshots) };
+      } catch (error) {
+        console.warn('[design] screenshots not looked at:', error.message);
+        return null;
+      }
+    },
+
+    /**
+     * What `design` in a request to complete the task means. Synchronous and never
+     * throws. `check` goes to completeTask, the whole to `record` after that. `prepared`
+     * is the answer of `prepare` to the same request.
+     */
+    read(project, taskId, body, agent, prepared = null) {
       const value = body?.design;
       const task = tasks.get(project, taskId);
       if (!task) return null;
@@ -286,7 +339,7 @@ function createDesignFeedback({ versions, reader, projectFound, tasks, limits = 
           : null;
       }
       try {
-        return understand(project, task, value, agent);
+        return understand(project, task, value, agent, prepared);
       } catch (error) {
         console.warn('[design] result not read:', error.message);
         return { warnings: ['design was not used: it could not be read. The result counts as unchecked.'] };
@@ -301,16 +354,27 @@ function createDesignFeedback({ versions, reader, projectFound, tasks, limits = 
      */
     record(project, taskId, feedback) {
       if (!feedback) return {};
-      const { check, element, note, warnings } = feedback;
+      const { check, element, note, warnings, screenshots = [], missing = false } = feedback;
       const { result } = check || {};
       if (!check) return { warnings };
       const { agent, ...about } = check;
-      const design = { project, ...about, ...(element && check.scope === 'task' ? { element } : {}) };
+      const design = { project, ...about, ...(element && check.scope === 'task' ? { element } : {}), ...(screenshots.length ? { screenshots } : {}) };
       // Before the transaction below: looking may record a version. A question
       // that is asked at the start is about then, not about what is newer now.
       const newer = feedback.lost ? null : newerVersion(project, check);
       const changed = newer && `${oneLine(check.topic)} has changed: this result is about version ${check.version}, the current one is version ${newer}.`;
       const open = [];
+      // What an earlier question had to show goes with it, and that is said.
+      let before = [];
+      try {
+        before = tasks.openDeviations(project, taskId).filter(asked => settles(check, project, asked.design))
+          .flatMap(({ id }) => tasks.deviation?.(project, id)?.screenshots || []).filter(({ path }) => !screenshots.some(shot => shot.path === path));
+      } catch (error) { console.warn('[design] earlier screenshots not known:', error.message); }
+      const later = requestFor(project, taskId);
+      const onScreenshots = result !== 'deviates' ? [] : [
+        ...(before.length ? [`The earlier question had ${before.length === 1 ? 'a screenshot' : `${before.length} screenshots`} that this one does not have: ${before.map(({ path }) => oneLine(path)).join(', ')}. If they still show what was built, add them: ${later}.`] : []),
+        ...(missing && !before.length ? [`${oneLine(check.topic)} has images, and there is no screenshot with this deviation. If it is about the look, add one: ${later}.`] : []),
+      ];
       let written = null;
       try {
         inOneStep(tasks.databases(), limit.writeWaitMs, () => {
@@ -335,12 +399,52 @@ function createDesignFeedback({ versions, reader, projectFound, tasks, limits = 
         try { tasks.renewWrites(); } catch (again) { console.warn('[design] event writes not renewed:', again.message); }
         // Two databases are written one after the other, and the first is the one
         // that counts: what is in there is saved, and must not be sent again.
-        if (!isSaved(written)) return { warnings: [...warnings, ...(changed ? [changed] : []), notRecorded(project, taskId, result, note)] };
+        if (!isSaved(written)) return { warnings: [...warnings, ...(changed ? [changed] : []), notRecorded(project, taskId, result, note, screenshots)] };
       }
       return {
-        warnings: [...warnings, ...(changed ? [changed] : []), ...open.map(({ topic, scope }) => `The question about an earlier deviation from ${oneLine(topic)}${scope === 'topic' ? ' as a whole' : ''} stays open: this result does not settle it.`)],
+        warnings: [...warnings, ...(changed ? [changed] : []), ...onScreenshots, ...open.map(({ topic, scope }) => `The question about an earlier deviation from ${oneLine(topic)}${scope === 'topic' ? ' as a whole' : ''} stays open: this result does not settle it.`)],
         ...(result === 'deviates' ? { question: { id: written } } : {}),
       };
+    },
+
+    /**
+     * T-543-23: add screenshots to the open deviation of a task, in whatever status it is.
+     * A file that is named again gets the image and the note it is named with now. The
+     * question stays the one there is. Rejects with a refusal if nothing could be added.
+     */
+    async addScreenshots(project, taskId, given, agent) {
+      const asked = () => tasks.openDeviations(project, taskId).map(({ id }) => tasks.deviation(project, id)).filter(Boolean).at(-1) || null;
+      const none = () => refusal(409, 'NO_OPEN_DEVIATION', `${taskId} has no open deviation from a design topic: screenshots go with design.screenshots when it is completed with "deviates"`);
+      const found = asked();
+      if (!found) throw none();
+      const { screenshots, warnings } = await shots.look(project, found.topic, found.version, given);
+      if (!screenshots.length) throw refusal(400, 'SCREENSHOTS_NOT_USED', warnings[0] || 'screenshots (a list of { path, of, note }) is required', { warnings });
+      // It took a moment: the question can be answered by now.
+      const open = asked();
+      if (open?.id !== found.id) throw none();
+      const news = screenshots.filter(shot => !open.screenshots.some(known => JSON.stringify(known) === JSON.stringify(shot)));
+      const room = SCREENSHOT_LIMITS.screenshots - open.screenshots.length;
+      const added = news.filter(({ path }) => !open.screenshots.some(known => known.path === path)).slice(Math.max(0, room));
+      if (added.length) {
+        throw refusal(409, 'SCREENSHOTS_TOO_MANY', `A deviation has up to ${SCREENSHOT_LIMITS.screenshots} screenshots, and this one has ${open.screenshots.length}. Nothing was added`);
+      }
+      const answer = { question: { id: open.id }, screenshots: merged(open.screenshots, news).map(({ path, of, note }) => ({ path, of, note })), warnings };
+      if (!news.length) return { ...answer, repeated: true };
+      let written = null;
+      try {
+        inOneStep(tasks.databases(), limit.writeWaitMs, () => {
+          written = tasks.comment(project, taskId, {
+            author: agent,
+            design: { project, topic: open.topic, deviation: open.id, screenshots: news },
+            message: `Screenshots of what was built, for the deviation from ${oneLine(open.topic)}:\n${screenshotLines(news).join('\n')}`,
+          }).id;
+        });
+      } catch (error) {
+        console.warn('[design] screenshots not saved:', error.message);
+        try { tasks.renewWrites(); } catch (again) { console.warn('[design] event writes not renewed:', again.message); }
+        if (!isSaved(written)) throw refusal(503, 'SCREENSHOTS_NOT_SAVED', 'The screenshots were not saved. Send the request again');
+      }
+      return answer;
     },
 
     /**
@@ -369,9 +473,9 @@ function createDesignFeedback({ versions, reader, projectFound, tasks, limits = 
     try { return id !== null && tasks.isSaved(id); } catch { return false; }
   }
 
-  function notRecorded(project, taskId, result, note) {
+  function notRecorded(project, taskId, result, note, screenshots) {
     const address = `POST /api/projects/${encodeURIComponent(project)}/tasks/${taskId}/comment`;
-    if (result === 'deviates') return `The deviation was saved with the task, but the question to the user was not. Post it yourself: ${address} with { agent, message, "kind": "question" }.`;
+    if (result === 'deviates') return `The deviation was saved with the task, but the question to the user was not. Post it yourself: ${address} with { agent, message, "kind": "question" }.${screenshots.length ? ` Name the screenshots in it: ${screenshots.map(({ path }) => oneLine(`design/${path}`)).join(', ')}.` : ''}`;
     return `The result was saved with the task, but its history was not written: a question about an earlier deviation, if there is one, stays open.${note ? ` Add the note as a comment: ${address}.` : ''}`;
   }
 

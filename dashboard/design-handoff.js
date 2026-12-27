@@ -39,7 +39,7 @@ const completionNotes = design => [
   '- `result`: `matches`, `deviates` or `unchecked`. It never replaces the approval by the user, and it never keeps the task from being completed.',
   `- \`version\`: the number of the version you compared with${design.pinned ? '.' : ', `assignment.design.version` in the answer to your claim.'}`,
   '- `note`: the evidence, such as a test or a screenshot, or what deviates and where. Up to 4,000 characters.',
-  '- `deviates` puts a question to the user on this task. Do not post it a second time.',
+  '- `deviates` puts a question to the user on this task. Do not post it a second time. If it is about the look, add screenshots of what was built: rule section `design` § Check.',
 ];
 
 /**

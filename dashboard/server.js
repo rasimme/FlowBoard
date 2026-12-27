@@ -4048,7 +4048,7 @@ const designTopics = registerDesignRoutes(app, {
 });
 const designRequests = createReferenceRequests(designTopics);
 // T-543-8: topics in project bundles.
-const designBundles = { bundles: createBundleDesign({ projectsDir: PROJECTS_DIR, ...designTopics }), versions: designTopics.versions };
+const designBundles = { bundles: createBundleDesign({ projectsDir: PROJECTS_DIR, ...designTopics, deviations: hzlService.designDeviations.list }), versions: designTopics.versions };
 const designAssignment = createDesignAssignment({
   ...designTopics,
   tasks: {
@@ -4064,6 +4064,7 @@ const designFeedback = createDesignFeedback({
   tasks: {
     get: (project, id) => hzlService.getTask(project, id, { includeArchived: true }),
     openDeviations: hzlService.getOpenDeviations,
+    deviation: hzlService.designDeviations.find,
     unasked: hzlService.getUnaskedDeviations,
     isSaved: hzlService.isCommentSaved,
     comments: hzlService.getComments,
@@ -5568,11 +5569,14 @@ app.post('/api/projects/:name/tasks/:id/complete', express.json({ limit: COMPLET
     if (!identity.ok) return res.status(400).json({ error: identity.error });
     const session = readOptionalSessionKey(req.body);
     if (!session.ok) return res.status(400).json({ error: session.error });
+    // T-543-23: screenshots of a deviation take a moment, so they are looked at before
+    // anything is decided. Never rejects.
+    const prepared = await designFeedback.prepare(req.params.name, req.params.id, req.body);
     const refusal = notClaimedRefusal(req.params.name, req.params.id, identity.id, 'complete', { sessionKey: session.key });
     if (refusal) return res.status(409).json(refusal);
     // T-543-7: the result on the design topic. It never refuses the completion,
     // and note and question are only written once that has succeeded.
-    const feedback = designFeedback.read(req.params.name, req.params.id, req.body, identity.id);
+    const feedback = designFeedback.read(req.params.name, req.params.id, req.body, identity.id, prepared);
     const task = hzlService.completeTask(req.params.name, req.params.id, { agent: identity.id, designCheck: feedback?.check });
     refreshSessionBinding(identity.id, session.key, req.params.name);
     // Recalculate parent status if this is a subtask (T-366: also report it back)
@@ -5583,6 +5587,21 @@ app.post('/api/projects/:name/tasks/:id/complete', express.json({ limit: COMPLET
   } catch (err) {
     const status = httpStatusForError(err);
     res.status(status).json({ error: err.message, ...(typeof err.code === 'string' ? { code: err.code } : {}) });
+  }
+});
+
+// POST /api/projects/:name/tasks/:id/deviation/screenshots — add screenshots to the open
+// deviation of a task from its design topic, also once it is completed (T-543-23)
+app.post('/api/projects/:name/tasks/:id/deviation/screenshots', async (req, res) => {
+  try {
+    const identity = agentIdentity.validateAgentId(req.body?.agent, 'agent');
+    if (!identity.ok) return res.status(400).json({ error: identity.error });
+    const { name, id } = req.params;
+    if (!hzlService.getTask(name, id, { includeArchived: true })) return res.status(404).json({ error: 'Task not found' });
+    res.json({ ok: true, ...await designFeedback.addScreenshots(name, id, req.body.screenshots, identity.id) });
+  } catch (err) {
+    if (err.details) return res.status(err.status).json({ error: err.message, code: err.code, ...err.details });
+    res.status(httpStatusForError(err)).json({ error: err.message });
   }
 });
 

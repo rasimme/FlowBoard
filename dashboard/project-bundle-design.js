@@ -13,7 +13,9 @@
  * `stage` and `publish` write its images. Images are handled one at a time, and
  * other requests are answered in between.
  *
- * The results of design checks and the texts of earlier versions do not travel.
+ * The results of design checks and the texts of earlier versions do not travel. So an
+ * open deviation stays behind; its screenshots lie in design/assets/ and come along as
+ * images of the topic, which the export says (T-543-23).
  */
 
 const crypto = require('node:crypto');
@@ -137,9 +139,10 @@ function settledTasks({ tasks, designTopics }) {
  * @param {string} options.projectsDir
  * @param {object} options.reader from createDesignReader
  * @param {object} options.images from createDesignImages
+ * @param {(project: string) => object[]} [options.deviations] see design-deviations.js
  * @param {object} [options.limits] overrides for tests: interpretMs, bundleBytes
  */
-function createBundleDesign({ projectsDir, reader, images, limits = {} }) {
+function createBundleDesign({ projectsDir, reader, images, deviations = () => [], limits = {} }) {
   const limit = { interpretMs: INTERPRET_MS, bundleBytes: RAW_BODY_LIMIT, ...limits };
   let rules = null;
   const ready = async () => {
@@ -387,7 +390,7 @@ function createBundleDesign({ projectsDir, reader, images, limits = {} }) {
       // Everything is written down as left out first, so that naming what does
       // not fit always fits.
       let room = limit.bundleBytes - size(bundle) - 1024
-        - (leftOut ? 4 * LIMITS.warningMessage : 0) - candidates.reduce((sum, [name]) => sum + Buffer.byteLength(JSON.stringify(name)) + 350, 0) - size(omitted.list());
+        - (leftOut ? 4 * LIMITS.warningMessage : 0) - 1024 - candidates.reduce((sum, [name]) => sum + Buffer.byteLength(JSON.stringify(name)) + 350, 0) - size(omitted.list());
       const taken = [];
       const used = new Set();
       for (const [name, topic] of candidates) {
@@ -408,6 +411,20 @@ function createBundleDesign({ projectsDir, reader, images, limits = {} }) {
         room -= image.contentBase64.length;
         used.add(sameFile(name));
         taken.push({ content: image.contentBase64, encoding: 'base64', path: name });
+      }
+
+      // Nobody would look for them among the images of a topic.
+      const shown = deviations(projectName).filter(({ topic, screenshots }) => topics.has(topic) && screenshots.length);
+      if (shown.length) {
+        const files = new Set(shown.flatMap(({ screenshots }) => screenshots.map(shot => `${DESIGN_DIR}/${shot.path}`)));
+        const coming = taken.filter(({ path: name }) => files.has(name)).length;
+        const [one, single] = [shown.length === 1, files.size === 1];
+        bundle.manifest.warnings = [...(bundle.manifest.warnings || []), {
+          code: 'DESIGN_DEVIATIONS_LEFT_OUT',
+          message: `${shown.length} open ${one ? 'deviation' : 'deviations'} from the design with screenshots ${one ? 'stays' : 'stay'} in this project. ${coming === files.size
+            ? `${single ? 'The screenshot comes' : `The ${files.size} screenshots come`} along as ${single ? 'an image' : 'images'} in ${ASSETS_DIR}/`
+            : `Of ${files.size} screenshots ${coming} come along as images in ${ASSETS_DIR}/`}, without what the agent said about ${single ? 'it' : 'them'}.`,
+        }];
       }
 
       const left = omitted.list();

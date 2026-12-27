@@ -139,7 +139,7 @@ async function settling() {
       assert.deepEqual([entry.deviations, entry.assumptions, entry.openQuestions, entry.revision], [page.deviations, page.assumptions, page.openQuestions, page.revision]);
       const [{ at, ...deviation }] = page.deviations;
       assert.deepEqual(deviation, {
-        id: question, topic: 'D-001', version: 1, scope: 'task', element: 'loan', agent: AGENT, note: 'Loans take 21 days.\n\n> The page says 14.',
+        id: question, topic: 'D-001', version: 1, scope: 'task', element: 'loan', agent: AGENT, note: 'Loans take 21 days.\n\n> The page says 14.', screenshots: [],
         task: { id, title: 'Lend a tool', status: 'review', sharesId: false }, finished: true, keptClosed: null,
       });
       assert.ok(Date.parse(at));

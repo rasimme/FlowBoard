@@ -373,9 +373,25 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
     }
   }
 
+  /**
+   * What lies at `relative` (to design/), for an image somebody names (T-543-23):
+   * `{ problem, sha }`. `problem` is null if it is an image that can be shown, else what
+   * is wrong with it, as the end of a sentence.
+   */
+  async function examine(projectDir, relative) {
+    const file = `${DESIGN_DIR}/${relative}`;
+    const safe = leavesArea(projectDir, file) ? null : resolveFile(projectDir, file, { forWrite: false });
+    const found = safe?.ok ? await look(safe.resolved) : null;
+    if (!found) return { problem: 'there is no such file', sha: null };
+    if (!found.mime) return { problem: `it is no ${ALLOWED} image`, sha: null };
+    if (found.size > IMAGE_MAX_BYTES) return { problem: `it is larger than ${SIZE_WORDS}`, sha: null };
+    return { problem: found.whole ? null : 'it is not complete or is damaged', sha: found.sha };
+  }
+
   // The image at `relative` (to design/), read for delivery. Says the same for
-  // what is missing and what leads outside, whatever lies there.
-  async function read(project, topic, projectDir, relative) {
+  // what is missing and what leads outside, whatever lies there. `sha`: the checksum
+  // it has to have, if that is known already.
+  async function read(project, topic, projectDir, relative, sha = null) {
     const missing = (message = 'The referenced image is not there') => refusal(404, 'ASSET_MISSING', message);
     const file = `${DESIGN_DIR}/${relative}`;
     if (leavesArea(projectDir, file)) throw missing();
@@ -398,7 +414,7 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
         length += bytesRead;
       }
       const bytes = buffer.subarray(0, length);
-      return { mime, size: length, contentBase64: bytes.toString('base64'), replaced: isReplaced(project, topic, relative, bytes, mime) };
+      return { mime, size: length, contentBase64: bytes.toString('base64'), replaced: sha ? checksumOf(bytes, mime) !== sha : isReplaced(project, topic, relative, bytes, mime) };
     } catch (error) {
       if (error.details) throw error;
       console.warn('[design] image not read:', error.message);
@@ -469,7 +485,7 @@ function createDesignImages({ resolveFile, versions, settleMs = SETTLE_MS }) {
     return { ok: true, path: `${folder}/${name}`, file: `${DESIGN_DIR}/${folder}/${name}`, mime, size: bytes.length, warnings };
   }
 
-  return { check, read, recorded, storedTexts, write };
+  return { check, examine, read, recorded, storedTexts, write };
 }
 
 module.exports = { ASSETS, IMAGE_MAX_BYTES, acceptImage, createDesignImages, imageType };

@@ -54,7 +54,26 @@ function within(promise, deadline) {
 // Lets other requests in between, in work that takes long together.
 const breathe = () => new Promise(resolve => setImmediate(resolve));
 
+/** On a described topic: the images its text shows, see imagesShownIn. Not in answers of the API. */
+const SHOWN_IMAGES = Symbol('shown images');
+
 const filesOf = parsed => parsed.elements.flatMap(element => element.references).filter(reference => reference.kind !== 'code');
+
+/**
+ * The images in design/ a parsed text refers to: path → the title of the first element
+ * that does (T-543-23). `kind` is `file` where only the content can say it is an image.
+ */
+function imagesShownIn(parsed) {
+  const shown = new Map();
+  for (const { title, references } of parsed.elements) {
+    for (const { kind, path: written } of references) {
+      const file = kind === 'code' ? null : topicPath(written);
+      if (file === null || !isInDesign(file) || shown.has(file) || (kind === 'file' && /\.md$/i.test(file))) continue;
+      shown.set(file, { title, kind });
+    }
+  }
+  return shown;
+}
 
 /**
  * @param {object} options
@@ -293,6 +312,7 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
       assumptions: copies(loaded.parsed?.assumptions),
       warnings: [],
       images: [],
+      [SHOWN_IMAGES]: loaded.parsed && imagesShownIn(loaded.parsed),
     };
 
     if (loaded.parsed) {
@@ -426,8 +446,8 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
       })).sort((a, b) => a.failed - b.failed || a.size - b.size || byNumber(a.topic, b.topic));
       const list = [];
       for (const { topic } of order) {
-        const { id, title, goal, file, revision, version, versionAt, interpreted, openQuestions, assumptions, warnings, images: shown } = await describe(scanned, topic, shared, { deadline, imageBudget });
-        list.push({ id, title, goal, file, revision, version, versionAt, interpreted, openQuestions, assumptions, warnings, images: shown });
+        const { id, title, goal, file, revision, version, versionAt, interpreted, openQuestions, assumptions, warnings, images: shown, [SHOWN_IMAGES]: inText } = await describe(scanned, topic, shared, { deadline, imageBudget });
+        list.push({ id, title, goal, file, revision, version, versionAt, interpreted, openQuestions, assumptions, warnings, images: shown, [SHOWN_IMAGES]: inText });
       }
       return list.sort(byNumber);
     },
@@ -512,6 +532,12 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
       const there = files.filter(file => file.state === 'ok').map(file => ({ ...file, kind: 'image' }));
       const { notices } = images && there.length ? await lookAt(scanned, id, row, there, { left: deadline - Date.now() }) : { notices: [] };
       return { files, notices };
+    },
+
+    /** The images a text shows, see imagesShownIn; null if it is not interpreted by `deadline` (T-543-23). */
+    async imagesShown(row, name, deadline) {
+      const { parsed } = await interpret(row, { notices: (await format()).noticeList(), name, deadline, giveUp: true });
+      return parsed ? imagesShownIn(parsed) : null;
     },
 
     /** The ids of the elements of a stored version, null if it is not interpreted by `deadline`. */
@@ -619,4 +645,4 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
   };
 }
 
-module.exports = { LIMITS, createDesignReader, filesOf };
+module.exports = { LIMITS, SHOWN_IMAGES, createDesignReader, filesOf };

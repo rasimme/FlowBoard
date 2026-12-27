@@ -183,6 +183,52 @@ export function entryFor(parsed, content, { kind, target, text, date, deviation 
 }
 
 // ---------------------------------------------------------------------------
+// Another image in the place of one (T-543-23)
+// ---------------------------------------------------------------------------
+
+const baseName = path => path.split('/').pop()
+// Everything a link destination could end at, or be read as something else.
+const asDestination = path => path.split('/').map(part => encodeURIComponent(part).replace(/[()'*!~]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)).join('/')
+
+/**
+ * The text in which the references for which `newPath` gives another path lead there.
+ * The words of a link stay, unless they are the name of the old file.
+ * @param {(path: string) => string|undefined} newPath by the path as it is written
+ */
+export function withImages(parsed, content, newPath) {
+  let result = ''
+  let done = 0
+  for (const { path, name, title, from, to, words } of [...parsed.places.files].sort((a, b) => a.from - b.from)) {
+    const next = newPath(path)
+    if (next === undefined) continue
+    const shown = name === baseName(path) ? plainInline(baseName(next)) : words
+    const about = title === null ? '' : ` "${title.replace(/["\\&]/g, '\\$&')}"`
+    result += `${content.slice(done, from)}[${shown}](${asDestination(next)}${about})`
+    done = to
+  }
+  return result + content.slice(done)
+}
+
+/**
+ * Is the only difference between the two texts that references lead where `newPath`
+ * says? As strict as `onlyThat` below.
+ */
+export function onlyImages(before, after, newPath) {
+  const nextOf = ({ kind, path }) => (kind === 'code' ? undefined : newPath(path))
+  const moves = element => element.references.some(reference => nextOf(reference) !== undefined)
+  // The words of such a link can be other ones, there and in the text.
+  const wordless = ({ text: _text, references, ...element }) => withoutPlace({ ...element, references: references.map(({ name: _name, ...reference }) => reference) })
+  const moved = element => ({ ...element, references: element.references.map(reference => ({ ...reference, ...(nextOf(reference) === undefined ? {} : { path: nextOf(reference), kind: 'image' }) })) })
+  if (before.elements.length !== after.elements.length || !before.elements.some(moves)) return false
+  if (!before.elements.every((element, i) => (moves(element)
+    ? wordless(moved(element)) === wordless(after.elements[i])
+    : withoutPlace(element) === withoutPlace(after.elements[i])))) return false
+  const rest = ({ title, goal, outside, headings, sections, assumptions }) => JSON.stringify([title, goal, outside, headings, sections, assumptions])
+  const notices = ({ notices: { items } }) => items.map(({ message }) => message)
+  return rest(before) === rest(after) && after.notices.dropped <= before.notices.dropped && contains(notices(before), notices(after))
+}
+
+// ---------------------------------------------------------------------------
 // The text with it
 // ---------------------------------------------------------------------------
 
