@@ -805,6 +805,109 @@ async function doubting(d, view, s, h) {
       await h.dialogs(0);
       assert.ok(s.text().includes(`](${LIST})`) && !s.text().includes(`](${PHONE_IMAGE})`) && s.text().includes(`](${list.path})`));
     });
+    await step(`${at}: assigned to another image, it says the same after closing and opening, and is chosen for one image only (T-543-26)`, async () => {
+      await s.fresh(page);
+      await size();
+      const [list] = await s.pairs();
+      const { id } = await s.deviate([list]);
+      await h.dialog();
+      await toggle(0);
+      await toggle(0); // chosen by somebody, not beforehand
+      await s.ok('POST', `${s.tasks}/${id}/deviation/screenshots`, { agent: 'worker', screenshots: [{ path: list.path, of: PHONE_IMAGE }] });
+      await d.look();
+      await waits('The screenshot chosen for “List” belongs to “On a phone” now.');
+      const said = () => d.text(`${DIALOG} .design-answers`);
+      assert.ok(!(await said()).includes('new image'), await said());
+      await reopened();
+      await waits('The screenshot chosen for another image belongs to “On a phone” now. Take its mark away, then choose again.');
+      await d.has(`${DIALOG} .design-compare label`, 'Chosen for another image, which it does not belong to any more');
+      assert.ok(!(await said()).includes('new image') && !(await d.text(DIALOG)).includes('Untitled'), await said());
+      await nothingSaved(LOANS);
+      await toggle(0);
+      assert.deepEqual([await h.choices(DIALOG), await button()], [[false], 'Update design without screenshot']);
+      await toggle(0);
+      assert.deepEqual([await h.choices(DIALOG), await button()], [[true], 'Update design']);
+      await h.update(DIALOG);
+      await h.dialogs(0);
+      assert.ok(s.text().includes(`](${LIST})`) && !s.text().includes(`](${PHONE_IMAGE})`) && s.text().includes(`](${list.path})`));
+    });
+    await step(`${at}: what somebody chose and has not sent is still chosen after loading the page again, and is no answer that is left (T-543-26)`, async () => {
+      await s.fresh(page);
+      await size();
+      const [list, other] = await s.pairs();
+      const { id } = await s.deviate([list, { ...other, of: LIST }]);
+      await h.dialog();
+      assert.deepEqual(await h.choices(DIALOG), [true, false]);
+      await toggle(1);
+      await h.dialog();
+      assert.deepEqual(await h.choices(DIALOG), [false, true]);
+      await toggle(1);
+      await h.dialog();
+      assert.deepEqual([await h.choices(DIALOG), await button()], [[false, false], 'Update design without screenshots']);
+      await page.keyboard.press('Escape');
+      await h.dialogs(0);
+      await s.ok('PUT', `${s.tasks}/${id}`, { trashedAt: new Date().toISOString() });
+      await s.ok('DELETE', `${s.tasks}/${id}`);
+      await d.look();
+      await page.waitForFunction(() => ![...document.querySelectorAll('.design-waiting')].some(node => node.textContent.includes('built something')), WAIT);
+      assert.equal(await page.$('.design-left'), null);
+    });
+    await step(`${at}: a screenshot that is there but cannot be used is not called loading (T-543-26)`, async () => {
+      await s.fresh(page);
+      await size();
+      const [list] = await s.pairs();
+      await s.deviate([list]);
+      await h.dialog();
+      await h.images(DIALOG, 2);
+      s.write(`${LOANS}\n${'A long line. '.repeat(250000)}\n`); // too large to be interpreted
+      await d.look();
+      await waits('The screenshot of “List” is there, but cannot be used for the design at the moment. Take its mark away to update the design without it.');
+      await toggle(0);
+      assert.equal(await button(), 'Update design without screenshot');
+      s.write(LOANS);
+    });
+    await step(`${at}: long titles do not push the buttons of the notice out of sight, and another screenshot of the agent is nobody's choice (T-543-26)`, async () => {
+      await s.fresh(page);
+      await size();
+      const long = 'A very long title of a screen '.repeat(16).trim();
+      const { revision } = await s.topic();
+      await s.ok('PUT', `/projects/${s.name}/design/D-001`, { content: LOANS.replace('### List', `### ${long}`), expectedRevision: revision });
+      const [list, onPhone] = await s.pairs();
+      const { id } = await s.deviate([list]);
+      await h.dialog();
+      const body = await lose(() => h.update(DIALOG));
+      const fits = async () => {
+        await page.$eval(`${DIALOG} [role="alert"]`, node => node.scrollIntoView({ block: 'start' }));
+        // The buttons of the point leave the lower edge a moment later.
+        await page.waitForFunction((selector) => {
+          const dialog = document.querySelector(selector);
+          const end = Math.min(dialog.querySelector('.design-points-inner').getBoundingClientRect().bottom, dialog.querySelector('.design-foot.is-stuck')?.getBoundingClientRect().top ?? Infinity);
+          return [...dialog.querySelectorAll('[role="alert"] button')].every(node => node.getBoundingClientRect().bottom <= end);
+        }, WAIT, DIALOG);
+      };
+      await says(`with the screenshot for “${long.slice(0, 59).trimEnd()}…”. Try again sends that one once more`, 'Try again');
+      await fits();
+      d.answer = null;
+      await s.ok('POST', `${s.tasks}/${id}/deviation/screenshots`, { agent: 'worker', screenshots: [onPhone] });
+      await d.look();
+      await says('The button sends that one again as it was, whatever is chosen now.', EARLIER);
+      await fits();
+      await sendsAgain(body, EARLIER);
+      await h.dialogs(0);
+    });
+    await step(`${at}: of two screenshots for one image the notice says which one was sent (T-543-26)`, async () => {
+      await s.fresh(page);
+      await size();
+      const [list, other] = await s.pairs();
+      await s.deviate([list, { ...other, of: LIST }]);
+      await h.dialog();
+      const body = await lose(() => h.update(DIALOG));
+      await toggle(1);
+      await says(`with the screenshot for “List” (${list.path.split('/').pop()}). The button sends that one again, without what you chose since.`, EARLIER);
+      await sendsAgain(body, EARLIER);
+      await h.dialogs(0);
+      assert.ok(s.text().includes(`](${list.path})`) && !s.text().includes(`](${other.path})`));
+    });
     await step(`${at}: assigned to an image that has a chosen screenshot already, it is not lost without a word either`, async () => {
       await s.fresh(page);
       await size();

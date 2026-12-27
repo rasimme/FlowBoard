@@ -5,6 +5,7 @@
  * Run: node test-design-points.mjs
  */
 import assert from 'node:assert/strict'
+import { draftOf, keepDraft } from './src/state/drafts.mjs'
 import { ageOf, chosenImages, earlierAnswers, imagesProblem, imagesSaid, isNewText, limitOf, openedImages, pointsOf, reportedBy, topicsOf, waitingIn, waitingSentence } from './src/utils/designPoints.mjs'
 
 process.exitCode = 1 // until the end is reached
@@ -78,6 +79,7 @@ check('why the design cannot be updated with what is chosen, and what helps (T-5
   assert.deepEqual(imagesProblem([image('List', 'failed'), image('Loan', 'loading')]).join(' '), 'The screenshot of “List” cannot be shown. Try again at “Built”, or take its mark away to update the design without it.')
   assert.deepEqual(imagesProblem([image('A', 'replaced'), image(null, 'replaced')]).join(' '), 'The screenshots of “A” and y.png were replaced since the agent sent them. Try again at “Built”, or take their marks away to update the design without them.')
   assert.deepEqual(imagesProblem([image('List', 'no-place')]).join(' '), 'The screenshot of “List” has no place in the design any more. Take its mark away to update the design without it.')
+  assert.deepEqual(imagesProblem([image('List', 'unusable')]).join(' '), 'The screenshot of “List” is there, but cannot be used for the design at the moment. Take its mark away to update the design without it.')
 })
 check('a screenshot the agent assigns to another image is not chosen for that by itself, and it is said (T-543-23)', () => {
   const shot = (path, of) => ({ path, of, title: `T ${of}`, places: [`T ${of}`], note: '', changed: false, usable: true })
@@ -87,6 +89,12 @@ check('a screenshot the agent assigns to another image is not chosen for that by
   const chosen = chosenImages(point, {}, openedImages(point, opened))
   assert.deepEqual(chosen.map(({ of, path, usable, moved }) => [of, path, usable, moved]), [['a', 'a1', false, { title: 'T b' }]])
   assert.equal(imagesProblem([{ ...chosen[0], state: 'moved' }]).join(' '), 'The screenshot chosen for “T a” belongs to “T b” now. Take its mark away, then choose again.')
+  assert.equal(imagesSaid(point, {}, openedImages(point, opened)).taken, '', 'nothing gets it')
+  // Opened again (T-543-26): it is chosen once, and what it was chosen for has no name any more.
+  const again = chosenImages(point, { a: 'a1' })
+  assert.deepEqual(again.map(({ of, title, moved }) => [of, title, moved]), [['a', null, { title: 'T b' }]])
+  assert.equal(imagesProblem([{ ...again[0], state: 'moved' }]).join(' '), 'The screenshot chosen for another image belongs to “T b” now. Take its mark away, then choose again.')
+  assert.deepEqual([imagesSaid(point, { a: 'a1' }).taken, imagesSaid(point, { a: 'a1' }).kept], ['', '“T b” keeps its image.'])
 })
 check('only images that still have a place stay, and one with the name of a changed one is another (T-543-23)', () => {
   const shot = (path, of, places) => ({ path, of, title: 'List', places, note: '', changed: !places.length, usable: Boolean(places.length) })
@@ -104,7 +112,12 @@ check('an answer nobody knows the outcome of is named, and whether something els
   const accept = { kind: 'accept', images: [a, b] }
   assert.deepEqual(said(accept, { chosen: [b, a] }), ['Your earlier answer was “Update design” with the screenshots for “T a” and “T b”.', false, again])
   assert.deepEqual(said(accept, { chosen: [a] }).slice(1), [true, 'The button sends that one again, without what you chose since.'])
-  assert.deepEqual(said({ kind: 'accept' }, { chosen: [a] }), ['Your earlier answer was “Update design without screenshots”.', true, 'The button sends that one again, without what you chose since.'])
+  assert.deepEqual(said({ kind: 'accept' }, { chosen: [a], choice: { a: 'a1' } }), ['Your earlier answer was “Update design without screenshots”.', true, 'The button sends that one again, without what you chose since.'])
+  // The agent sent another one meanwhile, or the file of the topic is gone: nobody chose anything (T-543-26).
+  const own = { a: 'a1' }
+  assert.deepEqual(said({ kind: 'accept', images: [a] }, { chosen: [a, b], choice: own }).slice(1), [true, 'The button sends that one again as it was, whatever is chosen now.'])
+  assert.deepEqual(said({ kind: 'accept', images: [a] }, { chosen: [], choice: own }).slice(1), [true, 'The button sends that one again as it was, whatever is chosen now.'])
+  assert.deepEqual(said({ kind: 'accept', images: [a] }, { chosen: [a, b], choice: { a: 'a1', b: 'b1' } })[2], 'The button sends that one again, without what you chose since.')
   assert.deepEqual(said(accept, { chosen: [a, b], kind: 'reopen' })[1], true, 'another answer is open')
   assert.deepEqual(said(accept, { chosen: [a, b], kind: 'reopen', text: 'No.' })[2], 'The button sends that one again, without what you typed here.')
   assert.equal(said({ kind: 'reopen', text: 'Fourteen\n days.' }, { kind: 'reopen', text: 'Fourteen\n days. ' })[1], false)
@@ -112,6 +125,41 @@ check('an answer nobody knows the outcome of is named, and whether something els
   assert.equal(said({ kind: 'answer', text: 'x'.repeat(200) })[0], `Your earlier answer was “${'x'.repeat(59)}…”.`)
   assert.deepEqual(said([{ kind: 'confirm' }, { kind: 'decide', text: 'Three.' }], { kind: 'decide', text: 'Four.' }), ['Your earlier answers were “Confirm”, then “Decide differently” with “Three.”.', true, 'The button sends the last one again, without what you typed here.'])
   assert.deepEqual(said([]), ['', false, ''])
+})
+check('the names of earlier answers are short, and two different ones are told apart (T-543-26)', () => {
+  const shot = (path, of, title) => ({ path, of, title, places: [title], note: '', changed: false, usable: true })
+  const at = (...screenshots) => pointsOf(topic('D-001', 'Loans', { deviations: [deviation(1, 'D-001', { screenshots })] })).deviations[0]
+  const said = (point, ...open) => earlierAnswers(open, {}, point).said
+  const accept = (...shots) => ({ kind: 'accept', images: shots.map(({ of, path }) => ({ of, path })) })
+  // Long titles, and many of them.
+  const long = shot('a1', 'a', 'x'.repeat(490))
+  assert.equal(said(at(long), accept(long)), `Your earlier answer was “Update design” with the screenshot for “${'x'.repeat(59)}…”.`)
+  const many = Array.from({ length: 20 }, (_, i) => shot(`p${i}`, `o${i}`, `T${i}`))
+  assert.equal(said(at(...many), accept(...many)), 'Your earlier answer was “Update design” with the screenshots for “T0”, “T1”, “T2”, “T3”, “T4” and 15 more places.')
+  // Two screenshots for one image, also if one of them is not there any more.
+  const [one, two] = [shot('s/list-1.png', 'a', 'List'), shot('s/list-2.png', 'a', 'List')]
+  assert.equal(said(at(one, two), accept(one)), 'Your earlier answer was “Update design” with the screenshot for “List” (list-1.png).')
+  assert.equal(said(at(two), accept(one), accept(two)), 'Your earlier answers were “Update design” with the screenshot for “List” (list-1.png), then “Update design” with the screenshot for “List” (list-2.png).')
+  assert.equal(said(at(one), accept(one)), 'Your earlier answer was “Update design” with the screenshot for “List”.')
+  const file = end => shot(`s/${'y'.repeat(90)}${end}.png`, 'a', 'List')
+  const [, first, second] = /\((.*)\), then .*\((.*)\)/.exec(said(at(), accept(file('-1')), accept(file('-2'))))
+  assert.ok(first !== second && first.length < 60, `${first}, ${second}`)
+  // Texts that begin alike.
+  const texts = (...words) => [...said({ deviation: null }, ...words.map(text => ({ kind: 'answer', text }))).matchAll(/“([^”]*)”/g)].map(([, name]) => name)
+  const start = 'Only a volunteer may extend a loan, and whoever wants to keep a tool has to wait'
+  assert.deepEqual(texts(`${start} two weeks for it.`, `${start} three weeks for it.`), ['Only a volunteer may… to wait two weeks for it.', 'Only a volunteer may… to wait three weeks for it.'])
+  assert.deepEqual(texts(start, `${start}, or two.`), ['Only a volunteer may… as to wait', 'Only a volunteer may… as to wait, or two.'])
+  assert.deepEqual(texts('Two weeks.', `${start}.`), ['Two weeks.', 'Only a volunteer may extend a loan, and whoever wants to ke…'])
+  const far = [1, 2, 3].map(n => `${'z'.repeat(9000)}${n}${'z'.repeat(500)}`)
+  assert.equal(new Set(texts(...far)).size, 3)
+  assert.ok(texts(...far).every(name => name.length < 65))
+})
+check('a mark is kept without a text, and is forgotten before anything somebody typed (T-543-26)', () => {
+  keepDraft('answer', 'marked', { images: { a: null }, goesFirst: true })
+  for (let i = 0; i < 29; i++) keepDraft('comment', `c${i}`, `Text ${i}`)
+  assert.ok(draftOf('answer', 'marked') && draftOf('comment', 'c0'))
+  keepDraft('comment', 'c29', 'One more')
+  assert.deepEqual([draftOf('answer', 'marked'), draftOf('comment', 'c0'), draftOf('comment', 'c29')], [null, 'Text 0', 'One more'])
 })
 check('a question has what explains it, from the same answer as the revision it is answered with (T-543-22)', () => {
   const { needs: [full, bare] } = waitingIn({ topics: [topic('D-001', 'Members', { openQuestions: [
@@ -136,6 +184,12 @@ check('what somebody answers has its images, and other images are noticed like a
   assert.deepEqual([question.basis === other.needs[0].basis, isNewText(question.basis, other.needs[0].basis), isNewText('c1', other.needs[0].basis), isNewText('c2|x', other.needs[0].basis)], [false, false, false, true])
   assert.notEqual(assumption.basis, other.assumed[0].basis)
   assert.notEqual(assumption.basis, none.assumed[0].basis)
+})
+check('an assumption is named without its links (T-543-26)', () => {
+  const about = more => pointsOf(topic('D-001', 'Members', { assumptions: [{ id: 'assumption-1', ...more }] })).assumptions[0].about
+  assert.equal(about({ text: 'One.\n- shows: [List](#list)', said: 'One.' }), 'One.')
+  assert.equal(about({ text: 'As in [the list](D-002#list) and ![x](a.png).' }), 'As in the list and x.')
+  assert.equal(about({ text: 'Seven [days] (or so).' }), 'Seven [days] (or so).')
 })
 check('what waits in a sentence: each kind with its number, none that is not there (T-543-19)', () => {
   const says = (needs, assumed, left) => waitingSentence({ needs: needs.map(type => ({ type })), assumed: Array(assumed).fill({}), left })

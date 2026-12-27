@@ -106,7 +106,7 @@ function Compared({ project, point, deviation, shot, choice, disabled, wanted, o
       {of && changed === false && places?.length === 0 && <p className="design-hint">Only decisions of the topic still show this image. They keep it, because they say what was agreed then. So the screenshot cannot take its place.</p>}
       {agent && deviation.agent && agent !== deviation.agent && <p className="design-hint" data-sent-by>Last sent by {agent}. The deviation was reported by {deviation.agent}.</p>}
       {choice !== null && (
-        <Checkbox checked={choice.chosen} disabled={disabled} onChange={event => onChoose(event.target.checked)} label={choice.moved === null ? 'When you update the design, use this screenshot as its new image' : `Chosen for “${choice.moved || 'Untitled'}”, which it does not belong to any more`} />
+        <Checkbox checked={choice.chosen} disabled={disabled} onChange={event => onChoose(event.target.checked)} label={choice.moved === null ? 'When you update the design, use this screenshot as its new image' : `Chosen for ${choice.moved ? `“${choice.moved}”` : 'another image'}, which it does not belong to any more`} />
       )}
       {large !== null && (
         <ImageDialog
