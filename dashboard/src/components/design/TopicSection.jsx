@@ -3,7 +3,7 @@ import Button from '../Button.jsx';
 import MarkdownPreview from '../MarkdownPreview.jsx';
 import { countOf, fileAction, MAX_RENDERED, projectPath, readLink, readTarget, withoutListed } from '../../utils/designTopics.mjs';
 import CopyPath from './CopyPath.jsx';
-import { PointForm } from './Points.jsx';
+import { ASSUMED, ASSUMED_THEN, PointForm } from './Points.jsx';
 import { TopicImage } from './TopicImage.jsx';
 
 /**
@@ -122,11 +122,15 @@ export default function TopicSection({ section, all, onShowAll }) {
   const { title, text, elements, assumptions } = section;
   const shown = list => (all ? list : list.slice(0, SHOWN_AT_FIRST));
   const more = Math.max(elements.length, assumptions.length) - SHOWN_AT_FIRST;
+  // An earlier text has nothing to settle.
+  const { points } = useContext(TopicContext);
+  const settles = (type, list) => list.some(({ id }) => points.has(`${type}:${id}`));
   return (
     <section className="design-section" data-section={title} data-design-section={section.id} tabIndex={-1}>
       <h2>{title}</h2>
       <div className="design-section-body">
-        {title === 'Assumptions' && <p className="design-hint">Agents assumed this to keep going. Nobody has decided it yet.</p>}
+        {title === 'Assumptions' && <p className="design-hint">{ASSUMED}{settles('assumption', assumptions) && ` ${ASSUMED_THEN}`}</p>}
+        {settles('question', elements) && <p className="design-hint">Agents need these decisions. Your answer is saved here as a decision, and they read it the next time they work with the topic.</p>}
         {assumptions.length > 0 && (
           <ul className="design-assumptions">
             {shown(assumptions).map(assumption => <li key={assumption.id} data-assumption={assumption.id}><TopicText text={assumption.text} /><Settle of={`assumption:${assumption.id}`} /></li>)}

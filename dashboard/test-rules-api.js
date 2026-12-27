@@ -141,6 +141,15 @@ section('buildRulesManifest()');
   assert(manifest.includes('source repo only'), 'manifest marks legacy rules as source-only');
   assert(!manifest.includes('docs/project-mode/legacy/PROJECT-RULES.md'), 'manifest does not point install artifacts at legacy rules');
 
+  // T-543-22: whoever plans is led to the rule on new work before any task is created, with
+  // the same words in every project.
+  const planning = manifest.split('\n').filter(line => /^- Before planning new work/.test(line));
+  assert(planning.length === 1 && planning[0].includes('creating') && planning[0].endsWith('→ `api-access`.'), 'manifest names planning as a reason to read api-access');
+  assert(rulesApi.readRuleSection('api-access').includes('\n## New work\n'), 'and api-access has the rule on new work');
+  assertEqual(rulesApi.buildRulesManifest('one').replaceAll('/one/', '/two/'), rulesApi.buildRulesManifest('two'), 'nothing but the address differs between projects');
+  assert(/`api-access` before planning new work/.test(rulesApi.buildRulesPointer('one').directive), 'the pointer in /status names planning too');
+  assert(rulesApi.readRuleSection('design').length < 5900, 'the design section keeps some room below its limit');
+
   // T-296: action→section mapping so agents know what to load before acting.
   assert(manifest.includes('When to load what'), 'manifest carries the action→section mapping');
   assert(/POST \/api\/projects\/\{project\}\/specs\/\{taskId\}/.test(manifest),

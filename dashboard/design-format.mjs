@@ -20,6 +20,8 @@ export const LIMITS = Object.freeze({
   entries: 10000,
   warnings: 100,
   definitions: 64 * 1024, // characters of link definitions repeated in texts
+  question: 4000, // characters of the text below one question, where the questions are listed
+  questions: 64 * 1024, // and below all questions of a topic
 })
 
 const SECTIONS = ['Why', 'Behavior', 'Limits', 'What goes away', 'Screens', 'Parts', 'Decisions', 'Assumptions', 'Open questions']
@@ -170,7 +172,40 @@ const endOf = node => node.position.end.offset
 const lineOf = node => node.position.start.line
 
 const BLANK_LINES = /^(?:[ \t]*(?:\r\n|\n|\r))+/
-const stripBlankLines = text => text.replace(BLANK_LINES, '').replace(/\s+$/, '')
+const stripBlankLines = text => text.replace(BLANK_LINES, '').trimEnd() // a pattern for the end takes quadratic time
+
+/** A text without some places in it, given in their order. */
+function without(text, places = []) {
+  let rest = ''
+  let at = 0
+  for (const [from, to] of places) {
+    rest += text.slice(at, from)
+    at = to
+  }
+  return rest + text.slice(at)
+}
+
+/** Up to `most` characters, to the end of a word if there is one near, and never half a character. */
+function shortened(text, most) {
+  let end = most
+  for (let at = most; at > Math.max(0, most - 100); at--) {
+    if (/\s/.test(text[at])) return text.slice(0, at).trimEnd()
+  }
+  if (/[\uD800-\uDBFF]/.test(text[end - 1] || '')) end -= 1
+  return text.slice(0, end).trimEnd()
+}
+
+/**
+ * What a paragraph or list item says after "Recommended:", for one block below a question.
+ * An item that is a relation is no part of the text, so it recommends nothing.
+ */
+function recommendationIn(block, relations) {
+  for (const node of block.type === 'list' ? block.children.filter(item => !relations.has(item)).map(item => item.children[0]) : [block]) {
+    const found = node?.type === 'paragraph' && /^\s*Recommended:([\s\S]*)/i.exec(visibleText(node, true))
+    if (found && found[1].trim()) return oneLine(found[1])
+  }
+  return null
+}
 
 /** A YAML header is skipped: `---`, lines that are neither blank nor `#…`, `---`. */
 function yamlHeader(text) {
@@ -286,6 +321,7 @@ export function parseTopic(text) {
   const sections = new Map()
   const elements = []
   const openQuestions = []
+  const below = new Map() // question -> the blocks of its text
   const goal = []
   const goalBlocks = []
   const places = [] // for every block: the section and the element it lies in
@@ -334,7 +370,7 @@ export function parseTopic(text) {
       element = { id: heading.id, kind, section: section ? section.id : null, title: heading.name, text: '', relations: [], references: [], listed: [], from: endOf(node), to: endOf(node), blocks: [] }
       if (elements.length < LIMITS.elements) {
         elements.push(element)
-        if (kind === 'question') openQuestions.push({ id: element.id, text: element.title })
+        if (kind === 'question') openQuestions.push(element)
       } else droppedElements += 1
     } else if (element) {
       element.to = endOf(node)
@@ -432,6 +468,8 @@ export function parseTopic(text) {
       spans[within.title].to = endOf(node) + skipped
     }
     if (inside?.kind !== 'question') continue
+    if (!below.has(inside)) below.set(inside, [])
+    below.get(inside).push(node)
     points[inside.id] ||= [startOf(node) + skipped]
     points[inside.id][1] = endOf(node) + skipped
   }
@@ -451,9 +489,17 @@ export function parseTopic(text) {
     return false
   }
   // An item whose content is given as data: a view need not show it twice.
-  const listIn = (element, item) => {
+  const related = new Map() // question -> where its relations are
+  const relationItems = new Set()
+  const listIn = (element, item, isRelation = false) => {
     const start = startOfText.get(element)
-    if (start !== undefined) element.listed.push([startOf(item) - start, endOf(item) - start])
+    if (start === undefined) return
+    const place = [startOf(item) - start, endOf(item) - start]
+    element.listed.push(place)
+    if (!isRelation || element.kind !== 'question') return
+    if (!related.has(element)) related.set(element, [])
+    related.get(element).push(place)
+    relationItems.add(item)
   }
 
   const addAssumption = (item, part) => {
@@ -539,7 +585,9 @@ export function parseTopic(text) {
     if (linked && WEB_ADDRESS.test(linked.url)) continue
     const code = linked ? null : exactCode(node)
     if (linked && direct && inElement) {
-      if (addLinked(place.element, node, linked)) listIn(place.element, node)
+      const { relations } = place.element
+      const before = relations.length
+      if (addLinked(place.element, node, linked)) listIn(place.element, node, relations.length > before)
     } else if (code && direct && inElement) {
       const kept = code.filter(path => keep(place.element.references, { label: 'code', path, kind: 'code' }))
       if (kept.length === code.length) listIn(place.element, node)
@@ -552,6 +600,21 @@ export function parseTopic(text) {
     }
   }
   if (droppedEntries) notices.add(1, `Only the first ${LIMITS.entries} relations, references and assumptions are interpreted; ${droppedEntries} more are in the text.`)
+
+  // T-543-22: what has to be read before a question can be answered: the text below it
+  // without its relations. Where it is too long for a list, `cut` says so. `checksum` tells
+  // whether somebody still sees the text an answer was written for.
+  let questionRoom = LIMITS.questions
+  const withText = (question) => {
+    const whole = stripBlankLines(without(question.text, related.get(question)))
+    const most = Math.min(LIMITS.question, questionRoom)
+    const cut = whole.length > most
+    const details = cut ? shortened(whole, most) : whole
+    questionRoom -= details.length
+    let recommended = null
+    for (const block of cut ? [] : below.get(question) || []) recommended ??= recommendationIn(block, relationItems)
+    return { id: question.id, text: question.title, details, recommended, cut, checksum: checksum(oneLine(whole.normalize('NFC'))) }
+  }
 
   // The parts of a section as one text, and where its assumptions are in it.
   const joined = parts => {
@@ -578,7 +641,7 @@ export function parseTopic(text) {
     headings,
     elements,
     outside: outside.join('\n'),
-    openQuestions,
+    openQuestions: openQuestions.map(withText),
     assumptions,
     links,
     places: { points, spans },

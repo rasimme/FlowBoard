@@ -26,7 +26,7 @@ POST /api/projects/:name/tasks/:id/comment
 
 Open questions show on the project overview and are answered with
 `{ kind: "answer", questionId: <comment id> }`; read the task's comments when you
-continue. One open question per decision.
+continue. One open question per decision. A question about what a design topic should say goes into the topic instead (`design`).
 
 ## Task Execution Protocol
 

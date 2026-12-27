@@ -192,7 +192,7 @@ function firstLook(d, view, s, { narrow }) {
       await list(s.busy);
       const says = () => page.$$eval('.design-aside-part', nodes => nodes.map(node => [...node.querySelectorAll('h2, h2 + p')].map(part => part.textContent)));
       assert.deepEqual(await says(), [
-        ['Needs you', 'These need your answer. Select one.'],
+        ['Needs you', 'Agents need your decision on these. Select one to see what an answer does.'],
         ['Assumed by agents', 'Agents use these until you confirm or change them.'],
       ]);
       await list(s.quiet);

@@ -110,7 +110,7 @@
 .design-panel.is-deviation { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; border-color: var(--warn-border); background: var(--warn-subtle); overflow-wrap: anywhere; }
 .design-panel.is-deviation h2 { margin-bottom: 0; }
 .design-note { max-height: 320px; overflow: auto; white-space: pre-line; overflow-wrap: anywhere; }
-.design-note:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:is(.design-note, .design-question):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .design-point-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 6px; }
 .design-gone:focus { outline: none; }
 .design-answers { display: grid; gap: 4px; list-style: none; font-size: 12.5px; color: var(--muted); }
@@ -118,13 +118,20 @@
 .design-point-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .design-point-field > label { font-size: 12.5px; font-weight: 500; color: var(--text-strong); }
 .design-left { display: grid; gap: 8px; margin-bottom: 12px; overflow-wrap: anywhere; }
-.design-left :is(h2, h3) { font-size: 13px; font-weight: 600; color: var(--text-strong); }
+.design-left :is(h2, h3, h4) { font-size: 13px; font-weight: 600; color: var(--text-strong); }
 .design-left .design-actions, .design-point-field .design-actions { margin-top: 2px; }
 .design-points.design-points { height: auto; }
 .design-points-inner.design-points-inner { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; height: auto; max-height: calc(100dvh - 230px); padding: 3px 14px 3px 3px; line-height: 1.5; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  /* The words of a notice need the whole width, its button stands below them. */
+  .design-point-form [role="alert"] { flex-wrap: wrap; }
+  .design-point-form [role="alert"] > div:first-of-type { flex-basis: calc(100% - 40px); }
+  .design-point-form [role="alert"] > div + div { margin-left: 28px; }
+}
 .design-point-list { display: grid; list-style: none; }
 .design-point-list > li { display: grid; gap: 4px; padding: 14px 0; border-top: 1px solid var(--border); }
-.design-point-list .md-content > :last-child { margin-bottom: 0; }
+.design-question + .design-point-form { padding-top: 12px; border-top: 1px solid var(--border); }
+:is(.design-point-list, .design-question) .md-content > :last-child { margin-bottom: 0; }
 
 .design-cards { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; max-width: 1500px; list-style: none; }
 .design-card {

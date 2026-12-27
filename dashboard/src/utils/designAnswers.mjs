@@ -12,7 +12,7 @@ import { showToast } from './toast.js';
 
 const ANSWER_WITHIN_MS = 35000; // longer than the Gateway waits for FlowBoard
 const DRAFT = 'answer';
-const NOTHING = Object.freeze({ kind: null, text: '', open: [], sending: null, savedBefore: false, problem: null });
+const NOTHING = Object.freeze({ kind: null, text: '', basis: null, open: [], sending: null, savedBefore: false, problem: null });
 
 const forms = new Map(); // id -> what is above, never changed but replaced
 const listeners = new Set();
@@ -44,12 +44,13 @@ const doubt = open => (open.length ? { type: 'unknown' } : null);
 /**
  * Which answer to a point is chosen, and what about it: `sending` is the kind that is on
  * its way, `open` the requests nobody knows the outcome of, `savedBefore` says that an
- * earlier answer was saved, but not the text that is here now.
+ * earlier answer was saved, but not the text that is here now. `basis` stands for the text of
+ * the topic that was on screen when somebody began to type.
  */
 export function answerOf(id) {
   if (!forms.has(id)) {
-    const { kind = null, text, open = [], savedBefore = false } = draftOf(DRAFT, id) || {};
-    forms.set(id, { ...NOTHING, kind, text: String(text ?? ''), open, savedBefore, problem: doubt(open) });
+    const { kind = null, text, basis = null, open = [], savedBefore = false } = draftOf(DRAFT, id) || {};
+    forms.set(id, { ...NOTHING, kind, text: String(text ?? ''), basis, open, savedBefore, problem: doubt(open) });
   }
   return forms.get(id);
 }
@@ -59,7 +60,7 @@ function change(id, patch, about) {
   forms.set(id, next);
   const known = draftOf(DRAFT, id);
   keepDraft(DRAFT, id, next.text || next.open.length
-    ? { kind: next.kind, text: next.text, open: next.open, savedBefore: next.savedBefore, about: about ?? known?.about ?? null } : null);
+    ? { kind: next.kind, text: next.text, basis: next.basis, open: next.open, savedBefore: next.savedBefore, about: about ?? known?.about ?? null } : null);
   listeners.forEach(listener => listener());
 }
 
@@ -72,7 +73,14 @@ const aboutOf = ({ about, topic, topicTitle }) => ({ point: about.slice(0, 200),
 
 /** Open the field for an answer; what was typed for another one is still there. */
 export const openAnswer = (project, point, kind) => change(answerId(project, point), { kind, problem: doubt(answerOf(answerId(project, point)).open) }, aboutOf(point));
-export const typeAnswer = (project, point, text) => change(answerId(project, point), { text }, aboutOf(point));
+export const typeAnswer = (project, point, text) => {
+  const before = answerOf(answerId(project, point));
+  change(answerId(project, point), { text, basis: before.text.trim() ? before.basis : point.basis ?? null }, aboutOf(point));
+};
+/** Was the text typed for another text of this point than the one it has now (T-543-22)? */
+export const isOutdated = ({ text, basis }, point) => Boolean(text.trim() && basis && point.basis && basis !== point.basis);
+/** Somebody has read the new text, and what is typed is the answer to that one. */
+export const answerNewText = (project, point) => change(answerId(project, point), { basis: point.basis, problem: doubt(answerOf(answerId(project, point)).open) });
 /** Close the field and forget what was typed there. What was sent stays open. */
 export const closeAnswer = id => change(id, { ...NOTHING, open: answerOf(id).open, problem: doubt(answerOf(id).open) });
 /** Forget everything, also the requests nobody knows the outcome of. */
@@ -171,7 +179,9 @@ async function send(project, point, request, { ask = false } = {}) {
  * while another request about the same point is on its way.
  */
 export async function sendAnswer(project, point, kind) {
-  const { text: typed, open, sending } = answerOf(answerId(project, point));
+  const form = answerOf(answerId(project, point));
+  const { text: typed, open, sending } = form;
+  if (WITH_TEXT.has(kind) && isOutdated(form, point)) return;
   const text = WITH_TEXT.has(kind) ? typed.trim() : undefined;
   if (sending || text === '') return;
   await send(project, point, open.find(request => request.kind === kind && request.text === text)

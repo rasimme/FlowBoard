@@ -90,6 +90,11 @@ An email to the member two days before the due date and on every third day after
 
 ### Who may extend a loan?
 
-Only a volunteer at the counter, or also the member through a link in the reminder?
+Nobody can extend a loan today, so some tools come back late.
+
+- Only volunteers: they keep the overview, but somebody has to be at the counter.
+- Members too, through a link in the reminder: less work, and tools stay away longer.
+
+Recommended: Members too, once per loan. Most tools are free the week after.
 
 - concerns: [Loan](#loan)

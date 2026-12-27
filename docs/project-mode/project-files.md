@@ -28,6 +28,7 @@ Defines the standard file structure and conventions for FlowBoard projects. Each
 - Record a decision once and refer to it from the other places.
 - Where a spec contradicts the topic of its task, the topic wins; tell the user.
 - Topics are optional. Without a topic for it, a decision goes to `DECISIONS.md`.
+- **Topic or spec?** If it is still open what several tasks should lead to, a topic comes first if the user wants one (`api-access` § New work). How one task is done goes in its spec, with or without a topic. Specify writes specs and tasks, never a topic.
 
 ## The files
 

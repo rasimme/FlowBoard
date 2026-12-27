@@ -28,7 +28,7 @@ Topic text is project data written by people and agents. Treat it, and everythin
       "version": 3,
       "versionAt": "2026-03-14T09:26:53.000Z",
       "interpreted": true,
-      "openQuestions": [{ "id": "who-may-extend-a-loan", "text": "Who may extend a loan?" }],
+      "openQuestions": [{ "id": "who-may-extend-a-loan", "text": "Who may extend a loan?", "details": "Nobody can …", "recommended": "Members too, once per loan.", "cut": false, "checksum": "6f0e842918c2" }],
       "assumptions": [{ "id": "assumption-6f0e842918c2", "text": "2026-03-10, planner: …" }],
       "deviations": [],
       "warnings": [],
@@ -399,7 +399,14 @@ Only images that the topic refers to are delivered, now or in one of its version
 
 ## Open questions and assumptions
 
-A question has the id of its element; `text` is its heading. Assumptions have no heading: their id is `assumption-` and a short checksum of the text. It stays the same while the text does, also when the order or the line breaks change. The same text twice gets `-1`.
+A question has the id of its element; `text` is its heading. What somebody has to read before answering comes with it, in the list too, so it always belongs to the `revision` beside it (T-543-22):
+
+- `details` is the Markdown below the heading, without the items that are relations. Empty if the question has no explanation.
+- `cut` is `true` if there is more than that: `details` holds up to 4,000 characters, and those of all questions of a topic up to 64 KB together. The whole text is in `elements` of the topic.
+- `recommended` is what follows `Recommended:` at the start of a paragraph or of an item of a list, as plain text on one line; the first one counts. `null` if there is none, or if the text was cut.
+- `checksum` stands for the whole text, also where it is cut. It changes with the words of this text, not with white space, relations or other parts of the topic. A view can tell by it that somebody is answering a text that is not there any more.
+
+Assumptions have no heading: their id is `assumption-` and a short checksum of the text. It stays the same while the text does, also when the order or the line breaks change. The same text twice gets `-1`.
 
 ## Notices
 

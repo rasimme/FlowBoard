@@ -144,7 +144,7 @@ function buildRulesManifest(projectName) {
   const lines = [];
   lines.push('## Project Rules (lazy-load)');
   lines.push('');
-  lines.push('Rule sections are served on demand. Request content via:');
+  lines.push('Rule sections are served on demand:');
   lines.push(`\`GET /api/projects/${project}/rules/{section}\` — returns markdown.`);
   lines.push('');
   lines.push('Available sections:');
@@ -157,9 +157,10 @@ function buildRulesManifest(projectName) {
   // to read before which action — otherwise an agent proceeds on stale
   // assumptions (e.g. writing a spec file by hand instead of via the API).
   lines.push('When to load what — read the section BEFORE the action:');
-  lines.push('- Before creating, claiming, or transitioning tasks → `api-access`.');
-  lines.push('- Before working on, checkpointing or completing a task → `agent-bridge`: claim it (or `POST /api/workflows/start`) first; FlowBoard rejects checkpoints and completion on tasks you have not claimed (`409 NOT_CLAIMED`).');
-  lines.push('- Before composing or editing a project overview layout → `overview`.');
+  // T-543-22: whoever plans reads here first that a design topic may come before the tasks.
+  lines.push('- Before planning new work (also in conversation), creating, claiming, or transitioning tasks → `api-access`.');
+  lines.push('- Before working on, checkpointing or completing a task → `agent-bridge`: claim it (or `POST /api/workflows/start`) first; FlowBoard rejects checkpoints and completion without a claim (`409 NOT_CLAIMED`).');
+  lines.push('- Before editing a project overview layout → `overview`.');
   lines.push(`- Before creating or editing specs, or writing ANY file under the project dir → \`files\` and \`specify\`. **Spec files are never written by hand — \`POST /api/projects/${project}/specs/{taskId}\` creates, \`PUT\` changes.**`);
   lines.push('- Before work on a task with a `design` reference or a named topic (`context/D-*.md`), or changing one → `design`.');
   lines.push('- Before canvas / promote operations → `canvas`.');
@@ -198,7 +199,7 @@ function buildRulesPointer(projectName) {
     sectionUrlTemplate: `/api/projects/${p}/rules/{section}`,
     sections: listRuleSections(),
     directive: 'Load the rule section relevant to your next action before acting: '
-      + '`api-access` before creating/claiming/transitioning tasks; '
+      + '`api-access` before planning new work and before creating/claiming/transitioning tasks; '
       + '`files` + `specify` before creating or editing specs or writing any project file '
       + '(spec files are never written by hand — use POST /api/projects/' + p + '/specs/{taskId} to create, PUT to change); '
       + '`design` before work on a task with a `design` reference or one that names a topic (`D-001`, `context/D-*.md`) and before changing a topic; '

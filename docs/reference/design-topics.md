@@ -80,11 +80,37 @@ Every section is optional. The names are fixed and English, whatever language th
 - An answered question moves to Decisions. So does an assumption once a person confirms it. FlowBoard [does both](api/design.md#post-apiprojectsnamedesigntopicidanswers) when somebody settles them in the dashboard, and leaves the rest of the text to the next agent.
 - Dates are written `YYYY-MM-DD`. An entry without date or name still counts.
 - Assumptions are the one section made of list items. Each top-level item is one assumption, with everything nested in it. Assumptions have no heading and nothing can link to them.
+- Questions and assumptions are for the person who decides, see [below](#questions-and-assumptions).
 - Only headings under Open questions count as questions. A sentence such as "None at the moment." is plain text.
 - Images decide the look, text decides behavior and limits.
 - A topic says nothing about progress: no status, no task list, no check marks. That comes from the tasks.
 
 Any other section is kept and shown, with a notice. Its elements are of kind `other`.
+
+### Questions and assumptions
+
+Only what a person has to decide belongs here: goal, behavior, look, cost or risk. Technical details are settled by whoever does the work, and are written in the task, its spec or an ADR. An assumption is in the topic only if the person would notice it in the result.
+
+Both have to make sense to somebody who knows nothing about the work behind them. This is how a question is written:
+
+```markdown
+### Who may extend a loan?
+
+Nobody can extend a loan today, so some tools come back late.
+
+- Only volunteers: they keep the overview, but somebody has to be at the counter.
+- Members too, through the reminder: less work, and tools stay away longer.
+
+Recommended: Members too, once per loan. Most tools are free the week after.
+
+- concerns: [Loan](#loan)
+```
+
+- The heading is a question in everyday words, without names from the code.
+- The text says what it is about, then two or three possible answers, each with what follows from it.
+- A paragraph or a list item that starts with `Recommended:` is the recommendation. The word is fixed and English, like the names of the sections. The dashboard can put this one paragraph in the field for the answer; more of the reasons can follow in another one.
+- None of this is required. A question without a text still counts, and the dashboard says that it has no explanation.
+- If a test or the work itself settled a question, the result is confirmed by the person before it becomes a decision. Until then it stands below the question, with the recommendation that follows from it.
 
 ## Elements
 
