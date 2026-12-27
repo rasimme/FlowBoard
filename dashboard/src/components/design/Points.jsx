@@ -6,10 +6,11 @@ import Modal from '../Modal.jsx';
 import ScrollArea from '../ScrollArea.jsx';
 import Textarea from '../Textarea.jsx';
 import { answerId, answerNewText, answerOf, askAgain, closeAnswer, dropAnswer, isOutdated, leftAnswers, onAnswers, onSettled, openAnswer, sendAnswer, showAnswer, startOver, typeAnswer } from '../../utils/designAnswers.mjs';
-import { limitOf, reportedBy, topicsOf } from '../../utils/designPoints.mjs';
+import { imagesSentence, limitOf, reportedBy, topicsOf } from '../../utils/designPoints.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
 import { copyText } from '../../utils/clipboard.js';
 import { showToast } from '../../utils/toast.js';
+import Comparisons, { NoScreenshot } from './Comparison.jsx';
 
 /** Which topic some points are about, said wherever one is shown outside its topic. */
 export function OfTopic({ points, onOpen, children }) {
@@ -70,7 +71,7 @@ function Problem({ problem, typed, action }) {
 export function PointForm({ project, point, open = null, gone = false }) {
   const id = answerId(project, point);
   const form = useAnswer(id);
-  const { kind: chosen, text, open: unknown, sending, problem } = form;
+  const { kind: chosen, text, open: unknown, sending, problem, images } = form;
   const waiting = Boolean(sending);
   const outdated = !gone && !waiting && isOutdated(form, point);
   const kind = FIELDS[chosen] ? chosen : open;
@@ -134,7 +135,7 @@ export function PointForm({ project, point, open = null, gone = false }) {
       )}
       {what === 'deviation' && !gone && (
         <ul className="design-answers">
-          {accept && <li><strong>Update design</strong>: what the task built becomes a decision in the topic, the rest of its text stays as it is for now.</li>}
+          {accept && <li><strong>Update design</strong>: what the task built becomes a decision in the topic, the rest of its text stays as it is for now.{imagesSentence(point, images) && ` ${imagesSentence(point, images)}`}</li>}
           {reopen && <li><strong>Keep design</strong>: {working ? 'whoever works on the task gets your reason.' : 'the task goes back to work with your reason.'}</li>}
         </ul>
       )}
@@ -181,17 +182,19 @@ export function PointForm({ project, point, open = null, gone = false }) {
   );
 }
 
-/** What an agent reported about its deviation: text, line by line as it was sent. */
+/** What an agent reported about its deviation: what can be seen first, then its text, line by line as it was sent. */
 export function Deviation({ project, point, gone, titled = true }) {
   const { deviation, about } = point;
   return (
     <>
       {titled && <h2>{about}</h2>}
       {titled && !deviation.task.sharesId && <p className="design-hint">{deviation.task.title}</p>}
+      <Comparisons project={project} point={point} gone={gone} />
       {deviation.note
         ? <p className="design-note" tabIndex={deviation.note.length > 600 ? 0 : undefined}>{deviation.note}</p>
         : <p>The agent did not say what is different. The comments of the task may.</p>}
       <p className="design-hint">{reportedBy(deviation)}</p>
+      <NoScreenshot point={point} />
       <PointForm project={project} point={point} gone={gone} />
     </>
   );
@@ -339,7 +342,7 @@ export function PointDialog({ project, chosen, points, isThere, onOpenTopic, onO
   return (
     <Modal
       open
-      size="lg"
+      size={point?.deviation?.screenshots?.length ? 'xl' : 'lg'}
       title={title}
       onClose={onClose}
       showClose

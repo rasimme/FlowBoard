@@ -237,7 +237,7 @@ replace that version.
 Whoever completes a task with a design topic says whether the result matches it
 (T-543-7), with `design` in the body of
 [`complete`](#post-apiprojectsnametasksidcomplete):
-`"design": { "result", "version", "scope"?, "note"? }`.
+`"design": { "result", "version", "scope"?, "note"?, "screenshots"? }`.
 
 - `result` is `matches`, `deviates` or `unchecked`. Without `design` it is `unchecked`,
   and `warnings` names the missing field if the task has a topic, and how to add it
@@ -253,6 +253,8 @@ Whoever completes a task with a design topic says whether the result matches it
   the topic again, then complete.
 - `note` is the evidence, or what deviates and where. It becomes a comment on the
   task, with every line quoted. After 4,000 characters it is cut.
+- `screenshots` show what was built where the result `deviates` in its look, see
+  [Screenshots of a deviation](#screenshots-of-a-deviation).
 
 **The result never refuses the completion** and never replaces the approval by the
 user. The answer to a body with `design` has `warnings`, empty if all is well:
@@ -278,7 +280,7 @@ same topic, and for a question about the whole topic only with `scope: "topic"`.
 open question that a result does not settle stays, and `warnings` says so. So a task has one open
 question about a deviation at most. If the question cannot be saved, the task is
 completed all the same, and `warnings` says how to ask. If FlowBoard is stopped
-between the two, it asks at the next start, without the note.
+between the two, it asks at the next start, without the note and the screenshots.
 
 **Read**, on every task: `"designCheck": { "topic", "version", "result", "scope",
 "agent", "at" }` or `null`. It is the current result: `null` until the task is
@@ -306,6 +308,43 @@ What a person answered stays, as a comment. So no topic is `checked` after an im
 and no deviation is asked again. An earlier FlowBoard version ignores results:
 one it leaves on a task it opened, or gave another topic, does not count here, also if
 that version completed the task again. Such a task is `unchecked`.
+
+### Screenshots of a deviation
+
+A deviation in the look has to be seen (T-543-23). Upload each screenshot like every
+image of a topic, with [`POST …/design/:topicId/assets`](design.md#post-apiprojectsnamedesigntopicidassets),
+and name it in the completion:
+
+```json
+{
+  "agent": "worker",
+  "design": {
+    "result": "deviates", "version": 3, "note": "Only the image of the list is not met.",
+    "screenshots": [{
+      "path": "assets/D-002/loan-list-built.png",
+      "of": "assets/D-002/loan-list.png",
+      "note": "Rows instead of cards: volunteers look for a name, not for a tool."
+    }]
+  }
+}
+```
+
+- `path` is the one the upload answered, in `design/assets/D-<number>/` of this topic.
+- `of` is the image of the design it belongs to: the `path` of a reference in the version
+  that was compared. Both can also start with `design/`, as `file` does.
+- `note` is one sentence on what is different and why. After 500 characters it is cut.
+- A deviation has up to 20. A file that is named twice counts as it was named last.
+
+**Nothing about them refuses the completion.** What cannot be used is left out and named
+in `warnings`: a file that is not there, is damaged, is no image, is too large or lies
+elsewhere. If `of` is missing or is no image of that version, the screenshot is kept
+without one, and `warnings` names the images there are. If the version has images and
+no screenshot came along, `warnings` says how to add one, because only the agent knows
+whether the deviation is about the look. FlowBoard waits up to 5 seconds for texts and
+images, and only for a result that `deviates`.
+
+If the task is completed again, the screenshots of the earlier question do not come
+along; `warnings` names them. The files stay.
 
 ## Specs
 
@@ -399,6 +438,19 @@ Transition the task to `review` (work done, awaiting acceptance). For subtasks, 
 **404** if the task doesn't exist.
 
 Acceptance (review → done) is performed via `POST /api/projects/:name/tasks/:id/approve` — see below.
+
+### `POST /api/projects/:name/tasks/:id/deviation/screenshots`
+
+Add [screenshots](#screenshots-of-a-deviation) to the open deviation of a task from its
+design topic (T-543-23), whatever status the task has: `{ "agent", "screenshots": [{ "path", "of", "note" }] }`.
+There is still one question to the user. A file that is named again gets the `of` and
+the `note` it is named with now.
+
+**Response 200:** `{ "ok": true, "question": { "id" }, "screenshots": [all of them], "warnings": [] }`. `repeated: true` if nothing was new.
+**400** `SCREENSHOTS_NOT_USED`: none of them can be used; `error` and `warnings` say why.
+**404** if the task doesn't exist.
+**409** `NO_OPEN_DEVIATION`: nobody was asked, or the user has decided. `SCREENSHOTS_TOO_MANY`: there would be more than 20; nothing was added.
+**503** `SCREENSHOTS_NOT_SAVED`: send the request again.
 
 ### `POST /api/projects/:name/tasks/:id/approve`
 

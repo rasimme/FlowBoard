@@ -7,12 +7,13 @@
 // is sent again. It goes once FlowBoard says something about the entry itself.
 import { getCurrentProject, refreshTasks } from '../state/appStateBridge.mjs';
 import { draftOf, draftsOf, keepDraft, onOtherDrafts } from '../state/drafts.mjs';
+import { chosenImages } from './designPoints.mjs';
 import { requestJson } from './requestJson.mjs';
 import { showToast } from './toast.js';
 
 const ANSWER_WITHIN_MS = 35000; // longer than the Gateway waits for FlowBoard
 const DRAFT = 'answer';
-const NOTHING = Object.freeze({ kind: null, text: '', basis: null, open: [], sending: null, savedBefore: false, problem: null });
+const NOTHING = Object.freeze({ kind: null, text: '', basis: null, open: [], sending: null, savedBefore: false, problem: null, images: Object.freeze({}) });
 
 const forms = new Map(); // id -> what is above, never changed but replaced
 const listeners = new Set();
@@ -45,12 +46,13 @@ const doubt = open => (open.length ? { type: 'unknown' } : null);
  * Which answer to a point is chosen, and what about it: `sending` is the kind that is on
  * its way, `open` the requests nobody knows the outcome of, `savedBefore` says that an
  * earlier answer was saved, but not the text that is here now. `basis` stands for the text of
- * the topic that was on screen when somebody began to type.
+ * the topic that was on screen when somebody began to type. `images` is what was chosen for
+ * the images of the design, see chosenImages of designPoints.mjs (T-543-23).
  */
 export function answerOf(id) {
   if (!forms.has(id)) {
-    const { kind = null, text, basis = null, open = [], savedBefore = false } = draftOf(DRAFT, id) || {};
-    forms.set(id, { ...NOTHING, kind, text: String(text ?? ''), basis, open, savedBefore, problem: doubt(open) });
+    const { kind = null, text, basis = null, open = [], savedBefore = false, images = NOTHING.images } = draftOf(DRAFT, id) || {};
+    forms.set(id, { ...NOTHING, kind, text: String(text ?? ''), basis, open, savedBefore, images, problem: doubt(open) });
   }
   return forms.get(id);
 }
@@ -60,7 +62,7 @@ function change(id, patch, about) {
   forms.set(id, next);
   const known = draftOf(DRAFT, id);
   keepDraft(DRAFT, id, next.text || next.open.length
-    ? { kind: next.kind, text: next.text, basis: next.basis, open: next.open, savedBefore: next.savedBefore, about: about ?? known?.about ?? null } : null);
+    ? { kind: next.kind, text: next.text, basis: next.basis, open: next.open, savedBefore: next.savedBefore, images: next.images, about: about ?? known?.about ?? null } : null);
   listeners.forEach(listener => listener());
 }
 
@@ -82,7 +84,12 @@ export const isOutdated = ({ text, basis }, point) => Boolean(text.trim() && bas
 /** Somebody has read the new text, and what is typed is the answer to that one. */
 export const answerNewText = (project, point) => change(answerId(project, point), { basis: point.basis, problem: doubt(answerOf(answerId(project, point)).open) });
 /** Close the field and forget what was typed there. What was sent stays open. */
-export const closeAnswer = id => change(id, { ...NOTHING, open: answerOf(id).open, problem: doubt(answerOf(id).open) });
+export const closeAnswer = id => change(id, { ...NOTHING, open: answerOf(id).open, images: answerOf(id).images, problem: doubt(answerOf(id).open) });
+/** `path` takes the place of the image `of` when the deviation is accepted; null: that image stays. */
+export const chooseImage = (project, point, of, path) => {
+  const { images } = answerOf(answerId(project, point));
+  change(answerId(project, point), { images: { ...images, [of]: path } }, aboutOf(point));
+};
 /** Forget everything, also the requests nobody knows the outcome of. */
 export const dropAnswer = id => change(id, NOTHING);
 /** Give up on the requests nobody knows the outcome of. What was typed stays. */
@@ -96,7 +103,7 @@ const GONE = new Set(['POINT_SETTLED', 'POINT_NOT_FOUND', 'TOPIC_NOT_FOUND']);
 const NOT_WRITTEN = new Set(['TOPIC_WRITE_FAILED', 'VERSIONS_UNAVAILABLE', 'TASK_NOT_REOPENED']);
 
 // Refusals that come after FlowBoard has looked for the entry and found none.
-const LOOKED = new Set(['NOT_ENTERED', 'TOPIC_REVISION_CONFLICT', 'TOPIC_REVISION_REQUIRED', 'TOPIC_NOT_TEXT', 'TOPIC_TOO_LARGE', 'TOPIC_NOT_WRITABLE',
+const LOOKED = new Set(['NOT_ENTERED', 'SCREENSHOT_NOT_USABLE', 'TOPIC_REVISION_CONFLICT', 'TOPIC_REVISION_REQUIRED', 'TOPIC_NOT_TEXT', 'TOPIC_TOO_LARGE', 'TOPIC_NOT_WRITABLE',
   'ENTRY_NOT_POSSIBLE', 'TOPIC_WRITE_FAILED', 'TASK_NOT_REOPENED', 'TASK_NOT_REOPENABLE', 'POINT_ENTERED']);
 // Without the question on the task FlowBoard does not look in the topic any more.
 const saysNoEntry = (kind, code) => LOOKED.has(code) || (code === 'POINT_SETTLED' && kind === 'reopen')
@@ -121,15 +128,19 @@ function problemOf(status, body, kind, again) {
 }
 
 /** What to say about a success, also to somebody who is elsewhere by now. */
-function told(project, { about }, { kind, task, reopened, decision }) {
+function told(project, { about }, { kind, task, reopened, decision, images = [] }, other) {
   const where = getCurrentProject() === project ? '' : ` in ${project}`;
   if (kind === 'reopen') {
     const name = task && !/\.dup_/.test(task.id) ? task.id : 'The task';
     return reopened === false ? `${name}${where} was open already. It has your reason now.` : `${name}${where} is open again, with your reason.`;
   }
   if (!decision) return `The decision was added to “${about.topic}”${where} before, but it was changed or removed there since. Look at it.`;
-  return `Added to the decisions of “${about.topic}”${where}.`;
+  const taken = images.length > 1 ? `${images.length} screenshots are its new images` : 'The screenshot is its new image';
+  if (other) return `“${about.topic}”${where} was updated before, ${images.length ? 'with a screenshot as its new image' : 'and its images stayed'}. What you chose now changed nothing.`;
+  return `Added to the decisions of “${about.topic}”${where}.${images.length ? ` ${taken}.` : ''}`;
 }
+
+const inOrder = images => JSON.stringify((images || []).map(({ of, path }) => [of, path]).sort());
 
 const NOT_SAVED = 'Your answer was not saved';
 const SAID = { unknown: 'Nobody knows whether your answer was saved', first: 'Your last answer was not saved, and nobody knows whether an earlier one was', unfinished: 'Your answer is not finished yet' };
@@ -157,7 +168,9 @@ async function send(project, point, request, { ask = false } = {}) {
     const { text } = before;
     const typedSince = again && text.trim() && text.trim() !== request.text;
     change(id, typedSince ? { ...NOTHING, kind: before.kind, text, savedBefore: true } : NOTHING);
-    showToast(`${told(project, { about }, body)}${typedSince ? ' What you typed since was not saved.' : ''}`, body.kind !== 'reopen' && !body.decision ? 'warn' : 'success');
+    // Accepted before with other images, such as in another window: those count.
+    const other = body.kind === 'accept' && body.repeated && inOrder(body.images) !== inOrder(request.images);
+    showToast(`${told(project, { about }, body, other)}${typedSince ? ' What you typed since was not saved.' : ''}`, other || (body.kind !== 'reopen' && !body.decision) ? 'warn' : 'success');
     if (getCurrentProject() === project) refreshTasks(project);
     refresh();
     return true;
@@ -170,7 +183,7 @@ async function send(project, point, request, { ask = false } = {}) {
   if (problem.type === 'gone' && !answerOf(id).text) showToast(`This was settled already in ${where}: ${about.point}`, 'info');
   // Whoever went elsewhere sees no form that says it.
   else if (!shown.get(id)) showToast(`${SAID[problem.type] || NOT_SAVED}, for ${where}: ${about.point}`, 'warn');
-  if (said.type === 'changed' || body?.code === 'NOT_ENTERED' || GONE.has(body?.code)) refresh();
+  if (said.type === 'changed' || ['NOT_ENTERED', 'SCREENSHOT_NOT_USABLE'].includes(body?.code) || GONE.has(body?.code)) refresh();
   return false;
 }
 
@@ -184,8 +197,9 @@ export async function sendAnswer(project, point, kind) {
   if (WITH_TEXT.has(kind) && isOutdated(form, point)) return;
   const text = WITH_TEXT.has(kind) ? typed.trim() : undefined;
   if (sending || text === '') return;
-  await send(project, point, open.find(request => request.kind === kind && request.text === text)
-    || { kind, target: point.target, text, expectedRevision: point.revision ?? undefined });
+  const chosen = kind === 'accept' ? chosenImages(point, form.images).map(({ of, path }) => ({ of, path })) : [];
+  await send(project, point, open.find(request => request.kind === kind && request.text === text && inOrder(request.images) === inOrder(chosen))
+    || { kind, target: point.target, text, expectedRevision: point.revision ?? undefined, ...(chosen.length ? { images: chosen } : {}) });
 }
 
 /**

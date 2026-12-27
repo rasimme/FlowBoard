@@ -61,12 +61,17 @@ Parsed texts are cached, up to 16 MB of text and 500 texts. If the texts of all 
 {
   "id": 4711, "topic": "D-002", "version": 3, "scope": "task", "element": "loan",
   "agent": "worker", "at": "2026-03-12T16:02:11.000Z", "note": "Loans take 21 days, the topic says 14.",
+  "screenshots": [{
+    "path": "assets/D-002/loan-list-built.png", "of": "assets/D-002/loan-list.png", "title": "Loan list",
+    "note": "Rows instead of cards.", "changed": false, "usable": true
+  }],
   "task": { "id": "T-014", "title": "Lend a tool", "status": "review", "sharesId": false },
   "finished": true, "keptClosed": null
 }
 ```
 
 - `id` is that of the question, as in `GET /questions`. `note` is what the agent reported, as text. `element` is `null` if the task refers to the whole topic.
+- `screenshots` are those the agent [sent](tasks.md#screenshots-of-a-deviation) (T-543-23), empty if there are none. `path` is what was built, `of` the image of the design in `version`, the one that was compared, and `title` the element it is in there. `of` is `null` if the agent named none or that version does not show it. Without a `version` it is an image of the current text. `changed` is `true` if the topic does not show `of` any more, `null` if that is not known. `usable` says that it can take the place of `of` with [`accept`](#post-apiprojectsnamedesigntopicidanswers).
 - `finished` is `false` if somebody is working on the task again, or can.
 - `keptClosed` says why the task cannot be reopened: `trash`, or `archive` if it was archived together with its parent. A task in the trash keeps its deviation here until the trash is emptied; `GET /questions` leaves it out.
 - `sharesId: true`: `task.id` is one FlowBoard gave the task because several have the same (`….dup_…`). Name it by its title.
@@ -183,7 +188,7 @@ Mistakes in the format are never refused: the text is saved, and `warnings` name
 
 ## POST /api/projects/:name/design/:topicId/answers
 
-Settle one point that waits for the user (T-543-17): `{ kind, target, text?, expectedRevision, ask? }`. FlowBoard writes the file first, then the answer on the task.
+Settle one point that waits for the user (T-543-17): `{ kind, target, text?, expectedRevision, images?, ask? }`. FlowBoard writes the file first, then the answer on the task.
 
 | `kind` | `target` | `text` | What happens |
 |---|---|---|---|
@@ -196,16 +201,17 @@ Settle one point that waits for the user (T-543-17): `{ kind, target, text?, exp
 - `expectedRevision` is the `revision` of the text the answer is about, as for [`PUT`](#put-apiprojectsnamedesigntopicid). `reopen` changes no file and needs none.
 - `accept`, `decide` and `answer` make a new version. `confirm` does not (T-543-20): what is wanted stays the same, so a checked topic stays `checked`, and no task reports a change. The text of the current version is replaced, as with `editorial: true`. If somebody else changed the file meanwhile, the request is refused with `409`, and their text is recorded like every edit of the file: as a version of its own, unless the current one is itself an edit of the last two minutes that no task or check holds on to. Then it goes into that one.
 - `version` in the answer is the one the decision was entered in, also when a request is sent again later.
+- `images`, only for `accept`, puts screenshots of the deviation in the place of images of the design (T-543-23): `[{ of, path }]`, both as in [`screenshots`](#deviations), every image named once. Every reference to `of` leads to `path` then, in the same write and the same new version as the decision. The words of the link stay, unless they are the name of the old file. No image file is changed or deleted, and earlier versions keep showing the old image. Without `images` the references stay as they are.
 - `text` has up to 10,000 characters and is plain text, like the report of the agent: Markdown in it is escaped where it would act.
 - A decision goes to the end of Decisions, dated in UTC like every date FlowBoard writes. Nothing else in the file changes, and no notice is new. An empty section stays; the rest of the text is for the next agent to adjust.
-- **Sending a request again is safe**, also after a crash, with an old `expectedRevision`, or at the same time: nothing is entered twice, and the answer has `repeated: true`. What was missing is done, such as the answer on the task. If the decision was changed or removed since, `decision` is `null` and `warnings` says so: nobody can tell one that was taken out from one with another heading.
+- **Sending a request again is safe**, also after a crash, with an old `expectedRevision`, or at the same time: nothing is entered twice, and the answer has `repeated: true`. What was missing is done, such as the answer on the task. If the decision was changed or removed since, `decision` is `null` and `warnings` says so: nobody can tell one that was taken out from one with another heading. An `accept` always answers with the `images` that were taken. If they are others than those asked for, for example because somebody accepted it in another window first, the first ones stay, and `warnings` says so.
 - With `ask: true` FlowBoard only says what became of a request sent before and writes nothing: the answer of a repeated request, `409` `NOT_ENTERED`, or `503` `ANSWER_NOT_SAVED` if only the file has it.
 
 ```json
 {
   "ok": true, "id": "D-002", "kind": "accept",
   "decision": { "id": "accepted-as-built-in-t-014-lend-a-tool", "title": "Accepted as built in T-014: Lend a tool" },
-  "version": 4, "revision": "2c26b46b68ffc68f…", "warnings": [], "task": { "id": "T-014" }
+  "images": [], "version": 4, "revision": "2c26b46b68ffc68f…", "warnings": [], "task": { "id": "T-014" }
 }
 ```
 
@@ -213,13 +219,14 @@ Settle one point that waits for the user (T-543-17): `{ kind, target, text?, exp
 
 | Status | `code` | Reason |
 |---|---|---|
-| `400` | `ANSWER_INVALID` | `kind` or `target` is none, or `text` was sent where none is used. |
+| `400` | `ANSWER_INVALID` | `kind`, `target` or `images` is none, or `text` or `images` were sent where none are used. |
 | `400` | `ANSWER_TEXT_REQUIRED`, `ANSWER_TOO_LONG` | `text` is missing or too long. |
 | `404` | `POINT_NOT_FOUND` | The topic does not have this point any more, or the task was deleted for good. |
 | `409` | `POINT_SETTLED` | The deviation was answered in another way meanwhile, or the task completed again. |
 | `409` | `NOT_ENTERED` | Only with `ask: true`: the request has entered nothing. After a `reopen` that was interrupted, the task can be open already without the reason; `error` says so. |
 | `409` | `POINT_ENTERED` | `reopen`, but an `accept` that did not finish is in the topic already. |
 | `409` | `TASK_NOT_REOPENABLE` | See `keptClosed`. |
+| `409` | `SCREENSHOT_NOT_USABLE` | `path` is no screenshot of this deviation for `of`, its file is gone, damaged or another one than the agent sent, or the topic does not show `of` any more. |
 | `409` | `TOPIC_NOT_INTERPRETED`, `TOPIC_NOT_TEXT`, `ENTRY_NOT_POSSIBLE` | The decision cannot be entered without changing more, for example after a code block that is never closed. |
 | `503` | `ANSWER_NOT_SAVED` | The file or the status is written, the answer on the task is not. Send the request again. |
 | `503` | `TASK_NOT_REOPENED` | Nothing was changed. Send the request again. |
@@ -390,12 +397,12 @@ The stored name can differ from `filename`, with a notice: other characters than
 
 `?path=<path of a reference>`, relative to `design/` as in `references[].path` and `images[].path`, URL encoded. Answers `{ mime, size, contentBase64, replaced }`; `replaced` as in `images[]`, for the name as such: `null` if none of the versions has its checksum, or if the stored ones cannot be read.
 
-Only images that the topic refers to are delivered, now or in one of its versions, so an earlier version keeps showing its image, also after the topic file is gone. The bytes are those of the file as it is now; FlowBoard keeps no copy of earlier ones. `replaced` and the `warnings` of the topic say if they are another image.
+Only images that the topic refers to are delivered, now or in one of its versions, so an earlier version keeps showing its image, also after the topic file is gone, and the [screenshots](#deviations) of a deviation from it as long as nobody has settled that; `replaced` is `true` then if the file is not the one the agent sent. The bytes are those of the file as it is now; FlowBoard keeps no copy of earlier ones. `replaced` and the `warnings` of the topic say if they are another image.
 
 | Status | `code` | Reason |
 |---|---|---|
 | `400` | `ASSET_PATH_REQUIRED` | `path` is missing. |
-| `404` | `ASSET_NOT_FOUND` | The topic refers to nothing at that path. |
+| `404` | `ASSET_NOT_FOUND` | Neither the topic nor an open deviation from it refers to anything at that path. |
 | `404` | `ASSET_MISSING` | The referenced file is not there, does not lie in `design/`, or cannot be read. |
 | `413` | `ASSET_TOO_LARGE` | The file is over 5 MB. |
 | `415` | `ASSET_NOT_IMAGE` | The file is no PNG, JPEG or WebP image. |

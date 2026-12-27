@@ -43,6 +43,9 @@ export default function Modal({
   const titleId = useId();
 
   const handleKeyDown = useCallback((e) => {
+    // Of several dialogs only the one on top hears the keyboard (T-543-23).
+    const open = getPortalRoot().querySelectorAll('[data-modal]');
+    if (open.length && open[open.length - 1] !== panelRef.current) return;
     if (e.key === 'Escape' && dismissible) {
       onClose?.();
       return;
@@ -102,6 +105,7 @@ export default function Modal({
       <div
         ref={panelRef}
         role="dialog"
+        data-modal=""
         aria-modal="true"
         aria-labelledby={title ? titleId : undefined}
         tabIndex={-1}

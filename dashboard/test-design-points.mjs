@@ -5,7 +5,7 @@
  * Run: node test-design-points.mjs
  */
 import assert from 'node:assert/strict'
-import { ageOf, limitOf, pointsOf, reportedBy, topicsOf, waitingIn, waitingSentence } from './src/utils/designPoints.mjs'
+import { ageOf, chosenImages, imagesSentence, limitOf, pointsOf, reportedBy, topicsOf, waitingIn, waitingSentence } from './src/utils/designPoints.mjs'
 
 process.exitCode = 1 // until the end is reached
 
@@ -35,6 +35,19 @@ check('needs are deviations, the newest first whatever their topic, then the que
   assert.deepEqual(assumed.map(({ target, revision, topicTitle }) => [target, revision, topicTitle]), [['assumption-1', 'r-D-001', 'Members']])
   assert.deepEqual(topicsOf([...needs, ...assumed]), ['Loans', 'D-007, its file is gone', 'Members'])
   assert.deepEqual(waitingIn(undefined), { needs: [], assumed: [] })
+})
+check('each image of the design gets the first usable screenshot, unless somebody chose another one or none (T-543-23)', () => {
+  const shot = (path, of, more = {}) => ({ path, of, title: `T ${of}`, note: '', changed: false, usable: true, ...more })
+  const screenshots = [shot('a1', 'a'), shot('a2', 'a'), shot('b1', 'b', { usable: false, changed: true }), shot('c1', 'c'), shot('x', null, { usable: false })]
+  const [point] = pointsOf(topic('D-001', 'Loans', { images: [{ path: 'a' }], deviations: [deviation(1, 'D-001', { screenshots })] })).deviations
+  const paths = choice => chosenImages(point, choice).map(({ path }) => path)
+  assert.deepEqual([paths(), paths({ a: 'a2' }), paths({ a: null }), paths({ a: null, c: null }), paths({ a: 'gone', b: 'b1' })], [['a1', 'c1'], ['a2', 'c1'], ['c1'], [], ['c1']])
+  assert.equal(imagesSentence(point), '“T a” and “T c” get the screenshots as their new images. Earlier versions keep the old ones.')
+  assert.equal(imagesSentence(point, { a: null }), '“T c” gets the screenshot as its new image. Earlier versions keep the old one.')
+  assert.equal(imagesSentence(point, { a: null, c: null }), 'Its images stay.')
+  assert.equal(point.hasImages, true)
+  // Without a file there is no design to update, and an older server sends no screenshots.
+  assert.deepEqual([chosenImages({ ...point, accept: false }), chosenImages(pointsOf(topic('D-001', 'Loans', { deviations: [deviation(1, 'D-001')] })).deviations[0])], [[], []])
 })
 check('a question has what explains it, from the same answer as the revision it is answered with (T-543-22)', () => {
   const { needs: [full, bare] } = waitingIn({ topics: [topic('D-001', 'Members', { openQuestions: [

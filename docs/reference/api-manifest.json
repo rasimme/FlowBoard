@@ -820,6 +820,13 @@
     },
     {
       "method": "POST",
+      "path": "/api/projects/:name/tasks/:id/deviation/screenshots",
+      "auth": "user",
+      "group": "tasks",
+      "doc": "api/tasks.md"
+    },
+    {
+      "method": "POST",
       "path": "/api/projects/:name/tasks/:id/stuck-indicator/clear",
       "auth": "user",
       "group": "tasks",

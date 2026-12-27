@@ -3,7 +3,7 @@
 
 /* Text beside other text is read here, not only glanced at: the shared --muted is
    too faint for that. Not for the canvas, which looks as before. */
-.design-bar, .design-status, .design-crumbs, .design-scroll, .design-image-large, .design-image-hint,
+.design-bar, .design-status, .design-crumbs, .design-scroll, .design-image-large, .design-image-hint, .design-sides,
 .design-task, .design-changes, .design-picker, .design-new, .design-discuss, .design-points {
   --muted: color-mix(in srgb, var(--text) 78%, var(--bg));
 }
@@ -240,7 +240,42 @@
 .design-image-hint.is-warn { color: var(--warn); }
 .design-image-large { overflow: auto; max-height: calc(100dvh - 180px); }
 .design-image-large img { display: block; max-width: 100%; max-height: calc(100dvh - 180px); margin: 0 auto; }
+.design-image-large img.is-long { max-height: none; }
 .design-image-large.is-actual img { max-width: none; max-height: none; margin: 0; }
+.design-image-large.has-sides { max-height: calc(100dvh - 230px); }
+.design-image-large.has-sides img:not(.is-long) { max-height: calc(100dvh - 230px); }
+.design-image-large.has-sides.is-actual img { max-height: none; }
+.design-image-large img[hidden] { display: none; }
+
+/* --- The design and what was built (T-543-23) --- */
+.design-compare { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+.is-deviation > .design-compare { margin-top: 6px; border-color: var(--border-strong); }
+.design-compare h4 { font-size: 13px; font-weight: 600; color: var(--text-strong); }
+.design-compare-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; }
+.design-compare-sides.is-alone { grid-template-columns: minmax(0, 1fr); }
+.design-compare-side { min-width: 0; margin: 0; }
+.design-compare-side figcaption { margin-bottom: 5px; font-size: 12.5px; font-weight: 500; color: var(--muted); }
+/* Both frames have the same height, so that the same spot is at the same place. */
+.design-compare .design-image-frame { width: 100%; aspect-ratio: var(--ratio, 1.6); max-height: min(60dvh, 460px); }
+/* Says that it can be opened, also where nothing hovers. */
+.design-compare .design-image-open { position: relative; }
+.design-compare-open { position: absolute; right: 6px; bottom: 6px; display: grid; place-content: center; width: 28px; height: 28px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--card); color: var(--text); }
+.design-compare .design-image-open:hover .design-compare-open { color: var(--text-strong); background: var(--bg-hover); }
+.design-compare .design-image-open.is-long img { object-fit: cover; object-position: top; }
+.design-compare label { justify-self: start; align-items: flex-start; font-size: 13px; }
+.design-compare label > span:first-child { flex: none; margin-top: 2px; border-color: var(--muted); }
+.design-compare label:has(input:checked) > span:first-child { border-color: transparent; }
+.design-compare label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+.design-compare .design-sides { display: none; }
+.design-sides { margin-bottom: 10px; border-color: var(--border-strong); }
+.design-compare .design-sides { justify-self: start; margin: 0; }
+.design-sides .design-switch-option.is-active { box-shadow: inset 0 0 0 1px var(--border-strong); }
+@container (max-width: 520px) {
+  .design-compare .design-sides { display: inline-flex; }
+  .design-compare-sides { grid-template-columns: minmax(0, 1fr); }
+  .design-compare .design-image-frame { max-height: min(48dvh, 380px); }
+  .design-compare-sides:not(.is-alone) > .design-compare-side:not(.is-shown), .design-compare-sides:not(.is-alone) figcaption { display: none; }
+}
 
 .design-panel { padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); font-size: 13px; line-height: 1.45; }
 .design-panel.is-notices { border-color: var(--warn-border); background: var(--warn-subtle); }
@@ -407,5 +442,5 @@
   .design-aside .design-link, .design-of-topic .design-link { display: inline-block; padding: 10px 0; }
   .design-bar-action { min-height: 40px; }
   .design-point-form .design-actions button, .design-left .design-actions button, .design-plan .design-actions button { min-height: 40px; }
-  .design-plan-task label { padding: 8px 0; }
+  .design-plan-task label, .design-compare label { padding: 8px 0; }
 }

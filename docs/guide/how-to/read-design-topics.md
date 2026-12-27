@@ -36,6 +36,10 @@ Each entry names its topic. Select it to answer it there. The page of a topic ha
 | An assumption | **Confirm**: it becomes a decision as it stands. **Decide differently**: your decision takes its place. |
 | An open question | **Save answer**: question and answer become a decision. |
 
+If an agent built something that looks different, it can send screenshots. FlowBoard then shows **Design** and **Built** side by side, or one at a time where there is little room; select one to open it large, where you can switch between both. Below them stands what is different and why. **Design** is the image of the version the agent compared with. If the topic shows another one by now, FlowBoard says so. If there is no screenshot, it says that too: ask the agent for one if the difference is one you can see. It can add one as long as you have not decided.
+
+Below each pair you choose whether the screenshot becomes the new image of the design. It is chosen beforehand; take the mark away to keep the image there is. **Update design** then enters the decision and the new images together, as one new version. The old image stays, and earlier versions keep showing it.
+
 An open question is something agents need you to decide. Select it to read what it is about, which answers there are and what is recommended. **Use recommendation** puts the recommended answer in the field, where you can change it; nothing is saved until you select **Save answer**. If the question has no explanation, FlowBoard says so and leads to the topic. Whatever you type there, or under **Decide differently**, is entered as a decision as it is. So if you want to ask something back first, ask your agent in the chat. You can decide there too: it enters the outcome in the topic.
 
 Your answer informs nobody and starts no agent. Agents read it the next time they work with the topic.
