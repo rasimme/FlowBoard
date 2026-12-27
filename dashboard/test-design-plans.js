@@ -827,7 +827,9 @@ async function interrupted() {
           assert.equal(/confirmed plans not checked/.test(app.readLogs()), file === 'flowboard-cache.db', 'the mark is in this one');
           other.exec('ROLLBACK');
           app.answers(entry({ title: 'Once it is free' }));
-          assert.equal((await app.confirm(await app.plan())).status, 200);
+          const { status, body } = await app.confirm(await app.plan());
+          // It fails now and then on a slow computer only (T-543-30): what the server said then is all there is to go by.
+          assert.equal(status, 200, `${status} ${JSON.stringify(body)}\n${app.readLogs().split('\n').filter(line => /design|lock|busy|error|transaction|fail/i.test(line)).slice(-20).join('\n')}`);
           assert.match(app.readLogs(), /flowboard\.db is older than flowboard-cache\.db/);
         });
       }, { restartFrom: newer, beforeStart: (files) => { other = new Database(path.join(files, file)); other.exec('BEGIN IMMEDIATE'); } });
