@@ -18,7 +18,6 @@
 const path = require('node:path');
 const { DESIGN_DIR, isInDesign, topicPath } = require('./design-files.js');
 const { ASSETS } = require('./design-images.js');
-const { SHOWN_IMAGES } = require('./design-reader.js');
 const { cutAt } = require('./task-assignment.js');
 
 const LIMITS = Object.freeze({
@@ -155,7 +154,7 @@ function createDesignScreenshots({ projectsDir, reader, versions, images, limits
    */
   async function describe(project, topics, deviations) {
     const deadline = Date.now() + limit.viewMs;
-    const now = new Map(topics.map(topic => [topic.id, topic[SHOWN_IMAGES] || null]));
+    const now = new Map(topics.map(topic => [topic.id, reader.imagesShownBy(topic)]));
     const texts = new Map();   // many deviations can be about the same version
     const textOf = (topic, version) => {
       const key = `${topic} ${version}`;
