@@ -28,7 +28,7 @@ Beside the cards stands what waits for you in all topics. On a phone it stands b
 - **Needs you**: results that deviate from the design, the newest first, and open questions.
 - **Assumed by agents**: what agents assumed to keep going, until you confirm it or decide differently.
 
-Each entry names its topic. Select it to answer it there. The page of a topic has the same answers: deviations in a box beside the text, questions and assumptions where they stand.
+Each entry names its topic. Select it to answer it there. The page of a topic has the same answers: deviations in a box beside the text, questions and assumptions where they stand. A deviation can also be answered [from its task](#the-topic-of-a-task).
 
 | What | Answers |
 |---|---|
@@ -72,17 +72,26 @@ The page has a fixed order, whatever the order in the file: Why, Screens, Behavi
 
 ## The topic of a task
 
-If a project has topics, the panel of a task has a section **Design**. It shows:
+If a project has topics, the panel of a task has a line **Design**: the name of the topic and, if the task is about one part of it, that part. Select it to open the page, right at the part. Goal, images, decisions and all tasks of the topic are there.
 
-- title and goal of the topic; select it to open the page, at the part the task is about if it names one. If the topic no longer has that part, the panel says so.
-- the version the task was **planned for**, or is **held at** since an agent took it, and the current one.
-- what the agent reported when it completed the task, and for which version. This does not replace your approval.
+A second line appears only if there is something to know, and only the most urgent:
 
-A subtask without a topic of its own has the one of its parent, and says so. **Change topic** gives it its own, chooses another one or removes it. The dialog says before what goes with the old one, such as the only check of the whole topic, and which subtasks have their topic from this task. If FlowBoard did not do what you chose, or only with a restriction, it says why.
+| Line | Meaning |
+|---|---|
+| Design file is missing | The file was deleted or renamed. **Last version** opens the text FlowBoard kept. |
+| Built differently | An agent reported a deviation. **Compare** shows design and result and has the [answers](#settle-what-waits-for-you). Afterwards it says **already decided**. |
+| Design changed since start | The topic has a newer version than the agent took the task with. **See changes** shows the difference. A task nobody has taken yet does not say so: whoever takes it gets the newest version. |
+| “…” is no longer in the design | The part the task is about was removed, or its heading was changed. |
+| Matches the design | The agent compared the result with the current version. This does not replace your approval. **Matched the design when it was checked** means that the current version is not known, or is another one. |
+| Not checked against the design | The task is finished, and nobody compared the result. |
+
+If the topic cannot be read, the line says so and has **Try again**.
+
+The menu at the end of the line has **Change topic**. It gives the task another topic or removes it; the dialog says before what goes with the old one, such as the only check of the whole topic, and which subtasks have their topic from this task. If FlowBoard did not do what you chose, or only with a restriction, it says why. The menu also says whether the topic comes from the parent task, which version the task was planned for or is held at, and what the agent reported and when.
 
 ## See what changed
 
-**Show changes** in a task leads from its version to the current one, **Compare with version …** on the page of a topic from the version that was checked last. Both show each part that changed: what was removed, what was added, with the words that differ, and of an image the old one beside the new one. If the file of the old image was replaced meanwhile, FlowBoard says so instead of showing the wrong one.
+**See changes** in a task leads from its version to the current one, **Compare with version …** on the page of a topic from the version that was checked last. Both show each part that changed: what was removed, what was added, with the words that differ, and of an image the old one beside the new one. If the file of the old image was replaced meanwhile, FlowBoard says so instead of showing the wrong one.
 
 A correction of the language that leaves the meaning as it is needs no new version: tick [**Only wording**](browse-and-edit-files.md#only-wording-correct-the-language-of-a-design-topic) when you save the file under Files.
 

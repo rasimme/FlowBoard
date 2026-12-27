@@ -20,7 +20,7 @@ const NONE = [];
  * What the menu at the end of the line says: where the topic comes from, the versions and
  * what was reported, all of what the panel said before in lines of its own (T-543-29).
  */
-function detailsOf({ task, parentDesign, topic, current, settled, error, uncheckedPart }) {
+function detailsOf({ task, parentDesign, topic, current, unknown, error, uncheckedPart }) {
   const { design, parentId } = task;
   const gone = error?.code === 'TOPIC_NOT_FOUND';
   const check = checkSentence(task.designCheck, current);
@@ -28,7 +28,7 @@ function detailsOf({ task, parentDesign, topic, current, settled, error, uncheck
     design.inheritedFrom && `This topic comes from the parent task ${design.inheritedFrom}.`,
     !design.inheritedFrom && parentDesign && `Chosen for this task itself. Its parent ${parentId} has ${parentDesign.topic === design.topic ? 'the same topic' : parentDesign.topic}.`,
     `${versionSentence(design, current).text}${gone && error.version ? `, last known version ${error.version}` : ''}.`,
-    settled && !current && 'The current version is not known at the moment.',
+    unknown && 'The current version is not known at the moment.',
     check && `${check.text}.${check.by ? ` ${check.by}.` : ''}`,
     uncheckedPart && `Whether the part “${uncheckedPart}” is in this text cannot be checked: not all of the topic is interpreted.`,
     gone && (error.version ? 'The file of this topic was deleted or renamed. FlowBoard kept the text of its versions.' : 'There is no file for this topic in design/.'),
@@ -209,7 +209,7 @@ export default function TaskDesign({ project, task, tasks, parentDesign, dialogO
       {menuAt && (
         <DesignMenu
           anchorRect={menuAt}
-          details={detailsOf({ task, parentDesign, topic, current, settled, error, uncheckedPart: partUnsure ? lost : null })}
+          details={detailsOf({ task, parentDesign, topic, current, unknown: Boolean(topic) && !loading && !error && !latest, error, uncheckedPart: partUnsure ? lost : null })}
           actions={actions}
           onClose={closeMenu}
         />

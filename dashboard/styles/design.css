@@ -343,7 +343,7 @@
 
 /* --- In the panel of a task --- */
 .design-task { border-bottom: 1px solid var(--border); font-size: 13px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
-.design-task.is-empty { display: grid; gap: 8px; grid-template-columns: auto auto minmax(0, 1fr); align-items: baseline; padding: 10px 16px; }
+.design-task.is-empty.is-empty { display: grid; gap: 8px; grid-template-columns: auto auto minmax(0, 1fr); align-items: baseline; padding: 10px 16px; }
 .design-task.is-empty > .design-task-head { display: contents; }
 .design-task.is-empty > .design-task-head > .design-link { order: 3; justify-self: end; font-size: 12px; }
 .design-task h3, .design-task-label { font-size: 10px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
@@ -351,6 +351,7 @@
 /* One line of 50 pixels, with a second one of 72 (T-543-29). What can be pressed is at least
    40 pixels high all the same: the action of the second line starts where 40 pixels of the
    menu end, and reaches a little into the space above the next section. */
+.design-task:not(:first-child) { padding-top: 9px; } /* below the line that leads to the parent */
 .design-task-line { display: flex; }
 .design-task-open {
   display: flex; flex: 1; align-items: baseline; gap: 12px; min-width: 0; min-height: 50px; padding: 15px 0 15px 16px;
