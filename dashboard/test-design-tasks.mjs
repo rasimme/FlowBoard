@@ -108,6 +108,9 @@ check('nothing is said about the design that is not known, or that does not matt
   assert.equal(at({}, null, { current: null }), null)
   assert.equal(at({}, { result: 'matches' }, { current: null }), 'Matched the design when it was checked')
   assert.equal(at({ pinned: false }, { result: 'matches' }, { current: 2 }), 'Matched the design when it was checked')
+  const later = (status, designCheck) => designNotice({ status, design: { topic: 'D-001', version: 1, pinned: true }, designCheck }, { current: 3 })?.text ?? null
+  assert.deepEqual(['in-progress', 'review', 'done'].map(status => later(status, { version: 1, result: 'matches' })), ['Design changed since start', 'Design changed since start', 'Matched the design when it was checked'])
+  assert.equal(later('done', null), null, 'what is done has nothing to say about a later version')
   assert.equal(at({}, { result: 'matches', version: null }), 'Matched the design when it was checked')
   assert.equal(at({}, { result: 'matches', version: 2 }, { current: 2 }), 'Matches the design', 'also if the task holds an earlier one')
   assert.equal(comparedFrom({ design: { version: 1 }, designCheck: { result: 'matches', version: 2 } }), 2)

@@ -137,7 +137,8 @@ export function designNotice(task, { current = null, waits = false, gone = false
   // Accepting it makes a new version, which is no news to this task.
   if (deviates) return { kind: 'settled', tone: 'none', text: 'Built differently, already decided', action: null };
   const matches = check?.result === 'matches';
-  if (design.pinned && isEarlier({ version: comparedFrom(task) }, current)) return { kind: 'changed', tone: 'warn', text: 'Design changed since start', action: 'See changes' };
+  // What is done stays done: a later version is no news to it, and it would say so for good.
+  if (design.pinned && task.status !== 'done' && isEarlier({ version: comparedFrom(task) }, current)) return { kind: 'changed', tone: 'warn', text: 'Design changed since start', action: 'See changes' };
   if (lostPart) return { kind: 'part', tone: 'warn', text: `“${lostPart}” is no longer in the design`, action: null };
   if (matches) {
     // Only a match with the version there is now looks good.
