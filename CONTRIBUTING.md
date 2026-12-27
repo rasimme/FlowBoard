@@ -91,6 +91,15 @@ git commit -m "feat: my change"
 git push origin feat/my-change
 ```
 
+`npm test` in `dashboard/` is the gate. Many of its tests drive a real browser, so build first:
+`npx vite build` in `dashboard/`, and `npm run build:plugin` in the repository root (Node ≥ 24.16)
+for the page inside OpenClaw. `npm run test:browser` runs only the browser tests. They take
+Microsoft Edge, on Linux also Chrome or Chromium, or the browser `FLOWBOARD_TEST_BROWSER` names.
+A test that says `NOT TESTED` in its last lines was not complete; in CI it fails. For new shortcuts
+in a test, take `MOD` from `test-support/browser-harness.js` (⌘ on macOS, Ctrl elsewhere), and wait
+for a state, never for a fixed time. More in
+[Testing strategy](docs/concepts/testing-strategy.md).
+
 ### Plugin host compatibility
 
 `openclaw/` supports two host generations at once, and the split is not

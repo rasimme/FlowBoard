@@ -33,6 +33,7 @@ const TOOL_PATHS     = [
   path.join(REPO_ROOT, 'dashboard', 'agent-identity.js'),
   path.join(REPO_ROOT, 'dashboard', 'rate-limiter.js'),
   path.join(REPO_ROOT, 'dashboard', 'host-allowlist.js'),
+  path.join(REPO_ROOT, 'dashboard', 'test-support', 'browser-harness.js'),
 ];
 // Modules beside server.js that register endpoints themselves (T-543-2). Found
 // by what they do, so that a new one cannot be forgotten here.
@@ -122,7 +123,7 @@ section('manifest coverage — server.js + route modules ↔ api-manifest.json')
 // not tied to FlowBoard config. They are referenced in env-vars.md "Node defaults"
 // but do not need to appear in every individual table — exclude from the strict
 // "documented" parse to avoid a false-positive.
-const NODE_BUILTINS = new Set(['HOME', 'NODE_ENV', 'PATH', 'USER']);
+const NODE_BUILTINS = new Set(['CI', 'HOME', 'NODE_ENV', 'PATH', 'USER']);
 
 // Env vars used purely as low-level toggles in code we don't want to lock down.
 // Empty for now — every var the server/hook reads should be documented.

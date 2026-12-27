@@ -133,6 +133,13 @@ loopback HTTP on the operator's behalf. See
 | `FLOWBOARD_ENABLE_DASHBOARD_SNAPSHOT` | `true` | Server and dashboard UI. Set to `false` and restart FlowBoard to manually roll back the T-445 snapshot lane; the dashboard uses the pre-T-445 independent reads until the flag is restored. The snapshot endpoint returns `503 DASHBOARD_SNAPSHOT_DISABLED` while disabled. |
 | `FLOWBOARD_UPDATE_DRY` | unset | When set, `POST /api/update/run` returns 202 without spawning `setup.mjs --update` (no rebuild/restart). Used by tests for the in-dashboard self-update flow (T-353). |
 
+## Tests
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `FLOWBOARD_TEST_BROWSER` | first of Microsoft Edge, Chrome and Chromium found in its usual place (macOS: Edge) | Path of the browser the tests use. `none` leaves the browser tests out on purpose, as the CI job without a plugin build does. |
+| `CI` | unset | Set by CI services. A browser test that cannot run is then a failure instead of a notice. |
+
 ## Hook-only
 
 | Variable | Default | Purpose |
