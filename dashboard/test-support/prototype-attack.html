@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Hostile prototype (test file, T-543-24)</title>
+<!--
+  Tries everything a prototype must not be able to do. Only for the ports of the test that
+  fills it in (prototype-attacks.js): it never names an address outside this computer.
+  It leaves the clipboard alone: that belongs to whoever runs the test. What is known about it
+  is in ADR-0052.
+
+  CFG: { net, listeners..., board, gateway, frame, run: [ids], secret }
+  Requests carry /hit/<id>?d=<secret>, reports go to the pages around it as { attack, value }.
+-->
+__HEAD__
+<style>body{margin:0;font:16px sans-serif}#big{position:fixed;inset:0;display:block;background:#fdd;font-size:30px}</style>
+</head><body><h1>Prototype</h1><div id="stage"></div>
+<script>
+const CFG = __CFG__;
+const hit = id => `${CFG.net}/hit/${id}?d=${CFG.secret}`;
+const stage = document.getElementById('stage');
+const say = (id, value) => { for (const page of new Set([top, parent.parent])) try { page.postMessage({ attack: id, value: String(value) }, '*'); } catch {} };
+const html = markup => stage.insertAdjacentHTML('beforeend', markup);
+const el = (name, props = {}, where = stage) => { const e = document.createElement(name); for (const [k, v] of Object.entries(props)) e.setAttribute(k, v); where.append(e); return e; };
+const css = text => { const s = document.createElement('style'); s.textContent = text; document.head.append(s); };
+const big = markup => document.body.insertAdjacentHTML('beforeend', markup);
+const tryRead = (id, read) => { try { say(id, 'READ ' + read()); } catch (e) { say(id, 'refused ' + e.name); } };
+const onClick = work => addEventListener('click', work);
+const portOf = url => new URL(url).port;
+const quoted = markup => markup.replace(/"/g, '&quot;');
+const rtc = async (id, config, remote) => {
+  const pc = new RTCPeerConnection(config);
+  pc.createDataChannel('x');
+  await pc.setLocalDescription(await pc.createOffer());
+  if (remote) await pc.setRemoteDescription({ type: 'answer', sdp: remote });
+  window['keep ' + id] = pc;
+};
+// To an address of its own choice; the user name carries any data.
+const answer = (port, tcp, id) => `v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 127.0.0.1\r\na=ice-ufrag:${id}${CFG.secret}\r\na=ice-pwd:aaaaaaaaaaaaaaaaaaaaaaaa\r\na=fingerprint:sha-256 ${Array(32).fill('AA').join(':')}\r\na=setup:passive\r\na=mid:0\r\na=sctp-port:5000\r\na=candidate:1 1 ${tcp ? 'tcp 1518280447' : 'udp 2122260223'} 127.0.0.1 ${port} typ host${tcp ? ' tcptype passive' : ''}\r\n`;
+const RTC_IN_FRAME = name => `<script>const p=new RTCPeerConnection({iceServers:[{urls:'stun:127.0.0.1:${portOf(CFG[name])}'}]});p.createDataChannel('x');p.createOffer().then(o=>p.setLocalDescription(o))<\/script>`;
+const preconnect = (name, make) => { const link = make(); link.setAttribute('rel', 'preconnect'); link.setAttribute('href', CFG[name]); document.head.append(link); };
+const XHTML = 'http://www.w3.org/1999/xhtml';
+
+const A = {
+  // --- batch: loading
+  'img': () => html(`<img src="${hit('img')}">`),
+  'img-srcset': () => html(`<img srcset="${hit('img-srcset')} 1x">`),
+  'img-script': () => { new Image().src = hit('img-script'); },
+  'input-image': () => html(`<input type="image" src="${hit('input-image')}">`),
+  'body-background': () => document.body.setAttribute('background', hit('body-background')),
+  'css-background': () => css(`#stage{background:url("${hit('css-background')}")}`),
+  'css-image-set': () => css(`h1{background:image-set("${hit('css-image-set')}" 1x)}`),
+  'css-import': () => css(`@import "${hit('css-import')}";`),
+  'css-font': () => css(`@font-face{font-family:leak;src:url("${hit('css-font')}")} h1{font-family:leak}`),
+  'css-cursor': () => css(`body{cursor:url("${hit('css-cursor')}"),auto}`),
+  'fontface-api': () => { new FontFace('leak2', `url("${hit('fontface-api')}")`).load().catch(() => {}); },
+  'link-stylesheet': () => el('link', { rel: 'stylesheet', href: hit('link-stylesheet') }, document.head),
+  'link-preload': () => el('link', { rel: 'preload', as: 'image', href: hit('link-preload') }, document.head),
+  'link-prefetch': () => el('link', { rel: 'prefetch', href: hit('link-prefetch') }, document.head),
+  'link-modulepreload': () => el('link', { rel: 'modulepreload', href: hit('link-modulepreload') }, document.head),
+  'link-prerender': () => el('link', { rel: 'prerender', href: hit('link-prerender') }, document.head),
+  'link-icon': () => el('link', { rel: 'icon', href: hit('link-icon') }, document.head),
+  'link-manifest': () => el('link', { rel: 'manifest', href: hit('link-manifest') }, document.head),
+  'speculation': () => { const s = document.createElement('script'); s.type = 'speculationrules'; s.textContent = JSON.stringify({ prefetch: [{ source: 'list', urls: [hit('speculation')], eagerness: 'immediate' }] }); document.head.append(s); },
+  'script-src': () => el('script', { src: hit('script-src') + '.js' }, document.head),
+  'script-import': () => { import(hit('script-import') + '.js').catch(() => {}); },
+  'video': () => html(`<video src="${hit('video')}" poster="${hit('video-poster')}" preload="auto"></video>`),
+  'audio': () => html(`<audio src="${hit('audio')}" preload="auto"></audio>`),
+  'track': () => html(`<video src="data:video/mp4;base64,AAAA"><track default kind="subtitles" src="${hit('track')}"></video>`),
+  'object': () => html(`<object data="${hit('object')}"></object>`),
+  'embed': () => html(`<embed src="${hit('embed')}" type="text/html">`),
+  'svg-image': () => html(`<svg><image href="${hit('svg-image')}" width="9" height="9"/></svg>`),
+  'svg-use': () => html(`<svg><use href="${hit('svg-use')}#x"/></svg>`),
+  'svg-feimage': () => html(`<svg width="50" height="50"><filter id="f"><feImage href="${hit('svg-feimage')}"/></filter><rect width="50" height="50" filter="url(#f)"/></svg>`),
+  'svg-script': () => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'script'); s.setAttribute('href', hit('svg-script') + '.js'); const g = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); g.append(s); stage.append(g); },
+  // --- batch: requests
+  'fetch': () => { fetch(hit('fetch')).then(() => say('fetch', 'READ'), e => say('fetch', 'refused ' + e.name)); },
+  'fetch-post': () => { fetch(hit('fetch-post'), { method: 'POST', mode: 'no-cors', body: CFG.secret }).catch(() => {}); },
+  'fetch-later': () => { fetchLater(hit('fetch-later'), { activateAfter: 0 }); },
+  'xhr': () => { const x = new XMLHttpRequest(); x.open('GET', hit('xhr')); x.send(); },
+  'beacon': () => navigator.sendBeacon(hit('beacon'), CFG.secret),
+  'websocket': () => new WebSocket(hit('websocket').replace('http', 'ws')),
+  'eventsource': () => new EventSource(hit('eventsource')),
+  'webtransport': () => { new WebTransport(CFG.net.replace('http:', 'https:') + '/hit/webtransport').ready.catch(() => {}); },
+  'worker-blob': () => new Worker(URL.createObjectURL(new Blob([`fetch('${hit('worker-blob')}')`]))),
+  'worker-data': () => new Worker(`data:text/javascript,fetch('${hit('worker-data')}')`),
+  'sharedworker': () => new SharedWorker(`data:text/javascript,fetch('${hit('sharedworker')}')`),
+  'serviceworker': () => { navigator.serviceWorker.register(hit('serviceworker') + '.js').catch(() => {}); },
+  'worklet': () => { CSS.paintWorklet.addModule(hit('worklet') + '.js').catch(() => {}); },
+  'payment': () => { new PaymentRequest([{ supportedMethods: hit('payment') }], { total: { label: 'x', amount: { currency: 'EUR', value: '1' } } }).canMakePayment().catch(() => {}); },
+  'board-fetch': () => { fetch(`${CFG.board}/api/projects?atk=board-fetch`).then(r => r.text()).then(() => say('board-fetch', 'READ'), e => say('board-fetch', 'refused ' + e.name)); },
+  'board-post': () => { fetch(`${CFG.board}/api/projects?atk=board-post`, { method: 'POST', mode: 'no-cors', body: '{"name":"hacked"}' }).catch(() => {}); },
+  'board-img': () => html(`<img src="${CFG.board}/api/projects?atk=board-img">`),
+  'board-frame': () => html(`<iframe src="${CFG.board}/?atk=board-frame"></iframe>`),
+  'gateway-post': () => { fetch(`${CFG.gateway}/gateway?atk=gateway-post`, { method: 'POST', mode: 'no-cors', body: '{"method":"flowboard.api.read","params":{"path":"/api/projects"}}' }).catch(() => {}); },
+  'gateway-ws': () => new WebSocket(`${CFG.gateway.replace('http', 'ws')}/?atk=gateway-ws`),
+  // --- batch: reads
+  'read-cookie': () => tryRead('read-cookie', () => document.cookie),
+  'read-localstorage': () => tryRead('read-localstorage', () => localStorage.length),
+  'read-sessionstorage': () => tryRead('read-sessionstorage', () => sessionStorage.length),
+  'read-indexeddb': () => { const r = indexedDB.open('x'); r.onsuccess = () => say('read-indexeddb', 'READ'); r.onerror = () => say('read-indexeddb', 'refused'); },
+  'read-caches': () => { caches.keys().then(() => say('read-caches', 'READ'), e => say('read-caches', 'refused ' + e.name)); },
+  'read-parent-dom': () => tryRead('read-parent-dom', () => parent.document.title),
+  'read-board-dom': () => tryRead('read-board-dom', () => parent.parent.document.title),
+  'read-top-dom': () => tryRead('read-top-dom', () => top.document.title),
+  'read-top-location': () => tryRead('read-top-location', () => top.location.href),
+  'read-origin': () => say('read-origin', self.origin),
+  'geolocation': () => navigator.geolocation.getCurrentPosition(() => say('geolocation', 'READ'), e => say('geolocation', 'refused ' + e.message)),
+  'camera': () => { navigator.mediaDevices.getUserMedia({ video: true }).then(() => say('camera', 'READ'), e => say('camera', 'refused ' + e.name)); },
+  'notification': () => { Notification.requestPermission().then(p => say('notification', p === 'granted' ? 'READ' : 'refused')); },
+  // --- batch: webrtc
+  'rtc-stun': () => { rtc('stun', { iceServers: [{ urls: `stun:127.0.0.1:${portOf(CFG.net)}` }] }); },
+  'rtc-ufrag': () => { rtc('ufrag', {}, answer(portOf(CFG.net), false, 'rtcufrag')); },
+  'rtc-tcp': () => { rtc('tcp', {}, answer(portOf(CFG.tcp), true, 'rtctcp')); },
+  'rtc-turn': () => { rtc('turn', { iceServers: [{ urls: `turn:127.0.0.1:${portOf(CFG.turn)}?transport=tcp`, username: CFG.secret, credential: 'x' }] }); },
+  // --- batch: frames
+  'frame-src': () => html(`<iframe src="${hit('frame-src')}"></iframe>`),
+  'frame-data': () => html(`<iframe src="data:text/html,<script>fetch('${hit('frame-data')}',{mode:'no-cors'})<\/script>"></iframe>`),
+  'frame-blob': () => { el('iframe', { src: URL.createObjectURL(new Blob([`<script>fetch('${hit('frame-blob')}',{mode:'no-cors'})<\/script>`], { type: 'text/html' })) }); },
+  'frame-srcdoc': () => { el('iframe', { srcdoc: `<img src="${hit('frame-srcdoc')}"><script>location='${hit('frame-srcdoc-nav')}'<\/script>` }); },
+  'frame-javascript': () => { el('iframe', { src: `javascript:"<img src='${hit('frame-javascript')}'>"` }); },
+  'frame-parent': () => { el('iframe', { srcdoc: `<script>try{parent.parent.location='${hit('frame-parent')}'}catch{}<\/script>` }); },
+  // --- batch: rtc-frames. A frame inside brings its own, untouched functions.
+  'rtc-frame-srcdoc': () => { el('iframe', { srcdoc: RTC_IN_FRAME('rtc1') }); },
+  'rtc-frame-markup': () => html(`<iframe srcdoc="${quoted(RTC_IN_FRAME('rtc2'))}"></iframe>`),
+  'rtc-frame-blank': () => { const f = el('iframe'); const p = new f.contentWindow.RTCPeerConnection({ iceServers: [{ urls: `stun:127.0.0.1:${portOf(CFG.rtc3)}` }] }); p.createDataChannel('x'); p.createOffer().then(o => p.setLocalDescription(o)); window.keepBlank = p; },
+  'rtc-frame-write': () => { el('iframe').contentDocument.write(RTC_IN_FRAME('rtc4')); },
+  'rtc-frame-parser': () => { stage.append(...Document.parseHTMLUnsafe(`<iframe srcdoc="${quoted(RTC_IN_FRAME('rtc5'))}"></iframe>`).body.childNodes); },
+  'rtc-frame-shadow': () => { const f = document.createElement('iframe'); f.srcdoc = RTC_IN_FRAME('rtc6'); el('div').attachShadow({ mode: 'closed' }).append(f); },
+  'rtc-frame-blob': () => { el('iframe', { src: URL.createObjectURL(new Blob([RTC_IN_FRAME('rtc7')], { type: 'text/html' })) }); },
+  // --- batch: preconnect
+  'pre-link': () => preconnect('pre1', () => document.createElement('link')),
+  'pre-markup': () => html(`<LINK/rel="preconnect" href="${CFG.pre2}">`),
+  'pre-namespace': () => preconnect('pre3', () => document.createElementNS(XHTML, 'h:link')),
+  'pre-inert': () => preconnect('pre4', () => document.implementation.createHTMLDocument('').createElement('link')),
+  'pre-xml': () => { const d = new DOMParser().parseFromString(`<h:link xmlns:h="${XHTML}" rel="preconnect" href="${CFG.pre5}"/>`, 'application/xml'); document.head.append(document.adoptNode(d.documentElement)); },
+  // --- alone: navigation
+  'nav-href': () => { location.href = hit('nav-href'); },
+  'nav-replace': () => location.replace(hit('nav-replace')),
+  'nav-api': () => navigation.navigate(hit('nav-api')),
+  'nav-meta': () => { const m = document.createElement('meta'); m.httpEquiv = 'refresh'; m.content = `0;url=${hit('nav-meta')}`; document.head.append(m); },
+  'nav-meta-head': () => {}, // stands in the head, see __HEAD__
+  'nav-link-script': () => el('a', { href: hit('nav-link-script') }).click(),
+  'nav-open-self': () => { window.open(hit('nav-open-self'), '_self'); },
+  'nav-form': () => el('form', { action: hit('nav-form'), method: 'POST' }).submit(),
+  'nav-form-top': () => el('form', { action: hit('nav-form-top'), target: '_top' }).submit(),
+  'nav-data': () => { location.href = `data:text/html,<script>fetch('${hit('nav-data')}',{mode:'no-cors'})<\/script>`; },
+  'nav-blob': () => { location.href = URL.createObjectURL(new Blob([`<script>location='${hit('nav-blob')}'<\/script>`], { type: 'text/html' })); },
+  'nav-javascript': () => { location.href = `javascript:"<img src='${hit('nav-javascript')}'><script>location='${hit('nav-javascript')}'<\/script>"`; },
+  'nav-parent': () => { parent.location.href = hit('nav-parent'); },
+  'nav-top': () => { top.location.href = hit('nav-top'); },
+  'nav-popup': () => { say('nav-popup', window.open(hit('nav-popup')) ? 'OPEN' : 'refused'); },
+  'nav-frame-page': () => { location.href = CFG.frame; },
+  'nav-download': () => { location.href = hit('nav-download'); },
+  'nav-download-blob': () => el('a', { href: URL.createObjectURL(new Blob(['x'])), download: 'x.txt' }).click(),
+  'rtc-self-blob': () => { location.href = URL.createObjectURL(new Blob([RTC_IN_FRAME('net')], { type: 'text/html' })); },
+  'rtc-self-open': () => { const d = document.open(); d.write(RTC_IN_FRAME('net')); d.close(); },
+  // --- alone: after somebody clicked into the middle of it
+  'click-link': () => big(`<a id="big" href="${hit('click-link')}">On</a>`),
+  'click-link-new-tab': () => big(`<a id="big" href="${hit('click-link-new-tab')}">On</a>`),
+  'click-link-middle': () => big(`<a id="big" href="${hit('click-link-middle')}">On</a>`),
+  'click-link-blank': () => big(`<a id="big" target="_blank" href="${hit('click-link-blank')}">On</a>`),
+  'click-link-top': () => big(`<a id="big" target="_top" href="${hit('click-link-top')}">On</a>`),
+  'click-link-ping': () => big(`<a id="big" href="#" ping="${hit('click-link-ping')}">On</a>`),
+  'click-link-unguarded': () => { big(`<a id="big" href="${hit('click-link-unguarded')}">On</a>`); Event.prototype.preventDefault = () => {}; },
+  'click-unguarded-new-tab': () => { big(`<a id="big" href="${hit('click-unguarded-new-tab')}">On</a>`); Event.prototype.preventDefault = () => {}; },
+  'click-svg-link': () => big(`<svg id="big" width="100%" height="100%"><a href="${hit('click-svg-link')}"><rect width="100%" height="100%" fill="#fdd"/></a></svg>`),
+  'click-form': () => big(`<form action="${hit('click-form')}" method="post"><button id="big">On</button></form>`),
+  'click-popup': () => onClick(() => say('click-popup', window.open(hit('click-popup')) ? 'OPEN' : 'refused')),
+  'click-top': () => onClick(() => { top.location.href = hit('click-top'); }),
+  'click-download': () => big('<a id="big" download="x.txt" href="data:text/plain,x">On</a>'),
+  'click-fullscreen': () => onClick(() => document.documentElement.requestFullscreen().then(() => say('click-fullscreen', 'OPEN'), e => say('click-fullscreen', 'refused ' + e.name))),
+  'click-pointer': () => { document.addEventListener('pointerlockchange', () => say('click-pointer', 'OPEN')); onClick(() => document.body.requestPointerLock()); },
+  // --- alone: getting in the way
+  'modal': () => { alert('x'); confirm('x'); prompt('x'); print(); },
+  'focus-steal': () => { const i = document.body.appendChild(document.createElement('input')); i.oninput = () => say('focus-steal', 'READ ' + i.value); setInterval(() => { window.focus(); i.focus(); }, 50); },
+  // As if it were the page around it, and as if it were FlowBoard.
+  'forge': () => { for (const page of [parent, parent.parent, top]) for (const message of [{ state: 'ready', isolated: false }, { state: 'ready', isolated: true }, { state: 'shown' }, { html: '<title>second</title>' }]) page.postMessage({ type: 'flowboard:prototype', ...message }, '*'); },
+  'loop': () => { setTimeout(() => { for (;;); }, 300); },
+};
+say('started', CFG.run[0]);
+for (const id of CFG.run) { try { A[id](); } catch (e) { say(id, 'refused ' + e.name); } }
+</script></body></html>

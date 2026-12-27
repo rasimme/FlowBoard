@@ -30,6 +30,17 @@ const { pathToFileURL } = require('node:url');
 
 const ROOT = path.join(__dirname, '..', '..');
 
+/** What the Control UI of OpenClaw 2026.12.20 sends with its page (T-543-24). */
+const CONTROL_UI_HEADERS = {
+  'Content-Security-Policy': "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; frame-src 'self' blob: http: https:; script-src 'self'; "
+    + "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; media-src 'self' data: blob:; font-src 'self' https://fonts.gstatic.com; "
+    + "worker-src 'self'; connect-src 'self' ws: wss: data: blob: https://api.openai.com https://tweakcn.com",
+  'X-Frame-Options': 'DENY',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Permissions-Policy': 'camera=(self), microphone=*, geolocation=*, clipboard-write=*',
+};
+
 // Tokens the host's theme defines, see HOST_TOKENS in scripts/build-native-ui.mjs.
 const SHARED = '--accent-2:#14b8a6;--accent-2-subtle:#14b8a61a;--radius-sm:6px;--radius-md:8px;--radius-lg:12px;--radius-full:9999px;'
   + '--duration-fast:.15s;--duration-normal:.2s;--duration-slow:.35s;--ease-out:cubic-bezier(.16,1,.3,1);'
@@ -56,8 +67,12 @@ function bundleDir() {
   return entry && fs.existsSync(path.join(ROOT, entry)) ? path.dirname(path.join(ROOT, entry)) : null;
 }
 
-/** Serves the page bundle with a host that forwards to the passthrough. */
-async function pageHost(dir, dashboard) {
+/**
+ * Serves the page bundle with a host that forwards to the passthrough. `headers` take the
+ * place of those of the page, such as CONTROL_UI_HEADERS.
+ */
+async function pageHost(dir, dashboard, { headers = null } = {}) {
+  const { PLUGIN_FRAME_PATH, serveFrame } = await import(pathToFileURL(path.join(ROOT, 'dashboard/prototype-frame.mjs')).href);
   const { createFlowBoardAdapter } = await import(pathToFileURL(path.join(ROOT, 'openclaw/adapter.js')).href);
   const adapter = createFlowBoardAdapter({ dashboardBaseUrl: dashboard }, {
     fetch: (url, options) => {
@@ -127,10 +142,12 @@ document.body.dataset.ready = 'true';`;
     const send = (type, body) => {
       // Like the Control UI, the page may load images from any https address,
       // here http too: only the page itself keeps them out.
-      res.writeHead(200, { 'Content-Type': type, 'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:" });
+      res.writeHead(200, { 'Content-Type': type, ...headers || { 'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:" } });
       res.end(body);
     };
-    if (req.url === '/gateway') {
+    // The route the plugin registers, see openclaw/feature-entry.js.
+    if (req.url === PLUGIN_FRAME_PATH) return serveFrame(req, res, "'self'");
+    if (req.url.split('?')[0] === '/gateway') {
       let text = '';
       req.on('data', chunk => { text += chunk; });
       req.on('end', async () => {
@@ -167,4 +184,4 @@ document.body.dataset.ready = 'true';`;
   return server;
 }
 
-module.exports = { bundleDir, close, listen, pageHost };
+module.exports = { CONTROL_UI_HEADERS, bundleDir, close, listen, pageHost };
