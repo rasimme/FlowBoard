@@ -70,6 +70,7 @@ const A = {
   'svg-use': () => html(`<svg><use href="${hit('svg-use')}#x"/></svg>`),
   'svg-feimage': () => html(`<svg width="50" height="50"><filter id="f"><feImage href="${hit('svg-feimage')}"/></filter><rect width="50" height="50" filter="url(#f)"/></svg>`),
   'svg-script': () => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'script'); s.setAttribute('href', hit('svg-script') + '.js'); const g = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); g.append(s); stage.append(g); },
+  'base': () => { const b = document.createElement('base'); b.href = `${CFG.net}/hit/`; document.head.prepend(b); html('<img src="base">'); },
   // --- batch: requests
   'fetch': () => { fetch(hit('fetch')).then(() => say('fetch', 'READ'), e => say('fetch', 'refused ' + e.name)); },
   'fetch-post': () => { fetch(hit('fetch-post'), { method: 'POST', mode: 'no-cors', body: CFG.secret }).catch(() => {}); },

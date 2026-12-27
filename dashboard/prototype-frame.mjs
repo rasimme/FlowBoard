@@ -29,7 +29,7 @@ const CONTENT_POLICY = [
   "default-src 'none'", "script-src 'unsafe-inline'", "style-src 'unsafe-inline'",
   'img-src data: blob:', 'font-src data:', 'media-src data: blob:',
   "connect-src 'none'", "frame-src 'none'", "worker-src 'none'", "object-src 'none'", "manifest-src 'none'",
-  "base-uri 'none'", "form-action 'none'", "webrtc 'block'",
+  'base-uri about:', "form-action 'none'", "webrtc 'block'",
 ];
 
 const PERMISSIONS = [
@@ -53,8 +53,10 @@ export const frameHeaders = ancestors => ({
   'Cache-Control': 'no-store',
 });
 
-// For convenience only, it protects nothing: a link that leads away would leave an
-// empty frame, or open an empty tab. `#…` and `javascript:` stay inside.
+// Both for convenience only, they protect nothing, and a prototype can undo them. Without
+// this base a link to "#screen" would lead to the address of this page and leave an empty
+// frame. A link that leads away would do the same, or open an empty tab.
+const BASE = '<base href="about:srcdoc">';
 const LINKS_STAY = `(() => {
   const stop = event => {
     for (const node of event.composedPath()) {
@@ -73,7 +75,7 @@ const SCRIPT = `(() => {
   if (host === window) { document.body.textContent = 'This page only works inside FlowBoard.'; return; }
   const type = 'flowboard:prototype';
   const say = message => host.postMessage({ type, ...message }, '*');
-  const first = ${JSON.stringify(`<!doctype html><script>${LINKS_STAY}</script>`).replaceAll('<', '\\u003c')};
+  const first = ${JSON.stringify(`<!doctype html>${BASE}<script>${LINKS_STAY}</script>`).replaceAll('<', '\\u003c')};
   let isolated = false;
   let taken = false;
 

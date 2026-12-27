@@ -8,7 +8,7 @@
 
 const http = require('node:http');
 
-/** @param {(headers: object, path: string) => void} [change] headers of an answer */
+/** @param {(headers: object, path: string) => (void|Promise)} [change] headers of an answer, which waits for it */
 async function startFront(target, change = () => {}) {
   const front = { requests: [], marked: [] };
   const note = req => {
@@ -18,9 +18,9 @@ async function startFront(target, change = () => {}) {
   };
   const server = http.createServer((req, res) => {
     note(req);
-    const forward = http.request(target + req.url, { method: req.method, headers: req.headers }, answer => {
+    const forward = http.request(target + req.url, { method: req.method, headers: req.headers }, async answer => {
       const headers = { ...answer.headers };
-      change(headers, req.url);
+      await change(headers, req.url);
       res.writeHead(answer.statusCode, headers);
       answer.pipe(res);
     });
