@@ -83,11 +83,32 @@ const INSTEAD = {
 
 const VIEWS = [['phone', 'Phone'], ['desktop', 'Desktop']];
 
+/**
+ * As long as the prototype in `frame` can be seen, nothing can be dropped beside it. It
+ * chooses what is dragged out of it, such as an address with what was typed into it, and
+ * the browser would open that in a new tab, which nothing keeps from connecting. Inside
+ * OpenClaw the window is that of the Control UI: once the prototype is closed, or the page
+ * is off the screen, dropping works there as before.
+ */
+function useNoDrops(frame) {
+  useEffect(() => {
+    const refuse = (event) => {
+      if (!frame.current?.checkVisibility()) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    const types = ['dragover', 'drop'];
+    for (const type of types) window.addEventListener(type, refuse, { capture: true });
+    return () => { for (const type of types) window.removeEventListener(type, refuse, { capture: true }); };
+  }, [frame]);
+}
+
 /** One run of a prototype. What is around it stays usable whatever the prototype does. */
 function Run({ project, topic, prototype }) {
   const { title: name, preview, path } = prototype;
   const frame = useRef(null);
   const { phase, error } = usePrototype(frame, { project, topic, path });
+  useNoDrops(frame);
   const [stage, space] = useSize();
   const [view, setView] = useState(() => (window.matchMedia('(max-width: 900px)').matches ? 'phone' : 'desktop'));
   if (INSTEAD[phase] || phase === 'failed') {
@@ -98,7 +119,7 @@ function Run({ project, topic, prototype }) {
     <>
       <div className="design-prototype-bar">
         <Badge />
-        <span className="design-hint">Only a draft, not FlowBoard itself. Never enter a password in it.</span>
+        <span className="design-hint">Only a draft, not FlowBoard itself. Click normally, without holding a key, and enter nothing confidential, such as a password: it could get out.</span>
         <div className="design-switch design-sides" role="group" aria-label="Width of the prototype">
           {VIEWS.map(([id, label]) => <button key={id} type="button" className={`design-switch-option${view === id ? ' is-active' : ''}`} aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}
         </div>
