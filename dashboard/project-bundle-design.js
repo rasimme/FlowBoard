@@ -7,7 +7,8 @@
  * images. Whatever does not travel is named, on both sides.
  *
  * Export: `topicVersions` takes the numbers in the same step as the texts are
- * read, `addImages` adds the images after that. Import: `inspect` looks at a
+ * read, `addImages` adds the images after that, with the Markdown files in design/ that
+ * a topic links to. Import: `inspect` looks at a
  * bundle nobody has to trust, for the preview and once more for the import;
  * `stage` and `publish` write its images. Images are handled one at a time, and
  * other requests are answered in between.
@@ -18,12 +19,15 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { DESIGN_DIR, byCodePoint, fromTopic, leavesArea, scanTopics, stateOf, topicPath } = require('./design-files.js');
+const {
+  DESIGN_DIR, TOPIC_FILE, byCodePoint, designProblem, fromTopic, isInDesign, leavesArea, scanTopics, stateOf, topicPath,
+} = require('./design-files.js');
 const { ASSETS, acceptImage } = require('./design-images.js');
 const { filesOf } = require('./design-reader.js');
+const { readOptionalFile } = require('./project-bundle-export.js');
 const { RAW_BODY_LIMIT } = require('./project-bundle-import-preview.js');
 const {
-  LIMITS, NEEDS_TOPIC_SUPPORT, canonicalPieces, countContent, normalizeRelativePath, payloadForChecksum,
+  LIMITS, NEEDS_TOPIC_SUPPORT, canonicalPieces, countContent, fileChecksums, normalizeRelativePath, payloadForChecksum, sha256,
 } = require('./project-bundle-schema.js');
 const { scanSensitiveContent } = require('./project-bundle-secrets.js');
 const { validateBundle } = require('./project-bundle-validator.js');
@@ -34,6 +38,9 @@ const INTERPRET_MS = 8000;
 const ASSETS_DIR = `${DESIGN_DIR}/${ASSETS}`;
 const IMAGE_NAME = /\.(?:png|jpe?g|webp)$/i;
 const MARKDOWN_NAME = /\.md$/i;
+/** Files of design/ that stay out: so many are named, and so many entries looked at. */
+const NAMED_LEFT_OUT = 20;
+const LOOKED_AT = 5000;
 /** Of a path that is only named. */
 const SHOWN_PATH = 1000;
 
@@ -197,7 +204,7 @@ function createBundleDesign({ projectsDir, reader, images, limits = {} }) {
         else found.push(`${folder}/${entry.name}`);
       }
     };
-    if (!leavesArea(projectDir, ASSETS_DIR)) await walk(ASSETS_DIR);
+    if (!designProblem(projectDir) && !leavesArea(projectDir, ASSETS_DIR)) await walk(ASSETS_DIR);
     return found.sort(byCodePoint);
   }
 
@@ -212,6 +219,99 @@ function createBundleDesign({ projectsDir, reader, images, limits = {} }) {
   // Case and the form of accents make no other file on some volumes.
   const sameFile = name => name.normalize('NFC').toLocaleLowerCase('en-US');
   const inode = async file => fs.promises.stat(file).then(({ dev, ino }) => `${dev}:${ino}`, () => null);
+
+  const size = value => canonicalPieces(value).reduce((sum, piece) => sum + Buffer.byteLength(piece), 0);
+
+  // The Markdown files in design/ that topics link to, as a reference or in their text:
+  // path → id of the first topic that does. Topics are there without that.
+  function linkedInDesign(topics) {
+    const linked = new Map();
+    for (const { id, parsed } of topics.values()) {
+      for (const { path: written } of parsed ? [...filesOf(parsed), ...parsed.links] : []) {
+        const relative = topicPath(written);
+        if (relative === null || !isInDesign(relative) || !MARKDOWN_NAME.test(relative) || TOPIC_FILE.test(relative)) continue;
+        const name = fromTopic(relative);
+        if (!linked.has(name)) linked.set(name, id);
+      }
+    }
+    return linked;
+  }
+
+  // Adds them as far as there is room. One that is there and does not come along is named.
+  async function addLinkedFiles(bundle, projectDir, linked, omitted) {
+    const root = fs.realpathSync(projectDir);
+    const taken = new Set([...bundle.files, ...bundle.specs].map(entry => sameFile(entry.path)));
+    let room = Math.min(limit.bundleBytes - size(bundle) - 1024, LIMITS.totalFileBytes - bundle.files.reduce((sum, file) => sum + file.sizeBytes, 0));
+    const warnings = [];
+    const added = [];
+    for (const [name, topic] of linked) {
+      await breathe();
+      const file = path.join(projectDir, name);
+      let stat = null;
+      try { stat = carriesName(name) ? fs.lstatSync(file) : null; } catch { /* not there: the topic says so */ }
+      if (!stat) continue;
+      // Also not through a folder that is a link.
+      const read = stat.isFile() && !taken.has(sameFile(name)) && bundle.files.length + added.length < LIMITS.files && fs.realpathSync(file) === path.join(root, name)
+        ? readOptionalFile({ projectDir, relativePath: name, fsModule: fs, warnings }) : null;
+      const bytes = read ? Buffer.byteLength(JSON.stringify(read.content)) + 1024 : 0;
+      if (!read || bytes > room) { omitted.add(name, topic, REASONS.NOT_IN_BUNDLE); continue; }
+      room -= bytes;
+      taken.add(sameFile(name));
+      added.push({ ...read, sizeBytes: Buffer.byteLength(read.content), sha256: sha256(read.content, { canonical: false }) });
+    }
+    if (warnings.length) bundle.manifest.warnings = [...(bundle.manifest.warnings || []), ...warnings];
+    if (!added.length) return;
+    bundle.files = [...bundle.files, ...added].sort((a, b) => a.path.localeCompare(b.path));
+    bundle.manifest.checksums.files = fileChecksums(bundle.files);
+  }
+
+  // The warning on Markdown files that stay out of the bundle because no topic of it
+  // links to them, or null. Files shows them, so people would miss them.
+  async function leftOutOfDesign(bundle, projectDir, linked) {
+    const problem = designProblem(projectDir);
+    const top = problem?.name || DESIGN_DIR;
+    const stat = await fs.promises.lstat(path.join(projectDir, top)).catch(() => null);
+    if (!stat?.isDirectory()) return null;
+    // Of a link itself, not of what it leads to: that file stays out too.
+    const itself = file => fs.promises.lstat(file).then(({ dev, ino }) => `${dev}:${ino}`, () => null);
+    const known = new Set();
+    for (const name of [...bundle.files.map(file => file.path), ...linked.keys()]) {
+      if (name.startsWith(`${DESIGN_DIR}/`)) known.add(await itself(path.join(projectDir, name)));
+    }
+    const names = [];
+    const open = [top];
+    let looked = 0;
+    while (open.length && looked < LOOKED_AT) {
+      const folder = open.shift();
+      const entries = await fs.promises.readdir(path.join(projectDir, folder), { withFileTypes: true }).catch(() => []);
+      for (const entry of entries.sort((a, b) => byCodePoint(a.name, b.name))) {
+        if (entry.name.startsWith('.')) continue;
+        if (++looked > LOOKED_AT) break;
+        const name = `${folder}/${entry.name}`;
+        if (entry.isDirectory()) open.push(name);
+        else if (MARKDOWN_NAME.test(entry.name)) {
+          // The file of a topic is in the bundle, or a warning of its own says why not.
+          const isTopic = !problem && folder === top && entry.isFile() && TOPIC_FILE.test(entry.name);
+          if (!isTopic && !known.has(await itself(path.join(projectDir, name)))) names.push(name);
+        }
+      }
+    }
+    if (!names.length) return null;
+    const count = looked > LOOKED_AT ? `More than ${names.length}` : names.length;
+    const one = count === 1;
+    const why = problem ? '' : `, because ${one ? 'it is' : 'they are'} no design topic and no topic in the bundle links to ${one ? 'it' : 'them'}`;
+    let message = `${count} Markdown ${one ? 'file' : 'files'} in ${top}/ ${one ? 'is' : 'are'} not in this bundle${why}`;
+    if (problem) message += `. ${problem.message}`;
+    let named = 0;
+    let list = '';
+    for (const name of names.slice(0, NAMED_LEFT_OUT)) {
+      const next = `${named ? ', ' : ': '}${shown(name).slice(0, 200)}`;
+      if (message.length + list.length + next.length > LIMITS.warningMessage - 40) break;
+      list += next;
+      named += 1;
+    }
+    return { code: 'DESIGN_FILES_LEFT_OUT', message: `${message}${list}${named < names.length ? ` and ${names.length - named} more` : ''}` };
+  }
 
   return {
     ready,
@@ -260,6 +360,9 @@ function createBundleDesign({ projectsDir, reader, images, limits = {} }) {
       }
       const omitted = omissions();
       await interpret(new Map([...topics, ...without]));
+      const linked = linkedInDesign(topics);
+      await addLinkedFiles(bundle, projectDir, linked, omitted);
+      const leftOut = await leftOutOfDesign(bundle, projectDir, linked);
       const carried = new Set([...bundle.files, ...bundle.specs].map(entry => entry.path));
       const wanted = referredImages(topics, carried, omitted);
       const wantedWithout = referredImages(without, carried, omitted);
@@ -283,9 +386,8 @@ function createBundleDesign({ projectsDir, reader, images, limits = {} }) {
 
       // Everything is written down as left out first, so that naming what does
       // not fit always fits.
-      const size = value => canonicalPieces(value).reduce((sum, piece) => sum + Buffer.byteLength(piece), 0);
       let room = limit.bundleBytes - size(bundle) - 1024
-        - candidates.reduce((sum, [name]) => sum + Buffer.byteLength(JSON.stringify(name)) + 350, 0) - size(omitted.list());
+        - (leftOut ? 4 * LIMITS.warningMessage : 0) - candidates.reduce((sum, [name]) => sum + Buffer.byteLength(JSON.stringify(name)) + 350, 0) - size(omitted.list());
       const taken = [];
       const used = new Set();
       for (const [name, topic] of candidates) {
@@ -310,6 +412,8 @@ function createBundleDesign({ projectsDir, reader, images, limits = {} }) {
 
       const left = omitted.list();
       if (taken.length || left.length) bundle.designImages = { images: taken.sort((a, b) => byCodePoint(a.path, b.path)), omitted: left };
+      // First, so that the dialogs show it without being asked for more.
+      if (leftOut) bundle.manifest.warnings = [leftOut, ...(bundle.manifest.warnings || [])];
       const hasDesign = bundle.files.some(entry => entry.path.startsWith(`${DESIGN_DIR}/`));
       if (hasDesign || bundle.tasks.some(task => task.design)) {
         bundle.manifest.warnings = [...(bundle.manifest.warnings || []), {
