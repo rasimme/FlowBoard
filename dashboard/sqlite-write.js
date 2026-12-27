@@ -28,6 +28,9 @@ const WRITES = /^\s*(?:INSERT|UPDATE|DELETE|REPLACE)\b/i;
 /**
  * Make every write that is prepared on `db` from now on take the lock first, also those of
  * hzl-core, which prepares its own on the same connection and keeps them.
+ *
+ * Not covered, and used nowhere in the running server: `iterate`, and writes that begin with a
+ * comment or `WITH`. Such a write needs `writeLocked` around it.
  */
 function lockBeforeWrites(db) {
   const { prepare } = db;

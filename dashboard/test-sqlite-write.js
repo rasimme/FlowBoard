@@ -14,6 +14,7 @@ const os = require('node:os');
 const path = require('node:path');
 const Database = require('libsql');
 const meta = require('./flowboard-metadata.js');
+const migrations = require('./migrations.js');
 const { lockBeforeWrites, writeLocked } = require('./sqlite-write.js');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-sqlite-write-'));
@@ -116,6 +117,21 @@ try {
       commits();
     });
   }
+  check('a migration: the same', () => {
+    const [last] = migrations.migrations.filter(({ filesystem }) => !filesystem).slice(-1);
+    const applied = db.prepare('INSERT OR IGNORE INTO flowboard_migrations (id, name, applied_at) VALUES (?, ?, ?)');
+    for (const { id, name } of migrations.migrations) if (id !== last.id) applied.run(id, name, 'x');
+    const run = () => migrations.runPending(db, { fbMeta: meta });
+    assert.throws(() => whileLocked(run), /locked/);
+    commits();
+    run();
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM flowboard_migrations WHERE id = ?').get(last.id).n, 1);
+  });
+  check('a closed database is an error, not the end of the process', () => {
+    const closed = new Database(file);
+    closed.close();
+    assert.throws(() => writeLocked(closed, () => {}));
+  });
   console.log(`\n${passed} passed`);
 } finally {
   db.close();

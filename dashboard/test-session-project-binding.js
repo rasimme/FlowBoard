@@ -262,10 +262,13 @@ section('migration — m012 adds the table to a pre-existing DB');
   const db = freshDb();
   // Production runs better-sqlite3 (via hzl-core); node:sqlite has no
   // .transaction() helper, so shim the one method runPending() needs.
-  db.transaction = (fn) => (...args) => {
-    db.exec('BEGIN');
-    try { const out = fn(...args); db.exec('COMMIT'); return out; }
-    catch (err) { db.exec('ROLLBACK'); throw err; }
+  db.transaction = (fn) => {
+    const run = (...args) => {
+      db.exec('BEGIN');
+      try { const out = fn(...args); db.exec('COMMIT'); return out; }
+      catch (err) { db.exec('ROLLBACK'); throw err; }
+    };
+    return Object.assign(run, { immediate: run });
   };
   // Simulate a DB created before T-487-2: every earlier migration applied,
   // the session table absent.

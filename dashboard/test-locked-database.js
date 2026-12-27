@@ -58,12 +58,14 @@ async function main() {
     const { task: second } = await ok('POST', `${P}/tasks`, { title: 'Second', description: 'x', status: 'open' });
     const { note } = await ok('POST', `${P}/canvas/notes`, { text: 'One' });
     const { note: gone } = await ok('POST', `${P}/canvas/notes`, { text: 'Two' });
+    const { note: third } = await ok('POST', `${P}/canvas/notes`, { text: 'Five' });
     const { note: stays } = await ok('POST', `${P}/canvas/notes`, { text: 'Four' });
     await ok('PUT', '/status', { agentId: 'worker', project: 'p' });
 
     const canvas = {
       'changing a note': () => api('PUT', `${P}/canvas/notes/${note.id}`, { text: 'Changed' }),
       'deleting a note': () => api('DELETE', `${P}/canvas/notes/${gone.id}`),
+      'deleting several notes': () => api('DELETE', `${P}/canvas/notes/batch`, { noteIds: [third.id], confirmation: 'delete-notes' }),
       'creating a note': () => api('POST', `${P}/canvas/notes`, { text: 'Three' }),
       'connecting notes': () => api('POST', `${P}/canvas/connections`, { from: note.id, to: stays.id }),
     };
@@ -90,7 +92,7 @@ async function main() {
   await withIsolatedDashboard(async ({ api }) => {
     await check('all of it is there after the next start', async () => {
       const text = JSON.stringify((await api('GET', `${P}/tasks/${id}/comments`)).body);
-      assert.ok(said.length === 4 && said.every(line => text.includes(line)), `${said.filter(line => !text.includes(line))}`);
+      assert.ok(said.length === 5 && said.every(line => text.includes(line)), `${said.filter(line => !text.includes(line))}`);
       const { notes, connections } = (await api('GET', `${P}/canvas`)).body;
       assert.deepEqual([notes.map(entry => entry.text).sort(), connections.length], [['Changed', 'Four', 'Three'], 1]);
     });
