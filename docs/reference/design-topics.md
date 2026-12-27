@@ -228,10 +228,34 @@ A reference has the same exact form as a relation, but its target is a file:
 The target decides, as it is written, before anything is decoded. It makes a relation if it starts with `#`, or is `D-<number>` with or without `#` and an id. It is a web address if it starts with `//` or with a scheme and a colon, such as `https:` or `mailto:`; a scheme is a letter followed by at least one more letter, digit, `+`, `.` or `-`. Every other target is a path.
 
 - The path is relative to the topic, so it starts in `design/`, and must stay there, also after symbolic links are followed. The one exception is Markdown (`.md`) in `context/` and `specs/` of the same project, such as `../context/opening-hours.md`. `%` sequences are decoded once; write spaces as `%20`. Everything from the first `#` on is not part of the path.
-- Files ending in `.png`, `.jpg`, `.jpeg` or `.webp`, in upper or lower case, are of kind `image`. All others are of kind `file`: an HTML draft, for example, can be referred to but is not displayed.
-- What is displayed is a PNG, JPEG or WebP image of up to 5 MB, by its content. SVG and HTML are not. See [images](api/design.md#images) for uploading them, and for the checksums versions keep.
+- Files ending in `.png`, `.jpg`, `.jpeg` or `.webp`, in upper or lower case, are of kind `image`. All others are of kind `file`.
+- What is displayed is a PNG, JPEG or WebP image of up to 5 MB, by its content. SVG is not, and HTML only as a [prototype](#prototypes). See [images](api/design.md#images) for uploading them, and for the checksums versions keep.
 - **An image written as `![…](…)` is no reference, anywhere in a topic.** It stays in the text and gets a notice. Use `- file: […](…)`.
 - Keep the images of a topic in `design/assets/D-<number>/`, where uploaded ones go. Never replace an image: a new state gets a new file name, so that older versions of the topic keep theirs.
+
+### Prototypes
+
+A clickable prototype (T-543-24) is one HTML file with everything in it, referred to like an image:
+
+```markdown
+### Return dialog
+
+What a volunteer fills in when a tool comes back.
+
+- file: [return-dialog.html](assets/D-002/return-dialog.html)
+- file: [return-dialog.png](assets/D-002/return-dialog.png)
+```
+
+- It lies in `design/assets/D-<number>/`, ends in `.html`, is UTF-8 and has up to 5 MB. HTML in another place or with another ending stays a file whose path can be copied, with a notice.
+- **The first image of the same element is its preview.** It stands for the prototype on the page and is shown wherever the prototype cannot run. So give each prototype an element of its own. Without an image the page says that there is none yet.
+- A new state gets a new file name, as for images. Name the prototype and its image alike, so that people find both.
+- A larger one stays where it is: link to the original in the text, and add images of its most important screens.
+- Text and images say what counts. If the prototype says something else, that is a question.
+- Nothing is loaded from elsewhere: fonts, images and scripts have to be in the file. Storage and cookies are refused, links to other pages do nothing, forms are not sent and call no `submit`. Several screens in one file work with `#…` or with scripts.
+
+Where it runs, and why not everywhere, is in [ADR-0052](../adr/0052-prototypes-run-only-with-proven-isolation.md).
+
+### Places in the code
 
 Places in the code are written as code, not as links, separated by commas:
 
@@ -251,6 +275,7 @@ Nothing in this format is enforced. A mistake leads to a notice next to the topi
 - a title, section or element whose id was taken, and an element without a usable id,
 - a relation without an element as its target, and a reference to a file that does not exist or leads [where it must not](#references),
 - an image that is none of the three types or over 5 MB, and one that was replaced or removed since FlowBoard first saw it,
+- a prototype that is no HTML in UTF-8, too large, replaced or removed, and HTML that is not where prototypes lie,
 - a link to the file of a topic, and an image written as `![…](…)`,
 - a list item that comes close to a relation, a reference or a code entry,
 - a topic file that cannot be read, a version that is not known at the moment, and a text beyond the limits below.

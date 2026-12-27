@@ -87,7 +87,7 @@ built in separate steps; the `design` rule section describes only what works.
   to read or change a topic, and text and file could contradict each other.
 - **HTML as the source.** Rejected: it shows a design well, but differences between
   two versions are hard to read, agents spend more on it, and it can carry scripts.
-  HTML drafts can be referred to from a topic.
+  HTML prototypes can be referred to from a topic, see [ADR-0052](0052-prototypes-run-only-with-proven-isolation.md).
 - **Extending the canvas tables.** Rejected: the canvas holds loose notes with
   positions (ADR-0025). Topics need continuous text, versions and a file agents can
   read. A map can be generated from the topics instead.

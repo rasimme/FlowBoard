@@ -234,8 +234,9 @@ one is inherited again after the import. Two optional sections hold the rest:
 
 - `designTopics`: `[{ id, version }]`, the version each topic has.
 - `designImages.images`: `[{ path, encoding: "base64", content }]`, the PNG, JPEG
-  and WebP images the topics refer to, and those in
-  `design/assets/D-<number>/` that no text refers to at the moment.
+  and WebP images and the [HTML prototypes](design.md#prototypes) the topics refer to,
+  and those in `design/assets/D-<number>/` that no text refers to at the moment. Where
+  there is not room for all, images go before prototypes.
 - `designImages.omitted`: `[{ path, topic?, reason }]`, every image and file of a
   topic that is not in the bundle.
 
@@ -244,10 +245,11 @@ one is inherited again after the import. Two optional sections hold the rest:
 | `MISSING` | The file is not there, or cannot be read. |
 | `OUTSIDE` | The reference leads out of `design/`, and not to Markdown in `context/` or `specs/`. |
 | `NOT_AN_IMAGE`, `TOO_LARGE` | Its content is none of the three types, or over 5 MB. |
+| `NOT_HTML`, `PROTOTYPE_TOO_LARGE` | A prototype that is no HTML in UTF-8, or over the limit for prototypes. |
 | `NAME` | A name or folder that bundles do not carry, or another file has that name, apart from upper and lower case. |
-| `SENSITIVE` | It contains credential-like text. |
+| `SENSITIVE` | It contains credential-like text. In a prototype, what is embedded as base64 is not looked at. |
 | `NO_ROOM` | With it, the bundle would be over the 72 MB an import accepts. |
-| `FILE_TYPE` | Neither an image nor Markdown, such as an HTML draft. |
+| `FILE_TYPE` | Neither an image, a prototype nor Markdown, such as HTML in another place than prototypes. |
 | `NO_TOPIC` | Its topic is not in the bundle, or no topic refers to it. |
 | `NOT_INTERPRETED` | `path` is the topic itself: its text was not interpreted, so images it refers to outside its own folder are not known. |
 | `NOT_IN_BUNDLE` | A Markdown file a topic refers to, such as a spec no task links; `manifest.warnings` can say more. In a preview also an image, if the bundle does not say why it is missing. |
@@ -321,14 +323,15 @@ placement.
 
 `design` is `null` for a bundle that has nothing to do with design topics, otherwise
 `{ topics, images, imageBytes, omitted, warnings, notIncluded }`: the topics with
-their versions, how many images are imported, everything that is missing by name
+their versions, how many images and prototypes are imported, everything that is missing by name
 (see [above](#design-topics-in-a-bundle)), references of tasks to a topic, version
 or element that is not there, and what never travels. Sensitive images are listed
 as left out, which is what the recommended mode does. A bundle made before
 FlowBoard had topics is looked at the same way. One that names the version of a topic
 (`designTopics`) without its file in `design/` is refused with **422**
 `DESIGN_TOPIC_FILE_MISSING`, because the topic would be lost, and so is one with an
-image of a topic outside `design/` (`PATH_INVALID`).
+image of a topic outside `design/`, or a prototype outside `design/assets/D-<number>/`
+(`PATH_INVALID`).
 
 Content outside the import boundary is a **422** preview error
 (`IMPORT_PATH_FORBIDDEN`): `files` entries must be Markdown (`.md`) at the root

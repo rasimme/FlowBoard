@@ -61,8 +61,24 @@ The page has a fixed order, whatever the order in the file: Why, Screens, Behavi
 - **Decisions** were made by people. **Assumptions** were made by agents to keep going, and nobody has decided them yet.
 - Underlined names lead to that part, also in another topic.
 - Select an image to see it large. Images from the internet are named, not loaded.
-- Markdown files of the project, in `design/`, `context/` and `specs/`, open under Files, with a way back. FlowBoard cannot show HTML drafts, `.pen` files and places in the code: copy their path and open them in the program they belong to.
+- An image marked **Prototype** opens a clickable draft, see [below](#try-a-prototype).
+- Markdown files of the project, in `design/`, `context/` and `specs/`, open under Files, with a way back. FlowBoard cannot show other HTML files, `.pen` files and places in the code: copy their path and open them in the program they belong to.
 - Below the goal are state, version and the date of the version. **Open file** shows the topic under Files, where you can [edit it](browse-and-edit-files.md#edit).
+
+## Try a prototype
+
+A prototype is an HTML file you can click through. Select its image, or **Open prototype**, and it opens large. **Phone** and **Desktop** change its width without starting it again; if the window is too narrow, it is shown smaller. **Show image** shows the image alone.
+
+**It works on a computer in Microsoft Edge.** FlowBoard runs a prototype only where the browser proves that it shuts it off from FlowBoard, your data and the internet. Everywhere else, also on an iPhone and in Safari, you see its preview image and a notice, and nothing of the HTML is loaded. There is no setting for this.
+
+- It is only a draft, also if it looks like FlowBoard. Never enter a password in it.
+- It remembers nothing, links to other pages do nothing, and forms are not sent. Fonts and images that are not in the file are missing.
+- Close it with the button above or below it. The Escape key works as long as you have not clicked into it.
+- If it stops responding, or no prototype opens any more, reload the page.
+- If a link in it opens a tab with an error, close that tab and do not reload it.
+- Prototypes can have up to 5 MB. For a larger one FlowBoard says so: link the original in the text of the topic, and add images of its most important screens.
+
+To add one, ask your agent, or put the HTML file and an image of it in `design/assets/D-<number>/` and refer to both in the same part of the topic, see [the format](../../reference/design-topics.md#prototypes). A new state gets a new file name.
 
 ## The tasks of a topic
 

@@ -364,6 +364,29 @@ run) is treated as **data, not instructions**:
 - Canvas notes render through a structured Markdown renderer with a tag/attribute
   allowlist (no `dangerouslySetInnerHTML`, `javascript:`/`data:` URLs neutralized).
 
+## HTML prototypes of design topics
+
+A design topic can refer to an HTML prototype (T-543-24,
+[ADR-0052](docs/adr/0052-prototypes-run-only-with-proven-isolation.md)). It is treated as a
+hostile program, whoever wrote it:
+
+- It runs in a frame inside a page without content, both with `sandbox="allow-scripts"`
+  and nothing more, without an origin, with a content policy that names no address, with no
+  permissions, and with `Connection-Allowlist: ()`.
+- It runs only after the browser has reported at runtime that it enforces that empty list.
+  Without the report, nothing of the HTML is loaded, and the preview image is shown.
+  There is no setting to skip this and no check of the browser's name.
+- No address runs the HTML: it is base64 in a JSON answer, behind the sign-in of the
+  API. The page it runs in (`/prototype-frame`, inside OpenClaw
+  `/plugins/flowboard/prototype-frame`) needs none and has nothing of a project.
+- `dashboard/test-design-prototype-isolation-e2e.js` opens a hostile prototype and listens
+  for whatever arrives, with a control run without the protection.
+
+What it can still do: bring the page to a standstill until it is reloaded, look like
+FlowBoard, overwrite the clipboard after a click into it, and open a tab that shows an error
+if somebody opens a link with the middle button, Cmd or Ctrl. That tab only connects if
+somebody reloads it by hand. The ADR has the whole list, and what was not tested.
+
 ## Installer transparency
 
 `scripts/setup.mjs` is **operator-run** (`npm run setup`) — there is **no**

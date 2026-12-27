@@ -103,6 +103,7 @@ The response has the fields of a list entry and these:
 | `revision` | See above. `null` if the file was not read. |
 | `elements` | `[{ id, kind, section, title, text, relations, references, listed }]` in the order of the file. |
 | `sections` | `[{ id, title, text, listed }]` in the order of the file. |
+| `prototypes` | The [prototypes](#prototypes) the text refers to: `[{ path, size, replaced, problem }]`, the first three as in `images`. `problem` says why one is not shown, such as its size, or is `null`. Never its content. |
 
 - A section's `text` is its Markdown without its elements. A section that occurs twice is one entry, at its first place. `title` is the fixed name in its usual spelling (`Open questions`), or the heading as written for an unknown section; `id` is made from the heading like an element id.
 - `goal` and the `text` of sections and elements are Markdown cut out of the file. A link definition one of them uses but does not contain is added at its end (up to 64 KB per topic). The `text` of an assumption stays as written, because its id is made from it: a reference link in it comes without its definition.
@@ -407,6 +408,25 @@ Only images that the topic refers to are delivered, now or in one of its version
 | `413` | `ASSET_TOO_LARGE` | The file is over 5 MB. |
 | `415` | `ASSET_NOT_IMAGE` | The file is no PNG, JPEG or WebP image. |
 | `503` | `ASSET_SEARCH_INCOMPLETE` | Not every version could be searched in time: it is not known whether one of them refers to the path. |
+
+## Prototypes
+
+An HTML prototype (T-543-24) is a file ending in `.html` in `design/assets/D-<number>/`, UTF-8, up to 5 MB. A topic refers to it like to an image, and what is said there about [checksums and replaced files](#images) holds for it too; its checksum is that of the whole file. The [format](../design-topics.md#prototypes) says how it gets a preview image.
+
+**Agents do not need its address.** They get title, place and size with the [assignment](tasks.md#assignment) and search the file for single places. The dashboard uses it to run the prototype in a page of its own, `/prototype-frame`, and only in a browser that proves that it isolates it, see [ADR-0052](../../adr/0052-prototypes-run-only-with-proven-isolation.md). That page has no content and needs no sign-in.
+
+## POST /api/projects/:name/design/:topicId/prototypes
+
+Store a prototype for a topic: `{ filename, contentBase64 }`. Works like [uploading an image](#post-apiprojectsnamedesigntopicidassets), with the same answer and the same refusals: a name that is taken is never written (`409` `ASSET_EXISTS` with a `suggestion`). The body has room for the largest prototype.
+
+| Status | `code` | Reason |
+|---|---|---|
+| `413` | `PROTOTYPE_TOO_LARGE` | It is over 5 MB. Link the original instead and add images of its most important screens. |
+| `415` | `PROTOTYPE_NOT_HTML` | The content is no text in UTF-8 with HTML in it. |
+
+## GET /api/projects/:name/design/:topicId/prototypes
+
+`?path=<path of a reference>`, as for [images](#get-apiprojectsnamedesigntopicidassets). Answers `{ mime, size, contentBase64, sha256, replaced }` as JSON, so that opening the address runs nothing. Only prototypes the topic refers to are delivered, now or in one of its versions. The refusals are those for images, with `PROTOTYPE_TOO_LARGE` and `PROTOTYPE_NOT_HTML` in the place of `ASSET_TOO_LARGE` and `ASSET_NOT_IMAGE`. `assets` never delivers HTML, and this address never an image.
 
 ## Open questions and assumptions
 

@@ -125,6 +125,12 @@ The page is the dashboard, so the dashboard's own documentation applies:
   the Gateway forwards it to your dashboard (see
   [ADR-0042](../adr/0042-gateway-api-passthrough-for-native-dashboard.md)).
 
+- **HTML prototypes run here too**, under the same condition as in the standalone
+  dashboard (see [Try a prototype](how-to/read-design-topics.md#try-a-prototype)). The
+  plugin serves the empty page they run in at `/plugins/flowboard/prototype-frame`,
+  without a sign-in and without anything to configure. If a proxy in front of the
+  Gateway does not pass that path on, prototypes show their preview image.
+
 ### What is not available here
 
 - **Updating FlowBoard.** The self-update action is deliberately not forwarded

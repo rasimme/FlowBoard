@@ -136,6 +136,14 @@ function textsStayTrue() {
     // The guide, the concept and the changelog say the same.
     ['docs/guide/how-to/read-design-topics.md', 'docs/concepts/design-topics.md', 'CHANGELOG.md'].every(file => /asked for tasks/.test(read(file)) && /tasks without a design first/.test(read(file))));
 
+  // T-543-24: a prototype can have megabytes, and it does not say what counts.
+  guard('design: an HTML prototype is only a link, and never read as a whole',
+    says('design', /Text and images count/i),
+    says('design', /HTML prototype/i, /only a link/i),
+    says('design', /single places/i, never, /read it whole/i),
+    saysInBlock('design', /HTML prototype/i, /\/prototypes/, /first image/i, /preview/i, /too large/i, /link the original/i),
+    !/GET[^`]*\/prototypes/.test(read(rulePath('design'))));
+
   guard('release: back to open or backlog',
     says('agent-bridge', /releas/i, /\bopen\b/, /backlog/),
     claims([/releas/i, /\bready\b/i, /task/i]).length === 0);

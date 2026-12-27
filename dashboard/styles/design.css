@@ -261,7 +261,7 @@
 .design-prototype-bar .design-sides { margin: 0; }
 .design-prototype-stage { position: relative; display: grid; place-items: start center; height: calc(100dvh - 270px); min-height: 200px; }
 /* The frame says where the prototype ends, whatever is painted in it. */
-.design-prototype-paper { overflow: hidden; outline: 2px solid var(--warn-border); border-radius: var(--radius-sm); background: #fff; }
+.design-prototype-paper { overflow: hidden; outline: 2px solid var(--warn); border-radius: var(--radius-sm); background: #fff; }
 .design-prototype-paper iframe { display: block; border: 0; transform-origin: 0 0; }
 .design-prototype-paper iframe.is-waiting { visibility: hidden; }
 .design-prototype-paper:has(.is-waiting) { background: var(--bg-elevated); }
