@@ -119,6 +119,7 @@ export default function Waiting({ project, waiting, onChanged, onOpenTopic, onOp
           project={project}
           chosen={chosen}
           points={chosen === 'assumed' ? assumed : needs}
+          isThere={isThere}
           onOpenTopic={onOpenTopic}
           onOpenTask={onOpenTask}
           onClose={close}

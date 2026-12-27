@@ -38,9 +38,10 @@ check('needs are deviations, the newest first whatever their topic, then the que
 })
 check('a question has what explains it, from the same answer as the revision it is answered with (T-543-22)', () => {
   const { needs: [full, bare] } = waitingIn({ topics: [topic('D-001', 'Members', { openQuestions: [
-    { id: 'who', text: 'Who?', details: 'About it.', recommended: 'Me.', cut: false }, { id: 'when', text: 'When?', details: '', recommended: null, cut: true },
+    { id: 'who', text: 'Who?', details: 'About it.', recommended: 'Me.', cut: false, checksum: 'c1' }, { id: 'when', text: 'When?', details: '', recommended: null, cut: true },
   ] })] })
   assert.deepEqual([full.details, full.recommended, full.cut, full.revision], ['About it.', 'Me.', false, 'r-D-001'])
+  assert.deepEqual([full.basis, bare.basis], ['c1', null])
   assert.deepEqual([bare.details, bare.recommended, bare.cut], ['', null, true])
 })
 check('what waits in a sentence: each kind with its number, none that is not there (T-543-19)', () => {

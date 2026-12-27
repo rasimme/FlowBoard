@@ -5,7 +5,7 @@ import MarkdownPreview from '../MarkdownPreview.jsx';
 import Modal from '../Modal.jsx';
 import ScrollArea from '../ScrollArea.jsx';
 import Textarea from '../Textarea.jsx';
-import { answerId, answerOf, askAgain, closeAnswer, dropAnswer, leftAnswers, onAnswers, onSettled, openAnswer, sendAnswer, showAnswer, startOver, typeAnswer } from '../../utils/designAnswers.mjs';
+import { answerId, answerNewText, answerOf, askAgain, closeAnswer, dropAnswer, isOutdated, leftAnswers, onAnswers, onSettled, openAnswer, sendAnswer, showAnswer, startOver, typeAnswer } from '../../utils/designAnswers.mjs';
 import { limitOf, reportedBy, topicsOf } from '../../utils/designPoints.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
 import { copyText } from '../../utils/clipboard.js';
@@ -42,6 +42,7 @@ const FIELDS = {
 const PROBLEMS = {
   changed: ['The topic has changed meanwhile', 'Nothing was saved. This is how it is now: look at it, then choose again.'],
   gone: ['This is settled or gone already', 'Nothing was saved.'],
+  outdated: ['The topic has changed meanwhile', 'The question has a new text. Read it, then go on with your answer or change it.'],
   unknown: ['Nobody knows yet whether this was saved', 'Try again: nothing is entered twice.'],
   first: ['This was not saved, and nobody knows whether your earlier answer was', 'The decisions of the topic show it.'],
   unfinished: ['Not finished yet', ''],
@@ -68,8 +69,10 @@ function Problem({ problem, typed, action }) {
  */
 export function PointForm({ project, point, open = null, gone = false }) {
   const id = answerId(project, point);
-  const { kind: chosen, text, open: unknown, sending, problem } = useAnswer(id);
+  const form = useAnswer(id);
+  const { kind: chosen, text, open: unknown, sending, problem } = form;
   const waiting = Boolean(sending);
+  const outdated = !gone && !waiting && isOutdated(form, point);
   const kind = FIELDS[chosen] ? chosen : open;
   const fieldId = useId();
   const fieldRef = useRef(null);
@@ -105,6 +108,10 @@ export function PointForm({ project, point, open = null, gone = false }) {
     type(point.recommended);
     fieldRef.current.focus();
   };
+  const goOn = () => {
+    answerNewText(project, point);
+    fieldRef.current?.focus();
+  };
   const submit = (event) => {
     event.preventDefault();
     direct(kind);
@@ -133,13 +140,14 @@ export function PointForm({ project, point, open = null, gone = false }) {
       )}
       {what === 'deviation' && limitOf(point) && <p className="design-hint">{limitOf(point)}</p>}
       {what === 'deviation' && reopen && working && <p className="design-hint">{deviation.task.sharesId ? 'The task' : deviation.task.id} is open again already.</p>}
-      {problem && !gone && (
+      {problem && !gone && !(outdated && problem.type === 'changed') && (
         <Problem
           problem={problem}
           typed={Boolean(kind && text)}
           action={unknown.length > 0 && <Button {...outline} title="Forget the earlier answer. Look at the decisions of the topic first" onClick={() => startOver(id)}>Start over</Button>}
         />
       )}
+      {outdated && <Problem problem={{ type: 'outdated' }} typed action={<Button {...outline} onClick={goOn}>Answer the new text</Button>} />}
       {gone && (
         <Problem
           problem={{ type: unknown.length ? 'unknown' : 'gone' }}
@@ -163,7 +171,7 @@ export function PointForm({ project, point, open = null, gone = false }) {
           />
           <p className="design-hint" id={`${fieldId}-hint`}>{hint}</p>
           <div className="design-actions">
-            <Button type="submit" size="sm" disabled={waiting || gone || !text.trim()}>{sending === kind ? 'Saving…' : sendLabel}</Button>
+            <Button type="submit" size="sm" disabled={waiting || gone || outdated || !text.trim()}>{sending === kind ? 'Saving…' : sendLabel}</Button>
             {kind === 'answer' && point.recommended && !text.trim() && <Button {...outline} title="Put it in the field. Nothing is saved yet" onClick={takeRecommendation}>Use recommendation</Button>}
             {(!open || text) && <Button {...outline} disabled={waiting} onClick={cancel}>{open ? 'Clear' : 'Cancel'}</Button>}
           </div>
@@ -198,7 +206,8 @@ function QuestionText({ point: { details, cut }, onOpenTopic }) {
   const toTopic = words => <button type="button" className="design-link" onClick={onOpenTopic}>{words}</button>;
   return (
     <>
-      {details && <div className="design-question"><MarkdownPreview content={details} links={false} loadImages={false} showHtml /></div>}
+      {/* Long texts can be scrolled with the keyboard. */}
+      {details && <div className="design-question" tabIndex={details.length > 600 ? 0 : undefined}><MarkdownPreview content={details} links={false} loadImages={false} showHtml /></div>}
       {cut && <p className="design-hint">The text is longer than what is shown here. {toTopic('Read all of it in the topic')}</p>}
       {details === '' && !cut && <p className="design-question">This question has no explanation. {toTopic('Look at the topic')} before you answer.</p>}
     </>
@@ -232,16 +241,16 @@ export function useLeftAnswers(project, isThere) {
   return useMemo(() => JSON.parse(text), [text]);
 }
 
-/** Shows them, each with what can still be done. */
-export function LeftAnswers({ project, isThere, heading = 'h2' }) {
-  const left = useLeftAnswers(project, isThere);
+/** Shows them, each with what can still be done. `only`: those for this type of point. */
+export function LeftAnswers({ project, isThere, heading = 'h2', only = '' }) {
+  const left = useLeftAnswers(project, isThere).filter(({ key }) => key.startsWith(only));
   if (!left.length) return null;
   const Heading = heading;
   return left.map(({ id, topic, key, about, text: typed, open, savedBefore }) => {
     const changed = typed.trim() && !open.some(({ text: sent }) => sent === typed.trim());
     const point = { topic, key, about: about?.point || '', topicTitle: about?.topic || topic };
     return (
-      <section key={id} className="design-panel is-notices design-left" aria-label="An answer that is not settled">
+      <section key={id} className="design-panel is-notices design-left" role="alert" aria-label="An answer that is not settled">
         <Heading>
           {open.length > 0 && (changed ? 'This was not saved, and nobody knows whether your earlier answer was' : 'Nobody knows whether this was saved')}
           {!open.length && (savedBefore ? 'Your earlier answer was saved, this text was not' : 'Your answer was not saved')}
@@ -313,9 +322,9 @@ function Assumptions({ project, points, onOpenTopic }) {
 
 /**
  * What waits, settled without leaving the list. `chosen` is a point, or `assumed` for
- * all assumptions; `points` are those there are now.
+ * all assumptions; `points` are those there are now, `isThere` as for leftAnswers.
  */
-export function PointDialog({ project, chosen, points, onOpenTopic, onOpenTask, onClose }) {
+export function PointDialog({ project, chosen, points, isThere, onOpenTopic, onOpenTask, onClose }) {
   const id = chosen === 'assumed' ? null : answerId(project, chosen);
   const now = id ? points.find(point => answerId(project, point) === id) : null;
   const form = useSyncExternalStore(onAnswers, () => (id ? answerOf(id) : null));
@@ -342,6 +351,8 @@ export function PointDialog({ project, chosen, points, onOpenTopic, onOpenTask, 
       )}
     >
       <ScrollArea className="design-points" innerClassName="design-points-inner">
+        {/* An assumption with a new text is another one: what was typed for the old one is said here. */}
+        {chosen === 'assumed' && <LeftAnswers project={project} isThere={isThere} heading="h4" only="assumption:" />}
         {chosen === 'assumed' && <Assumptions project={project} points={points} onOpenTopic={go} />}
         {point && <p><OfTopic points={[point]}>{point.deviation && !point.deviation.task.sharesId && ` · Task: ${point.deviation.task.title}`}</OfTopic></p>}
         {point?.type === 'deviation' && <Deviation project={project} point={point} titled={false} gone={!now && !form.sending} />}

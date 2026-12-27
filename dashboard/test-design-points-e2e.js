@@ -385,6 +385,7 @@ async function understanding(d, view, s, h) {
     };
     const close = async () => { await page.keyboard.press('Escape'); await h.noDialog(); };
     const topOf = selector => page.$eval(selector, node => node.getBoundingClientRect().top);
+    const saves = where => page.$eval(`${where} button[type="submit"]`, node => !node.disabled);
 
     await step(`${at}: the dialog of a question shows its whole text before the field, and what an answer does`, async () => {
       await s.fresh(page);
@@ -435,6 +436,11 @@ async function understanding(d, view, s, h) {
         await ask(question);
         assert.equal(await page.$eval(`${DIALOG} .design-points-inner`, node => node.scrollTop), 0);
         assert.notEqual(await page.evaluate(() => document.activeElement.tagName), 'TEXTAREA', 'nobody types where they do not see it');
+        // The keyboard alone gets to the text and through it.
+        for (let i = 0; i < 6 && !await page.evaluate(() => document.activeElement.matches('.design-question')); i++) await page.keyboard.press('Tab');
+        assert.equal(await page.evaluate(() => document.activeElement.className), 'design-question');
+        await page.keyboard.press('PageDown');
+        await page.waitForFunction(selector => document.querySelector(selector).scrollTop > 50, WAIT, `${DIALOG} .design-points-inner`);
         await page.$eval(FIELD, node => node.scrollIntoView({ block: 'end' }));
         await page.click(FIELD);
         await page.keyboard.type('Yes.');
@@ -493,7 +499,7 @@ async function understanding(d, view, s, h) {
       await d.title('Loans');
       await d.at('may-a-loan-start-early');
     });
-    await step(`${at}: the text is always the one that is answered: a change shows, and an answer to the text before is refused`, async () => {
+    await step(`${at}: the question changes while an answer is on its way: it is refused, the new text shows, and what was typed waits for somebody to go on`, async () => {
       await list();
       await ask('Who may extend a loan?');
       await page.type(FIELD, 'Members.');
@@ -506,9 +512,102 @@ async function understanding(d, view, s, h) {
       await d.has(`${DIALOG} [role="alert"]`, 'The topic has changed meanwhile');
       await d.has(`${DIALOG} .design-question`, 'Members too: tools get lost.');
       assert.ok(!(await d.text(`${DIALOG} .design-question`)).includes('longer loans'));
-      assert.deepEqual([await h.value(FIELD), s.read('D-002-loans')], ['Members.', changed]);
+      assert.deepEqual([await h.value(FIELD), s.read('D-002-loans'), await saves(DIALOG)], ['Members.', changed, false]);
+      assert.equal((await page.$$(`${DIALOG} [role="alert"]`)).length, 1, 'said once');
       await d.click(`${DIALOG} button`, 'Clear');
       await close();
+    });
+    // T-543-22, review: FlowBoard has shown the new text before anything was sent.
+    const NEW = 'Members too: tools get lost, never do this.';
+    const other = ASKED.replace('Members too: less work, longer loans.', NEW).replace('Recommended: Members too, **once** per loan.', 'Recommended: Only volunteers.');
+    const typedFor = async (where, field) => {
+      // Something else in the topic is no reason to stop anybody.
+      s.write('D-002-loans', ASKED.replace('One tool, one member.', 'One tool, one card.'));
+      await d.look();
+      await d.frames();
+      assert.deepEqual([(await page.$$(`${where} [role="alert"]`)).length, await saves(where)], [0, true]);
+      s.write('D-002-loans', other);
+      await d.look();
+      await d.has(`${where} [role="alert"]`, 'The topic has changed meanwhile');
+      await d.has(`${where} [role="alert"]`, 'The question has a new text. Read it, then go on with your answer or change it. Your text is still here.');
+      assert.doesNotMatch(await d.text(`${where} [role="alert"]`), /saved/, 'nothing was sent, so nobody says what became of it');
+      assert.deepEqual([await h.value(field), await saves(where)], ['Members too, once per loan.', false]);
+      // On a phone the button is below the words, not beside them.
+      if (phone) assert.ok(await page.$eval(`${where} [role="alert"]`, node => node.querySelector('button').getBoundingClientRect().top >= node.querySelector('div').getBoundingClientRect().bottom && node.querySelector('div').getBoundingClientRect().width > 200));
+      await page.type(field, ' Yes.');
+      await page.$eval(`${where} form`, node => node.requestSubmit());
+      await d.frames();
+      assert.deepEqual([await saves(where), s.read('D-002-loans')], [false, other], 'typing on is not enough');
+      await d.fits(where);
+    };
+    const goOn = async (where, field) => {
+      await d.click(`${where} [role="alert"] button`, 'Answer the new text');
+      await h.gone(`${where} [role="alert"]`);
+      await page.waitForFunction(selector => document.activeElement.matches(selector), WAIT, field);
+      assert.deepEqual([await h.value(field), await saves(where)], ['Members too, once per loan. Yes.', true]);
+      await d.click(`${where} button[type="submit"]`);
+    };
+    const saved = () => assert.match(s.read('D-002-loans'), /### Who may extend a loan\?\n\n\d{4}-\d\d-\d\d, user\. Members too, once per loan\. Yes\./);
+    await step(`${at}: the question changes under a typed answer: the dialog says so, and nothing is saved before somebody goes on with the new text`, async () => {
+      await list();
+      await ask('Who may extend a loan?');
+      await d.click(`${DIALOG} button`, USE);
+      await typedFor(DIALOG, FIELD);
+      await d.has(`${DIALOG} .design-question`, NEW);
+      await h.readable(DIALOG);
+      // Closing it, or loading the page again, is no answer to that either.
+      await close();
+      await list();
+      s.write('D-002-loans', other);
+      await d.look();
+      await ask('Who may extend a loan?');
+      await d.has(`${DIALOG} .design-question`, NEW);
+      await d.has(`${DIALOG} [role="alert"]`, 'The topic has changed meanwhile');
+      assert.equal(await saves(DIALOG), false);
+      await goOn(DIALOG, FIELD);
+      await h.noDialog();
+      saved();
+      await d.toastsGone();
+    });
+    await step(`${at}: the same on the page of the topic`, async () => {
+      await s.fresh(page);
+      s.write('D-002-loans', ASKED);
+      await size();
+      await h.topic();
+      const point = h.point('question:who-may-extend-a-loan');
+      await d.click(`${point} button`, 'Answer');
+      await d.click(`${point} button`, USE);
+      await typedFor(point, `${point} textarea`);
+      await goOn(point, `${point} textarea`);
+      await h.gone(point);
+      saved();
+    });
+    await step(`${at}: an assumption changes under a typed decision: the new one gets none of it, and the text is still there`, async () => {
+      for (const where of ['dialog', 'page']) {
+        await s.fresh(page);
+        await size();
+        const inside = where === 'dialog' ? `${DIALOG} .design-point-list > li:nth-child(2)` : '[data-assumption]:first-child';
+        if (where === 'dialog') {
+          await h.list();
+          await d.click(ROW, 'assumptions to confirm');
+        } else await h.topic();
+        await d.has(inside, 'several loans');
+        await d.click(`${inside} button`, 'Decide differently');
+        await page.type(`${inside} textarea`, 'At most three.');
+        const changed = LOANS.replace('A member can have several loans.', 'A member can have one loan.');
+        s.write('D-002-loans', changed);
+        await d.look();
+        await d.has(inside, 'one loan');
+        const said = where === 'dialog' ? `${DIALOG} ${LEFT}[role="alert"]` : `${LEFT}[role="alert"]`;
+        await d.has(said, 'Your answer was not saved');
+        await d.has(said, 'At most three.');
+        assert.equal(await page.$(`${inside} textarea`), null);
+        assert.equal(s.read('D-002-loans'), changed);
+        await d.fits(where === 'dialog' ? DIALOG : LEFT);
+        await d.click(`${said} button`, 'Discard');
+        await h.gone(LEFT);
+        if (where === 'dialog') await close();
+      }
     });
     await step(`${at}: the page of the topic says what questions, assumptions and deviations are, and what an answer does`, async () => {
       await s.fresh(page);
