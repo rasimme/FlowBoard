@@ -80,7 +80,7 @@ export default function Waiting({ project, waiting, onChanged, onOpenTopic, onOp
       {/* On a narrow window the hint says already that nothing waits. It stays while somebody is here. */}
       <section className={`design-aside-part${sentence || isHere || settledHere.current ? '' : ' is-said-above'}`} aria-label="Needs you">
         <h2 ref={headingRef} tabIndex={-1}>Needs you</h2>
-        {needs.length > 0 && <p className="design-hint">These need your answer. Select one.{unread}</p>}
+        {needs.length > 0 && <p className="design-hint">Agents need your decision on these. Select one to see what an answer does.{unread}</p>}
         <LeftAnswers project={project} isThere={isThere} heading="h3" />
         {!needs.length && <p className="design-hint">{sentence ? `No deviations and no questions${unread ? ` known.${unread}` : '.'}` : nothing}</p>}
         {needs.length > 0 && (

@@ -325,6 +325,217 @@ async function answering(d, view, s, h) {
   });
 }
 
+const ASKED = `# Loans
+
+Volunteers see at any time which tool is out.
+
+## Parts
+
+### Loan
+
+One tool, one member.
+
+## Open questions
+
+### Who may extend a loan?
+
+Nobody can extend a loan today. <b>Really</b> nobody, see [the counter](https://example.org/a) ![x](https://example.org/x.png).
+
+- Only volunteers: safe, but somebody has to be there.
+- Members too: less work, longer loans.
+
+Recommended: Members too, **once** per loan.
+
+- concerns: [Loan](#loan)
+
+### May a loan start early?
+
+- concerns: [Loan](#loan)
+
+### What about the long one?
+
+${'One more sentence about it. '.repeat(130)}
+
+### And the endless one?
+
+${'One more sentence about it. '.repeat(400)}
+`;
+const EFFECT = 'Agents need this decision. They read it in the topic the next time they work with it.';
+const AS_DECISION = 'Your text is entered as a decision as it is. To ask something back, use the chat with your agent.';
+const USE = 'Use recommendation';
+
+/** T-543-22: a question is understood before it is answered. */
+async function understanding(d, view, s, h) {
+  const { page } = d;
+  const buttons = where => page.$$eval(`${where} .design-point-form button`, nodes => nodes.map(node => node.textContent));
+  const still = () => page.waitForFunction(selector => document.querySelector(selector)?.getAnimations({ subtree: true }).length === 0, WAIT, DIALOG);
+  for (const phone of [false, true]) {
+    const at = `${view}, ${phone ? 375 : 1280} pixels`;
+    const size = async () => page.setViewport(phone ? { width: 375, height: 667, isMobile: true, hasTouch: true } : { width: 1280, height: 800 });
+    const list = async () => {
+      s.write('D-002-loans', ASKED);
+      await size();
+      await h.list();
+      if (phone) await page.evaluate(() => document.querySelector('#app').classList.add('sidebar-collapsed'));
+    };
+    const ask = async (question) => {
+      await d.click(ROW, question);
+      await page.waitForSelector(FIELD, WAIT);
+      await still();
+    };
+    const close = async () => { await page.keyboard.press('Escape'); await h.noDialog(); };
+    const topOf = selector => page.$eval(selector, node => node.getBoundingClientRect().top);
+
+    await step(`${at}: the dialog of a question shows its whole text before the field, and what an answer does`, async () => {
+      await s.fresh(page);
+      const asked = [];
+      const hear = request => asked.push(request.url());
+      page.on('request', hear);
+      await list();
+      await ask('Who may extend a loan?');
+      const shown = await page.$eval(`${DIALOG} .design-question`, node => node.innerText);
+      for (const part of ['Nobody can extend a loan today.', '<b>Really</b>', 'the counter', 'Only volunteers: safe', 'Members too: less work', 'Recommended: Members too, once per loan.']) assert.ok(shown.includes(part), `${part} in ${shown}`);
+      assert.ok(!shown.includes('concerns'), 'a relation is for agents');
+      assert.deepEqual(await page.$eval(`${DIALOG} .design-question`, node => node.querySelectorAll('a, img, b').length), 0, 'no link, no image, no HTML');
+      await d.has(`${DIALOG} form p`, EFFECT);
+      const places = [await topOf(`${DIALOG} .design-question`), await topOf(`${DIALOG} form p`), await topOf(FIELD)];
+      assert.deepEqual([...places].sort((a, b) => a - b), places, 'text, then what an answer does, then the field');
+      // What has to be read first is in sight.
+      assert.ok(await page.evaluate(selector => document.querySelector(`${selector} .design-question`).getBoundingClientRect().top >= document.querySelector(`${selector} .design-points-inner`).getBoundingClientRect().top, DIALOG));
+      await d.fits(DIALOG);
+      await h.readable(DIALOG);
+      page.off('request', hear);
+      assert.ok(!asked.some(url => url.includes('example.org')), 'nothing was loaded');
+      await close();
+    });
+    await step(`${at}: before anything is saved, the field says that the text becomes a decision, and where to ask back`, async () => {
+      await s.fresh(page);
+      await size();
+      await h.list();
+      const says = async (where, wanted) => {
+        const [text, described] = await page.$eval(`${where} form`, form => [form.querySelector('textarea ~ .design-hint').textContent, form.querySelector('textarea').getAttribute('aria-describedby').split(' ').map(id => document.getElementById(id).textContent).join(' ')]);
+        assert.equal(text, wanted);
+        assert.ok(described.includes(wanted), 'also for somebody who hears the page');
+      };
+      await ask('May a loan start early?');
+      await says(DIALOG, AS_DECISION);
+      await close();
+      await d.click(ROW, 'assumptions to confirm');
+      await d.click(`${DIALOG} .design-point-list > li:nth-child(1) button`, 'Decide differently');
+      await page.waitForSelector(FIELD, WAIT);
+      await says(DIALOG, `It takes the place of the assumption. ${AS_DECISION}`);
+      assert.deepEqual((await buttons(`${DIALOG} .design-point-list > li:nth-child(1)`)), ['Confirm', 'Decide differently', 'Save decision', 'Cancel'], 'no other kind of answer');
+      await h.readable(DIALOG);
+      await d.click(`${DIALOG} button`, 'Cancel');
+      await close();
+    });
+    await step(`${at}: a long question starts at its beginning, the field can be reached, and what is left out is named`, async () => {
+      await list();
+      for (const [question, left] of [['What about the long one?', false], ['And the endless one?', true]]) {
+        await ask(question);
+        assert.equal(await page.$eval(`${DIALOG} .design-points-inner`, node => node.scrollTop), 0);
+        assert.notEqual(await page.evaluate(() => document.activeElement.tagName), 'TEXTAREA', 'nobody types where they do not see it');
+        await page.$eval(FIELD, node => node.scrollIntoView({ block: 'end' }));
+        await page.click(FIELD);
+        await page.keyboard.type('Yes.');
+        assert.equal(await h.value(FIELD), 'Yes.');
+        await page.$eval(`${DIALOG} button[type="submit"]`, node => node.scrollIntoView({ block: 'end' }));
+        assert.ok(await page.evaluate((selector) => {
+          const box = document.querySelector(`${selector} button[type="submit"]`).getBoundingClientRect();
+          return box.top > 0 && box.bottom <= window.innerHeight && document.elementFromPoint(box.left + 5, box.top + 5)?.closest('button[type="submit"]') !== null;
+        }, DIALOG));
+        await d.fits(DIALOG);
+        assert.equal((await d.text(DIALOG)).includes('The text is longer than what is shown here.'), left);
+        await d.click(`${DIALOG} button`, 'Clear');
+        if (!left) await close();
+      }
+      await d.click(`${DIALOG} button`, 'Read all of it in the topic');
+      await d.title('Loans');
+      await d.at('and-the-endless-one');
+    });
+    await step(`${at}: a recommendation is put in the empty field, saves nothing, and never replaces what was typed`, async () => {
+      await list();
+      await ask('Who may extend a loan?');
+      h.posts = 0;
+      const count = (request) => { if (d.pathOf(request).endsWith('/answers')) h.posts += 1; };
+      page.on('request', count);
+      await d.click(`${DIALOG} button`, USE);
+      await page.waitForFunction((selector, text) => document.querySelector(selector).value === text && document.activeElement.matches(selector), WAIT, FIELD, 'Members too, once per loan.');
+      await d.frames();
+      assert.deepEqual([h.posts, s.read('D-002-loans')], [0, ASKED]);
+      assert.deepEqual(await buttons(DIALOG), ['Save answer', 'Clear']);
+      await d.click(`${DIALOG} button`, 'Clear');
+      await page.waitForFunction((selector, use) => [...document.querySelectorAll(`${selector} button`)].some(node => node.textContent === use), WAIT, DIALOG, USE);
+      await page.type(FIELD, 'My own words');
+      assert.deepEqual(await buttons(DIALOG), ['Save answer', 'Clear'], 'nothing there could replace the text');
+      await d.click(`${DIALOG} button`, 'Clear');
+      await d.click(`${DIALOG} button`, USE);
+      await page.type(FIELD, ' Not more.');
+      page.off('request', count);
+      await d.click(`${DIALOG} button[type="submit"]`);
+      await h.noDialog();
+      assert.match(s.read('D-002-loans'), /### Who may extend a loan\?\n\n\d{4}-\d\d-\d\d, user\. Members too, once per loan\. Not more\./);
+      // Without a recommendation there is no such button.
+      await ask('What about the long one?');
+      assert.deepEqual(await buttons(DIALOG), ['Save answer']);
+      await close();
+      await d.toastsGone();
+    });
+    await step(`${at}: a question without a text says so and leads to the topic`, async () => {
+      await list();
+      await ask('May a loan start early?');
+      assert.equal(await d.text(`${DIALOG} .design-question`), 'This question has no explanation. Look at the topic before you answer.');
+      await d.has(`${DIALOG} form p`, EFFECT);
+      assert.deepEqual(await buttons(DIALOG), ['Save answer']);
+      await d.fits(DIALOG);
+      await h.readable(DIALOG);
+      await d.click(`${DIALOG} button`, 'Look at the topic');
+      await d.title('Loans');
+      await d.at('may-a-loan-start-early');
+    });
+    await step(`${at}: the text is always the one that is answered: a change shows, and an answer to the text before is refused`, async () => {
+      await list();
+      await ask('Who may extend a loan?');
+      await page.type(FIELD, 'Members.');
+      const held = h.hold({ unseen: true });
+      await d.click(`${DIALOG} button[type="submit"]`);
+      const { go } = await held;
+      const changed = ASKED.replace('Members too: less work, longer loans.', 'Members too: tools get lost.');
+      s.write('D-002-loans', changed);
+      go();
+      await d.has(`${DIALOG} [role="alert"]`, 'The topic has changed meanwhile');
+      await d.has(`${DIALOG} .design-question`, 'Members too: tools get lost.');
+      assert.ok(!(await d.text(`${DIALOG} .design-question`)).includes('longer loans'));
+      assert.deepEqual([await h.value(FIELD), s.read('D-002-loans')], ['Members.', changed]);
+      await d.click(`${DIALOG} button`, 'Clear');
+      await close();
+    });
+    await step(`${at}: the page of the topic says what questions, assumptions and deviations are, and what an answer does`, async () => {
+      await s.fresh(page);
+      const { id } = await s.deviate('Say what it does');
+      s.write('D-002-loans', `${LOANS}\n\nRecommended: One day.\n`);
+      await size();
+      await h.topic();
+      await size();
+      assert.equal(await d.text('[data-section="Open questions"] .design-hint'), 'Agents need these decisions. Your answer is saved here as a decision, and they read it the next time they work with the topic.');
+      assert.equal(await d.text('[data-section="Assumptions"] .design-hint'), 'Agents assumed this to keep going. Nobody has decided it yet. What you confirm or decide is saved in the topic as a decision.');
+      await d.has(PANEL, id);
+      await d.has(PANEL, 'Update design: what the task built becomes a decision in the topic');
+      await d.has(PANEL, 'Keep design: the task goes back to work with your reason.');
+      const point = h.point('question:may-a-loan-start-early');
+      await d.click(`${point} button`, 'Answer');
+      await d.has(`${point} form p`, EFFECT);
+      await d.click(`${point} button`, USE);
+      await page.waitForFunction((selector, text) => document.querySelector(selector).value === text, WAIT, `${point} textarea`, 'One day.');
+      await d.click(`${point} button`, 'Cancel');
+      await d.fits('.design-view');
+      await h.readable('.design-view');
+    });
+  }
+  await s.fresh(page);
+  await page.setViewport(WIDE);
+}
+
 async function limits(d, view, s, h) {
   const { page } = d;
   await step(`${view}: a task in the trash can only be accepted, one whose topic is gone only sent back`, async () => {
@@ -917,7 +1128,7 @@ async function main() {
           page.on('pageerror', error => errors.push(`${view}: ${error.message}`));
           await page.bringToFront();
           const h = helpers(d, s);
-          for (const part of [collecting, answering, limits, failing]) await part(d, view, s, h);
+          for (const part of [collecting, answering, understanding, limits, failing]) await part(d, view, s, h);
           await page.close();
         }
       } finally {

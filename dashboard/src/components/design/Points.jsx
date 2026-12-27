@@ -31,9 +31,11 @@ export function useSettled(project, done) {
   useEffect(() => onSettled((where, topic, key) => { if (where === project) latest.current(topic, key); }), [project]);
 }
 
+// Whatever is typed becomes a decision, also a question back (T-543-22).
+const AS_DECISION = 'Your text is entered as a decision as it is. To ask something back, use the chat with your agent.';
 const FIELDS = {
-  answer: { label: 'Your answer', send: 'Save answer', hint: 'It becomes a decision, and the question is gone.' },
-  decide: { label: 'What is decided', send: 'Save decision', hint: 'It takes the place of the assumption.' },
+  answer: { label: 'Your answer', send: 'Save answer', about: 'Agents need this decision. They read it in the topic the next time they work with it.', hint: AS_DECISION },
+  decide: { label: 'What is decided', send: 'Save decision', hint: `It takes the place of the assumption. ${AS_DECISION}` },
   reopen: { label: 'Reason', hint: 'Whoever works on the task next reads this.' },
 };
 
@@ -62,10 +64,9 @@ function Problem({ problem, typed, action }) {
 /**
  * The answers to one point, and the field for those that need words. `open` is the
  * answer whose field is there from the start. `gone` says that the point is not in
- * the topic any more; what was typed can still be read then. `explained`: say what the
- * answers to a deviation do.
+ * the topic any more; what was typed can still be read then.
  */
-export function PointForm({ project, point, open = null, gone = false, explained = false }) {
+export function PointForm({ project, point, open = null, gone = false }) {
   const id = answerId(project, point);
   const { kind: chosen, text, open: unknown, sending, problem } = useAnswer(id);
   const waiting = Boolean(sending);
@@ -76,6 +77,14 @@ export function PointForm({ project, point, open = null, gone = false, explained
   const [wasOpened, setWasOpened] = useState(false);
   useEffect(() => showAnswer(id), [id]);
   useEffect(() => { if (wasOpened) fieldRef.current?.focus(); }, [wasOpened, kind]);
+  // A field that is there from the start gets the focus only if nothing above it goes out of
+  // sight by that: neither by scrolling to it nor by the keyboard of a phone.
+  useEffect(() => {
+    const field = fieldRef.current;
+    if (!open || !field || window.matchMedia?.('(pointer: coarse)').matches) return;
+    const area = field.closest('.design-points-inner');
+    if (!area || field.getBoundingClientRect().bottom <= area.getBoundingClientRect().bottom) field.focus({ preventScroll: true });
+  }, [open]);
 
   const choose = (next) => {
     openAnswer(project, point, next);
@@ -87,34 +96,43 @@ export function PointForm({ project, point, open = null, gone = false, explained
     requestAnimationFrame(() => actionsRef.current?.querySelector('button')?.focus());
   };
   const direct = next => sendAnswer(project, point, next);
+  const type = (words) => {
+    if (kind !== chosen) openAnswer(project, point, kind);
+    typeAnswer(project, point, words);
+  };
+  // Only into an empty field, and nothing is saved by it.
+  const takeRecommendation = () => {
+    type(point.recommended);
+    fieldRef.current.focus();
+  };
   const submit = (event) => {
     event.preventDefault();
     direct(kind);
   };
 
   const outline = { className: 'design-outline', variant: 'secondary', size: 'sm', disabled: waiting || gone };
-  const { type, accept, reopen, working, deviation } = point;
-  const { label, send, hint } = FIELDS[kind] || {};
+  const { type: what, accept, reopen, working, deviation } = point;
+  const { label, send, about, hint } = FIELDS[kind] || {};
   const sendLabel = send || (working ? 'Send reason' : 'Reopen task');
   return (
     <div className="design-point-form" data-point={point.key}>
-      {(!kind || type === 'deviation' || type === 'assumption') && !(open && kind === open) && (
+      {(!kind || what === 'deviation' || what === 'assumption') && !(open && kind === open) && (
         <div className="design-actions" ref={actionsRef}>
-          {type === 'deviation' && accept && <Button {...outline} title="Enter what was built as a decision of this topic" onClick={() => direct('accept')}>{sending === 'accept' ? 'Saving…' : 'Update design'}</Button>}
-          {type === 'deviation' && reopen && <Button {...outline} aria-expanded={kind === 'reopen'} onClick={() => choose('reopen')}>{working ? 'Keep design' : 'Keep design, reopen task'}</Button>}
-          {type === 'assumption' && <Button {...outline} onClick={() => direct('confirm')}>{sending === 'confirm' ? 'Saving…' : 'Confirm'}</Button>}
-          {type === 'assumption' && <Button {...outline} aria-expanded={kind === 'decide'} onClick={() => choose('decide')}>Decide differently</Button>}
-          {type === 'question' && <Button {...outline} onClick={() => choose('answer')}>Answer</Button>}
+          {what === 'deviation' && accept && <Button {...outline} title="Enter what was built as a decision of this topic" onClick={() => direct('accept')}>{sending === 'accept' ? 'Saving…' : 'Update design'}</Button>}
+          {what === 'deviation' && reopen && <Button {...outline} aria-expanded={kind === 'reopen'} onClick={() => choose('reopen')}>{working ? 'Keep design' : 'Keep design, reopen task'}</Button>}
+          {what === 'assumption' && <Button {...outline} onClick={() => direct('confirm')}>{sending === 'confirm' ? 'Saving…' : 'Confirm'}</Button>}
+          {what === 'assumption' && <Button {...outline} aria-expanded={kind === 'decide'} onClick={() => choose('decide')}>Decide differently</Button>}
+          {what === 'question' && <Button {...outline} onClick={() => choose('answer')}>Answer</Button>}
         </div>
       )}
-      {type === 'deviation' && explained && !gone && (
+      {what === 'deviation' && !gone && (
         <ul className="design-answers">
           {accept && <li><strong>Update design</strong>: what the task built becomes a decision in the topic, the rest of its text stays as it is for now.</li>}
           {reopen && <li><strong>Keep design</strong>: {working ? 'whoever works on the task gets your reason.' : 'the task goes back to work with your reason.'}</li>}
         </ul>
       )}
-      {type === 'deviation' && limitOf(point) && <p className="design-hint">{limitOf(point)}</p>}
-      {type === 'deviation' && reopen && working && <p className="design-hint">{deviation.task.sharesId ? 'The task' : deviation.task.id} is open again already.</p>}
+      {what === 'deviation' && limitOf(point) && <p className="design-hint">{limitOf(point)}</p>}
+      {what === 'deviation' && reopen && working && <p className="design-hint">{deviation.task.sharesId ? 'The task' : deviation.task.id} is open again already.</p>}
       {problem && !gone && (
         <Problem
           problem={problem}
@@ -131,6 +149,7 @@ export function PointForm({ project, point, open = null, gone = false, explained
       )}
       {kind && (
         <form className="design-point-field" onSubmit={submit}>
+          {about && <p id={`${fieldId}-about`}>{about}</p>}
           <label htmlFor={fieldId}>{label}</label>
           <Textarea
             ref={fieldRef}
@@ -139,16 +158,13 @@ export function PointForm({ project, point, open = null, gone = false, explained
             maxLength={10000}
             value={text}
             readOnly={waiting}
-            aria-describedby={`${fieldId}-hint`}
-            autoFocus={Boolean(open)}
-            onChange={(event) => {
-              if (kind !== chosen) openAnswer(project, point, kind);
-              typeAnswer(project, point, event.target.value);
-            }}
+            aria-describedby={`${about ? `${fieldId}-about ` : ''}${fieldId}-hint`}
+            onChange={event => type(event.target.value)}
           />
           <p className="design-hint" id={`${fieldId}-hint`}>{hint}</p>
           <div className="design-actions">
             <Button type="submit" size="sm" disabled={waiting || gone || !text.trim()}>{sending === kind ? 'Saving…' : sendLabel}</Button>
+            {kind === 'answer' && point.recommended && !text.trim() && <Button {...outline} title="Put it in the field. Nothing is saved yet" onClick={takeRecommendation}>Use recommendation</Button>}
             {(!open || text) && <Button {...outline} disabled={waiting} onClick={cancel}>{open ? 'Clear' : 'Cancel'}</Button>}
           </div>
         </form>
@@ -168,7 +184,23 @@ export function Deviation({ project, point, gone, titled = true }) {
         ? <p className="design-note" tabIndex={deviation.note.length > 600 ? 0 : undefined}>{deviation.note}</p>
         : <p>The agent did not say what is different. The comments of the task may.</p>}
       <p className="design-hint">{reportedBy(deviation)}</p>
-      <PointForm project={project} point={point} gone={gone} explained={!titled} />
+      <PointForm project={project} point={point} gone={gone} />
+    </>
+  );
+}
+
+/** What agents assumed, and what the answers to it do. */
+export const ASSUMED = 'Agents assumed this to keep going. Nobody has decided it yet.';
+export const ASSUMED_THEN = 'What you confirm or decide is saved in the topic as a decision.';
+
+/** What a question is about, to be read before it is answered: untrusted text of the file. */
+function QuestionText({ point: { details, cut }, onOpenTopic }) {
+  const toTopic = words => <button type="button" className="design-link" onClick={onOpenTopic}>{words}</button>;
+  return (
+    <>
+      {details && <div className="design-question"><MarkdownPreview content={details} links={false} loadImages={false} showHtml /></div>}
+      {cut && <p className="design-hint">The text is longer than what is shown here. {toTopic('Read all of it in the topic')}</p>}
+      {details === '' && !cut && <p className="design-question">This question has no explanation. {toTopic('Look at the topic')} before you answer.</p>}
     </>
   );
 }
@@ -260,7 +292,7 @@ function Assumptions({ project, points, onOpenTopic }) {
   if (!points.length) return <p ref={listRef} role="status" tabIndex={-1}>Nothing is left to confirm.</p>;
   return (
     <>
-      <p className="design-hint">Agents assumed this to keep going. Nobody has decided it yet.</p>
+      <p className="design-hint">{ASSUMED} {ASSUMED_THEN}</p>
       <ul className="design-point-list" ref={listRef}>
         {points.slice(0, shown).map(point => (
           <li key={`${point.topic} ${point.key}`}>
@@ -313,6 +345,7 @@ export function PointDialog({ project, chosen, points, onOpenTopic, onOpenTask, 
         {chosen === 'assumed' && <Assumptions project={project} points={points} onOpenTopic={go} />}
         {point && <p><OfTopic points={[point]}>{point.deviation && !point.deviation.task.sharesId && ` · Task: ${point.deviation.task.title}`}</OfTopic></p>}
         {point?.type === 'deviation' && <Deviation project={project} point={point} titled={false} gone={!now && !form.sending} />}
+        {point?.type === 'question' && <QuestionText point={point} onOpenTopic={() => go(point.topic, point.target)} />}
         {point?.type === 'question' && <PointForm project={project} point={point} open="answer" gone={!now && !form.sending} />}
       </ScrollArea>
     </Modal>

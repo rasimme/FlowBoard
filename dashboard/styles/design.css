@@ -124,7 +124,8 @@
 .design-points-inner.design-points-inner { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; height: auto; max-height: calc(100dvh - 230px); padding: 3px 14px 3px 3px; line-height: 1.5; overflow-wrap: anywhere; }
 .design-point-list { display: grid; list-style: none; }
 .design-point-list > li { display: grid; gap: 4px; padding: 14px 0; border-top: 1px solid var(--border); }
-.design-point-list .md-content > :last-child { margin-bottom: 0; }
+.design-question + .design-point-form { padding-top: 12px; border-top: 1px solid var(--border); }
+:is(.design-point-list, .design-question) .md-content > :last-child { margin-bottom: 0; }
 
 .design-cards { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; max-width: 1500px; list-style: none; }
 .design-card {

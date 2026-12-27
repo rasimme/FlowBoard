@@ -44,7 +44,10 @@ const textPoint = (type, { id, text }, { id: topic, title, revision }) => ({
 export function pointsOf(topic) {
   return {
     deviations: (topic.deviations || []).map(deviation => deviationPoint(deviation, topic)),
-    questions: topic.openQuestions.map(question => textPoint('question', question, topic)),
+    // What explains a question comes with it: the text belongs to the revision that is answered.
+    questions: topic.openQuestions.map(question => ({
+      ...textPoint('question', question, topic), details: question.details, recommended: question.recommended || null, cut: Boolean(question.cut),
+    })),
     assumptions: topic.assumptions.map(assumption => textPoint('assumption', assumption, topic)),
   };
 }
