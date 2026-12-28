@@ -243,15 +243,17 @@ function helpers(d, s) {
         return { wrong, seen, names, image: Boolean(card.querySelector('.ds-picture')), width: card.offsetWidth };
       }, STAGE);
       await page.waitForSelector(THEN, WAIT);
+      // Until two looks in a row are the same: right after a change of the size it still adapts.
       let now = await look();
-      for (const until = Date.now() + 5000; now.wrong.length && Date.now() < until;) {
+      let still = false;
+      for (const until = Date.now() + 5000; !(still && !now.wrong.length) && Date.now() < until;) {
         await d.frames();
-        now = await look();
+        const next = await look();
+        still = JSON.stringify(next) === JSON.stringify(now);
+        now = next;
       }
       assert.equal(now.wrong.join('; '), '', `a card ${now.width} pixels wide: ${now.wrong.join('; ')}`);
-      await d.frames();
-      const later = await look();
-      assert.deepEqual(later, now, 'it stays that way');
+      assert.ok(still, `a card ${now.width} pixels wide does not come to rest`);
       return now;
     },
     then: () => page.$$eval(THEN, nodes => nodes.map(node => node.textContent)),
