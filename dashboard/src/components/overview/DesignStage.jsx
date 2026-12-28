@@ -117,6 +117,7 @@ const Below = ({ measured, of }) => measured?.below && (
 );
 
 const STEPS = 5;
+const SMALL = 400; // pixels: in such a card the image is not worth words that are cut
 /**
  * How much has to give way so that the buttons are in the card: 1 the space around the words, 2 what
  * the image has beyond half of the card, 3 the image, 4 the buttons of the single answers, 5 the
@@ -136,8 +137,8 @@ function useRoom(id, forThen) {
     if (!main || id === null) return; // just gone, or not there yet
     const end = main.getBoundingClientRect().bottom - parseFloat(getComputedStyle(main).paddingBottom);
     const list = main.querySelector('.ds-then');
-    // What follows is worth more than the space around it, and than a very large image.
-    const cut = step < forThen && !main.classList.contains('is-open') && list && list.scrollHeight > list.clientHeight + 1;
+    // What follows is worth more than the space around it, and than a very large or a very small image.
+    const cut = step < forThen && (step < 2 || main.parentElement.offsetWidth < SMALL) && !main.classList.contains('is-open') && list && list.scrollHeight > list.clientHeight + 1;
     if (cut || (step < STEPS && main.lastElementChild.getBoundingClientRect().bottom > end + 1)) setFound({ key, step: step + 1 });
   };
   useLayoutEffect(() => check.current());
@@ -193,7 +194,7 @@ function Card({ project, id = '', tone = 'quiet', kind, of = null, pager = null,
   // What moves in the card takes no tap at once either.
   const layout = `${about} ${ready} ${shape?.shape}`;
   const steady = useSteady(layout);
-  const [mainRef, step] = useRoom(ready ? layout : null, compare ? 1 : 2);
+  const [mainRef, step] = useRoom(ready ? layout : null, compare ? 1 : 3);
   const text = useScrolls(about);
   // The observers do not hear of a place that got another size and back before it was painted.
   useLayoutEffect(() => { for (const [, , measure] of [text, thenAt]) measure?.(); });

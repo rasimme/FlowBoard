@@ -653,6 +653,7 @@ async function fitting(d, at, s, h) {
     await are(FOLDED);
     await h.unfold();
     assert.ok(await page.$(`${list} + .ds-below`), 'there is not room for all of it');
+    assert.match(await labels(), /\|Own view…$/, 'unfolded, but below the end of its place');
     // To the end at once: what lies between was not in sight.
     await scroll(0);
     await scroll(9999);
