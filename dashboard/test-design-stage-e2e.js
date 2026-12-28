@@ -62,9 +62,38 @@ The member, or only a volunteer?
 
 Recommended: Members, it is less work.
 `;
+// The same question short, as long as many are, and longer than there is room for.
+const MEDIUM = `### Should the tool list show the same columns on a tablet as on a computer?
+
+There is less room on the tablet in the club house. Today people scroll sideways there to see the return date.
+
+- Same columns: people keep scrolling sideways, but nothing is missing.
+- Fewer columns: the return date is always in sight, the place moves to the detail page.
+- Own view: cards instead of a table, which has to be built and kept up to date.
+- file: [New list](assets/D-001/list.png)
+
+Recommended: Fewer columns
+`;
+const VERY_LONG = `### Should the tool list show the same columns and buttons on the tablet in the club house as on a computer, or a view of its own that is made for small screens?
+
+There is less room on the tablet. Today people scroll sideways there to see the return date, and some do not know that they can.
+
+The volunteers asked for this three times.
+
+- The same columns and buttons everywhere: people keep scrolling sideways, but nothing is missing and there is only one table to keep up to date.
+- Fewer columns on the small screens: the return date is always in sight, the place and the condition move to the detail page of the tool.
+- A view of its own only for the tablet: cards instead of a table, which has to be built, tested and kept up to date beside the other one.
+- file: [New list](assets/D-001/list.png)
+
+Recommended: Fewer columns on the small screens
+`;
+const asked = (...questions) => `${HEAD}\n## Open questions\n\n${questions.join('\n')}`;
 const ASSUMED = '## Assumptions\n\n- 2026-03-10, planner: A member can have several loans.\n- 2026-03-11, planner: Tools are **never** sold.\n';
 const LOANS = `${HEAD}\n${ASSUMED}\n## Open questions\n\n${LOOK}\n${WHO}`;
 const LAYOUT = { version: 1, layout: 'grid', widgets: [{ id: 'links', type: 'quick-links', grid: { x: 0, y: 0, w: 4, h: 2 } }] };
+
+// As small as the widget can be made, see `minSize` in overview.js.
+const SMALLEST = { version: 1, layout: 'grid', widgets: [{ id: 'design', type: 'design-stage', grid: { x: 0, y: 0, w: 4, h: 3 } }] };
 
 /** A project with a topic, one with a layout of its own, and one without topics. */
 async function seed(api, projects, name) {
@@ -179,6 +208,52 @@ function helpers(d, s) {
         request.continue().catch(() => {});
       });
     }),
+    /**
+     * The title and every button can be seen whole and pressed, a part that is cut says so, and
+     * a button only saves at once if all that follows is in sight. Resolves to how it is.
+     */
+    inOrder: async () => {
+      const look = () => page.evaluate((selector) => {
+        const card = document.querySelector(selector);
+        const [title, list, text] = ['h3', '.ds-then', '.ds-text'].map(part => card.querySelector(part));
+        const buttons = [...card.querySelectorAll('.ds-actions button')];
+        const whole = (node) => {
+          const { top, bottom, left, right } = node.getBoundingClientRect();
+          for (let at = node.parentElement; at && !at.matches('.ov-cell'); at = at.parentElement) {
+            const box = at.getBoundingClientRect();
+            if (box.top > top + 1 || box.bottom < bottom - 1 || box.left > left + 1 || box.right < right - 1) return false;
+          }
+          return bottom > top;
+        };
+        const wrong = [];
+        if (!whole(title) || title.scrollHeight > title.clientHeight + 1) wrong.push('the title is cut');
+        if (!buttons.length) wrong.push('no buttons');
+        for (const button of buttons) {
+          const { left, top, width, height } = button.getBoundingClientRect();
+          if (!whole(button) || !button.contains(document.elementFromPoint(left + width / 2, top + height / 2))) wrong.push(`“${button.textContent}” is not in sight`);
+        }
+        for (const part of [text, list]) {
+          const more = part.scrollHeight - part.clientHeight - part.scrollTop > 1;
+          if (more !== Boolean(part.nextElementSibling.matches('.ds-below')) || more !== (getComputedStyle(part).maskImage !== 'none')) wrong.push(`${part.className} ${more ? 'does not say' : 'says'} that there is more`);
+        }
+        const seen = [...list.children].every(whole);
+        const names = buttons.map(button => button.firstChild.data);
+        if (!seen && names.some(name => !name.endsWith('…') && !name.startsWith('Keep design'))) wrong.push(`saves unseen: ${names}`);
+        if (seen && names[0] !== 'Answer…' && !names[0].startsWith('Update design') && names[0].endsWith('…')) wrong.push(`asks though all is seen: ${names}`);
+        return { wrong, seen, names, image: Boolean(card.querySelector('.ds-picture')), width: card.offsetWidth };
+      }, STAGE);
+      await page.waitForSelector(THEN, WAIT);
+      let now = await look();
+      for (const until = Date.now() + 5000; now.wrong.length && Date.now() < until;) {
+        await d.frames();
+        now = await look();
+      }
+      assert.equal(now.wrong.join('; '), '', `a card ${now.width} pixels wide: ${now.wrong.join('; ')}`);
+      await d.frames();
+      const later = await look();
+      assert.deepEqual(later, now, 'it stays that way');
+      return now;
+    },
     then: () => page.$$eval(THEN, nodes => nodes.map(node => node.textContent)),
     noDialog: () => page.waitForFunction(selector => !document.querySelector(selector), WAIT, DIALOG),
     /** The next answer that is sent gets this instead: `(request) => …`. */
@@ -196,6 +271,78 @@ function helpers(d, s) {
 
 async function answering(d, at, phone, s, h) {
   const { page } = d;
+  await step(`${at}: answers that change places take no tap at once`, async () => {
+    const KEEP = '### What about the old list?\n\n- Keep it: nothing is lost.\n- Delete it: it cannot be brought back.\n';
+    await h.open(asked(KEEP));
+    await d.has(BUTTON, 'Keep it');
+    await h.steady();
+    s.write(s.name, asked(KEEP.replace(/(- Keep.*\n)(- Delete.*\n)/, '$2$1')));
+    const tapped = page.evaluate(async (selector) => {
+      while (document.querySelector(selector).textContent === 'Keep it') await new Promise(requestAnimationFrame);
+      const button = document.querySelector(selector);
+      button.click();
+      return button.textContent;
+    }, BUTTON);
+    await d.look();
+    assert.equal(await tapped, 'Delete it');
+    await d.frames();
+    assert.deepEqual([h.posts, await page.$(`${STAGE} .ds-trouble`), s.read()], [0, null, s.text]);
+    await h.press('Keep it');
+    await h.is('saved');
+    assert.match(s.read(), /, user\. Keep it: nothing is lost\./);
+  });
+  await step(`${at}: what follows is shown as it is saved`, async () => {
+    await h.open(asked('### Which name?\n\n- Short: one and \\_\\_two\\_\\_.\n- Long: all.\n'));
+    await d.has(BUTTON, 'Short');
+    const [shown] = await h.then();
+    await h.press('Short');
+    await h.is('saved');
+    assert.equal(await d.text(`${STAGE} .ds-saved`), `Your decision in “Loans”: “${shown}”`);
+    assert.equal(shown, 'Short: one and __two__.');
+  });
+  await step(`${at}: a decision that was begun is not lost by “Confirm”`, async () => {
+    await h.open(`${HEAD}\n${ASSUMED}`);
+    await h.press('Decide differently');
+    await page.waitForSelector(FIELD, WAIT);
+    await page.type(FIELD, 'Only one.');
+    await page.keyboard.press('Escape');
+    await h.noDialog();
+    await d.has(`${STAGE} .ds-trouble`, 'You have begun a decision. It is not saved yet.');
+    assert.deepEqual(await h.buttons(), ['Go on with your decision']);
+    await h.press('Go on with your decision');
+    await page.waitForFunction((selector, text) => document.querySelector(selector)?.value === text, WAIT, FIELD, 'Only one.');
+    await d.click(`${DIALOG} button[type="submit"]`, 'Save decision');
+    await h.is('saved');
+    assert.match(s.read(), /Only one\./);
+  });
+  await step(`${at}: the last one that waits is announced without a place`, async () => {
+    await h.open(asked(LOOK, WHO));
+    await d.click(`${STAGE} button.ds-pager`);
+    await d.has(`${STAGE} .ds > [role="status"]`, '2 of 2: Who may extend a loan?');
+    s.write(s.name, asked(LOOK));
+    await d.look();
+    await h.title('Should the list look like this?');
+    assert.deepEqual([await h.place(), await d.text(`${STAGE} .ds > [role="status"]`)], [null, 'Should the list look like this?']);
+  });
+  if (phone) {
+    await step(`${at}: a finger finds the title and the way to more images`, async () => {
+      await h.open(asked(LOOK.replace('\nRecommended', '- file: [On a phone](assets/D-001/phone.png)\n\nRecommended')));
+      await d.has(`${STAGE} .ds-more`, '1 more image');
+      const reached = await page.evaluate((selector) => {
+        const reach = (part) => {
+          const node = document.querySelector(`${selector} ${part}`);
+          node.scrollIntoView({ block: 'center' });
+          const { left, top, width, height } = node.getBoundingClientRect();
+          let high = 0;
+          for (let y = top; y < top + height; y++) if (document.elementFromPoint(left + width / 2, y) === node) high += 1;
+          return high;
+        };
+        return ['.ds-title', '.ds-more', '.ds-actions button'].map(reach);
+      }, STAGE);
+      assert.ok(reached.every(high => high >= 44), String(reached));
+      assert.equal(await page.$(`${STAGE} .ds-below`), null, 'nothing is cut on a phone');
+    });
+  }
   await step(`${at}: a question is there by itself, with its image, its short text and its answers`, async () => {
     await h.open(LOANS);
     await h.title('Should the list look like this?');
@@ -318,6 +465,111 @@ async function answering(d, at, phone, s, h) {
     }
     assert.deepEqual(seen, ['2 of 4: Who may extend a loan?', '3 of 4: A member can have several loans.', '4 of 4: Tools are never sold.', '1 of 4: Should the list look like this?']);
     assert.equal(h.posts, 0);
+  });
+}
+
+/** Every size of the card, down to the smallest one. */
+async function fitting(d, at, s, h) {
+  const { page } = d;
+  // What is beside the page inside OpenClaw takes room from it, whatever the window has.
+  const sizes = [[1400], [1280], [1100], [1024], [800], ...(d.prefix ? [[1400, 250], [1280, 250]] : [])];
+  const overview = s.file(s.name, 'overview.json');
+  const everySize = async (check) => {
+    try {
+      for (const smallest of [false, true]) {
+        if (smallest) await s.ok('PUT', `/projects/${s.name}/overview`, SMALLEST);
+        for (const [width, beside = 0] of sizes) {
+          await page.setViewport({ ...WIDE, width });
+          await h.open();
+          await page.evaluate((left) => { if (left) document.getElementById('page').style.marginLeft = `${left}px`; }, beside);
+          try {
+            await check(await h.inOrder(), { width, beside, smallest });
+          } catch (error) {
+            throw new Error(`${width} pixels${beside ? `, ${beside} of them beside it` : ''}${smallest ? ', smallest widget' : ''}: ${error.message}`, { cause: error });
+          }
+        }
+      }
+    } finally {
+      fs.rmSync(overview, { force: true });
+      await page.setViewport(WIDE);
+    }
+  };
+  for (const [name, question] of [['short', LOOK], ['medium', MEDIUM], ['long', VERY_LONG]]) {
+    await step(`${at} and narrower: a ${name} question with an image has its title and all buttons in sight`, async () => {
+      s.write(s.name, asked(question));
+      const seen = [];
+      await everySize(async ({ seen: all, image }, { smallest }) => {
+        if (!smallest) seen.push(all);
+        // Where there is no room for the image, a link leads to it.
+        if (image) return;
+        await d.click(`${STAGE} .ds-without`, 'Show image');
+        await page.waitForSelector(`${DIALOG} .design-image-large img`, WAIT);
+      });
+      assert.equal(h.posts, 0);
+      if (name === 'short') assert.ok(seen.every(Boolean), 'all that follows is in sight in the usual place');
+    });
+  }
+  await step(`${at} and narrower: so has a deviation with both images`, async () => {
+    await h.deviation(PAIR, [[WIDE_SHOT, LIST]]);
+    await everySize(async ({ names, image }) => {
+      assert.deepEqual(names, ['Update design…', 'Keep design, reopen task']);
+      if (image) return;
+      await h.steady();
+      await d.click(`${STAGE} .ds-without`, 'Compare images');
+      await page.waitForSelector(`${DIALOG} .design-compare`, WAIT);
+    });
+    await s.noTasks();
+  });
+  await step(`${at}: an answer whose consequences are cut goes to the dialog, in its field, and is saved only there`, async () => {
+    await h.open(asked(MEDIUM));
+    assert.equal((await h.inOrder()).seen, false);
+    await h.press('Fewer columns…');
+    await page.waitForFunction((selector, text) => document.querySelector(selector)?.value === text, WAIT, FIELD, 'Fewer columns: the return date is always in sight, the place moves to the detail page.');
+    await page.keyboard.press('Escape');
+    await h.noDialog();
+    assert.deepEqual([h.posts, s.read(), await h.buttons()], [0, s.text, ['Go on with your answer']]);
+    await h.press('Go on with your answer');
+    await page.waitForSelector(FIELD, WAIT);
+    await page.$eval(FIELD, node => { node.focus(); node.setSelectionRange(node.value.length, node.value.length); });
+    await page.keyboard.type(' Mine.');
+    await d.click(`${DIALOG} button[type="submit"]`, 'Save answer');
+    await h.is('saved');
+    assert.match(s.read(), /, user\. Fewer columns: the return date [^\n]+ detail page\. Mine\./);
+    assert.equal(h.posts, 1);
+  });
+  await step(`${at}: once they were scrolled to their end one tap saves, until they or the question are others`, async () => {
+    const direct = wanted => page.waitForFunction((selector, name) => document.querySelector(selector)?.firstChild.data === name, WAIT, BUTTON, wanted);
+    const toEnd = async () => {
+      await direct('Same columns…');
+      for (let i = 0; i < 9 && await page.$(`${STAGE} .ds-then + .ds-below`); i++) {
+        await page.evaluate(selector => document.querySelector(selector).click(), `${STAGE} .ds-then + .ds-below button`);
+        await d.frames();
+      }
+      await direct('Same columns');
+    };
+    await h.open(asked(MEDIUM, MEDIUM.replace('the tool list', 'the member list')));
+    await toEnd();
+    await page.$eval(`${STAGE} .ds-then`, (node) => { node.scrollTop = 0; });
+    await d.frames();
+    await direct('Same columns');
+    // Another question with the very same answers.
+    await d.click(`${STAGE} button.ds-pager`);
+    await h.title('Should the member list show the same columns on a tablet as on a computer?');
+    await direct('Same columns…');
+    assert.equal(await page.$eval(`${STAGE} .ds-then`, node => node.scrollTop), 0);
+    await toEnd();
+    s.write(s.name, s.text.replaceAll('kept up to date', 'looked after'));
+    await d.look();
+    await d.has(THEN, 'looked after');
+    await direct('Same columns…');
+    // With the keyboard.
+    await page.focus(`${STAGE} .ds-then`);
+    await page.keyboard.press('End');
+    await direct('Same columns');
+    await h.press('Own view');
+    await h.is('saved');
+    assert.deepEqual([await page.$(DIALOG), h.posts], [null, 1]);
+    assert.match(s.read(), /, user\. Own view: cards instead of a table, which has to be built and looked after\./);
   });
 }
 
@@ -786,6 +1038,7 @@ async function main() {
             await page.bringToFront();
             const at = `${view}, ${phone ? 390 : 1400} pixels`;
             await answering(d, at, phone, s, h);
+            if (!phone) await fitting(d, at, s, h);
             await failing(d, at, s, h);
             await comparing(d, at, phone, s, h);
             await others(d, at, s, h);
