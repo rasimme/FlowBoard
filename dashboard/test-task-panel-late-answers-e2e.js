@@ -190,6 +190,49 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     await page.waitForFunction(() => !Object.keys(sessionStorage).some(key => key.startsWith('flowboard:task-text:')), WAIT);
     await same(id);
   });
+  // The dashboard looks for changes and takes over what it finds.
+  const look = async () => {
+    silent = false;
+    await d.look();
+    silent = true;
+  };
+  const edits = {
+    title: { selector: `${PANEL} textarea[aria-label="Title"]`, open: () => d.click(`${PANEL} h2`), save: () => page.keyboard.press('Enter'), cancel: () => page.keyboard.press('Escape') },
+    description: { selector: FIELD, open: () => d.click(TEXT), save: () => d.click(`${PANEL} button`, 'Save'), cancel: () => d.click(`${PANEL} button`, 'Cancel') },
+  };
+  const opened = async (field) => {
+    await edits[field].open();
+    await page.waitForFunction(target => document.activeElement?.matches(target), WAIT, edits[field].selector);
+    return page.$eval(edits[field].selector, node => node.value);
+  };
+  const noDraft = () => page.waitForFunction(() => !Object.keys(sessionStorage).some(key => key.startsWith('flowboard:task-text:')), WAIT);
+  await step(`${view}: edited again while it is saved, after a look that found the older text: it goes on from the newer one`, async () => {
+    for (const field of ['title', 'description']) for (const given of [false, true]) {
+      const id = await start();
+      const old = (await read(id))[field];
+      const held = d.holdChange(project, id);
+      await change[field]('First.');
+      const request = await held;
+      await api('POST', `/projects/${project}/tasks`, { title: 'Another', status: 'open' });
+      await look();
+      await page.waitForFunction((wanted, name, text) => window.appState.tasks.find(task => task.id === wanted)[name] === text, WAIT, id, field, old);
+      if (given) { // opened and given up, that changes nothing about the save
+        await opened(field);
+        await edits[field].cancel();
+        await look();
+      }
+      assert.equal(await opened(field), 'First.', field);
+      await page.$eval(edits[field].selector, node => node.setSelectionRange(0, 0));
+      await page.keyboard.type('More. ');
+      await (await done(request))();
+      await d.frames();
+      assert.equal(await page.$(`${PANEL} [role="alert"]`), null);
+      await edits[field].save();
+      await saved(id, field, 'More. First.');
+      await noDraft();
+      await same(id);
+    }
+  });
   await step(`${view}: a second change that is refused leaves the first one, whole`, async () => {
     const id = await start();
     let held = d.holdChange(project, id);

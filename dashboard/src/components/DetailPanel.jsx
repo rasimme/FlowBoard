@@ -202,7 +202,7 @@ function useEditedText(field) {
   return { field, edit, at, show };
 }
 
-const textSaves = new Map(); // "field project/id" -> the save under way
+const textSaves = new Map(); // "field project/id" -> the last save under way: { ended, text, base }
 
 // --- Main Component ---
 
@@ -953,6 +953,8 @@ export default function DetailPanel() {
   }
 
   // --- Title and description, edited in place ---
+  const saveKey = editor => `${editor.field} ${project}/${taskId}`;
+  const savingOf = editor => textSaves.get(saveKey(editor)) || null;
   function type(editor, text) {
     const next = { ...editor.at.current, text };
     editor.show(next);
@@ -960,12 +962,14 @@ export default function DetailPanel() {
   }
   function startEditing(editor) {
     if (loading || !task) return;
-    const text = shownText(editor);
+    // T-562: a look for changes can have brought the text from before the save back.
+    const text = savingOf(editor)?.text ?? shownText(editor);
+    if (text !== shownText(editor)) changeTask(withPatch(task, { [editor.field]: text }));
     editor.show({ text, base: text });
   }
   function stopEditing(editor) {
     editor.show(null);
-    keepTaskText(editor.field, project, taskId, null);
+    keepTaskText(editor.field, project, taskId, savingOf(editor)); // that has no answer yet
   }
 
   /** `over`: also if somebody else changed it, over what is shown of that. */
@@ -988,8 +992,8 @@ export default function DetailPanel() {
     editor.show(null);
     changeTask(withPatch(t, patch));
 
-    const key = `${field} ${project}/${t.id}`;
-    const before = textSaves.get(key);
+    const key = saveKey(editor);
+    const before = textSaves.get(key)?.ended;
     const sent = startWrite(project, t.id, [field]);
     const save = (async () => {
       await before; // one after the other, or the older text could arrive last
@@ -1003,8 +1007,8 @@ export default function DetailPanel() {
       return res;
     })();
     const ended = save.then(() => {}, () => {});
-    textSaves.set(key, ended);
-    ended.then(() => { if (textSaves.get(key) === ended) textSaves.delete(key); });
+    textSaves.set(key, { ended, text, base });
+    ended.then(() => { if (textSaves.get(key)?.ended === ended) textSaves.delete(key); });
 
     const name = field === 'title' ? 'Title' : 'Description';
     try {
