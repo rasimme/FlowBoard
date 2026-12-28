@@ -247,7 +247,7 @@ async function earlierVersion() {
     await check('deleted by an earlier version: the status comes from the events, also right after a task was deleted by itself', async () => {
       const answer = await restore();
       assert.equal(answer.restoredTaskCount, 13);
-      assert.match(answer.warnings.join(), /13 tasks .* 5 stay archived/);
+      assert.match(answer.warnings.join(), /^5 tasks stay archived/);
       const after = await state();
       assert.deepEqual([after[ids.released].status, after[ids.gone].status], ['archived', 'archived']);
       assert.deepEqual(settled(without(after, ids.released, ids.gone), ids), settled(without(before, ids.released), ids));

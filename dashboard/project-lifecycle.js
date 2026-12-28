@@ -544,7 +544,7 @@ function restoreProject(name, { hzlService, fbMeta, projectsDir }) {
     throw Object.assign(new Error(`The tasks were not restored, and the project is still deleted. Restore it again. (${e.message})`), { code: 'TASKS_NOT_RESTORED' });
   }
   if (tasks.legacy && tasks.left > 0) {
-    warnings.push(`deleted by an earlier version: ${tasks.restored} tasks have the status their history says, ${tasks.left} stay archived because they were archived before or it is not certain`);
+    warnings.push(`${tasks.left} tasks stay archived: they were archived or deleted before the project, or, if FlowBoard 5.4.3 or earlier deleted it, their history does not tell for certain`);
   }
 
   // 3. Remove the tombstone so the project is listed again.
