@@ -86,9 +86,14 @@ failed and outdated answers behave the same in both places.
 - **Read before it is saved.** What follows from the recommended answer stands
   right above the buttons, for a deviation that of **Update design**. The rest is
   folded. `useScrolls` measures for each answer which parts of its words were in
-  sight, `thenSeen` says whether that was all of them, `tapOf` and `acceptOf`
+  sight, `thenSeen` says whether that was all of them. `aboutSeen` says the same of
+  the text above: of the question, or of the report and the note on the screenshot.
+  Only parts marked with `data-asked` count there, so a new line beside them asks for
+  nothing; whoever scrolls to their end has read them. `tapOf` and `acceptOf` say
   whether a tap on this answer saves or opens the dialog. Without a measure it
-  opens the dialog. The answer that is put in its field then is no draft until
+  opens the dialog. A layout that was only tried, or measured at an old scroll
+  position, counts for nothing; what was read on screen stays read when the size
+  changes. The answer that is put in its field then is no draft until
   somebody changes or sends it: `Stage` drops it when the dialog goes.
 - **Three rows, whatever is shown.** The height never follows the content, so
   nothing below moves when somebody pages. The width of the image does: `shapeOf`
@@ -101,7 +106,8 @@ failed and outdated answers behave the same in both places.
 - **The buttons are always in the card.** `useRoom` in `DesignStage.jsx` measures
   that and takes away step by step: space around the words, what the image has
   beyond half of the card, the image, the buttons of the single answers, which
-  become one. At last the title scrolls.
+  become one. In a card under 400 pixels the image also goes for the text of a
+  question that is cut. At last the title scrolls.
 - **Seen is seen.** `StageCompare.jsx` puts the design and the screenshot of a
   deviation on top of each other and reports what was on screen to
   `designAnswers.mjs`, as the comparison under **Design** does. `acceptOf`

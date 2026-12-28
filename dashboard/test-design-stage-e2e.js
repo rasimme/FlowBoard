@@ -92,6 +92,10 @@ The volunteers asked for this three times.
 
 Recommended: Fewer columns on the small screens
 `;
+// Longer than any place on a wide window, and than the place of its own that it has on a phone.
+const ENDS = 'All old entries are lost with that.';
+const MUCH = `${'Today people scroll sideways on the tablet in the club house to see the return date, and some do not know that they can. '.repeat(14)}${ENDS}`;
+const UNREAD = `### Should the old list go?\n\n${MUCH}\n\n- Yes: the list gets shorter.\n- No: all stays as it is.\n- file: [New list](assets/D-001/wide.png)\n\nRecommended: Yes\n`;
 const asked = (...questions) => `${HEAD}\n## Open questions\n\n${questions.join('\n')}`;
 const ASSUMED = '## Assumptions\n\n- 2026-03-10, planner: A member can have several loans.\n- 2026-03-11, planner: Tools are **never** sold.\n';
 const LOANS = `${HEAD}\n${ASSUMED}\n## Open questions\n\n${LOOK}\n${WHO}`;
@@ -199,7 +203,7 @@ function helpers(d, s) {
       await page.keyboard.press('Home');
       await h.isAt(0);
       // The card has taken it in once it no longer asks for it.
-      await page.waitForFunction(selector => !document.querySelector(selector).textContent.includes('Drag to compare.'), WAIT, STAGE);
+      await page.waitForFunction(selector => !document.querySelector(`${selector} .is-hint`) && !document.querySelector(selector).textContent.includes('all the way to the left'), WAIT, STAGE);
     },
     at: () => page.$eval(SLIDER, node => Number(node.getAttribute('aria-valuenow'))),
     isAt: value => page.waitForFunction((selector, wanted) => Number(document.querySelector(selector).getAttribute('aria-valuenow')) === wanted, WAIT, SLIDER, value),
@@ -223,10 +227,11 @@ function helpers(d, s) {
     }),
     /**
      * The title and every button can be seen whole and pressed, a part that is cut says so, and
-     * a button only saves at once if all that follows is in sight. Resolves to how it is.
+     * a button only saves at once if the text of the card and all that follows is in sight.
+     * Resolves to how it is; `read` is whether that goes for the text, or says that it was read before.
      */
-    inOrder: async () => {
-      const look = () => page.evaluate((selector) => {
+    inOrder: async ({ read: before = false } = {}) => {
+      const look = () => page.evaluate((selector, wasRead) => {
         const card = document.querySelector(selector);
         const [title, list, text] = ['h3', '.ds-then', '.ds-text'].map(part => card.querySelector(part));
         const buttons = [...card.querySelectorAll('.ds-actions button')];
@@ -250,6 +255,13 @@ function helpers(d, s) {
           const marked = part.classList.contains('is-cut') && getComputedStyle(part).maskImage !== 'none';
           if (more !== Boolean(part.nextElementSibling.matches('.ds-below')) || more !== marked) wrong.push(`${part.className} ${more ? 'does not say' : 'says'} that there is more`);
         }
+        // What a question or a deviation is about, above the line where it begins to fade.
+        const { top, bottom } = text.getBoundingClientRect();
+        const end = text.classList.contains('is-cut') ? bottom - 14 : bottom;
+        const read = wasRead || [...text.querySelectorAll('[data-asked]')].every((part) => {
+          const box = part.getBoundingClientRect();
+          return box.top >= top - 1 && box.bottom <= end + 1 && part.scrollHeight <= part.clientHeight + 1;
+        });
         // Each answer for itself: what is folded or cut was not seen.
         const parts = [...list.children].map(part => !part.hidden && whole(part));
         const seen = parts.every((part, index) => part || list.children[index].hidden);
@@ -258,12 +270,12 @@ function helpers(d, s) {
           parts.forEach((part, index) => {
             const name = names[index];
             if (name.startsWith('Keep design')) return;
-            if (!part && !name.endsWith('…')) wrong.push(`saves unseen: ${name}`);
-            if (part && name.endsWith('…') && !name.startsWith('Update design')) wrong.push(`asks though it was seen: ${name}`);
+            if (!(part && read) && !name.endsWith('…')) wrong.push(`saves unseen: ${name}`);
+            if (part && read && name.endsWith('…') && !name.startsWith('Update design')) wrong.push(`asks though it was seen: ${name}`);
           });
         }
-        return { wrong, seen, names, image: Boolean(card.querySelector('.ds-picture')), width: card.offsetWidth };
-      }, STAGE);
+        return { wrong, seen, read, names, image: Boolean(card.querySelector('.ds-picture')), width: card.offsetWidth };
+      }, STAGE, before);
       await page.waitForSelector(THEN, WAIT);
       // Until two looks in a row are the same: right after a change of the size it still adapts.
       let now = await look();
@@ -277,6 +289,24 @@ function helpers(d, s) {
       assert.equal(now.wrong.join('; '), '', `a card ${now.width} pixels wide: ${now.wrong.join('; ')}`);
       assert.ok(still, `a card ${now.width} pixels wide does not come to rest`);
       return now;
+    },
+    label: () => page.$eval(BUTTON, node => node.firstChild.data),
+    labelIs: text => page.waitForFunction((selector, wanted) => document.querySelector(selector)?.firstChild.data === wanted, WAIT, BUTTON, text)
+      .catch(async () => assert.equal(await h.label(), text)),
+    /** Scrolls through what the card is about, in steps as of a wheel; on a phone it has a place of its own. Resolves to the steps. */
+    readAll: async (step = 100) => {
+      let steps = 0;
+      for (; steps < 200; steps++) {
+        const more = await page.evaluate((selector, by) => {
+          const text = document.querySelector(`${selector} .ds-text`);
+          const node = [text, ...text.children].find(part => getComputedStyle(part).overflowY !== 'visible' && part.scrollTop + part.clientHeight < part.scrollHeight - 1);
+          if (node) node.scrollTop += by;
+          return Boolean(node);
+        }, STAGE, step);
+        await d.frames();
+        if (!more) break;
+      }
+      return steps;
     },
     then: () => page.$$eval(THEN, nodes => nodes.map(node => node.textContent)),
     noDialog: () => page.waitForFunction(selector => !document.querySelector(selector), WAIT, DIALOG),
@@ -295,6 +325,73 @@ function helpers(d, s) {
 
 async function answering(d, at, phone, s, h) {
   const { page } = d;
+  await step(`${at}: one tap answers a question only once its whole text was in sight, else the dialog has the answer`, async () => {
+    const field = text => page.waitForFunction((selector, wanted) => document.querySelector(selector)?.value === wanted, WAIT, FIELD, text);
+    await h.open(asked(UNREAD, LOOK));
+    await h.steady();
+    await h.inSight(SHOWN); // what follows from it is there, only the text is not
+    assert.deepEqual(await h.buttons(), ['Yes… (recommended)', 'No…', 'Other…']);
+    await h.press('Yes…');
+    await field('Yes: the list gets shorter.');
+    await page.keyboard.press('Escape');
+    await h.noDialog();
+    await d.has(BUTTON, 'Yes…');
+    assert.deepEqual([h.posts, s.read()], [0, s.text]);
+    // Half of it is not all of it.
+    await page.evaluate((selector) => {
+      const text = document.querySelector(`${selector} .ds-text`);
+      const node = [text, ...text.children].find(part => getComputedStyle(part).overflowY !== 'visible' && part.scrollHeight > part.clientHeight + 1);
+      node.scrollTop = (node.scrollHeight - node.clientHeight) / 2;
+    }, STAGE);
+    await d.frames();
+    assert.equal(await h.label(), 'Yes…');
+    assert.ok(await h.readAll() > 1);
+    await h.labelIs('Yes');
+    // What follows from the other answer is still folded.
+    assert.deepEqual(await h.buttons(), ['Yes (recommended)', 'No…', 'Other…']);
+    // The next question was not read with it, and neither was this one after another look.
+    await d.click(`${STAGE} button.ds-pager`);
+    await h.title('Should the list look like this?');
+    await h.steady();
+    assert.equal(await h.label(), 'Yes', 'a short one takes one tap at once');
+    await d.click(`${STAGE} button.ds-pager`);
+    await h.title('Should the old list go?');
+    await h.steady();
+    await h.labelIs('Yes…');
+    await h.readAll();
+    await h.labelIs('Yes');
+    // Unfolding takes room from the text, but it was read.
+    await h.unfold();
+    await h.labelIs('Yes');
+    // Another text was not.
+    s.write(s.name, s.text.replaceAll('All old entries', 'All new entries'));
+    await d.look();
+    await d.has(`${STAGE} .ds-about`, 'All new entries');
+    await h.labelIs('Yes…');
+    await h.steady();
+    await h.readAll();
+    await h.labelIs('Yes');
+    await h.press('Yes');
+    await h.is('saved');
+    assert.deepEqual([await page.$(DIALOG), h.posts], [null, 1]);
+    assert.match(s.read(), /, user\. Yes: the list gets shorter\./);
+  });
+  await step(`${at}: a question without a text of its own takes one tap, one whose recommendation is no answer shows that first`, async () => {
+    await h.open(asked('### Tea or coffee?\n\n- Tea: it is cheaper.\n- Coffee: all are awake.\n\nRecommended: Tea\n'));
+    await h.steady();
+    assert.equal(await page.$(`${STAGE} [data-asked]`), null);
+    await h.labelIs('Tea');
+    await h.open(asked(`### Tea or coffee?\n\n- Tea: it is cheaper.\n- Coffee: all are awake.\n\nRecommended: neither, ${MUCH}\n`));
+    await h.unfold();
+    if (phone) await h.labelIs('Tea'); // it is there as a whole
+    else {
+      await h.labelIs('Tea…');
+      await h.readAll();
+      await page.$eval(`${STAGE} .ds-then`, (node) => { node.scrollTop = 1; node.scrollTop = 0; });
+      await h.labelIs('Tea');
+    }
+    assert.equal(h.posts, 0);
+  });
   await step(`${at}: answers that change places take no tap at once`, async () => {
     const KEEP = '### What about the old list?\n\n- Keep it: nothing is lost.\n- Delete it: it cannot be brought back.\n';
     await h.open(asked(KEEP));
@@ -698,6 +795,111 @@ async function fitting(d, at, s, h) {
       if (name === 'short') assert.ok(seen.every(Boolean), 'all that follows is in sight in the usual place');
     });
   }
+  await step(`${at} and narrower: one tap saves exactly if all of the question is in sight, however long it is`, async () => {
+    const sentence = 'Today people scroll sideways there to see the return date. ';
+    const reads = new Set();
+    try {
+      for (const [width, beside = 0] of d.prefix ? [[1400], [1400, 250], [1100, 250]] : [[1400], [1100], [1024]]) {
+        await page.setViewport({ ...WIDE, width });
+        // Which length just fits depends on the font.
+        for (const times of [1, 2, 3, 4, 5, 6, 8, 14]) {
+          await h.open(asked(UNREAD.replace(MUCH, sentence.repeat(times).trim())));
+          await page.evaluate((left) => { if (left) document.getElementById('page').style.marginLeft = `${left}px`; }, beside);
+          const { read } = await h.inOrder().catch((error) => { throw new Error(`${width} pixels, ${beside} of them beside it, ${times} sentences: ${error.message}`, { cause: error }); });
+          reads.add(read);
+        }
+      }
+    } finally {
+      await page.setViewport(WIDE);
+    }
+    assert.equal(reads.size, 2, 'some have room, and some have not');
+    assert.equal(h.posts, 0);
+  });
+  await step(`${at} and narrower: what a button says does not flicker, and what was read stays read in another size`, async () => {
+    const labels = () => page.evaluate(() => window.labels);
+    const through = async (read, ...widths) => {
+      for (const width of widths) {
+        await page.setViewport({ ...WIDE, width });
+        await h.steady();
+        await h.inOrder({ read });
+      }
+    };
+    const { identifier } = await page.evaluateOnNewDocument((selector) => {
+      window.labels = [];
+      const look = () => {
+        const label = document.querySelector(`${selector} .ds-card:not(.is-waiting) .ds-actions button`)?.firstChild.data;
+        if (label && window.labels.at(-1) !== label) window.labels.push(label);
+        requestAnimationFrame(look);
+      };
+      look();
+    }, STAGE);
+    try {
+      await h.open(asked(UNREAD, LOOK));
+      await h.steady();
+      await d.frames();
+      assert.deepEqual(await labels(), ['Yes…'], 'while it loads');
+      await d.click(`${STAGE} button.ds-pager`);
+      await h.title('Should the list look like this?');
+      await h.steady();
+      await d.click(`${STAGE} button.ds-pager`);
+      await h.title('Should the old list go?');
+      await h.steady();
+      assert.deepEqual(await labels(), ['Yes…', 'Yes', 'Yes…'], 'one for each question');
+      await through(false, 1100, 1024, 1400);
+      assert.deepEqual(await labels(), ['Yes…', 'Yes', 'Yes…'], 'in another size');
+      await h.readAll();
+      await h.labelIs('Yes');
+      await through(true, 1100, 1024, 1400);
+      assert.deepEqual(await labels(), ['Yes…', 'Yes', 'Yes…', 'Yes'], 'it was read');
+      // Whoever has read half of it can go on after that as well.
+      await d.click(`${STAGE} button.ds-pager`);
+      await h.title('Should the list look like this?');
+      await d.click(`${STAGE} button.ds-pager`);
+      await h.title('Should the old list go?');
+      await h.steady();
+      await page.$eval(`${STAGE} .ds-text`, (node) => { node.scrollTop = (node.scrollHeight - node.clientHeight) / 2; });
+      await d.frames();
+      await through(false, 1100);
+      assert.equal(await h.label(), 'Yes…');
+      await h.readAll();
+      await h.labelIs('Yes');
+    } finally {
+      await page.removeScriptToEvaluateOnNewDocument(identifier);
+      await page.setViewport(WIDE);
+    }
+    assert.equal(h.posts, 0);
+  });
+  await step(`${at}: what was scrolled before the card could be seen was not read`, async () => {
+    s.write(s.name, asked(UNREAD));
+    await s.ok('GET', `/projects/${s.name}/design`);
+    const waits = [];
+    d.answer = (request, url) => {
+      if (!`${url}${decodeURIComponent(d.prefix ? request.postData() || '' : request.url())}`.includes('wide.png')) return false;
+      waits.push(request);
+      return true;
+    };
+    await d.open({ project: s.name }, { keep: true });
+    await page.waitForSelector(`${STAGE} .ds-card.is-waiting .ds-about`, WAIT);
+    const ended = await page.$eval(`${STAGE} .ds-text`, async (node) => {
+      let end = 0;
+      while (node.closest('.is-waiting')) {
+        node.scrollTop = node.scrollHeight;
+        end = Math.max(end, node.scrollTop);
+        await new Promise(requestAnimationFrame);
+      }
+      return end;
+    });
+    assert.ok(ended > 0, 'it was at its end');
+    d.answer = null;
+    for (const request of waits) request.continue().catch(() => {});
+    await page.waitForSelector(`${STAGE} .ds-picture img`, WAIT);
+    await h.steady();
+    await d.frames();
+    assert.equal(await h.label(), 'Yes…');
+    assert.equal(await page.$eval(`${STAGE} .ds-text`, node => node.scrollTop), 0, 'it begins at its beginning');
+    await h.readAll();
+    await h.labelIs('Yes');
+  });
   await step(`${at} and narrower: so has a deviation with both images`, async () => {
     await h.deviation(PAIR, [[WIDE_SHOT, LIST]]);
     await everySize(async ({ names, image }) => {
@@ -731,7 +933,9 @@ async function fitting(d, at, s, h) {
   });
   await step(`${at}: a tap on an answer whose consequence was not read saves nothing: the dialog has it in its field`, async () => {
     await h.open(asked(MEDIUM));
-    const { names } = await h.inOrder();
+    await h.inOrder();
+    await h.readAll();
+    const { names } = await h.inOrder({ read: true });
     const before = await h.buttons();
     assert.deepEqual(names, ['Same columns…', 'Fewer columns', 'Own view…', 'Other…'], 'only what is recommended was read');
     await h.press('Own view…');
@@ -813,6 +1017,8 @@ async function fitting(d, at, s, h) {
     const LONGER = MEDIUM.replace('but nothing is missing.', 'but nothing is missing. Nobody has to learn anything new for that, and it can still be changed next year, when the club gets other tablets.');
     await h.open(asked(LONGER, LONGER.replace('the tool list', 'the member list')));
     await h.title(TITLE);
+    await h.steady();
+    await h.readAll();
     await are(FOLDED);
     await h.unfold();
     assert.ok(await page.$(`${list} + .ds-below`), 'there is not room for all of it');
@@ -833,6 +1039,8 @@ async function fitting(d, at, s, h) {
     // Another question with the very same answers.
     await d.click(`${STAGE} button.ds-pager`);
     await h.title(TITLE.replace('the tool list', 'the member list'));
+    await h.steady();
+    await h.readAll();
     await are(FOLDED);
     assert.equal(await page.$eval(FOLD, node => node.getAttribute('aria-expanded')), 'false');
     await h.unfold();
@@ -1298,7 +1506,7 @@ async function comparing(d, at, phone, s, h) {
     assert.ok(Math.abs(design.ratio - 1.5) < 0.02 && Math.abs(built.ratio - 3) < 0.04, `not distorted: ${design.ratio}, ${built.ratio}`);
     // Only what somebody has seen is taken with one tap.
     assert.deepEqual(await h.buttons(), ['Update design…', 'Keep design, reopen task']);
-    await d.has(`${STAGE} .ds-notice`, 'Drag to compare. To the left you see all of what was built.');
+    await d.has(`${STAGE} .ds-notice`, 'Drag the handle all the way to the left to see all of what was built.');
     await page.focus(SLIDER);
     await page.keyboard.press('End');
     await h.isAt(100);
@@ -1336,7 +1544,7 @@ async function comparing(d, at, phone, s, h) {
         await page.keyboard.press('End');
         await h.isAt(100);
         await page.setViewport({ ...WIDE, width: 1100 });
-        await d.has(`${STAGE} .ds-notice`, 'Drag to compare. To the left you see all of what was built.');
+        await d.has(`${STAGE} .ds-notice`, 'Drag the handle all the way to the left to see all of what was built.');
         await h.steady();
         assert.equal(await h.at(), 100);
         assert.ok(!(await page.$eval(STAGE, node => node.textContent)).includes('You see only the top'), 'there is room for all of it');
@@ -1383,6 +1591,82 @@ async function comparing(d, at, phone, s, h) {
       await h.noDialog();
     });
     assert.deepEqual(direct, inDialog);
+  });
+  await step(`${at}: a design is updated with one tap only once the report and the note on the image were in sight`, async () => {
+    const report = async (more, note) => {
+      await h.deviation(PAIR, [[WIDE_SHOT, LIST, more]], { note });
+      await h.uncover();
+      await h.steady();
+    };
+    await report({ note: 'The buttons are larger.' }, MUCH);
+    assert.equal(await h.label(), 'Update design…');
+    await h.press('Update design…');
+    await page.waitForSelector(`${DIALOG} .design-compare`, WAIT);
+    await page.keyboard.press('Escape');
+    await h.noDialog();
+    assert.deepEqual([h.posts, s.read()], [0, s.text]);
+    await h.readAll();
+    await h.labelIs('Update design');
+    // The hint goes when the handle was moved. Whoever has read before that has read all the same, and stays there.
+    await h.deviation(PAIR, [[WIDE_SHOT, LIST]], { note: MUCH });
+    await h.slider();
+    await h.steady();
+    await h.readAll();
+    const place = () => page.evaluate(selector => [...document.querySelectorAll(`${selector} .ds-text, ${selector} .ds-about`)].reduce((sum, node) => sum + node.scrollTop, 0), STAGE);
+    assert.ok(await place() > 0);
+    assert.equal(await h.label(), 'Update design…', 'the screenshot was not uncovered');
+    await h.uncover();
+    await h.labelIs('Update design');
+    assert.ok(await place() > 0, 'the text is not at its beginning again');
+    await h.press('Update design');
+    await h.is('saved');
+    assert.deepEqual([await page.$(DIALOG), h.posts], [null, 1]);
+    if (phone) return; // there the text has the room it needs
+    // The note on the image counts as well, below a short report.
+    await report({ note: MUCH }, 'A loan takes 21 days.');
+    assert.equal(await h.label(), 'Update design…');
+    await h.readAll();
+    await h.labelIs('Update design');
+    // What stands beside them does not: here the place ends below the report, whatever the font.
+    await report({}, 'A loan takes 21 days.');
+    const hidden = await page.$eval(`${STAGE} .ds-text`, (node) => {
+      const { top } = node.getBoundingClientRect();
+      node.style.flex = 'none';
+      node.style.height = `${node.querySelector('.ds-about').getBoundingClientRect().bottom - top + 15}px`;
+      const { bottom } = node.getBoundingClientRect();
+      return [...node.querySelectorAll('.ds-notice')].filter(part => part.getBoundingClientRect().bottom > bottom + 1).map(part => part.textContent);
+    });
+    await d.frames();
+    assert.ok(hidden.some(text => text.startsWith('Reported by')), hidden.join(' | '));
+    await h.labelIs('Update design');
+    await s.noTasks();
+  });
+  await step(`${at}: that the images can be compared is said on them, as long as nobody has done it`, async () => {
+    await h.deviation(PAIR, [[WIDE_SHOT, LIST]], { note: MUCH });
+    const HINT = `${STAGE} .is-hint`;
+    const inPicture = async (where) => {
+      await page.waitForSelector(HINT, WAIT);
+      const [hint, picture, large] = await Promise.all([HINT, PICTURE, `${STAGE} .ds-large`].map(h.box));
+      assert.equal(await d.text(HINT), 'Drag to compare');
+      assert.ok(hint.top >= picture.top && hint.bottom <= picture.bottom && hint.left >= picture.left && hint.right <= large.left, `${where}: ${JSON.stringify([hint, picture, large])}`);
+    };
+    try {
+      for (const width of phone ? [390] : [1400, 1100, 1024]) {
+        if (!phone) await page.setViewport({ ...WIDE, width });
+        await h.open();
+        await h.slider();
+        await h.steady();
+        await inPicture(`${width} pixels`);
+      }
+      // It takes no tap from what lies under it.
+      const { left, top, width, height } = await h.box(HINT);
+      assert.ok(await page.evaluate((x, y) => !document.elementFromPoint(x, y).closest('.is-hint'), left + width / 2, top + height / 2));
+      await h.uncover();
+      assert.equal(await page.$(HINT), null);
+    } finally {
+      if (!phone) await page.setViewport(WIDE);
+    }
+    await s.noTasks();
   });
   await step(`${at}: as long as the screenshot is not there, the button leads to the dialog`, async () => {
     await s.noTasks();

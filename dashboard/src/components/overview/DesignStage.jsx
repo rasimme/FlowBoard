@@ -58,6 +58,7 @@ const Other = props => <Button className="ds-button design-outline" variant="sec
 // What has to be read of the text of the card before one tap saves, see aboutSeen.
 const asked = { 'data-asked': '' };
 const isAsked = part => part.hasAttribute('data-asked') && Boolean(part.textContent.trim());
+const toTop = node => [node, ...node.children].forEach((part) => { part.scrollTop = 0; });
 /** The words that make it another text. What else stands there, such as a hint, comes and goes. */
 const wordsOf = (node) => {
   const parts = [...node.children].filter(isAsked);
@@ -69,12 +70,14 @@ const wordsOf = (node) => {
  * measured, then `{ high, full, read, below, above }`: how high its place is, how high all of it,
  * whether somebody scrolled to its end, and whether there is more below, or above. `parts` says the same of
  * each of its entries, for thenSeen and aboutSeen: one that is folded stays as it was. With `past`, what
- * somebody scrolls past counts as well, however large the steps are.
+ * somebody scrolls past counts as well, however large the steps are. While a dialog lies over it (`away`),
+ * nothing is kept for later.
  * `measure('step')` forgets what was read: it was laid out in another way, maybe one nobody saw. What
- * was on screen before stays read. `measure('layout')` forgets that too. It begins anew with
+ * was on screen before stays read. `measure('layout')` forgets that too. Whoever was in the middle of
+ * what has to be read begins at its top then: at its end nothing would say what is missing. It begins anew with
  * another text, and with another `id`.
  */
-function useScrolls(id, past = false) {
+function useScrolls(id, { past = false, away = false } = {}) {
   const [node, ref] = useState(null);
   const [measured, setMeasured] = useState(null);
   const about = useRef(null);
@@ -86,6 +89,7 @@ function useScrolls(id, past = false) {
     if (why === 'step' || why === 'layout') about.current = { ...about.current, read: false, parts: new Map() };
     if (why === 'layout') about.current.kept = new WeakMap();
     const { parts: before, kept } = about.current;
+    const scrolled = why?.type === 'scroll';
     const { clientHeight: high, scrollTop } = node;
     // On a phone nothing is cut, though a place for a finger may be larger than its line.
     const full = getComputedStyle(node).overflowY === 'visible' ? high : node.scrollHeight;
@@ -102,24 +106,30 @@ function useScrolls(id, past = false) {
       const own = part.scrollHeight > part.clientHeight + 1 && getComputedStyle(part).overflowY !== 'visible';
       const all = own ? part.scrollHeight : box.height;
       const at = own ? [part.scrollTop, part.scrollTop + part.clientHeight] : [top - box.top, top + end - box.top];
-      const same = had?.full === all;
-      const [from, to] = past && same && why?.type === 'scroll' ? [Math.min(had.at[0], at[0]), Math.max(had.at[1], at[1])] : at;
+      const same = had?.full === all; // laid out as before
+      const [from, to] = past && same && scrolled ? [Math.min(had.at[0], at[0]), Math.max(had.at[1], at[1])] : at;
       const seen = alsoSeen(same ? had.seen : [], all, from, to);
-      return { asked: isAsked(part), high: own ? part.clientHeight : high, full: all, seen, read: Boolean(had?.read) || kept.get(part) === part.textContent || allSeen(seen, all), at };
+      const read = Boolean(had?.read) || kept.get(part) === part.textContent || allSeen(seen, all);
+      if (read && scrolled && !had?.read) kept.set(part, part.textContent); // nobody scrolls in what was not painted
+      return { asked: isAsked(part), high: own ? part.clientHeight : high, full: all, seen, read, at, lost: past && !same && !read && at[0] > 1 };
     };
     const parts = new Map([...node.children].map(part => [part, look(part)]));
+    if ([...parts.values()].some(part => part?.asked && part.lost)) {
+      toTop(node);
+      return measure('step');
+    }
     about.current.parts = parts;
     clearTimeout(keeping.current);
-    keeping.current = setTimeout(() => parts.forEach((found, part) => { if (found?.read) kept.set(part, part.textContent); }), KEPT_MS);
-    const now = { high, full, read: about.current.read, below, above, parts: [...parts.values()].map(part => part && { ...part, at: undefined }) };
+    if (!away) keeping.current = setTimeout(() => parts.forEach((found, part) => { if (found?.read) kept.set(part, part.textContent); }), KEPT_MS);
+    const now = { high, full, read: about.current.read, below, above, parts: [...parts.values()].map(part => part && { ...part, at: undefined, lost: undefined }) };
     return setMeasured(old => (JSON.stringify(old) === JSON.stringify(now) ? old : now));
-  }, [node, past]);
+  }, [node, past, away]);
   // Before it is painted, so that nobody sees or presses what counts for the text before.
   useLayoutEffect(() => {
     const said = node && `${id} ${wordsOf(node)}`;
     if (said === about.current.said) return;
     about.current = { said, read: false, parts: new Map(), kept: new WeakMap() };
-    if (node) node.scrollTop = 0;
+    if (node) toTop(node);
     measure();
   });
   useEffect(() => {
@@ -149,12 +159,15 @@ const Below = ({ measured, of }) => measured?.below && (
 
 const STEPS = 5;
 const SMALL = 400; // pixels: in such a card the image is not worth words that are cut
+/** Is there less room for the text than for what has to be read of it, wherever it is scrolled to? */
+const isShort = text => [...text.children].some(part => isAsked(part) && part.getBoundingClientRect().bottom + text.scrollTop > text.getBoundingClientRect().bottom + 1);
 /**
  * How much has to give way so that the buttons are in the card: 1 the space around the words, 2 what
  * the image has beyond half of the card, 3 the image, 4 the buttons of the single answers, 5 the
  * title, which gets smaller and then scrolls. `[ref, step]`, the ref is for the part that holds them.
  * It is tried anew in another size, and with another `id`. While that is null nothing is known yet.
- * The first steps, `forThen`, are also taken so that all that follows can be read.
+ * The first steps, `forThen`, are also taken so that all that follows can be read, in a small card
+ * also the text.
  */
 function useRoom(id, forThen) {
   const ref = useRef(null);
@@ -169,7 +182,9 @@ function useRoom(id, forThen) {
     const end = main.getBoundingClientRect().bottom - parseFloat(getComputedStyle(main).paddingBottom);
     const list = main.querySelector('.ds-then');
     // What follows is worth more than the space around it, and than a very large or a very small image.
-    const cut = step < forThen && (step < 2 || main.parentElement.offsetWidth < SMALL) && !main.classList.contains('is-open') && list && list.scrollHeight > list.clientHeight + 1;
+    const small = main.parentElement.offsetWidth < SMALL;
+    const cut = step < forThen && !main.classList.contains('is-open')
+      && (((step < 2 || small) && list && list.scrollHeight > list.clientHeight + 1) || (small && isShort(main.querySelector('.ds-text'))));
     if (cut || (step < STEPS && main.lastElementChild.getBoundingClientRect().bottom > end + 1)) setFound({ key, step: step + 1 });
   };
   useLayoutEffect(() => check.current());
@@ -214,9 +229,10 @@ function useShape(key, found, pending = null) {
  * leads there: `without`, `{ words, onClick }`. `then` says what the `actions` do, and stays in
  * sight with them; `thenAt` is its useScrolls, `fold` the button that unfolds the rest of it. `fewer` are the actions where there is no room for all.
  * `pending`, `{ of, there }`, says whether it is known yet if there is an image, see useShape.
- * They are only there while nobody edits the layout. `actions` can be a function of the useScrolls of the text.
+ * They are only there while nobody edits the layout. `state` changes with the actions of the same thing, and
+ * `away` says that a dialog is open. `actions` can be a function of the useScrolls of the text.
  */
-function Card({ project, id = '', tone = 'quiet', kind, of = null, pager = null, title, titleRef, onTitle = null, image = null, onImage = null, imageLabel = '', without = { words: 'Show image', onClick: onImage }, note = null, compare = null, compareShape = null, pending = null, seenBy = null, notices = [], then = null, thenAt = [], fold = null, trouble = null, actions = null, fewer = null, editing, children }) {
+function Card({ project, id = '', state = '', away = false, tone = 'quiet', kind, of = null, pager = null, title, titleRef, onTitle = null, image = null, onImage = null, imageLabel = '', without = { words: 'Show image', onClick: onImage }, note = null, compare = null, compareShape = null, pending = null, seenBy = null, notices = [], then = null, thenAt = [], fold = null, trouble = null, actions = null, fewer = null, editing, children }) {
   const own = useNear();
   const [ref, near] = seenBy || own;
   const shown = useDesignImage(project, { topic: image?.topic, path: image?.path, size: image?.size, replaced: image?.replaced }, near && Boolean(image));
@@ -226,17 +242,18 @@ function Card({ project, id = '', tone = 'quiet', kind, of = null, pager = null,
   const pictured = picture ? `${project} ${image.topic} ${image.path}` : compare && `${project} ${id}`;
   const { shape, ready } = useShape(pictured, picture ? size && shapeOf([size]) : compareShape, pending);
   // What moves in the card takes no tap at once either.
-  const layout = `${about} ${ready} ${shape?.shape}`;
+  const place = `${about} ${ready} ${shape?.shape}`;
+  const layout = `${place} ${state}`;
   const steady = useSteady(layout);
   const [mainRef, step] = useRoom(ready ? layout : null, compare ? 1 : 3);
-  const text = useScrolls(about, true);
+  const text = useScrolls(about, { past: true, away });
   // The observers do not hear of a place that got another size and back before it was painted.
   const laid = useRef(null);
   useLayoutEffect(() => {
-    let why = laid.current?.step === step ? null : 'step';
-    if (laid.current?.layout !== layout) why = 'layout';
+    let why = laid.current?.layout === layout && laid.current.step === step ? null : 'step';
+    if (laid.current?.place !== place) why = 'layout';
     for (const [, , measure] of [text, thenAt]) measure?.(why);
-    laid.current = { layout, step };
+    laid.current = { place, layout, step };
   });
   const bare = step > 2;
   const beside = { className: `ds-picture${shape?.high ? ' is-high' : ''}${step > 1 ? ' is-half' : ''}`, style: shape ? { '--shape': shape.shape } : undefined };
@@ -324,7 +341,7 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
   const id = answerId(project, point);
   const compared = useCompared(project, point, away);
   const thenId = useId();
-  const thenAt = useScrolls(id);
+  const thenAt = useScrolls(id, { away });
   const measuredOf = index => thenAt[1]?.parts[index];
   const [unfolded, setUnfolded] = useState(null); // the point for which all that follows is shown
   const all = unfolded === id;
@@ -489,7 +506,9 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
   return (
     <Card
       {...card}
-      id={`${id} ${elsewhere}`}
+      id={id}
+      state={elsewhere}
+      away={away}
       project={project}
       editing={editing}
       tone="waits"
