@@ -2376,18 +2376,19 @@ app.get('/api/projects/deleted', (req, res) => {
 });
 
 // POST /api/projects/:name/restore — T-358: reverse a hard-delete (untombstone +
-// move the dir back from .trash/). The tasks reappear from the HZL projection.
+// move the dir back from .trash/ + give the tasks their status back, T-555).
 app.post('/api/projects/:name/restore', (req, res) => {
   const lifecycle = require('./project-lifecycle.js');
   try {
-    const result = lifecycle.restoreProject(req.params.name, { fbMeta, projectsDir: PROJECTS_DIR });
-    const response = { ok: true, restoredFrom: result.restoredFrom };
+    const result = lifecycle.restoreProject(req.params.name, { hzlService, fbMeta, projectsDir: PROJECTS_DIR });
+    const response = { ok: true, restoredFrom: result.restoredFrom, restoredTaskCount: result.restoredTaskCount };
     if (result.warnings && result.warnings.length > 0) response.warnings = result.warnings;
     audit({ action: 'project.restore', project: req.params.name, target: req.params.name }, req);
     return res.json(response);
   } catch (e) {
     if (e.code === 'NOT_FOUND') return res.status(404).json({ error: e.message });
     console.error('[projects] restoreProject failed:', e.message);
+    if (e.code === 'TASKS_NOT_RESTORED') return res.status(503).json({ error: e.message, code: e.code });
     return res.status(500).json({ error: 'Internal server error' });
   }
 });

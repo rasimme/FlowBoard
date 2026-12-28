@@ -419,12 +419,12 @@ function updateProject(name, input, { hzlService, fbMeta }) {
 /**
  * Hard-delete a project.
  *
- * Three-step sequence, best-effort with warnings (caller still sees ok=true):
- *   1. Archive every active top-level task in the project (cascade 'all')
- *   2. Move projects/<name>/ into projects/.trash/<name>-<ts>/
- *   3. Tombstone the metadata row so listProjects hides the name forever
- *
- * Step 3 is the only one that must succeed; otherwise we throw METADATA_ERROR.
+ * The tombstone comes first and must succeed, otherwise METADATA_ERROR is thrown and
+ * nothing has changed. From then on the project is deleted and can be restored, wherever
+ * the rest stops (T-555):
+ *   1. Tombstone the metadata row, so that listProjects hides the name
+ *   2. Archive its tasks, all or none, each with the status it had
+ *   3. Move projects/<name>/ into projects/.trash/<name>-<ts>/
  *
  * @throws Error with .code in 'NOT_FOUND' | 'METADATA_ERROR'
  */
@@ -448,26 +448,24 @@ function deleteProject(name, { hzlService, fbMeta, projectsDir }) {
     throw Object.assign(new Error(`Project "${name}" not found`), { code: 'NOT_FOUND' });
   }
 
+  // 1. Tombstone in flowboard metadata — must succeed
+  try {
+    fbMeta.deleteProjectMeta(name);
+  } catch (e) {
+    throw Object.assign(
+      new Error(`Metadata tombstone failed: ${e.message}`),
+      { code: 'METADATA_ERROR' }
+    );
+  }
+
   const warnings = [];
   let archivedTaskCount = 0;
 
-  // 1. Archive top-level tasks (children cascade via mode='all')
-  let tasks = [];
-  try { tasks = hzlService.listTasks(name, { includeArchived: false }) || []; }
-  catch (e) { warnings.push(`listTasks: ${e.message}`); }
+  // 2. Archive the tasks
+  try { archivedTaskCount = hzlService.archiveProjectTasks(name); }
+  catch (e) { warnings.push(`archive tasks: ${e.message}`); }
 
-  for (const t of tasks) {
-    if (t.parentId) continue;
-    const mode = t.subtaskIds && t.subtaskIds.length > 0 ? 'all' : undefined;
-    try {
-      hzlService.deleteTask(name, t.id, mode);
-      archivedTaskCount++;
-    } catch (e) {
-      warnings.push(`archive ${t.id}: ${e.message}`);
-    }
-  }
-
-  // 2. Move project dir into .trash (reversible by hand)
+  // 3. Move project dir into .trash (reversible by hand)
   const projectDir = path.join(projectsDir, name);
   if (fs.existsSync(projectDir)) {
     const trashRoot = path.join(projectsDir, '.trash');
@@ -484,28 +482,30 @@ function deleteProject(name, { hzlService, fbMeta, projectsDir }) {
     }
   }
 
-  // 3. Tombstone in flowboard metadata — must succeed
-  try {
-    fbMeta.deleteProjectMeta(name);
-  } catch (e) {
-    throw Object.assign(
-      new Error(`Metadata tombstone failed: ${e.message}`),
-      { code: 'METADATA_ERROR' }
-    );
-  }
-
   return { ok: true, archivedTaskCount, warnings };
 }
 
+/** When a task of the project was last deleted by itself, as the audit log says, or null. */
+function lastTaskDeletion(name, projectsDir) {
+  let lines = [];
+  try { lines = fs.readFileSync(path.join(projectsDir, '.audit', 'destructive.log'), 'utf8').split('\n'); } catch { /* no log */ }
+  for (const line of lines.reverse()) {
+    let entry = null;
+    try { entry = JSON.parse(line); } catch { continue; }
+    if (entry?.project === name && String(entry.action).startsWith('task.hard-delete') && typeof entry.ts === 'string') return entry.ts;
+  }
+  return null;
+}
+
 /**
- * T-358: Reverse a hard-delete. HZL keeps the projection (projects +
- * tasks_current) after delete, so restoring is: (1) move the project dir back
- * from .trash/<name>-<ts> (newest) to projects/<name>, and (2) remove the
- * metadata tombstone so listProjects() surfaces it again. The tasks reappear
- * from the projection in whatever state they were left (the delete archived the
- * top-level ones). Throws NOT_FOUND if the project is not tombstoned.
+ * T-358: Reverse a hard-delete: move the project dir back from .trash/<name>-<ts>
+ * (newest), give the tasks the status they had (T-555), and remove the metadata
+ * tombstone last, so that listProjects() surfaces the project again. If it stops
+ * before that, the project is still deleted, and restoring it again does the rest.
+ *
+ * @throws Error with .code in 'NOT_FOUND' (not tombstoned) | 'TASKS_NOT_RESTORED'
  */
-function restoreProject(name, { fbMeta, projectsDir }) {
+function restoreProject(name, { hzlService, fbMeta, projectsDir }) {
   if (typeof fbMeta.isProjectDeleted === 'function' && !fbMeta.isProjectDeleted(name)) {
     throw Object.assign(new Error(`Project "${name}" is not deleted`), { code: 'NOT_FOUND' });
   }
@@ -535,11 +535,23 @@ function restoreProject(name, { fbMeta, projectsDir }) {
     }
   }
 
-  // 2. Remove the tombstone so the project is listed again.
+  // 2. The tasks. For a project that an earlier version deleted, from their events.
+  let tasks;
+  try {
+    const deletedAt = fbMeta.listDeletedProjects().find(row => row.name === name)?.deleted_at ?? null;
+    tasks = hzlService.restoreProjectTasks(name, { deletedAt, notBefore: lastTaskDeletion(name, projectsDir) });
+  } catch (e) {
+    throw Object.assign(new Error(`The tasks were not restored, and the project is still deleted. Restore it again. (${e.message})`), { code: 'TASKS_NOT_RESTORED' });
+  }
+  if (tasks.legacy && tasks.left > 0) {
+    warnings.push(`deleted by an earlier version: ${tasks.restored} tasks have the status their history says, ${tasks.left} stay archived because they were archived before or it is not certain`);
+  }
+
+  // 3. Remove the tombstone so the project is listed again.
   const removed = fbMeta.restoreProjectMeta(name);
   if (!removed) warnings.push('no tombstone row was present');
 
-  return { ok: true, restoredFrom, warnings };
+  return { ok: true, restoredFrom, restoredTaskCount: tasks.restored, warnings };
 }
 
 /**

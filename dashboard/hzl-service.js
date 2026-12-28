@@ -24,6 +24,7 @@ const { stuckIndicatorMateriallyEqual } = require('./hzl-compaction.js');
 const { stageSpecTransfer, syncDirectory, writeNewFileSynced } = require('./spec-links.js');
 const { keepStatementsUsable, lockBeforeWrites } = require('./sqlite-write.js');
 const designReferences = require('./design-references.js');
+const { inOneStep } = require('./design-assignment.js');
 
 // =============================================================================
 // T-248: Stuck-Task Notification Contract
@@ -668,9 +669,9 @@ function _indexReference({ task_id: ulid, project, metadata }) {
  * the full old and new value, so an unconditional append turned periodic
  * sweeps and the boot-time work-state backfill into gigabytes of identical
  * events. A key set to `undefined` in the patch is removed (see
- * `_deepMergeJson`).
+ * `_deepMergeJson`). `enteredStatusAt` is for a status that is put back.
  */
-function _updateMetadata(ulid, newMetadata) {
+function _updateMetadata(ulid, newMetadata, { enteredStatusAt } = {}) {
   if (!_eventStore || !_projectionEngine || !_EventType) {
     throw new Error('[hzl-service] Not initialized — call init() first');
   }
@@ -689,7 +690,7 @@ function _updateMetadata(ulid, newMetadata) {
   // existing value (carried in via the caller's `...prev` spread).
   if (mergedMetadata?.flowboard && typeof mergedMetadata.flowboard.status === 'string'
       && mergedMetadata.flowboard.status !== oldMeta?.flowboard?.status) {
-    mergedMetadata.flowboard.enteredStatusAt = new Date().toISOString();
+    mergedMetadata.flowboard.enteredStatusAt = enteredStatusAt === undefined ? new Date().toISOString() : enteredStatusAt;
   }
   // T-543-7: whichever way a task is opened again or gets another topic, its result
   // is not the current one any more. Its note stays in the history. One that did not
@@ -2377,6 +2378,114 @@ function deleteTask(project, flowboardId, mode) {
   _ulidToFb.delete(ulid);
 
   return { ok: true };
+}
+
+const PROJECT_TASKS_WAIT_MS = 5000; // as long as any other write waits for a locked database
+
+/**
+ * T-555: archive all tasks of a project that is deleted, all of them or none. Each notes in
+ * its metadata how it was (`deletedWithProject`), which tells it from a task that was archived
+ * or deleted by itself. Claims stay in the database, archiving does not touch them. Returns
+ * how many top-level tasks it were.
+ */
+function archiveProjectTasks(project) {
+  const tasks = [..._cache].filter(([, task]) => task._project === project && task.status !== 'archived');
+  if (tasks.length === 0) return 0;
+  const stored = _cacheDb.prepare('SELECT status, terminal_at FROM tasks_current WHERE task_id = ?');
+  inOneStep([_eventsDb, _cacheDb], PROJECT_TASKS_WAIT_MS, () => {
+    for (const [, { _ulid: ulid, status, enteredStatusAt }] of tasks) {
+      const [row] = stored.all(ulid);
+      if (!row || row.status === 'archived') continue;
+      const flowboard = _taskService.getTaskById(ulid).metadata?.flowboard || {};
+      _updateMetadata(ulid, { flowboard: {
+        ..._clearStuckStateMetadata(flowboard),
+        status: 'archived',
+        deletedWithProject: { status, hzlStatus: row.status, enteredStatusAt, terminalAt: row.terminal_at },
+      } });
+      _projectionEngine.applyEvent(_eventStore.append({ task_id: ulid, type: _EventType.TaskArchived, data: {} }));
+    }
+  });
+  // As after deleting a task: its id stays taken.
+  for (const [key, { _ulid: ulid }] of tasks) {
+    _cache.delete(key);
+    _ulidToFb.delete(ulid);
+  }
+  return tasks.filter(([, task]) => !task.parentId).length;
+}
+
+// Tasks of a project that an earlier version deleted go within this time of each other.
+const LEGACY_DELETE_GAP_MS = 1000;
+
+/**
+ * How the tasks were before an earlier version deleted their project: it archived them one
+ * after the other right before `deletedAt`, each with an event that says what its status was.
+ * A pause ends the row, and `notBefore` is when a task was last deleted by itself, which looks
+ * the same. What is left out stays archived. Returns ulid -> as in `deletedWithProject`.
+ */
+function _statesBeforeLegacyDelete(ulids, { deletedAt, notBefore }) {
+  const lastArchived = _eventsDb.prepare("SELECT id, timestamp FROM events WHERE task_id = ? AND +type = 'task_archived' AND timestamp <= ? ORDER BY id DESC LIMIT 1");
+  const eventBefore = _eventsDb.prepare("SELECT data FROM events WHERE id = ? AND task_id = ? AND type = 'task_updated'");
+  const lastChange = _eventsDb.prepare("SELECT timestamp, data FROM events WHERE task_id = ? AND +type = 'status_changed' AND id < ? ORDER BY id DESC LIMIT 1");
+  const states = new Map();
+  let next = Date.parse(deletedAt);
+  const archived = ulids.flatMap(ulid => lastArchived.all(ulid, deletedAt).map(event => ({ ulid, ...event }))).sort((a, b) => b.id - a.id);
+  for (const { ulid, id, timestamp } of archived) {
+    const at = Date.parse(timestamp);
+    if (!(next - at <= LEGACY_DELETE_GAP_MS) || (notBefore && timestamp <= notBefore)) break;
+    // Archived by its user, a task has these two events the other way round, or no such event.
+    const said = safeJson(eventBefore.all(id - 1, ulid)[0]?.data);
+    const before = said.old_value?.flowboard;
+    if (said.new_value?.flowboard?.status !== 'archived' || !VALID_STATUSES.has(before?.status) || before.status === 'archived') continue;
+    next = at;
+    const [change] = lastChange.all(ulid, id);
+    const hzlStatus = change ? safeJson(change.data).to : 'backlog';
+    if (!HZL_TO_FB[hzlStatus] || hzlStatus === 'archived') continue;
+    states.set(ulid, { status: before.status, hzlStatus, enteredStatusAt: before.enteredStatusAt, terminalAt: hzlStatus === 'done' ? change.timestamp : null });
+  }
+  return states;
+}
+
+/**
+ * T-555: undo archiveProjectTasks, all of it or nothing. A second call changes nothing.
+ * `deletedAt` and `notBefore`: see above, for a project that an earlier version deleted.
+ * Returns `{ restored, legacy, left }`: how many tasks, whether their status was taken from
+ * the events, and how many are still archived.
+ */
+function restoreProjectTasks(project, { deletedAt = null, notBefore = null } = {}) {
+  const rows = _cacheDb.prepare("SELECT task_id, agent, claimed_at, lease_until, metadata FROM tasks_current WHERE project = ? AND status = 'archived'").all(project);
+  const states = new Map();
+  for (const { task_id: ulid, metadata } of rows) {
+    const state = safeJson(metadata).flowboard?.deletedWithProject;
+    if (state) states.set(ulid, state);
+  }
+  const legacy = states.size === 0 && deletedAt !== null;
+  if (legacy) for (const [ulid, state] of _statesBeforeLegacyDelete(rows.map(row => row.task_id), { deletedAt, notBefore })) states.set(ulid, state);
+  const tasks = rows.filter(row => states.has(row.task_id));
+  // What a change of status sets beside it is put back, too.
+  const asBefore = _cacheDb.prepare('UPDATE tasks_current SET agent = ?, claimed_at = ?, lease_until = ?, terminal_at = ? WHERE task_id = ?');
+  if (tasks.length > 0) inOneStep([_eventsDb, _cacheDb], PROJECT_TASKS_WAIT_MS, () => {
+    for (const { task_id: ulid, agent, claimed_at: claimedAt, lease_until: leaseUntil } of tasks) {
+      const { status, hzlStatus, enteredStatusAt, terminalAt } = states.get(ulid);
+      // hzl-core lets no task leave the archive, and setStatus would announce a finished one.
+      _projectionEngine.applyEvent(_eventStore.append({
+        task_id: ulid,
+        type: _EventType.StatusChanged,
+        data: { from: 'archived', to: hzlStatus, ...(hzlStatus === 'in_progress' && agent ? { agent, ...(leaseUntil ? { lease_until: leaseUntil } : {}) } : {}) },
+      }));
+      _updateMetadata(ulid, { flowboard: { status, deletedWithProject: undefined } }, { enteredStatusAt: enteredStatusAt ?? null });
+      asBefore.run(agent, claimedAt, leaseUntil, terminalAt, ulid);
+    }
+  });
+  // The files of the project are back, too.
+  _loadSpecsIndex(project);
+  for (const { task_id: ulid, metadata } of tasks) {
+    const key = _ulidToFb.get(ulid) || `${project}:${_aliasIds.get(ulid) || safeJson(metadata).flowboard?.id}`;
+    _fbToUlid.set(key, ulid);
+    _ulidToFb.set(ulid, key);
+  }
+  // Twice: a parent lists its subtasks only once they are there.
+  for (const { task_id: ulid } of [...tasks, ...tasks]) _resyncCachedTask(ulid);
+  return { restored: tasks.length, legacy, left: rows.length - tasks.length };
 }
 
 /**
@@ -5900,6 +6009,8 @@ module.exports = {
   resolveStructureReason,
   emptyTrash,
   deleteTask,
+  archiveProjectTasks,
+  restoreProjectTasks,
   getTaskSummary,
   getTaskCounts,
   getProjectStats,
