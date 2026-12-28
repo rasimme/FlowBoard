@@ -55,7 +55,7 @@ const Main = ({ className = '', ...props }) => <Button className={`ds-button is-
 const Other = props => <Button className="ds-button design-outline" variant="secondary" {...props} />;
 
 /**
- * A part of the card that may have to scroll: `[ref, measured]`. `measured` is null until it was
+ * A part of the card that may have to scroll: `[ref, measured, measure]`. `measured` is null until it was
  * measured, then `{ high, full, read, below }`: how high its place is, how high all of it,
  * whether somebody scrolled to its end, and whether there is more below. `parts` says the same of
  * each of its entries, for thenSeen: one that is folded stays as it was. It begins anew with
@@ -107,7 +107,7 @@ function useScrolls(id) {
       node.removeEventListener('scroll', measure);
     };
   }, [node, measure]);
-  return [ref, measured];
+  return [ref, measured, measure];
 }
 const scrolling = ([ref, measured], className) => ({ ref, className: `${className}${measured?.below ? ' is-cut' : ''}`, tabIndex: measured && measured.full > measured.high + 1 ? 0 : undefined });
 
@@ -121,9 +121,10 @@ const STEPS = 5;
  * How much has to give way so that the buttons are in the card: 1 the space around the words, 2 what
  * the image has beyond half of the card, 3 the image, 4 the buttons of the single answers, 5 the
  * title, which gets smaller and then scrolls. `[ref, step]`, the ref is for the part that holds them. It is tried anew in another size, and with
- * another `id`. While it is null nothing is known yet.
+ * another `id`. While it is null nothing is known yet. The first steps, `forThen`, are also taken so
+ * that all that follows can be read.
  */
-function useRoom(id) {
+function useRoom(id, forThen) {
   const ref = useRef(null);
   const [size, setSize] = useState('');
   const key = `${size} ${id}`;
@@ -134,7 +135,10 @@ function useRoom(id) {
     const main = ref.current;
     if (!main || id === null) return; // just gone, or not there yet
     const end = main.getBoundingClientRect().bottom - parseFloat(getComputedStyle(main).paddingBottom);
-    if (step < STEPS && main.lastElementChild.getBoundingClientRect().bottom > end + 1) setFound({ key, step: step + 1 });
+    const list = main.querySelector('.ds-then');
+    // What follows is worth more than the space around it, and than a very large image.
+    const cut = step < forThen && !main.classList.contains('is-open') && list && list.scrollHeight > list.clientHeight + 1;
+    if (cut || (step < STEPS && main.lastElementChild.getBoundingClientRect().bottom > end + 1)) setFound({ key, step: step + 1 });
   };
   useLayoutEffect(() => check.current());
   // Also when a font comes, or an answer is being saved.
@@ -189,8 +193,10 @@ function Card({ project, id = '', tone = 'quiet', kind, of = null, pager = null,
   // What moves in the card takes no tap at once either.
   const layout = `${about} ${ready} ${shape?.shape}`;
   const steady = useSteady(layout);
-  const [mainRef, step] = useRoom(ready ? layout : null);
+  const [mainRef, step] = useRoom(ready ? layout : null, compare ? 1 : 2);
   const text = useScrolls(about);
+  // The observers do not hear of a place that got another size and back before it was painted.
+  useLayoutEffect(() => { for (const [, , measure] of [text, thenAt]) measure?.(); });
   const bare = step > 2;
   const beside = { className: `ds-picture${shape?.high ? ' is-high' : ''}${step > 1 ? ' is-half' : ''}`, style: shape ? { '--shape': shape.shape } : undefined };
   const hold = (event) => {
@@ -347,7 +353,7 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
     );
     // As it is saved: the text of an answer is no Markdown any more.
     if (answers.length) then = answers.map(({ name, text, recommended: best }, index) => <Then key={name} id={`${thenId}-${index}`} name={name} recommended={best} folded={!best && !all}>{text}</Then>);
-    if (answers.some(offered => !offered.recommended)) fold = answers.some(offered => offered.recommended) ? 'The other answers' : 'What follows from each answer';
+    if (answers.some(offered => !offered.recommended)) fold = answers.some(offered => offered.recommended) ? 'The other answers' : 'What each answer means';
     if (answers.length && !elsewhere) fewer = <Main {...waits} onClick={press(onOpen)}>{sent ? 'Saving…' : 'Answer…'}</Main>;
     actions = elsewhere ? goOn : (
       <>
@@ -423,7 +429,7 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
           {reopen && <Then id={`${thenId}-reopen`} name="Keep design" folded={accept && !all}>{working ? 'whoever works on the task gets your reason.' : 'the task goes back to work with your reason.'}</Then>}
         </>
       );
-      if (accept && reopen) fold = 'If you keep the design';
+      if (accept && reopen) fold = 'If you keep it';
       actions = (
         <>
           {accept && <Main {...waits} aria-describedby={`${thenId}-accept`} onClick={press(update.direct ? () => sendAnswer(project, point, 'accept', chosen) : look)}>{sending === 'accept' ? 'Saving…' : update.label}</Main>}

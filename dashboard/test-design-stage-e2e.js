@@ -42,8 +42,13 @@ const FIELD = `${DIALOG} textarea`;
 const PAPER = `${STAGE} .ds-paper`;
 const SLIDER = `${STAGE} [role="slider"]`;
 const THEN = `${STAGE} .ds-then li`;
+const SHOWN = `${THEN}:not([hidden])`;
+const FOLD = `${STAGE} .ds-fold`;
+const PICTURE = `${STAGE} .ds-picture`;
 const LIST = 'assets/D-001/list.png';
 const PHONE_IMAGE = 'assets/D-001/phone.png';
+
+const SHAPES = { wide: { width: 320, height: 200 }, square: { width: 210, height: 200 }, high: { width: 100, height: 210 } };
 
 const HEAD = '# Loans\n\nVolunteers see at any time which tool is out.\n';
 const LOOK = `### Should the list look like this?
@@ -93,8 +98,6 @@ const LOANS = `${HEAD}\n${ASSUMED}\n## Open questions\n\n${LOOK}\n${WHO}`;
 const LAYOUT = { version: 1, layout: 'grid', widgets: [{ id: 'links', type: 'quick-links', grid: { x: 0, y: 0, w: 4, h: 2 } }] };
 
 // As small as the widget can be made, see `minSize` in overview.js.
-/** Three rows: less than it has by itself, so that a text of some length is cut. */
-const LOW = { version: 1, layout: 'grid', widgets: [{ id: 'design', type: 'design-stage', grid: { x: 0, y: 0, w: 8, h: 3 } }] };
 const SMALLEST = { version: 1, layout: 'grid', widgets: [{ id: 'design', type: 'design-stage', grid: { x: 0, y: 0, w: 4, h: 3 } }] };
 
 /** A project with a topic, one with a layout of its own, and one without topics. */
@@ -114,6 +117,7 @@ async function seed(api, projects, name) {
     fs.mkdirSync(s.file(project, 'design', 'assets', 'D-001'), { recursive: true });
     fs.writeFileSync(s.file(project, 'design', 'assets', 'D-001', 'list.png'), png({ width: 300, height: 200 }));
     fs.writeFileSync(s.file(project, 'design', 'assets', 'D-001', 'phone.png'), png({ width: 100, height: 300, color: [40, 160, 90] }));
+    for (const [shape, size] of Object.entries(SHAPES)) fs.writeFileSync(s.file(project, 'design', 'assets', 'D-001', `${shape}.png`), png({ ...size, color: [200, 120, 40] }));
     fs.writeFileSync(s.file(project, 'design', 'D-001-loans.md'), s.text);
   };
   // Tasks whose result deviates. `shots` are `[size, of, more]` of their screenshots.
@@ -149,7 +153,14 @@ function helpers(d, s) {
     count: (request) => { if (isAnswer(request, d.pathOf(request))) h.posts += 1; },
     is: kind => page.waitForFunction((selector, wanted) => document.querySelector(`${selector} .ds`)?.dataset.stage === wanted, WAIT, STAGE, kind),
     /** It takes a tap now. */
-    steady: () => page.waitForSelector(`${STAGE} .ds[data-steady]`, WAIT),
+    steady: () => page.waitForSelector(`${STAGE} .ds[data-steady] .ds-card[data-ready]`, WAIT),
+    /** Shows what follows from the other answers, or folds it again. */
+    unfold: async (open = true) => {
+      await h.steady();
+      await page.click(FOLD);
+      await page.waitForSelector(`${FOLD}[aria-expanded="${open}"]`, WAIT);
+      await d.frames();
+    },
     press: async (text) => {
       await d.has(BUTTON, text);
       await h.steady();
@@ -238,10 +249,18 @@ function helpers(d, s) {
           const more = part.scrollHeight - part.clientHeight - part.scrollTop > 1;
           if (more !== Boolean(part.nextElementSibling.matches('.ds-below')) || more !== (getComputedStyle(part).maskImage !== 'none')) wrong.push(`${part.className} ${more ? 'does not say' : 'says'} that there is more`);
         }
-        const seen = [...list.children].every(whole);
+        // Each answer for itself: what is folded or cut was not seen.
+        const parts = [...list.children].map(part => !part.hidden && whole(part));
+        const seen = parts.every((part, index) => part || list.children[index].hidden);
         const names = buttons.map(button => button.firstChild.data);
-        if (!seen && names.some(name => !name.endsWith('…') && !name.startsWith('Keep design'))) wrong.push(`saves unseen: ${names}`);
-        if (seen && names[0] !== 'Answer…' && !names[0].startsWith('Update design') && names[0].endsWith('…')) wrong.push(`asks though all is seen: ${names}`);
+        if (names[0] !== 'Answer…') {
+          parts.forEach((part, index) => {
+            const name = names[index];
+            if (name.startsWith('Keep design')) return;
+            if (!part && !name.endsWith('…')) wrong.push(`saves unseen: ${name}`);
+            if (part && name.endsWith('…') && !name.startsWith('Update design')) wrong.push(`asks though it was seen: ${name}`);
+          });
+        }
         return { wrong, seen, names, image: Boolean(card.querySelector('.ds-picture')), width: card.offsetWidth };
       }, STAGE);
       await page.waitForSelector(THEN, WAIT);
@@ -278,8 +297,8 @@ async function answering(d, at, phone, s, h) {
   await step(`${at}: answers that change places take no tap at once`, async () => {
     const KEEP = '### What about the old list?\n\n- Keep it: nothing is lost.\n- Delete it: it cannot be brought back.\n';
     await h.open(asked(KEEP));
-    await d.has(BUTTON, 'Keep it');
-    await h.steady();
+    await d.has(BUTTON, 'Keep it…');
+    await h.unfold();
     s.write(s.name, asked(KEEP.replace(/(- Keep.*\n)(- Delete.*\n)/, '$2$1')));
     const tapped = page.evaluate(async (selector) => {
       while (document.querySelector(selector).textContent === 'Keep it') await new Promise(requestAnimationFrame);
@@ -299,6 +318,7 @@ async function answering(d, at, phone, s, h) {
     await h.open(asked('### Which name?\n\n- Short: one and \\_\\_two\\_\\_.\n- Long: all.\n'));
     await d.has(BUTTON, 'Short');
     const [shown] = await h.then();
+    await h.unfold();
     await h.press('Short');
     await h.is('saved');
     assert.equal(await d.text(`${STAGE} .ds-saved`), `Your decision in “Loans”: “${shown}”`);
@@ -332,6 +352,7 @@ async function answering(d, at, phone, s, h) {
     await step(`${at}: a finger finds the title and the way to more images`, async () => {
       await h.open(asked(LOOK.replace('\nRecommended', '- file: [On a phone](assets/D-001/phone.png)\n\nRecommended')));
       await d.has(`${STAGE} .ds-more`, '1 more image');
+      await h.steady();
       const reached = await page.evaluate((selector) => {
         const reach = (part) => {
           const node = document.querySelector(`${selector} ${part}`);
@@ -354,11 +375,12 @@ async function answering(d, at, phone, s, h) {
     assert.equal(await d.text(`${STAGE} .ds-kind`), 'Question · Loans');
     assert.equal(await h.place(), '1 of 4');
     assert.equal((await d.text(`${STAGE} .ds-about`)).trim(), 'One line for each tool. Nothing is built yet.', 'without the answers and the recommendation');
-    assert.deepEqual(await h.buttons(), ['Yes (recommended)', 'Only the rows', 'Other…']);
+    assert.deepEqual(await h.buttons(), ['Yes (recommended)', 'Only the rows…', 'Other…']);
     assert.deepEqual(await page.$$eval(BUTTON, nodes => nodes.map(node => node.classList.contains('is-main'))), [true, false, false]);
     assert.deepEqual(await h.then(), ['Yes (recommended): the list gets shorter.', 'Only the rows: late loans stay as they are.']);
     assert.deepEqual(await page.$$eval(BUTTON, nodes => nodes.slice(0, 2).map(node => document.getElementById(node.getAttribute('aria-describedby')).textContent)), await h.then(), 'heard with the button');
-    await h.inSight(THEN);
+    assert.deepEqual(await page.$$eval(SHOWN, nodes => nodes.map(node => node.className)), ['is-recommended'], 'only what is recommended stands there');
+    await h.inSight(SHOWN);
     if (phone) assert.equal(new Set(await page.$$eval(BUTTON, nodes => nodes.map(node => node.getBoundingClientRect().top))).size, 1, 'all buttons in one line');
     assert.equal(fs.existsSync(s.file(s.name, 'overview.json')), false, 'nothing is saved by that');
     await d.fits(STAGE);
@@ -372,6 +394,7 @@ async function answering(d, at, phone, s, h) {
   });
   await step(`${at}: one tap saves the answer with what follows from it, says so, and goes on only when asked`, async () => {
     await h.open(LOANS);
+    await h.unfold();
     await h.press('Only the rows');
     await h.is('saved');
     assert.equal(await d.text(`${STAGE} .ds-saved`), 'Your decision in “Loans”: “Only the rows: late loans stay as they are.”');
@@ -381,6 +404,42 @@ async function answering(d, at, phone, s, h) {
     await h.title('Who may extend a loan?');
     await h.focusOn('Who may extend a loan?');
     assert.deepEqual([await h.place(), h.posts], ['1 of 3', 1]);
+  });
+  await step(`${at}: what follows from the other answers is unfolded and folded, and the focus stays`, async () => {
+    await h.open(asked(LOOK));
+    await h.steady();
+    assert.deepEqual([await d.text(FOLD), await page.$eval(FOLD, node => node.getAttribute('aria-expanded'))], ['The other answers', 'false']);
+    const shown = () => page.$$eval(SHOWN, nodes => nodes.map(node => node.querySelector('strong').textContent));
+    assert.deepEqual(await shown(), ['Yes']);
+    await page.focus(FOLD);
+    for (const [open, names, label] of [['true', ['Yes', 'Only the rows'], 'Only the rows'], ['false', ['Yes'], 'Only the rows']]) {
+      await page.keyboard.press('Enter');
+      await page.waitForSelector(`${FOLD}[aria-expanded="${open}"]`, WAIT);
+      await d.frames();
+      assert.deepEqual([await shown(), (await h.buttons())[1], await page.evaluate(selector => document.activeElement === document.querySelector(selector), FOLD)], [names, label, true]);
+      if (!phone) await h.inSight(BUTTON);
+    }
+    assert.equal(h.posts, 0);
+    await d.fits(STAGE);
+    // Nothing is recommended: all of them are folded, and none is saved unread.
+    await h.open(asked(LOOK.replace('Recommended: Yes\n', '')));
+    await h.steady();
+    assert.deepEqual([await shown(), await h.buttons(), await d.text(FOLD)], [[], ['Yes…', 'Only the rows…', 'Other…'], 'What each answer means']);
+    await h.press('Yes…');
+    await page.waitForFunction((selector, text) => document.querySelector(selector)?.value === text, WAIT, FIELD, 'Yes: the list gets shorter.');
+    assert.deepEqual([h.posts, s.read()], [0, s.text]);
+  });
+  await step(`${at}: of a deviation only what “Update design” does stands there`, async () => {
+    await h.deviation(PAIR, [[WIDE_SHOT, LIST]]);
+    await h.steady();
+    const shown = () => page.$$eval(SHOWN, nodes => nodes.map(node => node.textContent));
+    assert.deepEqual([await shown(), await d.text(FOLD)], [[TAKES], 'If you keep it']);
+    await h.unfold();
+    assert.deepEqual(await shown(), [TAKES, 'Keep design: the task goes back to work with your reason.']);
+    if (!phone) await h.inSight(BUTTON);
+    await h.unfold(false);
+    assert.deepEqual([await shown(), h.posts], [[TAKES], 0]);
+    await s.noTasks();
   });
   await step(`${at}: a double tap sends once, and a tap that comes late answers nothing else`, async () => {
     await h.open(LOANS.replace(WHO, LOOK.replace('look like this', 'have pages')));
@@ -459,7 +518,6 @@ async function answering(d, at, phone, s, h) {
   });
   await step(`${at}: a long assumption is not confirmed before all of it was in sight`, async () => {
     const words = `${'When somebody leaves the club the loans of that member are looked at one by one, and whoever is on duty calls. '.repeat(6)}Then all data of the member is deleted.`;
-    if (!phone) await s.ok('PUT', `/projects/${s.name}/overview`, LOW);
     await h.open(`${HEAD}\n## Assumptions\n\n- 2026-03-10, planner: ${words}\n`);
     await h.is('assumption');
     await h.steady();
@@ -486,7 +544,6 @@ async function answering(d, at, phone, s, h) {
     await page.waitForFunction((selector) => { if (document.querySelector('.ds')?.dataset.stage === 'assumption') document.querySelector(selector)?.click(); return document.querySelector('.ds')?.dataset.stage === 'saved'; }, { ...WAIT, polling: 100 }, BUTTON);
     assert.equal(h.posts, 1);
     assert.match(s.read(), /Then all data of the member is deleted/);
-    if (!phone) fs.rmSync(s.file(s.name, 'overview.json'));
   });
   await step(`${at}: the pager leads through all that waits, and keeps the focus`, async () => {
     await h.open(LOANS);
@@ -507,13 +564,14 @@ async function answering(d, at, phone, s, h) {
 async function fitting(d, at, s, h) {
   const { page } = d;
   // What is beside the page inside OpenClaw takes room from it, whatever the window has.
-  const sizes = [[1400], [1280], [1100], [1024], [800], ...(d.prefix ? [[1400, 250], [1280, 250]] : [])];
+  const sizes = [[1400], [1280], [1100], [1024], [800], ...(d.prefix ? [[1400, 250], [1280, 250], [1100, 250], [1024, 250], [800, 250]] : [])];
   const overview = s.file(s.name, 'overview.json');
   const everySize = async (check) => {
     try {
       for (const smallest of [false, true]) {
         if (smallest) await s.ok('PUT', `/projects/${s.name}/overview`, SMALLEST);
         for (const [width, beside = 0] of sizes) {
+          if (smallest && beside && width < 1280) continue;
           await page.setViewport({ ...WIDE, width });
           await h.open();
           await page.evaluate((left) => { if (left) document.getElementById('page').style.marginLeft = `${left}px`; }, beside);
@@ -555,12 +613,12 @@ async function fitting(d, at, s, h) {
     });
     await s.noTasks();
   });
-  await step(`${at}: an answer whose consequences are cut goes to the dialog, in its field, and is saved only there`, async () => {
-    await s.ok('PUT', `/projects/${s.name}/overview`, LOW);
+  await step(`${at}: a tap on an answer whose consequence was not read saves nothing: the dialog has it in its field`, async () => {
     await h.open(asked(MEDIUM));
-    assert.equal((await h.inOrder()).seen, false);
-    await h.press('Fewer columns…');
-    await page.waitForFunction((selector, text) => document.querySelector(selector)?.value === text, WAIT, FIELD, 'Fewer columns: the return date is always in sight, the place moves to the detail page.');
+    const { names } = await h.inOrder();
+    assert.deepEqual(names, ['Same columns…', 'Fewer columns', 'Own view…', 'Other…'], 'only what is recommended was read');
+    await h.press('Own view…');
+    await page.waitForFunction((selector, text) => document.querySelector(selector)?.value === text, WAIT, FIELD, 'Own view: cards instead of a table, which has to be built and kept up to date.');
     await page.keyboard.press('Escape');
     await h.noDialog();
     assert.deepEqual([h.posts, s.read(), await h.buttons()], [0, s.text, ['Go on with your answer']]);
@@ -570,43 +628,183 @@ async function fitting(d, at, s, h) {
     await page.keyboard.type(' Mine.');
     await d.click(`${DIALOG} button[type="submit"]`, 'Save answer');
     await h.is('saved');
-    assert.match(s.read(), /, user\. Fewer columns: the return date [^\n]+ detail page\. Mine\./);
+    assert.match(s.read(), /, user\. Own view: cards [^\n]+ up to date\. Mine\./);
     assert.equal(h.posts, 1);
   });
-  await step(`${at}: once they were scrolled to their end one tap saves, until they or the question are others`, async () => {
-    const direct = wanted => page.waitForFunction((selector, name) => document.querySelector(selector)?.firstChild.data === name, WAIT, BUTTON, wanted);
-    const toEnd = async () => {
-      await direct('Same columns…');
-      for (let i = 0; i < 9 && await page.$(`${STAGE} .ds-then + .ds-below`); i++) {
-        await page.evaluate(selector => document.querySelector(selector).click(), `${STAGE} .ds-then + .ds-below button`);
-        await d.frames();
-      }
-      await direct('Same columns');
+  await step(`${at}: each answer is saved with one tap once it was read itself, until it or the question is another`, async () => {
+    const TITLE = 'Should the tool list show the same columns on a tablet as on a computer?';
+    const labels = () => page.$$eval(BUTTON, nodes => nodes.slice(0, 3).map(node => node.firstChild.data).join('|'));
+    const are = wanted => page.waitForFunction((selector, names) => [...document.querySelectorAll(selector)].slice(0, 3).map(node => node.firstChild.data).join('|') === names, WAIT, BUTTON, wanted).catch(async () => assert.equal(await labels(), wanted));
+    const FOLDED = 'Same columns…|Fewer columns|Own view…';
+    const ALL = 'Same columns|Fewer columns|Own view';
+    const list = `${STAGE} .ds-then`;
+    const scroll = async (top) => {
+      await page.$eval(list, (node, to) => { node.scrollTop = to; }, top);
+      await d.frames();
     };
-    await h.open(asked(MEDIUM, MEDIUM.replace('the tool list', 'the member list')));
-    await toEnd();
-    await page.$eval(`${STAGE} .ds-then`, (node) => { node.scrollTop = 0; });
-    await d.frames();
-    await direct('Same columns');
+    /** Past all of it in small steps, as with a wheel. */
+    const past = async () => {
+      await scroll(0);
+      for (let i = 0; i < 40 && await page.$(`${list} + .ds-below`); i++) await scroll(await page.$eval(list, node => node.scrollTop + 10));
+    };
+    const LONGER = MEDIUM.replace('but nothing is missing.', 'but nothing is missing. Nobody has to learn anything new for that, and it can still be changed next year, when the club gets other tablets.');
+    await h.open(asked(LONGER, LONGER.replace('the tool list', 'the member list')));
+    await h.title(TITLE);
+    await are(FOLDED);
+    await h.unfold();
+    assert.ok(await page.$(`${list} + .ds-below`), 'there is not room for all of it');
+    // To the end at once: what lies between was not in sight.
+    await scroll(0);
+    await scroll(9999);
+    assert.ok(!(await labels()).endsWith('…'), 'the last one was read');
+    await past();
+    await are(ALL);
+    await scroll(0);
+    await are(ALL);
+    await h.unfold(false);
+    await are(ALL);
     // Another question with the very same answers.
     await d.click(`${STAGE} button.ds-pager`);
-    await h.title('Should the member list show the same columns on a tablet as on a computer?');
-    await direct('Same columns…');
-    assert.equal(await page.$eval(`${STAGE} .ds-then`, node => node.scrollTop), 0);
-    await toEnd();
+    await h.title(TITLE.replace('the tool list', 'the member list'));
+    await are(FOLDED);
+    assert.equal(await page.$eval(FOLD, node => node.getAttribute('aria-expanded')), 'false');
+    await h.unfold();
+    await past();
+    await are(ALL);
+    await h.unfold(false);
     s.write(s.name, s.text.replaceAll('kept up to date', 'looked after'));
     await d.look();
     await d.has(THEN, 'looked after');
-    await direct('Same columns…');
+    await are(FOLDED);
     // With the keyboard.
-    await page.focus(`${STAGE} .ds-then`);
-    await page.keyboard.press('End');
-    await direct('Same columns');
+    await h.unfold();
+    await scroll(0);
+    await page.focus(list);
+    for (let i = 0; i < 40 && await page.$(`${list} + .ds-below`); i++) {
+      const before = await page.$eval(list, node => node.scrollTop);
+      await page.keyboard.press('ArrowDown');
+      await page.waitForFunction((selector, top) => document.querySelector(selector).scrollTop > top, WAIT, list, before);
+    }
+    await are(ALL);
     await h.press('Own view');
     await h.is('saved');
     assert.deepEqual([await page.$(DIALOG), h.posts], [null, 1]);
     assert.match(s.read(), /, user\. Own view: cards instead of a table, which has to be built and looked after\./);
-    fs.rmSync(s.file(s.name, 'overview.json'));
+  });
+  const named = shape => `### Should it look like this ${shape} one?\n\nOne line for each tool.\n\n- Yes: the list gets shorter.\n- No: late loans stay as they are.\n- file: [New list](assets/D-001/${shape}.png)\n\nRecommended: Yes\n`;
+  const layout = () => page.evaluate((selector) => {
+    const box = (node) => { const { left, top, right, bottom, width, height } = node.getBoundingClientRect(); return { left, top, right, bottom, width, height }; };
+    const card = document.querySelector(`${selector} .ds-card`);
+    const picture = card.querySelector('.ds-picture');
+    const shown = picture?.querySelector('.ds-paper, .ds-image');
+    return { card: box(card), main: box(card.querySelector('.ds-main')), picture: picture && box(picture), shown: shown && box(shown), images: picture ? [...picture.querySelectorAll('img')].map(box) : [] };
+  }, STAGE);
+  for (const kind of ['question', 'comparison']) {
+    await step(`${at} and narrower: the place of the image of a ${kind} follows its shape`, async () => {
+      const found = {};
+      for (const shape of Object.keys(SHAPES)) {
+        if (kind === 'question') s.write(s.name, asked(named(shape)));
+        else await h.deviation(`${HEAD}\n## Screens\n\n### List\n\n- file: [list](assets/D-001/${shape}.png)\n`, [[{ width: SHAPES[shape].width * 2, height: SHAPES[shape].height * 2 }, `assets/D-001/${shape}.png`]]);
+        for (const [width, beside = 0] of sizes) {
+          const where = `${shape}, ${width} pixels${beside ? `, ${beside} of them beside it` : ''}`;
+          await page.setViewport({ ...WIDE, width });
+          await h.open();
+          await page.evaluate((left) => { if (left) document.getElementById('page').style.marginLeft = `${left}px`; }, beside);
+          await h.steady();
+          await h.inOrder().catch((error) => { throw new Error(`${where}: ${error.message}`, { cause: error }); });
+          const { card, main, picture, shown, images } = await layout();
+          if (kind === 'comparison') assert.ok(picture, `${where}: the comparison is there`);
+          if (!picture) { // a small card: there is a link instead
+            assert.ok(card.width < 400, `${where}: no image in a card ${card.width} pixels wide`);
+            continue;
+          }
+          (found[`${width} ${beside}`] ??= {})[shape] = picture.width / card.width;
+          assert.ok(picture.right <= main.left + 1, `${where}: beside the text`);
+          assert.ok(main.width >= Math.min(209, card.width / 2 - 2), `${where}: ${main.width} pixels for the text`);
+          const ratio = SHAPES[shape].width / SHAPES[shape].height;
+          for (const image of images) assert.ok(Math.abs(image.width / image.height - ratio) < 0.04, `${where}: not distorted`);
+          const [{ top, bottom, left, right }] = images;
+          assert.ok(left >= picture.left && right <= picture.right, `${where}: nothing is cut at the sides`);
+          if (shape === 'high') {
+            assert.ok(top - picture.top < 20, `${where}: from the top`);
+            if (kind === 'question') assert.ok(bottom > picture.bottom || picture.height - (bottom - top) < 40, `${where}: down to the end of the card`);
+          } else assert.ok(top >= picture.top && bottom <= picture.bottom && shown.bottom <= picture.bottom, `${where}: all of it can be seen`);
+        }
+      }
+      await page.setViewport(WIDE);
+      for (const [size, { wide, square, high }] of Object.entries(found)) {
+        if (wide && high) assert.ok((wide > high || size.endsWith(' 250')) && wide >= high && (!square || (wide >= square && square >= high)), `${size}: ${wide}, ${square}, ${high}`);
+      }
+      const { wide, square, high } = found['1400 0'];
+      assert.ok(wide > 0.55 && wide <= 0.625 && square > 0.35 && square < 0.5 && high < 0.35, `${wide}, ${square}, ${high}`);
+      if (kind === 'question') {
+        // What is cut off is there with one tap.
+        await h.open(asked(named('high')));
+        await h.steady();
+        await page.click(`${STAGE} .ds-picture-open`);
+        await page.waitForFunction(selector => document.querySelector(`${selector} .design-image-large img`)?.naturalHeight === 210, WAIT, DIALOG);
+      } else await s.noTasks();
+    });
+  }
+  await step(`${at}: paging changes only what is in the card, and in it nothing moves once it is there`, async () => {
+    await h.open(asked(named('wide'), named('high'), WHO, named('square')));
+    await h.steady();
+    // The place of everything on the page, and in each frame that of what is shown in the card.
+    const around = () => page.evaluate(selector => [...document.querySelectorAll('.ov-cell')].map((node) => {
+      const { left, top, width, height } = node.getBoundingClientRect();
+      return [Boolean(node.querySelector(selector)), left, top, width, height].join(' ');
+    }), STAGE);
+    await page.evaluate((selector) => {
+      window.frames = [];
+      const look = () => {
+        const card = document.querySelector(`${selector} .ds-card`);
+        if (card && !card.classList.contains('is-waiting')) {
+          const [title, main] = ['h3', '.ds-main'].map(part => card.querySelector(part).getBoundingClientRect());
+          const said = [card.querySelector('h3').textContent, main.left, main.width, title.top, card.querySelector('.ds-actions')?.getBoundingClientRect().top].join(' | ');
+          if (window.frames.at(-1) !== said) window.frames.push(said);
+        }
+        requestAnimationFrame(look);
+      };
+      look();
+    }, STAGE);
+    const before = await around();
+    assert.ok(before.length > 2);
+    for (const place of ['2 of 4', '3 of 4', '4 of 4', '1 of 4', '2 of 4']) {
+      await d.click(`${STAGE} button.ds-pager`);
+      await page.waitForFunction((selector, wanted) => document.querySelector(selector)?.textContent === wanted, WAIT, `${STAGE} .ds-pager`, place);
+      await h.steady();
+      assert.deepEqual(await around(), before, place);
+    }
+    const seen = await page.evaluate(() => window.frames);
+    assert.equal(seen.length, 6, `one state for each: ${seen.join('\n')}`);
+  });
+  await step(`${at}: if the image takes long the question is there without it, and takes no tap while it moves`, async () => {
+    s.write(s.name, asked(named('high')));
+    await s.ok('GET', `/projects/${s.name}/design`);
+    const waits = [];
+    d.answer = (request, url) => {
+      if (!`${url}${decodeURIComponent(d.prefix ? request.postData() || '' : request.url())}`.includes('high.png')) return false;
+      waits.push(request);
+      return true;
+    };
+    await d.open({ project: s.name }, { keep: true });
+    await h.steady();
+    await d.has(PICTURE, 'Loading image…');
+    const { width } = (await layout()).picture;
+    d.answer = null;
+    h.posts = 0;
+    const tapped = page.evaluate(async (selector, button, from) => {
+      while (document.querySelector(selector).getBoundingClientRect().width === from) await new Promise(requestAnimationFrame);
+      document.querySelector(button).click();
+      return document.querySelector(selector).getBoundingClientRect().width;
+    }, PICTURE, BUTTON, width);
+    for (const request of waits) request.continue().catch(() => {});
+    assert.ok(await tapped < width);
+    await h.steady();
+    assert.deepEqual([h.posts, await page.$(DIALOG), s.read()], [0, null, s.text]);
+    await h.press('Yes');
+    await h.is('saved');
+    assert.equal(h.posts, 1);
   });
 }
 
@@ -720,7 +918,7 @@ async function others(d, at, s, h) {
 const WIDE_SHOT = { width: 600, height: 400 };
 const PAIR = `${HEAD}\n## Screens\n\n### List\n\n- file: [list.png](${LIST})\n`;
 const TWO = `${PAIR}\n### On a phone\n\n- file: [phone.png](${PHONE_IMAGE})\n`;
-const TAKES = 'Update design: what was built becomes a decision of the topic. “List” gets the screenshot as its new image. Earlier versions keep the old one.';
+const TAKES = 'Update design: what was built becomes a decision. “List” gets the screenshot as its new image.';
 
 async function comparing(d, at, phone, s, h) {
   const { page } = d;
@@ -859,7 +1057,8 @@ async function comparing(d, at, phone, s, h) {
     const direct = await send(async () => {
       await h.uncover();
       assert.deepEqual(await h.then(), [TAKES, 'Keep design: the task goes back to work with your reason.']);
-      await h.inSight(THEN);
+      assert.equal(await page.$$eval(SHOWN, nodes => nodes.map(node => node.textContent).join()), TAKES);
+      await h.inSight(SHOWN);
       await h.press('Update design');
       assert.equal(await page.$(DIALOG), null);
     });

@@ -81,13 +81,22 @@ failed and outdated answers behave the same in both places.
 - **One tap, one answer.** After an answer the widget says what was saved
   and waits for **Next**. What has just come to a place, also another text
   of the same question, takes no tap for half a second.
-- **Read before it is saved.** What follows from the buttons stands right above
-  them. `thenSeen` says from its measured size whether all of it was in
-  sight or scrolled to its end, `tapOf` and `acceptOf` whether a tap saves or
-  opens the dialog. Without a measure it opens the dialog.
+- **Read before it is saved.** What follows from the recommended answer stands
+  right above the buttons, for a deviation that of **Update design**. The rest is
+  folded. `useScrolls` measures for each answer which parts of its words were in
+  sight, `thenSeen` says whether that was all of them, `tapOf` and `acceptOf`
+  whether a tap on this answer saves or opens the dialog. Without a measure it
+  opens the dialog.
+- **Three rows, whatever is shown.** The height never follows the content, so
+  nothing below moves when somebody pages. The width of the image does: `shapeOf`
+  gives its shape, of two images that of the higher one, and
+  `styles/design-stage.css` makes the place as wide as that needs, between a
+  third and 62 percent of the card. The card is shown once the shape is known,
+  or after a second without it.
 - **The buttons are always in the card.** `useRoom` in `DesignStage.jsx` measures
-  that: the image gives way first, then the buttons of the single answers,
-  which become one, then the title scrolls.
+  that and takes away step by step: space around the words, what the image has
+  beyond half of the card, the image, the buttons of the single answers, which
+  become one. At last the title scrolls.
 - **Seen is seen.** `StageCompare.jsx` puts the design and the screenshot of a
   deviation on top of each other and reports what was on screen to
   `designAnswers.mjs`, as the comparison under **Design** does. `acceptOf`

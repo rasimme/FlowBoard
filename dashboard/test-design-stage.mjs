@@ -67,7 +67,7 @@ check('what was built is taken with one tap only if its one screenshot was seen 
   assert.deepEqual(accept([shot(1)]), { label: 'Update design', direct: true, then: taken })
   assert.deepEqual(accept([shot(1)], { state: 'loading', whole: null }), { label: 'Update design', direct: false, then: taken }, 'the words do not change once it is there')
   assert.equal(accept([shot(1)], { whole: null }).direct, false)
-  for (const measured of [null, undefined, { high: 60, full: 60, read: false }, { high: 40, full: 60, read: false }]) assert.deepEqual(accept([shot(1)], { measured }), { label: 'Update design…', direct: false, then: taken }, 'what follows was not seen')
+  for (const measured of [null, { high: 60, full: 60, read: false }, { high: 40, full: 60, read: false }]) assert.deepEqual(accept([shot(1)], { measured }), { label: 'Update design…', direct: false, then: taken }, 'what follows was not seen')
   assert.equal(accept([shot(1)], { measured: { high: 40, full: 60, read: true } }).direct, true)
   for (const [shots, seen] of [[[shot(1)], { whole: false }], [[shot(1)], { hints: true }], [[shot(1)], { covered: true }], [[shot(1), shot(2)], {}]]) {
     const { label, direct, then } = accept(shots, seen)

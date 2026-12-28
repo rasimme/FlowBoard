@@ -110,17 +110,18 @@ button.ds-pager:hover { background: var(--bg-hover); }
 
 /* Beside the text the image has the room its shape needs: `--shape` is its width for each pixel of
    height, `--side` and `--top` the space around it. A wide one is there as a whole, a high one is
-   narrower and cut off at the end of the card. The text keeps 210 pixels. */
+   narrower and cut off at the end of the card. The text keeps 210 pixels, or
+   half of a small card. */
 @media (min-width: 721px) {
-  @container widget (min-width: 400px) {
+  @container widget (min-width: 300px) {
     .ds { container: stage / size; }
     .ds-card:not(.has-note) { flex-direction: row; }
-    .ds-card:not(.has-note) > .ds-picture { --side: 8px; --top: 8px; flex: 0 0 clamp(max(33.3cqw, 180px), calc((100cqh - 2 * var(--top)) * var(--shape, 1.4) + 2 * var(--side)), min(62cqw, 100cqw - 210px)); min-height: 0; padding: var(--top) var(--side); }
+    .ds-card:not(.has-note) > .ds-picture { --side: 8px; --top: 8px; flex: 0 0 clamp(max(33.3cqw, min(50cqw, 180px)), calc((100cqh - 2 * var(--top)) * var(--shape, 1.4) + 2 * var(--side)), min(62cqw, max(50cqw, 100cqw - 210px))); min-height: 0; padding: var(--top) var(--side); }
     .ds-card > .ds-picture.is-high { --side: 20px; --top: 14px; padding-bottom: 0; }
     .ds-image, .ds-image.is-tall { width: 100%; margin: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-md); }
     .is-high .ds-image { align-self: flex-start; }
-    .ds-card:not(.has-note) > .ds-picture.is-half { flex-basis: min(50cqw, 100cqw - 210px); }
-    .ds-card > .ds-picture.is-half.is-high { flex-basis: max(33.3cqw, 180px); }
+    .ds-card:not(.has-note) > .ds-picture.is-half { flex-basis: 50cqw; }
+    .ds-card > .ds-picture.is-half.is-high { flex-basis: max(33.3cqw, min(50cqw, 180px)); }
     .ds-compare { --beside: 1; }
     .is-high > .ds-compare { align-items: flex-start; }
     .is-high .ds-tag { bottom: 12px; }
@@ -154,6 +155,10 @@ button.ds-pager:hover { background: var(--bg-hover); }
 @container widget (min-width: 640px) {
   .ds-main.is-tight > h3 { font-size: 18px; }
   .ds-main.is-tight > h3.is-long { font-size: 16px; }
+}
+@container widget (max-width: 359px) {
+  .ds-main.is-tight { padding-inline: 12px 10px; }
+  .ds-main.is-tight > h3 { font-size: 15px; }
 }
 /* What was unfolded takes its room from the text above it, not from the image. */
 .ds-main.is-open > .ds-text:not(:empty) { min-height: 19px; }

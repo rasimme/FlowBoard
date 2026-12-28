@@ -15,6 +15,7 @@ import { shapeOf } from '../../utils/designStage.mjs';
 const NARROWEST = 0.56; // of the place, for images that are higher than wide
 const NEARLY = 0.9; // of the place beside the text, which is as wide as they need: narrower only if that shows all of them
 const LOWEST = 110; // pixels: a flat image leaves room for the names below it
+const LOWEST_BESIDE = 84; // where the image is small, there is less of that
 const STEPS = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5, PageDown: -20, PageUp: 20, Home: -100, End: 100 };
 const UNCOVERED = 10; // percent of what was built that the design may still cover once somebody has looked at it
 const within = value => Math.min(100, Math.max(0, value));
@@ -160,7 +161,7 @@ function Slider({ name, design, built, drawn, onDrawn, onWhole, onUncovered, sti
   const sheet = { name, onDrawn };
   return (
     <div className="ds-compare" ref={frame}>
-      <div className={`ds-paper${ready ? '' : ' is-loading'}${ready && width < space.width ? ' is-narrow' : ''}`} style={{ width, height: ready ? Math.min(space.height, Math.max(LOWEST, width * highest)) : undefined, '--at': `${at}%` }} {...pointer}>
+      <div className={`ds-paper${ready ? '' : ' is-loading'}${ready && width < space.width ? ' is-narrow' : ''}`} style={{ width, height: ready ? Math.min(space.height, Math.max(space.beside ? LOWEST_BESIDE : LOWEST, width * highest)) : undefined, '--at': `${at}%` }} {...pointer}>
         <Sheet side="design" image={design} {...sheet} />
         <Sheet side="built" image={built} {...sheet} />
         <span className="ds-line" aria-hidden="true" />
