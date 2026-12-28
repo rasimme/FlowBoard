@@ -35,6 +35,7 @@
 .ds-tag.is-design { left: 8px; background: var(--text-strong); color: var(--bg); }
 .ds-tag.is-built { right: 8px; background: var(--warn); color: var(--bg); }
 .ds-picture > .ds-tag.is-built { right: auto; left: 8px; }
+.ds-picture > .ds-tag.is-hint { top: 8px; bottom: auto; left: 8px; max-width: calc(100% - 52px); background: var(--card); color: var(--text-strong); }
 .ds-line { position: absolute; inset-block: 0; left: var(--at); width: 2px; margin-left: -1px; background: var(--text-strong); box-shadow: 0 0 0 1px var(--bg); pointer-events: none; }
 .ds-handle { position: absolute; top: 50%; left: clamp(18px, var(--at), calc(100% - 18px)); display: grid; place-content: center; width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 50%; background: var(--text-strong); box-shadow: 0 0 0 1px var(--bg); color: var(--bg); }
 .ds-handle:focus { outline: none; }

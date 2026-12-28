@@ -150,6 +150,7 @@ export function alsoSeen(seen, full, from, to) {
 /** Whether that is all of it, without a gap. */
 export const allSeen = (seen, full) => full > 0 && seen.length === 1 && seen[0][0] <= 1 && seen[0][1] >= full - 1;
 
+const A_ROW = 18; // pixels: the text above the answers may have less room than what follows
 const legible = ({ high, full }, line) => full > 0 && high >= Math.min(line, full);
 /**
  * Has somebody been able to read what follows from this one answer? `measured` is it as it is, or
@@ -158,7 +159,12 @@ const legible = ({ high, full }, line) => full > 0 && high >= Math.min(line, ful
  */
 export const thenSeen = measured => Boolean(measured) && measured.read && legible(measured, A_LINE);
 /** The same for the text of the card, where `read` is whether it was scrolled to its end. */
-export const textSeen = measured => Boolean(measured) && legible(measured, 18) && (measured.read || measured.full <= measured.high + 1);
+export const textSeen = measured => Boolean(measured) && legible(measured, A_ROW) && (measured.read || measured.full <= measured.high + 1);
+/**
+ * Has somebody been able to read what a question or a deviation is about? Only those of the
+ * `parts` of the text count that are `asked`; without one there is nothing to read.
+ */
+export const aboutSeen = measured => Boolean(measured) && measured.parts.every(part => !part?.asked || (part.read && legible(part, A_ROW)));
 
 const HIGH = 0.75; // width for each pixel of height: the end of such an image is cut off beside the text
 /**
@@ -174,11 +180,12 @@ export function shapeOf(sizes) {
 
 /**
  * What the button for an answer does: `{ label, direct, fill }`. `direct`: a tap saves it. That
- * needs what follows from it to be seen; else the tap leads to the dialog, where `fill` says that
+ * needs the text of the question to be seen, `text` is that of aboutSeen, and what follows from
+ * this answer, `then` is that of thenSeen; else the tap leads to the dialog, where `fill` says that
  * the answer is put in the field. What is `written` there already is never replaced.
  */
-export function tapOf({ name }, measured, written = '') {
-  const seen = thenSeen(measured);
+export function tapOf({ name }, { text, then }, written = '') {
+  const seen = aboutSeen(text) && thenSeen(then);
   const fill = !written.trim();
   return { label: seen ? name : `${name}…`, direct: seen && fill, fill };
 }
@@ -202,19 +209,19 @@ export function savedSaid({ topic, topicTitle }, request) {
  * What the button that takes what was built does on the stage: `{ label, direct, then }`.
  * `direct`: it saves with the images `chosen`, as the same button in the dialog would. That
  * needs the only screenshot whole, on screen and uncovered, nothing to be said about it, and
- * what follows to be seen; else the button leads to the dialog. `choice`, `chosen` and `opened`
+ * the report, the note on the screenshot and what follows to be seen; else the button leads to the dialog. `choice`, `chosen` and `opened`
  * are as in imagesOf of designAnswers.mjs. `whole` is whether all of the screenshot can be seen,
  * null as long as that is not known; `covered` whether too much of it still lies under the
- * design; `hints` whether anything is wrong with it; `measured` is that of thenSeen for `then`,
+ * design; `hints` whether anything is wrong with it; `text` is that of aboutSeen, `measured` that of thenSeen for `then`,
  * which is said before the button is pressed, as short as it can be: the "…" says
  * that it leads to the dialog. It is the same whether it was seen or not, so that it stays seen.
  */
-export function acceptOf(point, choice, { chosen, opened = openedImages(point) }, { whole = true, covered = false, hints = false, measured = null } = {}) {
+export function acceptOf(point, choice, { chosen, opened = openedImages(point) }, { whole = true, covered = false, hints = false, text = null, measured = null } = {}) {
   const { button, gets, kept } = imagesSaid(point, choice, opened);
   const count = point.deviation.screenshots?.length || 0;
   const wrong = chosen.some(({ state }) => !['ready', 'loading'].includes(state));
   const look = count > 1 || wrong || hints || covered || whole === false;
-  const seen = thenSeen(measured);
+  const seen = aboutSeen(text) && thenSeen(measured);
   const images = wrong ? 'The screenshot cannot take the place of its image as it is.' : gets || kept || (count > 0 && 'The design keeps its images.');
   return {
     label: look || !seen ? `${button}…` : button,

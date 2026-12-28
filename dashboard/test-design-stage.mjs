@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { chosenImages, openedImages, waitingIn } from './src/utils/designPoints.mjs'
-import { acceptOf, allSeen, alsoSeen, answerText, changeName, designListUrl, inPlain, leftSaid, newsSaid, placeAmong, savedSaid, shapeOf, stageOf, statementOf, tapOf, textSeen, thenSeen } from './src/utils/designStage.mjs'
+import { aboutSeen, acceptOf, allSeen, alsoSeen, answerText, changeName, designListUrl, inPlain, leftSaid, newsSaid, placeAmong, savedSaid, shapeOf, stageOf, statementOf, tapOf, textSeen, thenSeen } from './src/utils/designStage.mjs'
 import { startVisit } from './src/utils/lastVisit.mjs'
 
 process.exitCode = 1 // until the end is reached
@@ -27,6 +27,9 @@ const question = (id, more) => ({ id, text: `${id}?`, details: '', recommended: 
 const news = (at, more = {}) => ({ isNew: false, from: 1, to: 3, at, earlier: false, ...more })
 const prototype = (path, since, more = {}) => ({ path, size: 9, replaced: false, problem: null, title: 'Return dialog', preview: null, since, ...more })
 const ids = ({ items }) => items.map(({ id }) => id)
+// The text above the answers, as useScrolls measures it: read, not read, and none at all.
+const words = (read, more) => ({ asked: true, high: 40, full: 60, read, ...more })
+const [READ, UNREAD, NO_TEXT] = [{ parts: [words(true)] }, { parts: [words(false)] }, { parts: [] }]
 
 check('questions come first, then deviations, then assumptions, whatever their topic; the tab keeps its order', () => {
   const data = {
@@ -61,7 +64,7 @@ check('what was built is taken with one tap only if its one screenshot was seen 
   const accept = (screenshots, { state = 'ready', choice = {}, measured = { high: 60, full: 60, read: true }, ...seen } = {}) => {
     const [point] = waitingIn({ topics: [topic('D-001', { deviations: [{ ...deviation(1, 'D-001'), screenshots }] })] }).needs
     const opened = openedImages(point)
-    return acceptOf(point, choice, { opened, chosen: chosenImages(point, choice, opened).map(image => ({ ...image, state })) }, { measured, ...seen })
+    return acceptOf(point, choice, { opened, chosen: chosenImages(point, choice, opened).map(image => ({ ...image, state })) }, { measured, text: READ, ...seen })
   }
   const taken = 'what was built becomes a decision. “List 1” gets the screenshot as its new image.'
   assert.deepEqual(accept([shot(1)]), { label: 'Update design', direct: true, then: taken })
@@ -69,6 +72,8 @@ check('what was built is taken with one tap only if its one screenshot was seen 
   assert.equal(accept([shot(1)], { whole: null }).direct, false)
   for (const measured of [null, { high: 60, full: 60, read: false }, { high: 40, full: 60, read: false }]) assert.deepEqual(accept([shot(1)], { measured }), { label: 'Update design…', direct: false, then: taken }, 'what follows was not seen')
   assert.equal(accept([shot(1)], { measured: { high: 40, full: 60, read: true } }).direct, true)
+  for (const text of [null, UNREAD, { parts: [words(true), words(false)] }]) assert.deepEqual(accept([shot(1)], { text }), { label: 'Update design…', direct: false, then: taken }, 'the report or the note was not seen')
+  assert.equal(accept([], { text: UNREAD }).direct, false, 'also without a screenshot')
   for (const [shots, seen] of [[[shot(1)], { whole: false }], [[shot(1)], { hints: true }], [[shot(1)], { covered: true }], [[shot(1), shot(2)], {}]]) {
     const { label, direct, then } = accept(shots, seen)
     assert.deepEqual([label, direct, then], ['Update design…', false, shots.length > 1 ? 'what was built becomes a decision. “List 1” and “List 2” get the screenshots as their new images.' : taken], 'what follows is the same')
@@ -82,16 +87,30 @@ check('what was built is taken with one tap only if its one screenshot was seen 
   assert.match(accept([shot(1, { of: null, places: null, usable: false })], { hints: true }).then, /The design keeps its images\.$/)
   assert.deepEqual(accept([]), { label: 'Update design', direct: true, then: 'what was built becomes a decision.' })
 })
-check('one tap saves an answer only once what follows from this one was seen, and never replaces what is written', () => {
+check('one tap saves an answer only once the question and what follows from this one were seen, and never replaces what is written', () => {
   const measures = [[null, false], [undefined, false], [{ high: 0, full: 0, read: false }, false], [{ high: 40, full: 60, read: false }, false], [{ high: 40, full: 60, read: true }, true],
     // It would have room, but is below the end of its place, or folded.
     [{ high: 60, full: 60, read: false }, false], [{ high: 60, full: 60, read: true }, true], [{ high: 6, full: 60, read: true }, false], [{ high: 18, full: 18, read: true }, true]]
-  for (const [measured, seen] of measures) {
-    assert.equal(thenSeen(measured), seen, JSON.stringify(measured))
-    assert.deepEqual(tapOf({ name: 'Yes' }, measured), { label: seen ? 'Yes' : 'Yes…', direct: seen, fill: true })
-    assert.deepEqual(tapOf({ name: 'Yes' }, measured, ' \n'), tapOf({ name: 'Yes' }, measured))
-    assert.deepEqual(tapOf({ name: 'Yes' }, measured, 'Mine.'), { label: seen ? 'Yes' : 'Yes…', direct: false, fill: false })
+  for (const [then, seen] of measures) {
+    assert.equal(thenSeen(then), seen, JSON.stringify(then))
+    for (const [text, read] of [[READ, true], [NO_TEXT, true], [UNREAD, false], [null, false]]) {
+      const direct = seen && read
+      const said = JSON.stringify({ then, text })
+      assert.deepEqual(tapOf({ name: 'Yes' }, { text, then }), { label: direct ? 'Yes' : 'Yes…', direct, fill: true }, said)
+      assert.deepEqual(tapOf({ name: 'Yes' }, { text, then }, ' \n'), tapOf({ name: 'Yes' }, { text, then }), said)
+      assert.deepEqual(tapOf({ name: 'Yes' }, { text, then }, 'Mine.'), { label: direct ? 'Yes' : 'Yes…', direct: false, fill: false }, said)
+    }
   }
+})
+check('of the text of the card only what is asked has to be read, and where there is none nothing is missing', () => {
+  const aside = { asked: false, high: 40, full: 18, read: false }
+  for (const [measured, seen] of [
+    [null, false], [undefined, false], [NO_TEXT, true], [{ parts: [null, aside] }, true],
+    [READ, true], [UNREAD, false], [{ parts: [words(true), aside, null] }, true],
+    [{ parts: [words(true), words(false)] }, false], [{ parts: [words(true), words(true)] }, true],
+    // Laid out nowhere, and in less than a line.
+    [{ parts: [words(false, { high: 0, full: 0 })] }, false], [{ parts: [words(true, { high: 9 })] }, false], [{ parts: [words(true, { high: 19 })] }, true], [{ parts: [words(true, { high: 9, full: 9 })] }, true],
+  ]) assert.equal(aboutSeen(measured), seen, JSON.stringify(measured))
 })
 check('what somebody scrolls past in steps was seen, what is skipped was not', () => {
   const look = (full, ...places) => places.reduce((seen, [from, to]) => alsoSeen(seen, full, from, to), [])

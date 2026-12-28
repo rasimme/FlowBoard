@@ -191,7 +191,7 @@ function Slider({ name, design, built, drawn, onDrawn, onWhole, onUncovered, sti
 /** What of useCompared can be seen, in the place of the image. */
 export function StageCompare({ project, point, compared, editing }) {
   const [large, setLarge] = useState(null); // the side that is shown first
-  const { id, mode, shot, design, built, drawn, onDrawn, setWhole, setUncovered, version } = compared;
+  const { id, mode, shot, design, built, drawn, onDrawn, whole, setWhole, uncovered, setUncovered, version } = compared;
   const name = shot.title || 'Result';
   const sides = [{ label: version ? `Design, version ${version}` : 'Design', path: shot.of, name }, { label: 'Built', path: shot.path, name }];
   const alone = mode === 'pair' ? null : { design, built }[mode];
@@ -202,6 +202,8 @@ export function StageCompare({ project, point, compared, editing }) {
     <>
       {mode === 'loading' && <span className="design-image-note" role="status">Loading image…</span>}
       {mode === 'pair' && <Slider key={`${id} ${shot.path}`} name={name} design={design} built={built} drawn={drawn} onDrawn={onDrawn} onWhole={setWhole} onUncovered={setUncovered} still={editing} />}
+      {/* Here it is in sight also where the text has little room. */}
+      {mode === 'pair' && whole && !uncovered && !editing && <span className="ds-tag is-hint" aria-hidden="true">Drag to compare</span>}
       {alone && (
         <>
           <img src={alone.src} alt={`${name}, ${mode}`} className={`ds-image${drawn[alone.file] > 1 ? ' is-tall' : ''}`} onLoad={({ currentTarget }) => onDrawn(alone, currentTarget)} onError={alone.onDamaged} />

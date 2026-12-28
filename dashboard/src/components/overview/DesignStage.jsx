@@ -30,6 +30,7 @@ import '../../../styles/design-stage.css';
 
 const KINDS = { question: 'Question', deviation: 'Built differently', assumption: 'Agents assumed' };
 const STEADY_MS = 500;
+const KEPT_MS = 100; // what was in sight as long as this was painted
 const UNKNOWN_MS = 1000; // so long the card waits for the shape of its image
 const FADED = 14; // pixels at the end of a part that goes on below, see `is-cut`
 const LONG = 300; // characters: such a text may have to scroll, also with the keyboard
@@ -54,21 +55,37 @@ function useSteady(key) {
 const Main = ({ className = '', ...props }) => <Button className={`ds-button is-main ${className}`} {...props} />;
 const Other = props => <Button className="ds-button design-outline" variant="secondary" {...props} />;
 
+// What has to be read of the text of the card before one tap saves, see aboutSeen.
+const asked = { 'data-asked': '' };
+const isAsked = part => part.hasAttribute('data-asked') && Boolean(part.textContent.trim());
+/** The words that make it another text. What else stands there, such as a hint, comes and goes. */
+const wordsOf = (node) => {
+  const parts = [...node.children].filter(isAsked);
+  return (parts.length ? parts : [node]).map(({ textContent }) => textContent).join('\n');
+};
+
 /**
  * A part of the card that may have to scroll: `[ref, measured, measure]`. `measured` is null until it was
  * measured, then `{ high, full, read, below, above }`: how high its place is, how high all of it,
  * whether somebody scrolled to its end, and whether there is more below, or above. `parts` says the same of
- * each of its entries, for thenSeen: one that is folded stays as it was. `measure(true)` forgets
- * what was read: it was laid out in another way, maybe one nobody saw. It begins anew with
+ * each of its entries, for thenSeen and aboutSeen: one that is folded stays as it was. With `past`, what
+ * somebody scrolls past counts as well, however large the steps are.
+ * `measure('step')` forgets what was read: it was laid out in another way, maybe one nobody saw. What
+ * was on screen before stays read. `measure('layout')` forgets that too. It begins anew with
  * another text, and with another `id`.
  */
-function useScrolls(id) {
+function useScrolls(id, past = false) {
   const [node, ref] = useState(null);
   const [measured, setMeasured] = useState(null);
-  const about = useRef({ said: null, read: false, parts: [] });
-  const measure = useCallback((anew = false) => {
+  const about = useRef(null);
+  about.current ??= { said: null, read: false, parts: new Map(), kept: new WeakMap() };
+  const keeping = useRef(null);
+  useEffect(() => () => clearTimeout(keeping.current), []);
+  const measure = useCallback((why) => {
     if (!node) return setMeasured(null);
-    if (anew === true) about.current = { ...about.current, read: false, parts: [] };
+    if (why === 'step' || why === 'layout') about.current = { ...about.current, read: false, parts: new Map() };
+    if (why === 'layout') about.current.kept = new WeakMap();
+    const { parts: before, kept } = about.current;
     const { clientHeight: high, scrollTop } = node;
     // On a phone nothing is cut, though a place for a finger may be larger than its line.
     const full = getComputedStyle(node).overflowY === 'visible' ? high : node.scrollHeight;
@@ -77,21 +94,31 @@ function useScrolls(id) {
     if (scrollTop > 0 && !below) about.current.read = true;
     const { top } = node.getBoundingClientRect();
     const end = below ? high - FADED : high;
-    about.current.parts = [...node.children].map((part, index) => {
-      const before = about.current.parts[index];
+    const look = (part) => {
+      const had = before.get(part);
       const box = part.getBoundingClientRect();
-      if (!box.height) return before || null;
-      const seen = alsoSeen(before?.full === box.height ? before.seen : [], box.height, top - box.top, top + end - box.top);
-      return { high, full: box.height, seen, read: Boolean(before?.read) || allSeen(seen, box.height) };
-    });
-    const now = { high, full, read: about.current.read, below, above, parts: about.current.parts };
-    return setMeasured(before => (JSON.stringify(before) === JSON.stringify(now) ? before : now));
-  }, [node]);
+      if (!box.height) return had || (isAsked(part) ? { asked: true, high: 0, full: 0, seen: [], read: false } : null);
+      // A long text on a phone scrolls in a place of its own.
+      const own = part.scrollHeight > part.clientHeight + 1 && getComputedStyle(part).overflowY !== 'visible';
+      const all = own ? part.scrollHeight : box.height;
+      const at = own ? [part.scrollTop, part.scrollTop + part.clientHeight] : [top - box.top, top + end - box.top];
+      const same = had?.full === all;
+      const [from, to] = past && same && why?.type === 'scroll' ? [Math.min(had.at[0], at[0]), Math.max(had.at[1], at[1])] : at;
+      const seen = alsoSeen(same ? had.seen : [], all, from, to);
+      return { asked: isAsked(part), high: own ? part.clientHeight : high, full: all, seen, read: Boolean(had?.read) || kept.get(part) === part.textContent || allSeen(seen, all), at };
+    };
+    const parts = new Map([...node.children].map(part => [part, look(part)]));
+    about.current.parts = parts;
+    clearTimeout(keeping.current);
+    keeping.current = setTimeout(() => parts.forEach((found, part) => { if (found?.read) kept.set(part, part.textContent); }), KEPT_MS);
+    const now = { high, full, read: about.current.read, below, above, parts: [...parts.values()].map(part => part && { ...part, at: undefined }) };
+    return setMeasured(old => (JSON.stringify(old) === JSON.stringify(now) ? old : now));
+  }, [node, past]);
   // Before it is painted, so that nobody sees or presses what counts for the text before.
   useLayoutEffect(() => {
-    const said = node && `${id} ${node.textContent}`;
+    const said = node && `${id} ${wordsOf(node)}`;
     if (said === about.current.said) return;
-    about.current = { said, read: false, parts: [] };
+    about.current = { said, read: false, parts: new Map(), kept: new WeakMap() };
     if (node) node.scrollTop = 0;
     measure();
   });
@@ -103,11 +130,12 @@ function useScrolls(id) {
     const parts = new MutationObserver(observe);
     observe();
     parts.observe(node, { childList: true });
-    node.addEventListener('scroll', measure, { passive: true });
+    const listen = { passive: true, capture: true }; // also to an entry that scrolls itself
+    node.addEventListener('scroll', measure, listen);
     return () => {
       observer.disconnect();
       parts.disconnect();
-      node.removeEventListener('scroll', measure);
+      node.removeEventListener('scroll', measure, listen);
     };
   }, [node, measure]);
   return [ref, measured, measure];
@@ -201,13 +229,14 @@ function Card({ project, id = '', tone = 'quiet', kind, of = null, pager = null,
   const layout = `${about} ${ready} ${shape?.shape}`;
   const steady = useSteady(layout);
   const [mainRef, step] = useRoom(ready ? layout : null, compare ? 1 : 3);
-  const text = useScrolls(about);
+  const text = useScrolls(about, true);
   // The observers do not hear of a place that got another size and back before it was painted.
   const laid = useRef(null);
   useLayoutEffect(() => {
-    const now = `${layout} ${step}`;
-    for (const [, , measure] of [text, thenAt]) measure?.(laid.current !== now);
-    laid.current = now;
+    let why = laid.current?.step === step ? null : 'step';
+    if (laid.current?.layout !== layout) why = 'layout';
+    for (const [, , measure] of [text, thenAt]) measure?.(why);
+    laid.current = { layout, step };
   });
   const bare = step > 2;
   const beside = { className: `ds-picture${shape?.high ? ' is-high' : ''}${step > 1 ? ' is-half' : ''}`, style: shape ? { '--shape': shape.shape } : undefined };
@@ -259,7 +288,7 @@ function Card({ project, id = '', tone = 'quiet', kind, of = null, pager = null,
 }
 
 /** Long texts can be scrolled with the keyboard. */
-const Text = ({ children, length = 0 }) => <div className="ds-about" tabIndex={length > LONG ? 0 : undefined}>{children}</div>;
+const Text = ({ children, length = 0 }) => <div className="ds-about" {...asked} tabIndex={length > LONG ? 0 : undefined}>{children}</div>;
 const Markdown = ({ children }) => <Text length={children.length}><MarkdownPreview content={children} links={false} loadImages={false} showHtml /></Text>;
 
 /** What follows from an answer, to be read before it is chosen. Also `folded` it is heard with its button. */
@@ -338,12 +367,13 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
   // Not `disabled`: that would take the focus away while something is saved.
   const waits = { 'aria-disabled': sending ? true : undefined };
   const press = fn => () => { if (steady && !answerOf(id).sending) fn(); };
-  const answer = (offered, index) => press(() => {
-    const { direct, fill } = tapOf(offered, measuredOf(index), answerOf(id).text);
-    const text = answerText(offered);
-    if (fill) typeAnswer(project, point, text);
+  // `text` is the useScrolls of the text of the card, see `actions` there.
+  const answer = (offered, index, text) => press(() => {
+    const { direct, fill } = tapOf(offered, { text, then: measuredOf(index) }, answerOf(id).text);
+    const words = answerText(offered);
+    if (fill) typeAnswer(project, point, words);
     if (direct) sendAnswer(project, point, 'answer');
-    else onOpen(false, fill ? text : null);
+    else onOpen(false, fill ? words : null);
   });
   const sent = sending && open.at(-1);
   const image = images[0] || null;
@@ -363,7 +393,7 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
     content = (
       <>
         {lead && <Markdown key={id}>{lead}</Markdown>}
-        {recommended && !answers.some(offered => offered.recommended) && <p className="ds-recommended"><strong>Recommended:</strong> {recommended}</p>}
+        {recommended && !answers.some(offered => offered.recommended) && <p className="ds-recommended" {...asked}><strong>Recommended:</strong> {recommended}</p>}
         {point.cut && <p className="ds-notice">The text is longer than this. All of it is in the topic.</p>}
       </>
     );
@@ -371,14 +401,13 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
     if (answers.length) then = answers.map(({ name, text, recommended: best }, index) => <Then key={name} id={`${thenId}-${index}`} name={name} recommended={best} folded={!best && !all}>{text}</Then>);
     if (answers.some(offered => !offered.recommended)) fold = answers.some(offered => offered.recommended) ? 'The other answers' : 'What each answer means';
     if (answers.length && !elsewhere) fewer = <Main {...waits} onClick={press(onOpen)}>{sent ? 'Saving…' : 'Answer…'}</Main>;
-    actions = elsewhere ? goOn : (
+    actions = elsewhere ? goOn : text => (
       <>
         {answers.map((offered, index) => {
-          const text = answerText(offered);
           const Kind = offered.recommended ? Main : Other;
           return (
-            <Kind key={offered.name} {...waits} aria-describedby={`${thenId}-${index}`} onClick={answer(offered, index)}>
-              {sent?.text === text ? 'Saving…' : tapOf(offered, measuredOf(index)).label}{offered.recommended && <span className="sr-only"> (recommended)</span>}
+            <Kind key={offered.name} {...waits} aria-describedby={`${thenId}-${index}`} onClick={answer(offered, index, text)}>
+              {sent?.text === answerText(offered) ? 'Saving…' : tapOf(offered, { text, then: measuredOf(index) }).label}{offered.recommended && <span className="sr-only"> (recommended)</span>}
             </Kind>
           );
         })}
@@ -405,7 +434,7 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
   } else {
     const { accept, reopen, working, deviation: { note: report, task } } = point;
     const { mode, shot, hints, images: { chosen, opened }, whole, uncovered, more: others } = compared;
-    const update = accept && acceptOf(point, form.images, { chosen, opened }, { whole, covered: Boolean(shot) && !uncovered, hints: hints.length > 0, measured: measuredOf(0) });
+    const updateOf = text => acceptOf(point, form.images, { chosen, opened }, { whole, covered: Boolean(shot) && !uncovered, hints: hints.length > 0, text, measured: measuredOf(0) });
     // Never with the field for the other answer, as long as nothing is written in it.
     const look = () => {
       if (form.kind && !begun) closeAnswer(id);
@@ -417,7 +446,7 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
     };
     const said = [
       // Not where the images have no room, see useRoom.
-      mode === 'pair' && whole && !uncovered && !editing && 'Drag to compare. To the left you see all of what was built.',
+      mode === 'pair' && whole && !uncovered && !editing && 'Drag the handle all the way to the left to see all of what was built.',
       mode === 'pair' && whole === false && 'You see only the top of the images. Show them large to see the rest.',
       ...hints,
       lacksScreenshot(point) && NO_SCREENSHOT,
@@ -430,7 +459,7 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
     content = (
       <>
         <Text key={id} length={report?.length}><p className="ds-report">{report || 'The agent did not say what is different.'}</p></Text>
-        {shot?.note && mode !== 'none' && <p className="ds-report">{shot.note}</p>}
+        {shot?.note && mode !== 'none' && <p className="ds-report" {...asked}>{shot.note}</p>}
         {others > 0 && !editing && <button type="button" className="design-link ds-more" onClick={press(look)}>{countOf(others, 'more screenshot')}</button>}
         {said.map(words => <p key={words} className="ds-notice">{words}</p>)}
       </>
@@ -441,17 +470,20 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
       const Keep = accept ? Other : Main;
       then = (
         <>
-          {accept && <Then id={`${thenId}-accept`} name="Update design">{update.then}</Then>}
+          {accept && <Then id={`${thenId}-accept`} name="Update design">{updateOf().then}</Then>}
           {reopen && <Then id={`${thenId}-reopen`} name="Keep design" folded={accept && !all}>{working ? 'whoever works on the task gets your reason.' : 'the task goes back to work with your reason.'}</Then>}
         </>
       );
       if (accept && reopen) fold = 'If you keep it';
-      actions = (
-        <>
-          {accept && <Main {...waits} aria-describedby={`${thenId}-accept`} onClick={press(update.direct ? () => sendAnswer(project, point, 'accept', chosen) : look)}>{sending === 'accept' ? 'Saving…' : update.label}</Main>}
-          {reopen && <Keep {...waits} aria-describedby={`${thenId}-reopen`} onClick={press(keep)}>{working ? 'Keep design' : 'Keep design, reopen task'}</Keep>}
-        </>
-      );
+      actions = (text) => {
+        const update = accept && updateOf(text);
+        return (
+          <>
+            {accept && <Main {...waits} aria-describedby={`${thenId}-accept`} onClick={press(update.direct ? () => sendAnswer(project, point, 'accept', chosen) : look)}>{sending === 'accept' ? 'Saving…' : update.label}</Main>}
+            {reopen && <Keep {...waits} aria-describedby={`${thenId}-reopen`} onClick={press(keep)}>{working ? 'Keep design' : 'Keep design, reopen task'}</Keep>}
+          </>
+        );
+      };
     }
   }
   return (
