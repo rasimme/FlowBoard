@@ -125,11 +125,22 @@ check('the examples of the format offer what they say', () => {
   const examples = [...doc.matchAll(/```markdown\n(### (?:Who may|Should)[\s\S]*?)```/g)].map(([, text]) => parseTopic(`# T\n\n## Open questions\n\n${text}`).openQuestions[0].answers?.map(({ name }) => name))
   assert.deepEqual(examples, [['Only volunteers', 'Members too, through the reminder'], ['Yes', 'Only the rows']])
 })
-check('many questions are read in time that grows with the text', () => {
-  const text = `# T\n\n## Open questions\n\n### Q?\n\n${'- A: [x](#x) `a: b`\n'.repeat(20000)}`
-  const started = performance.now()
-  parseTopic(text)
-  assert.ok(performance.now() - started < 5000)
+check('many answers are read in time that grows with the text', () => {
+  const textOf = count => `# T\n\n## Open questions\n\n### Q?\n\n${'- A: [x](#x) `a: b`\n'.repeat(count)}`
+  // The time of this process on the processor: that of others does not count. The fastest of
+  // some rounds, in turns, so that a slower moment meets both texts.
+  const [short, long] = [2000, 8000].map(count => ({ text: textOf(count), best: Infinity }))
+  const time = (one) => {
+    const before = process.cpuUsage()
+    parseTopic(one.text)
+    const { user, system } = process.cpuUsage(before)
+    one.best = Math.min(one.best, user + system)
+  }
+  time(short) // compiles
+  short.best = Infinity
+  for (let round = 0; round < 3; round++) [short, long, short].forEach(time)
+  const times = long.best / short.best
+  assert.ok(times < 9, `four times the text took ${times.toFixed(1)} times as long`) // about 6, and 16 with the square of it
 })
 
 console.log(`\n${passed} passed`)
