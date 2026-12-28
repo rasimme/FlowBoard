@@ -53,16 +53,14 @@ async function apiRequest(url, method, body) {
 async function mutate(project, taskId, optimisticPatch, mutationFn, { requireCanonicalTask = false } = {}) {
   if (!project) return { ok: false, error: 'No active project' }
 
-  // T-543-11: the board can show another project when the answer comes. It has
-  // tasks with the same numbers, so nothing of this one may reach it.
-  const board = bridge.getCurrentProject()
-  const onBoard = () => bridge.getCurrentProject() === board
+  // T-543-11: the board can show another project when the answer comes.
+  const board = bridge.boardOf(project)
 
   // Snapshot for rollback
   const tasks = bridge.getTasks()
   const snap = state.snapshotTask(tasks, taskId)
   if (optimisticPatch && typeof optimisticPatch === 'object') {
-    bridge.replaceTasks(state.patchTask(tasks, taskId, optimisticPatch))
+    board.change(shown => state.patchTask(shown, taskId, optimisticPatch))
   }
 
   try {
@@ -81,12 +79,8 @@ async function mutate(project, taskId, optimisticPatch, mutationFn, { requireCan
 
     // What was saved in another way than it was sent.
     const notices = Array.isArray(result.warnings) ? { warnings: result.warnings } : {}
-    if (!onBoard()) return { ok: true, task: result.task, ...notices }
-
     // Merge server response
-    const currentTasks = bridge.getTasks()
-    const next = state.applyTaskResponse(currentTasks, result)
-    bridge.replaceTasks(next)
+    if (!board.change(shown => state.applyTaskResponse(shown, result))) return { ok: true, task: result.task, ...notices }
     // T-454-7: record confirmation time for the poll-staleness reconciliation
     // in DashboardContext.jsx's commitPollSnapshot. Keyed on `taskId` (not
     // `result.task?.id`) so it still marks freshness for endpoints like
@@ -95,14 +89,10 @@ async function mutate(project, taskId, optimisticPatch, mutationFn, { requireCan
 
     return { ok: true, task: result.task, ...notices }
   } catch (err) {
-    if (!onBoard()) return { ok: false, error: err.message }
-
     // Field-aware rollback: a poll or another agent may have published a
     // newer value while this request was in flight.  Restoring the complete
     // snapshot would erase that external state.
-    const currentTasks = bridge.getTasks()
-    const next = state.rollbackOptimisticFields(currentTasks, snap, optimisticPatch)
-    bridge.replaceTasks(next)
+    if (!board.change(shown => state.rollbackOptimisticFields(shown, snap, optimisticPatch))) return { ok: false, error: err.message }
 
     // Return the shared canonical task to the editor as well.  A failed
     // canonical work-state PUT intentionally has no optimistic patch, so the

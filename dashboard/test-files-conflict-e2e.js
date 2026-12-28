@@ -180,15 +180,18 @@ async function main() {
         ['Cancel', () => document.querySelector('.file-preview-actions button[title^="Cancel"]').click()],
         ['Escape', () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))],
       ]) {
-        // The buttons are clicked in the same moment, before the page can take them away.
+        // It asks first (T-553). The buttons are clicked in the same moment as the answer,
+        // before the page can take them away.
         const leaveAndClick = async () => {
+          await page.evaluate(`(${leave})()`);
+          await has('[role="dialog"]', 'Discard your changes?');
           const before = [bodies.length, await page.evaluate(() => window.copied.length)];
           await page.evaluate(`(() => {
             const buttons = [...document.querySelectorAll('.file-conflict-banner button')].filter(node => !/Discard/.test(node.textContent));
-            (${leave})();
+            [...document.querySelectorAll('[role="dialog"] button')].find(node => node.textContent === 'Discard').click();
             buttons.forEach(node => node.click());
           })()`);
-          await page.waitForFunction(() => !document.querySelector('.cm-content, .file-conflict-banner'), WAIT);
+          await page.waitForFunction(() => !document.querySelector('.cm-content, .file-conflict-banner, [role="dialog"]'), WAIT);
           await page.keyboard.down('Control');
           await page.keyboard.press('s');
           await page.keyboard.up('Control');

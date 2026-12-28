@@ -56,6 +56,24 @@ export function replaceTasks(tasks) {
   notify()
 }
 
+/**
+ * The board of one project, for whatever comes after an answer (T-554). Every
+ * project has a T-001, so what was asked in one may change the shared list only
+ * while that project is on screen.
+ */
+export function boardOf(project) {
+  const onScreen = () => getCurrentProject() === project
+  return {
+    onScreen,
+    /** Replaces the tasks with `next(tasks)`. False, and nothing happens, in another project. */
+    change(next) {
+      if (!onScreen()) return false
+      replaceTasks(next(getTasks()))
+      return true
+    },
+  }
+}
+
 async function directRefreshTasks(projectOverride = null, options = {}) {
   const project = projectOverride || getCurrentProject()
   if (!project || typeof globalThis.fetch !== 'function') return null

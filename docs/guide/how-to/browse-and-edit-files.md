@@ -19,8 +19,14 @@ PNG, JPEG and WebP images that a [design topic](../../concepts/design-topics.md)
 The built-in CodeMirror editor opens on a file's preview. A few rules:
 
 - **Only `context/`, `design/` and `specs/` are editable.** Writing elsewhere (e.g. `PROJECT.md`) is rejected — those files are owned by their conventions.
-- **Save** with `Cmd/Ctrl+S`, cancel with `Esc`. You can also download a file.
+- **Save** with `Cmd/Ctrl+S`, cancel with `Esc`. If you changed something, FlowBoard asks before it discards it. You can also download a file.
 - **Spec files are not hand-written** — they're created by the Specify flow / the API (`POST /api/projects/:name/specs/:taskId`), which names and links them. Edit an existing spec's prose freely; just don't create specs by hand.
+
+### Text you have not saved
+
+You can leave the editor at any time: open another file, page or project, go back in the browser, or load the page again. Your text stays with its file, and is in the editor again when you open that. A dot in the file tree marks each file with such a text, also if the file was deleted meanwhile. **Save** writes it, **Cancel** and then **Discard** gives it up.
+
+It is kept in this browser tab only. If you close the tab, it is gone; the browser asks before that, and also before it loads the page again. If the file has changed in between, see [below](#if-somebody-else-changed-the-file).
 
 ### Only wording: correct the language of a design topic
 
@@ -28,7 +34,7 @@ A change of a [design topic](read-design-topics.md) is a new version: a topic th
 
 It replaces only the version you started from, too.
 
-If FlowBoard's answer cannot be read, for example because a proxy in between fails, the editor says that it is not known whether your text was saved. Your text stays, and you can go on typing. Save again: if the text was saved already, FlowBoard recognizes it as yours and writes nothing twice. The message stays until FlowBoard has given a clear answer.
+If FlowBoard's answer cannot be read, for example because a proxy in between fails, the editor says that it is not known whether your text was saved. This goes for every file, with **Only wording** or without. Your text stays, and you can go on typing. Save again: if the text was saved already, FlowBoard recognizes it as yours and writes nothing twice. The message stays until FlowBoard has given a clear answer.
 
 ### If somebody else changed the file
 
@@ -38,7 +44,7 @@ Agents and other programs write the same files. **Save** only replaces the versi
 - **Discard my text, load the file** shows what is in the file now.
 - **Overwrite with my text** replaces the other change. If the file changes once more before that, you are asked again.
 
-If the file was deleted, **Save as a new file** writes your text again. Cancelling (`Esc`) drops your text and shows the file as it is now.
+If the file was deleted, **Save as a new file** writes your text again. Cancelling (`Esc`), once you confirm it, drops your text and shows the file as it is now.
 
 ## Add files
 

@@ -112,7 +112,9 @@ Every task mutation should follow the same sequence:
 8. Let background polling reconcile later as a safety net.
 
 The answer belongs to the project it was asked in. If another project is on the board by then, nothing of it is
-merged or rolled back there: every project has a `T-001`. The task panel treats an answer the same way when it was
+merged or rolled back there: every project has a `T-001`. `boardOf(project)` of the bridge is the one way to write after
+an answer: its `change()` does nothing while another project is on screen. The board itself is mounted anew for each
+project, so that no open form, dialog, card in the hand or Undo goes along to a task with the same number. The task panel treats an answer the same way when it was
 closed or shows another task meanwhile.
 
 Polling is reconciliation. It is not the primary state propagation mechanism for a local action.
@@ -142,6 +144,7 @@ Project files are not HZL records. They live on disk under the project directory
 5. If the selected file disappears, FilesView clears the selection and falls back through the normal default-file path.
 6. If the editor is dirty, external changes are surfaced as a conflict prompt instead of overwriting local edits.
 7. The editor keeps its text together with the file it was made from. A newer file replaces both, and only while nobody has typed. Saving sends the `version` of that file as `expectedVersion`. A `409` writes nothing and keeps the text in the editor; overwriting needs a decision of its own, and covers only the version the `409` named.
+8. A changed text is kept by `dashboard/src/state/fileTexts.mjs` for its project and file until it is saved or given up, in the storage of the browser tab. The editor is made anew for each file and starts with it. So nothing has to ask when somebody leaves; only cancelling does, and the browser before the page ends.
 
 This deliberately avoids WebSocket/SSE for now. Polling is the right first runtime because external agents may write files directly on disk and not through a FlowBoard mutation endpoint.
 

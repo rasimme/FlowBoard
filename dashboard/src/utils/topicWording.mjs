@@ -24,7 +24,8 @@ async function read(url, signal) {
 
 /** An error; `certain`: FlowBoard itself has said that this text was not saved. */
 const failed = (body, otherwise, certain = false) => Object.assign(new Error(`Not saved: ${body?.error || otherwise}`), { certain });
-const unclear = () => Object.assign(new Error('It is not known whether your text was saved: FlowBoard gave no answer that can be read. Your text is still here. Save again; nothing is saved twice.'), { unknown: true });
+/** Nobody knows whether a text was saved. */
+export const notKnown = () => Object.assign(new Error('It is not known whether your text was saved: FlowBoard gave no answer that can be read. Your text is still here. Save again; nothing is saved twice.'), { unknown: true });
 
 /**
  * The file as it is now if its text is one of `sent`, else null. `sent` are the texts
@@ -54,7 +55,7 @@ export async function saveWording({ project, path, content, base, sent = [], sig
     const { res, body } = await read(file, signal);
     if (res.ok ? !body : res.status !== 404) throw failed(body, 'the file cannot be read');
     // An earlier attempt has arrived just now. That is nobody else.
-    if (res.ok && isOneOf(sent, body.content)) throw unclear();
+    if (res.ok && isOneOf(sent, body.content)) throw notKnown();
     const version = res.ok ? body.version : null;
     return { refused: { path, version, deleted: version === null, refused: true } };
   };
@@ -78,7 +79,7 @@ export async function saveWording({ project, path, content, base, sent = [], sig
     }
     if (body?.code === 'TOPIC_REVISION_CONFLICT') return refused();
     if (!res?.ok && body?.error && (res.status < 500 || NOT_WRITTEN.has(body.code))) throw failed(body, '', true);
-    if (!res?.ok || !body?.ok) throw unclear();
+    if (!res?.ok || !body?.ok) throw notKnown();
   }
 
   // The file has another version now. If it cannot be told, or somebody wrote again

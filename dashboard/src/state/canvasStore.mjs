@@ -47,8 +47,8 @@ export function canvasReducer(state, action) {
       };
     }
     case 'load-error':
-      // Vanilla loadCanvas: toast + empty arrays — the canvas renders empty.
-      return { ...state, notes: [], connections: [], loading: false, loadedFor: action.project ?? state.loadedFor, error: action.error };
+      // The canvas is empty then, but for what was added to it meanwhile (T-543-33).
+      return { ...state, loading: false, loadedFor: action.project ?? state.loadedFor, error: action.error };
     case 'viewport':
       return { ...state, pan: action.pan, scale: action.scale };
     case 'reset':
