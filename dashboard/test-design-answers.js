@@ -693,7 +693,7 @@ async function overtaken() {
   }, {
     answerTasks: {
       deviation: () => (left-- > 0 ? deviation : null), answerTo: () => ({ message: 'Outdated', design: null }), databases: () => [],
-      comment: (...given) => { comments.push(given); return { id: 1 }; }, isSaved: () => true, renewWrites: () => {}, get: () => ({ id: 'T-1' }),
+      comment: (...given) => { comments.push(given); return { id: 1 }; }, isSaved: () => true, get: () => ({ id: 'T-1' }),
     },
   });
 }

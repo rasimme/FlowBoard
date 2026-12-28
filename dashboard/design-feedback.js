@@ -154,7 +154,6 @@ function noteIn(message) {
  * @param {() => object[]} deps.tasks.unasked `{ project, id }` of the tasks whose
  *   result deviates and for which there was no question since
  * @param {(project: string, id: string, comment: object) => object} deps.tasks.comment
- * @param {() => void} deps.tasks.renewWrites called after `comment` has failed
  * @param {() => object[]} deps.tasks.databases the connections `comment` writes with
  * @param {(project: string, id: number) => object|null} [deps.tasks.deviation] an open
  *   one with all its screenshots
@@ -401,7 +400,6 @@ function createDesignFeedback({ versions, reader, projectFound, tasks, screensho
         });
       } catch (error) {
         console.warn('[design] result not recorded in the history:', error.message);
-        try { tasks.renewWrites(); } catch (again) { console.warn('[design] event writes not renewed:', again.message); }
         // Two databases are written one after the other, and the first is the one
         // that counts: what is in there is saved, and must not be sent again.
         if (!isSaved(written)) return { warnings: [...warnings, ...(changed ? [changed] : []), notRecorded(project, taskId, result, note, screenshots)] };
@@ -447,7 +445,6 @@ function createDesignFeedback({ versions, reader, projectFound, tasks, screensho
         });
       } catch (error) {
         console.warn('[design] screenshots not saved:', error.message);
-        try { tasks.renewWrites(); } catch (again) { console.warn('[design] event writes not renewed:', again.message); }
         if (!isSaved(written)) throw refusal(503, 'SCREENSHOTS_NOT_SAVED', 'The screenshots were not saved. Send the request again');
       }
       return answer;

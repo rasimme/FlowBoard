@@ -83,7 +83,7 @@ const differs = (before, now) => Object.keys(FIELDS).filter(name => JSON.stringi
  *   `build` gets a function that creates one task; all of them are created or none
  * @param {(project: string, id: string, updates: object) => void} deps.tasks.update
  * @param {(project: string, ids: string[]) => void} deps.tasks.reread after a transaction was taken back
- * @param {Function} deps.tasks.databases see createPlanStore, as for applyEvents, reload and renewWrites
+ * @param {Function} deps.tasks.databases see createPlanStore, as for applyEvents and reload
  * @param {typeof callAgent} [deps.ask] for tests
  * @param {typeof agentSettings} [deps.settings] for tests
  * @param {() => number} [deps.now] for tests
