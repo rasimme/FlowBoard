@@ -654,6 +654,9 @@ async function fitting(d, at, s, h) {
     await h.unfold();
     assert.ok(await page.$(`${list} + .ds-below`), 'there is not room for all of it');
     assert.match(await labels(), /\|Own view…$/, 'unfolded, but below the end of its place');
+    // Its first line alone does not count.
+    await scroll(await page.$eval(list, node => node.scrollTop + node.lastElementChild.getBoundingClientRect().top - node.getBoundingClientRect().bottom + 32));
+    assert.match(await labels(), /\|Own view…$/, 'only its beginning was in sight');
     // To the end at once: what lies between was not in sight.
     await scroll(0);
     await scroll(9999);
@@ -684,7 +687,7 @@ async function fitting(d, at, s, h) {
     for (let i = 0; i < 40 && await page.$(`${list} + .ds-below`); i++) {
       const before = await page.$eval(list, node => node.scrollTop);
       await page.keyboard.press('ArrowDown');
-      await page.waitForFunction((selector, top) => document.querySelector(selector).scrollTop > top, WAIT, list, before);
+      await page.waitForFunction((selector, top) => document.querySelector(selector).scrollTop > top || !document.querySelector(`${selector} + .ds-below`), WAIT, list, before);
     }
     await are(ALL);
     await h.press('Own view');
