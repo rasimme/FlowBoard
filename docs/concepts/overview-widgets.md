@@ -77,7 +77,9 @@ failed and outdated answers behave the same in both places.
   as there is no `overview.json`. Only then, and only with a topic in
   `design/`, `withStage` puts the widget into the answer of
   `GET …/overview`. Nothing is saved; patch-ops start from the same layout.
-  A file that is there but cannot be read counts as customized.
+  A file that is there but cannot be read, or is not valid, counts as
+  customized: the default is only shown in its place, and patch-ops answer
+  `409` and leave the file as it is.
 - **One tap, one answer.** After an answer the widget says what was saved
   and waits for **Next**. What has just come to a place, also another text
   of the same question, takes no tap for half a second.
@@ -86,13 +88,15 @@ failed and outdated answers behave the same in both places.
   folded. `useScrolls` measures for each answer which parts of its words were in
   sight, `thenSeen` says whether that was all of them, `tapOf` and `acceptOf`
   whether a tap on this answer saves or opens the dialog. Without a measure it
-  opens the dialog.
+  opens the dialog. The answer that is put in its field then is no draft until
+  somebody changes or sends it: `Stage` drops it when the dialog goes.
 - **Three rows, whatever is shown.** The height never follows the content, so
   nothing below moves when somebody pages. The width of the image does: `shapeOf`
   gives its shape, of two images that of the higher one, and
   `styles/design-stage.css` makes the place as wide as that needs, between a
   third and 62 percent of the card. The card is shown once the shape is known,
-  or after a second without it.
+  for news also what changed, or after a second without it. On a phone the
+  place is 210 pixels high, and only a high image is cut off in it.
 - **The buttons are always in the card.** `useRoom` in `DesignStage.jsx` measures
   that and takes away step by step: space around the words, what the image has
   beyond half of the card, the image, the buttons of the single answers, which

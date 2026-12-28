@@ -6021,6 +6021,14 @@ app.post('/api/projects/:name/overview/ops', (req, res) => {
   if (!projectExists(req.params.name)) return res.status(404).json({ error: 'Project not found' });
   try {
     const current = shownOverview(req.params.name);
+    // Somebody made that layout. The default is only shown in its place, and must not replace it.
+    if (current.invalid) {
+      return res.status(409).json({
+        error: 'overview.json of this project is not valid, so nothing was changed. Correct the file, or replace the whole layout with PUT /api/projects/:name/overview.',
+        code: 'OVERVIEW_INVALID',
+        errors: current.invalid,
+      });
+    }
     let packed;
     try {
       packed = overview.applyOps(current, req.body && req.body.ops);

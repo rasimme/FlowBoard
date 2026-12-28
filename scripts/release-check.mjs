@@ -107,6 +107,7 @@ const steps = [
   // Tailwind, scoped CSS) into .tmp/native-ui/ before the official build.
   ['node', ['scripts/build-native-ui.mjs']],
   [pluginCli, ['plugins', 'build'], { env: pluginHome.env }],
+  ['node', ['scripts/clean-native-ui.mjs']],
   ['git', ['diff', '--exit-code', '--', 'openclaw.plugin.json', 'package.json']],
   [pluginCli, ['plugins', 'build', '--check'], { env: pluginHome.env }],
   [pluginCli, ['plugins', 'validate', '--json'], { env: pluginHome.env }],

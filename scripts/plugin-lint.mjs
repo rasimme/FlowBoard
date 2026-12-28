@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { builtPages } from './clean-native-ui.mjs';
 
 const REQUIRED_PACKAGE_FILES = [
   'openclaw.plugin.json',
@@ -33,7 +34,7 @@ const FORBIDDEN_PACK_PATTERNS = [
 ];
 
 const FORBIDDEN_PACKED_FILES = [
-  /^scripts\/(?:capture-|release-|privacy-scan|clawpack-gate|plugin-lint|v5-demo-)/,
+  /^scripts\/(?:capture-|clean-|release-|privacy-scan|clawpack-gate|plugin-lint|v5-demo-)/,
   /^dashboard\/tools\//,
   /^docs\/dev\//,
   /^docs\/plans\//,
@@ -127,7 +128,8 @@ const packageScripts = Object.keys(pkg.scripts || {});
 // plugin-authoring scripts the OpenClaw SDK expects by name
 // (`openclaw plugins build` / `validate`): they touch nothing at install time
 // and exist so contributors do not have to remember the CLI invocation.
-const allowedPublishedScripts = new Set(['setup', 'build:plugin', 'validate:plugin']);
+// `postbuild:plugin` belongs to the first: npm runs it by itself, and `--check` still reaches the CLI.
+const allowedPublishedScripts = new Set(['setup', 'build:plugin', 'postbuild:plugin', 'validate:plugin']);
 for (const scriptName of packageScripts) {
   if (!allowedPublishedScripts.has(scriptName)) {
     fail(`package.json script ${scriptName} is dev/release-only; run scripts directly so package metadata stays install-focused`);
@@ -197,6 +199,11 @@ if (pack.status !== 0) {
       fail(`package artifact missing openclaw.hooks entry: ${entry}`);
     }
   }
+
+  // Only the page the manifest names is loaded.
+  const { current } = builtPages(process.cwd());
+  const earlier = files.filter(path => current && path.startsWith('dist/control-ui/') && !path.startsWith(`dist/control-ui/${current}/`));
+  if (earlier.length) fail(`package artifact includes earlier builds of the page: ${earlier.join(', ')}; run node scripts/clean-native-ui.mjs`);
 
   for (const path of files) {
     if (FORBIDDEN_PACK_PATTERNS.some((pattern) => pattern.test(path))) {

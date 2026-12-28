@@ -312,6 +312,32 @@ function staticGuards() {
     }
   });
 
+  check('of several builds of the page only the one the manifest names stays, and so gets into the package', () => {
+    const os = require('node:os');
+    const { spawnSync } = require('node:child_process');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-builds-'));
+    try {
+      const builds = path.join(root, 'dist', 'control-ui');
+      const clean = () => spawnSync(process.execPath, [path.join(REPO_ROOT, 'scripts', 'clean-native-ui.mjs'), root], { encoding: 'utf8' });
+      const names = name => fs.writeFileSync(path.join(root, 'openclaw.plugin.json'), JSON.stringify({ controlUi: { entry: `dist/control-ui/${name}/index.js` } }));
+      for (const name of ['aaa', 'bbb', 'ccc']) {
+        fs.mkdirSync(path.join(builds, name), { recursive: true });
+        fs.writeFileSync(path.join(builds, name, 'index.js'), '');
+      }
+      names('ddd');
+      assert.equal(clean().status, 1, 'the page that is needed is not there');
+      assert.deepEqual(fs.readdirSync(builds).sort(), ['aaa', 'bbb', 'ccc'], 'nothing goes then');
+      names('bbb');
+      assert.equal(clean().status, 0);
+      assert.deepEqual([fs.readdirSync(builds), fs.readdirSync(path.join(builds, 'bbb'))], [['bbb'], ['index.js']]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+    const { scripts } = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+    assert.match(scripts['postbuild:plugin'], /clean-native-ui\.mjs$/);
+    assert.match(scripts['build:plugin'], /openclaw plugins build$/, 'CI adds --check to it');
+  });
+
   check('the entry never logs or interpolates the service token', () => {
     for (const file of [ENTRY_PATH, FEATURE_PATH, ADAPTER_PATH, CHANGE_POLL_PATH]) {
       const source = fs.readFileSync(file, 'utf8');

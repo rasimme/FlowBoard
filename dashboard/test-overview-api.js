@@ -289,6 +289,17 @@ async function run() {
     addTopic('ov');
     r = await api('GET', '/projects/ov/overview');
     ok(!types(r).includes('design-stage') && r.body.overview.invalid?.length === 1, 'a file that cannot be read is somebody\'s layout: no design-stage by itself');
+    // T-557-4: ops refine a layout. The default that is shown for one that is not valid is not somebody's.
+    const own = path.join(tmp, 'projects', 'ov', 'overview.json');
+    const broken = [['is no JSON', '{not json'], ['has a widget nobody knows', JSON.stringify({ version: 1, layout: 'grid', widgets: [{ id: 'mine', type: 'gone-widget', grid: { x: 0, y: 0, w: 4, h: 2 } }] })]];
+    for (const [why, text] of broken) {
+      fs.writeFileSync(own, text);
+      r = await api('POST', '/projects/ov/overview/ops', { ops: [{ op: 'add', type: 'notes' }] });
+      ok(r.status === 409 && r.body?.code === 'OVERVIEW_INVALID' && /nothing was changed/.test(r.body.error) && r.body.errors?.length === 1 && fs.readFileSync(own, 'utf8') === text,
+        `ops leave a layout that ${why} as it is, and say why`);
+    }
+    r = await api('PUT', '/projects/ov/overview', { preset: 'knowledge' });
+    ok(r.status === 200 && (await api('POST', '/projects/ov/overview/ops', { ops: [{ op: 'add', type: 'blocked' }] })).status === 200, 'a whole new layout replaces it, and ops work again');
     await api('POST', '/projects', { name: 'staged' });
     const file = path.join(tmp, 'projects', 'staged', 'overview.json');
     fs.rmSync(file, { force: true });

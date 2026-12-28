@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { ChevronDown, ChevronRight, Maximize2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Images, Maximize2 } from 'lucide-react';
 import Button from '../Button.jsx';
 import MarkdownPreview from '../MarkdownPreview.jsx';
 import { lacksScreenshot, NO_SCREENSHOT } from '../design/Comparison.jsx';
 import { ImageDialog, useNear } from '../design/TopicImage.jsx';
-import { ASSUMED, ASSUMED_THEN, PointDialog, problemTitle, useAnswer, useReread, useSettled } from '../design/Points.jsx';
+import { ASSUMED, ASSUMED_THEN, PointDialog, problemTitle, useAnswer, useLeftAnswers, useReread, useSettled } from '../design/Points.jsx';
 import { PrototypeDialog, REPLACED } from '../design/TopicPrototype.jsx';
 import { useWaiting } from '../design/Waiting.jsx';
 import { StageCompare, useCompared } from './StageCompare.jsx';
@@ -17,7 +17,7 @@ import { useImageSize } from '../../hooks/useImageSize.js';
 import { useLastVisit } from '../../hooks/useLastVisit.js';
 import { answerId, answerOf, closeAnswer, isOutdated, openAnswer, sendAnswer, showAnswer, typeAnswer } from '../../utils/designAnswers.mjs';
 import { limitOf, reportedBy } from '../../utils/designPoints.mjs';
-import { acceptOf, allSeen, alsoSeen, answerText, designListUrl, inPlain, newsSaid, placeAmong, savedSaid, shapeOf, stageOf, statementOf, tapOf, textSeen } from '../../utils/designStage.mjs';
+import { acceptOf, allSeen, alsoSeen, answerText, designListUrl, inPlain, leftSaid, newsSaid, placeAmong, savedSaid, shapeOf, stageOf, statementOf, tapOf, textSeen } from '../../utils/designStage.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
 import '../../../styles/design.css';
 import '../../../styles/design-stage.css';
@@ -56,8 +56,8 @@ const Other = props => <Button className="ds-button design-outline" variant="sec
 
 /**
  * A part of the card that may have to scroll: `[ref, measured, measure]`. `measured` is null until it was
- * measured, then `{ high, full, read, below }`: how high its place is, how high all of it,
- * whether somebody scrolled to its end, and whether there is more below. `parts` says the same of
+ * measured, then `{ high, full, read, below, above }`: how high its place is, how high all of it,
+ * whether somebody scrolled to its end, and whether there is more below, or above. `parts` says the same of
  * each of its entries, for thenSeen: one that is folded stays as it was. `measure(true)` forgets
  * what was read: it was laid out in another way, maybe one nobody saw. It begins anew with
  * another text, and with another `id`.
@@ -73,6 +73,7 @@ function useScrolls(id) {
     // On a phone nothing is cut, though a place for a finger may be larger than its line.
     const full = getComputedStyle(node).overflowY === 'visible' ? high : node.scrollHeight;
     const below = full - high - scrollTop > 1;
+    const above = scrollTop > 1;
     if (scrollTop > 0 && !below) about.current.read = true;
     const { top } = node.getBoundingClientRect();
     const end = below ? high - FADED : high;
@@ -83,7 +84,7 @@ function useScrolls(id) {
       const seen = alsoSeen(before?.full === box.height ? before.seen : [], box.height, top - box.top, top + end - box.top);
       return { high, full: box.height, seen, read: Boolean(before?.read) || allSeen(seen, box.height) };
     });
-    const now = { high, full, read: about.current.read, below, parts: about.current.parts };
+    const now = { high, full, read: about.current.read, below, above, parts: about.current.parts };
     return setMeasured(before => (JSON.stringify(before) === JSON.stringify(now) ? before : now));
   }, [node]);
   // Before it is painted, so that nobody sees or presses what counts for the text before.
@@ -111,7 +112,7 @@ function useScrolls(id) {
   }, [node, measure]);
   return [ref, measured, measure];
 }
-const scrolling = ([ref, measured], className) => ({ ref, className: `${className}${measured?.below ? ' is-cut' : ''}`, tabIndex: measured && measured.full > measured.high + 1 ? 0 : undefined });
+const scrolling = ([ref, measured], className) => ({ ref, className: `${className}${measured?.below ? ' is-cut' : ''}${measured?.above ? ' is-under' : ''}`, tabIndex: measured && measured.full > measured.high + 1 ? 0 : undefined });
 
 /** Says that there is more, and leads there. With the keyboard the part itself scrolls. */
 const Below = ({ measured, of }) => measured?.below && (
@@ -161,19 +162,21 @@ const shapes = new Map(); // what is known already, so that whoever comes back s
 /**
  * The shape of the image or the comparison `key`, see shapeOf, and whether the card is `ready`: it
  * waits for the shape, so that nothing in it moves afterwards. But not for long: what is asked
- * is worth more than its image. Without a `key` there is no image.
+ * is worth more than its image. Without a `key` there is no image. `pending` names what has to
+ * come before that is known; the time for both is one.
  */
-function useShape(key, found) {
+function useShape(key, found, pending = null) {
   if (key && found) shapes.set(key, found);
   const [late, setLate] = useState(null);
   const known = (key && shapes.get(key)) || null;
-  const waits = Boolean(key) && !known;
+  const waits = pending ? !pending.there || (Boolean(key) && !known) : Boolean(key) && !known;
+  const about = pending ? pending.of : key;
   useEffect(() => {
     if (!waits) return undefined;
-    const timer = setTimeout(() => setLate(key), UNKNOWN_MS);
+    const timer = setTimeout(() => setLate(about), UNKNOWN_MS);
     return () => clearTimeout(timer);
-  }, [key, waits]);
-  return { shape: known, ready: !waits || late === key };
+  }, [about, waits]);
+  return { shape: known, ready: !waits || late === about };
 }
 
 /**
@@ -182,9 +185,10 @@ function useShape(key, found) {
  * `compare`, whose shape is `compareShape`; `seenBy` is the useNear of whoever loads that. Where there is no room for it, a link
  * leads there: `without`, `{ words, onClick }`. `then` says what the `actions` do, and stays in
  * sight with them; `thenAt` is its useScrolls, `fold` the button that unfolds the rest of it. `fewer` are the actions where there is no room for all.
+ * `pending`, `{ of, there }`, says whether it is known yet if there is an image, see useShape.
  * They are only there while nobody edits the layout. `actions` can be a function of the useScrolls of the text.
  */
-function Card({ project, id = '', tone = 'quiet', kind, of = null, pager = null, title, titleRef, onTitle = null, image = null, onImage = null, imageLabel = '', without = { words: 'Show image', onClick: onImage }, note = null, compare = null, compareShape = null, seenBy = null, notices = [], then = null, thenAt = [], fold = null, trouble = null, actions = null, fewer = null, editing, children }) {
+function Card({ project, id = '', tone = 'quiet', kind, of = null, pager = null, title, titleRef, onTitle = null, image = null, onImage = null, imageLabel = '', without = { words: 'Show image', onClick: onImage }, note = null, compare = null, compareShape = null, pending = null, seenBy = null, notices = [], then = null, thenAt = [], fold = null, trouble = null, actions = null, fewer = null, editing, children }) {
   const own = useNear();
   const [ref, near] = seenBy || own;
   const shown = useDesignImage(project, { topic: image?.topic, path: image?.path, size: image?.size, replaced: image?.replaced }, near && Boolean(image));
@@ -192,7 +196,7 @@ function Card({ project, id = '', tone = 'quiet', kind, of = null, pager = null,
   const picture = image && !shown.problem;
   const size = useImageSize(shown.src);
   const pictured = picture ? `${project} ${image.topic} ${image.path}` : compare && `${project} ${id}`;
-  const { shape, ready } = useShape(pictured, picture ? size && shapeOf([size]) : compareShape);
+  const { shape, ready } = useShape(pictured, picture ? size && shapeOf([size]) : compareShape, pending);
   // What moves in the card takes no tap at once either.
   const layout = `${about} ${ready} ${shape?.shape}`;
   const steady = useSteady(layout);
@@ -232,7 +236,7 @@ function Card({ project, id = '', tone = 'quiet', kind, of = null, pager = null,
         <div className="ov-whead ds-head">
           <span className={`ds-dot is-${tone}`} aria-hidden="true" />
           <span className="ds-kind">{kind}{of && ` · ${of}`}</span>
-          {bare && (picture || compare) && without.onClick && !editing && <button type="button" className="design-link ds-without" onClick={without.onClick}>{without.words}</button>}
+          {bare && (picture || compare) && without.onClick && !editing && <button type="button" className="design-link ds-without" title={without.words} onClick={without.onClick}><span>{without.words}</span><Images size={16} aria-hidden="true" /></button>}
           {pager}
         </div>
         <h3 ref={titleRef} tabIndex={-1} className={title.length > LONG_TITLE ? 'is-long' : undefined}>
@@ -284,8 +288,8 @@ function Confirm({ measured, saving, onConfirm, ...rest }) {
 
 /**
  * One thing that waits. `onSent` hears what is on its way, to say later what was saved.
- * `onOpen` opens the dialog of the point, with `true` to write in the field that is open, and
- * `away` says that one is open.
+ * `onOpen` opens the dialog of the point, with `true` to write in the field that is open, or with
+ * the text that was put there for them, and `away` says that one is open.
  */
 function Point({ project, point, steady, onSent, onOpen, onShowImage, away, editing, ...card }) {
   const id = answerId(project, point);
@@ -299,8 +303,8 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
     const list = event.currentTarget.closest('.ds-main').querySelector('.ds-then');
     const first = [...list.children].find(({ hidden }) => hidden);
     flushSync(() => setUnfolded(all ? null : id));
-    // Where not all of it has room, what is new comes first.
-    if (first && !all) list.scrollTop += first.getBoundingClientRect().top - list.getBoundingClientRect().top - 8;
+    // Where not all of it has room, what is new comes first, without a rest of the line above it.
+    if (first && !all) list.scrollTop += first.getBoundingClientRect().top - list.getBoundingClientRect().top - 3;
   };
   const form = useAnswer(id);
   const { type, revision, images = [], moreImages = 0 } = point;
@@ -334,9 +338,10 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
   const press = fn => () => { if (steady && !answerOf(id).sending) fn(); };
   const answer = (offered, index) => press(() => {
     const { direct, fill } = tapOf(offered, measuredOf(index), answerOf(id).text);
-    if (fill) typeAnswer(project, point, answerText(offered));
+    const text = answerText(offered);
+    if (fill) typeAnswer(project, point, text);
     if (direct) sendAnswer(project, point, 'answer');
-    else onOpen();
+    else onOpen(false, fill ? text : null);
   });
   const sent = sending && open.at(-1);
   const image = images[0] || null;
@@ -482,7 +487,8 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
 /** A topic with news. Which parts changed says the comparison of its versions. */
 function News({ project, news, topic, onOpen, onShowImage, ...card }) {
   const { topic: id, from, to, isNew, goal } = news;
-  const { data, error } = useDesignData(isNew ? null : `/api/projects/${project}/design/${encodeURIComponent(id)}/changes?from=${from}&to=${to}`);
+  const url = isNew ? null : `/api/projects/${project}/design/${encodeURIComponent(id)}/changes?from=${from}&to=${to}`;
+  const { data, error } = useDesignData(url);
   const { label, text, image } = newsSaid(news, data, topic);
   return (
     <Card
@@ -494,6 +500,7 @@ function News({ project, news, topic, onOpen, onShowImage, ...card }) {
       title={news.topicTitle}
       onTitle={onOpen}
       image={image}
+      pending={url && { of: url, there: Boolean(data || error) }}
       onImage={() => onShowImage(image)}
       imageLabel={`Show ${image?.title} large`}
       actions={<Main onClick={onOpen}>Take a look</Main>}
@@ -509,6 +516,7 @@ function Stage({ project, editing, name }) {
   const { data, error, reload } = useDesignData(visit && designListUrl(project, visit.since), { unfinished: someUnread, stamp: useDesignStamp(project) });
   useEffect(() => watchDesign(), [watchDesign]);
   const waiting = useWaiting(project, data);
+  const left = useLeftAnswers(project, waiting.isThere);
   const stage = useMemo(() => stageOf(data), [data]);
 
   // What was settled is in the list until that is read again.
@@ -523,8 +531,19 @@ function Stage({ project, editing, name }) {
   const [dialog, setDialog] = useState(null); // the point whose dialog is open
   const [inField, setInField] = useState(false); // it was opened to write in its field
   const opener = useRef(null);
-  const openDialog = (write = false) => {
+  // An answer that was only put in the field, and that nobody has changed or sent, was not begun:
+  // it goes with the dialog, however that is left.
+  const filled = useRef(null);
+  useEffect(() => (dialog ? () => {
+    if (!filled.current) return;
+    const { id, text } = filled.current;
+    filled.current = null;
+    const form = answerOf(id);
+    if (form.text === text && !form.sending && !form.open.length && !form.problem) closeAnswer(id);
+  } : undefined), [dialog]);
+  const openDialog = (write = false, text = null) => {
     opener.current = document.activeElement;
+    filled.current = text === null ? null : { id: answerId(project, item), text };
     setDialog(item);
     setInField(write);
   };
@@ -577,11 +596,11 @@ function Stage({ project, editing, name }) {
   const toTopic = (...where) => showTopic(project, ...where);
   const topics = () => openDesign();
 
-  const known = !stage.unread.length && !stage.problem && !waiting.left;
+  const known = !stage.unread.length && !stage.problem && !left.length;
   const notices = [
     stage.unread.length > 0 && `${countOf(stage.unread.length, 'topic')} could not be read: ${stage.unread.map(({ title }) => title).join(', ')}. Something may wait there.`,
     stage.problem && `${stage.problem}.`,
-    waiting.left > 0 && `${countOf(waiting.left, 'answer')} of yours ${waiting.left > 1 ? 'are' : 'is'} not settled. You find ${waiting.left > 1 ? 'them' : 'it'} under Design.`,
+    leftSaid(left),
     data && error && `This may be out of date: ${error.message}`,
   ].filter(Boolean);
   const pager = place && !editing

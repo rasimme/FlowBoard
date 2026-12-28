@@ -60,6 +60,7 @@
 .ds-kind { min-width: 0; overflow: hidden; font-size: 12.5px; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
 .ds-pager { display: inline-flex; flex: none; align-items: center; gap: 2px; margin-left: auto; font-size: 12.5px; font-weight: 500; color: var(--text-strong); }
 .ds-without { flex: none; margin-left: auto; font-size: 12.5px; }
+.ds-without svg { display: none; }
 .ds-without + .ds-pager { margin-left: 0; }
 button.ds-pager { min-height: 28px; margin-right: -8px; padding: 0 8px; border-radius: var(--radius-sm); cursor: pointer; }
 button.ds-pager:hover { background: var(--bg-hover); }
@@ -74,6 +75,8 @@ button.ds-pager:hover { background: var(--bg-hover); }
 .ds-text > * { flex: none; }
 /* There is more below. */
 :is(.ds-text, .ds-then).is-cut { mask-image: linear-gradient(to top, transparent, #000 14px); }
+/* There is more above: the line it went under. A part that fades would take the room to read. */
+.ds-then.is-under { box-shadow: inset 0 1px var(--border-strong); }
 .ds-below { position: relative; z-index: 1; flex: none; height: 0; }
 .ds-below button { position: absolute; right: 0; bottom: 0; display: grid; place-content: center; width: 22px; height: 22px; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--card); color: var(--text); cursor: pointer; }
 .ds-below button:hover { color: var(--text-strong); background: var(--bg-hover); }
@@ -101,7 +104,8 @@ button.ds-pager:hover { background: var(--bg-hover); }
 .ds-more { align-self: flex-start; font-size: 12.5px; }
 
 .ds-actions { display: flex; flex: none; flex-wrap: wrap; gap: 8px; padding-top: 10px; }
-.ds-button.ds-button { min-height: 36px; max-width: 100%; padding: 7px 14px; font-size: 13px; line-height: 1.25; overflow-wrap: anywhere; }
+/* Only colors change slowly: a size that did would move what is below or beside it. */
+.ds-button.ds-button { transition-property: color, background-color, border-color, box-shadow, opacity; min-height: 36px; max-width: 100%; padding: 7px 14px; font-size: 13px; line-height: 1.25; overflow-wrap: anywhere; }
 .ds-button.is-main { background: var(--text-strong); color: var(--bg); }
 .ds-button.is-main:hover { background: var(--text); }
 .ds-button.design-outline { background: transparent; }
@@ -144,6 +148,12 @@ button.ds-pager:hover { background: var(--bg-hover); }
   .ds-main > h3, .ds-main > h3.is-long { font-size: 16px; }
   .ds-button.ds-button { padding-inline: 10px; }
 }
+/* Beside the pager there is no room for words. */
+@container widget (max-width: 260px) {
+  .ds-without { padding: 4px; }
+  .ds-without span { display: none; }
+  .ds-without svg { display: block; }
+}
 /* Less space around the words, so that the image can stay. */
 .ds-main.is-tight { padding: 8px 14px 10px; }
 .ds-main.is-tight > h3 { margin-bottom: 2px; font-size: 16px; }
@@ -169,6 +179,8 @@ button.ds-pager:hover { background: var(--bg-hover); }
 /* On a phone the card is as high as what is in it, and fingers need room. */
 @media (max-width: 720px) {
   .ds-picture { flex: none; height: 210px; }
+  /* As wide as its shape allows, so that all of it can be seen; only a high one is cut off. */
+  .ds-picture:not(.is-high) .ds-image { width: min(100%, 210px * var(--shape, 9)); margin: 0 auto; border: 0; border-radius: 0; }
   .ds-main { gap: 4px; padding: 14px 18px 18px; }
   .ds-main > h3, .ds-main > h3.is-long { margin-bottom: 2px; font-size: 21px; }
   .ds-text { flex: none; min-height: 0; overflow: visible; }

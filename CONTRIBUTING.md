@@ -141,7 +141,8 @@ regenerate `openclaw.plugin.json` and the browser bundle:
 
 ```bash
 npm install          # repo root — installs the pinned openclaw + esbuild dev deps
-npm run build:plugin # pre-compile the React page, then openclaw plugins build → dist/control-ui/<hash>/ + manifest
+npm run build:plugin # pre-compile the React page, then openclaw plugins build → dist/control-ui/<hash>/ + manifest;
+                     # earlier builds in dist/control-ui/ are removed, so that the package has only this one
 npm run validate:plugin
 ```
 

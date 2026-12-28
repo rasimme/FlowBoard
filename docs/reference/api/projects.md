@@ -456,7 +456,9 @@ Incremental patch-ops (T-365-2) — refine a layout without rewriting it. Body:
 reorder a widget). The current layout is loaded, the ops applied and re-packed
 into a clean grid, then run through the same trusted validator as a full write.
 **200** `{ ok, overview }` — **400** `{ error }` (bad op) or `{ error, errors[] }`
-(validation) — **404** project not found.
+(validation) — **404** project not found — **409** `{ error, code, errors[] }` with
+`OVERVIEW_INVALID` if the project has an `overview.json` that cannot be read or is
+not valid. It stays as it is: correct it, or replace it with `PUT`.
 
 ### GET /api/github/repo-status
 Query: `repo=owner/name` (required). Feeds the `repo-status` overview

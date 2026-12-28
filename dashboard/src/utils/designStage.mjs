@@ -114,6 +114,19 @@ export function statementOf(said) {
 /** One line of Markdown as somebody would say it: without the signs for bold, italic and code. */
 export const inPlain = text => text.replace(/(\*\*|__|\*|`)(\S|\S.*?\S)\1/g, '$2');
 
+const NAME_LENGTH = 80;
+/** Which answers of somebody are not settled though what they are about is gone, see leftAnswers; empty without one. */
+export function leftSaid(left) {
+  if (!left.length) return '';
+  const names = left.slice(0, 2).map(({ about }) => {
+    const name = inPlain(statementOf(about?.point || '').text);
+    return `“${name.length > NAME_LENGTH ? `${name.slice(0, NAME_LENGTH).trimEnd()}…` : name}”`;
+  });
+  const more = left.length - names.length;
+  if (left.length === 1) return `Your answer to ${names[0]} is not settled. You find it under Design.`;
+  return `${left.length} answers of yours are not settled: to ${names.join(more ? ', ' : ' and ')}${more ? ` and ${more} more` : ''}. You find them under Design.`;
+}
+
 /** What a tap on one of the answers of a question enters. */
 export const answerText = ({ name, text }) => `${name}: ${text}`;
 

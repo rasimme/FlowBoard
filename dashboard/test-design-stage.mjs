@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { chosenImages, openedImages, waitingIn } from './src/utils/designPoints.mjs'
-import { acceptOf, allSeen, alsoSeen, answerText, changeName, designListUrl, inPlain, newsSaid, placeAmong, savedSaid, shapeOf, stageOf, statementOf, tapOf, textSeen, thenSeen } from './src/utils/designStage.mjs'
+import { acceptOf, allSeen, alsoSeen, answerText, changeName, designListUrl, inPlain, leftSaid, newsSaid, placeAmong, savedSaid, shapeOf, stageOf, statementOf, tapOf, textSeen, thenSeen } from './src/utils/designStage.mjs'
 import { startVisit } from './src/utils/lastVisit.mjs'
 
 process.exitCode = 1 // until the end is reached
@@ -217,6 +217,16 @@ check('an assumption is a statement; who assumed it when stands beside it', () =
   assert.deepEqual(statementOf('2026-03-10: One each.'), { text: 'One each.', by: 'Assumed on 10 Mar 2026.' })
   assert.equal(inPlain('Tools are **never** sold, *nor* `lent`: 2 * 3 * 4.'), 'Tools are never sold, nor lent: 2 * 3 * 4.')
   for (const text of ['One each.', 'planner: One each.', '2026-03-10, planner:', '']) assert.deepEqual(statementOf(text), { text, by: '' })
+})
+check('which answers are not settled is said by name', () => {
+  const left = (...points) => leftSaid(points.map(point => ({ about: { point, topic: 'Loans' } })))
+  assert.equal(left(), '')
+  assert.equal(left('Who may extend a loan?'), 'Your answer to “Who may extend a loan?” is not settled. You find it under Design.')
+  assert.equal(left('2026-03-10, planner: Tools are **never** sold.', 'B?'), '2 answers of yours are not settled: to “Tools are never sold.” and “B?”. You find them under Design.')
+  assert.equal(left('A?', 'B?', 'C?', 'D?'), '4 answers of yours are not settled: to “A?”, “B?” and 2 more. You find them under Design.')
+  assert.match(left('long '.repeat(40)), /^Your answer to “(long )+long…” is not settled\./)
+  assert.ok(left('long '.repeat(40)).length < 150)
+  assert.match(leftSaid([{ about: null }]), /not settled/)
 })
 check('two widgets see the same time, however late one comes; it is noted when the last one goes', () => {
   later()
