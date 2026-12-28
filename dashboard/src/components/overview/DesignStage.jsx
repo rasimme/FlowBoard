@@ -207,8 +207,9 @@ function Card({ project, id = '', tone = 'quiet', kind, of = null, pager = null,
   });
   const bare = step > 2;
   const beside = { className: `ds-picture${shape?.high ? ' is-high' : ''}${step > 1 ? ' is-half' : ''}`, style: shape ? { '--shape': shape.shape } : undefined };
+  // A card that waits cannot be seen yet, but the keyboard reaches its buttons.
   const hold = (event) => {
-    if (steady) return;
+    if (ready && steady) return;
     event.preventDefault();
     event.stopPropagation();
   };
@@ -409,7 +410,7 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
     };
     const said = [
       // Not where the images have no room, see useRoom.
-      mode === 'pair' && whole !== null && !uncovered && !editing && 'Drag to compare. To the left you see all of what was built.',
+      mode === 'pair' && whole && !uncovered && !editing && 'Drag to compare. To the left you see all of what was built.',
       mode === 'pair' && whole === false && 'You see only the top of the images. Show them large to see the rest.',
       ...hints,
       lacksScreenshot(point) && NO_SCREENSHOT,

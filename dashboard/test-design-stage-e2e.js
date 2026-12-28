@@ -795,6 +795,58 @@ async function fitting(d, at, s, h) {
     }
     assert.equal(h.posts, 0);
   });
+  await step(`${at}: a square image is there as a whole, on a large window and beside much text`, async () => {
+    const whole = async (where) => {
+      await h.steady();
+      await h.inOrder();
+      const { card, main, picture, images: [image] } = await layout();
+      assert.ok(picture && image.bottom <= picture.bottom + 1, `${where}: ${image?.bottom} of ${picture?.bottom}`);
+      assert.ok(main.width >= card.width / 2 - 2, `${where}: ${main.width} of ${card.width} pixels for the text`);
+    };
+    try {
+      await page.setViewport({ ...WIDE, width: 1920 });
+      await h.open(asked(named('square')));
+      await whole('1920 pixels');
+      await page.setViewport({ ...WIDE, width: 1280 });
+      await h.open(asked(named('square').replace('the list gets shorter.', `${'the list gets shorter, and whoever looks for a tool finds it sooner. '.repeat(6)}`)));
+      await whole('1280 pixels, much text');
+    } finally {
+      await page.setViewport(WIDE);
+    }
+  });
+  await step(`${at}: a card that still waits for its image saves nothing, though the keyboard reaches its buttons`, async () => {
+    s.write(s.name, asked(WHO, named('high')));
+    await s.ok('GET', `/projects/${s.name}/design`);
+    const waits = [];
+    d.answer = (request, url) => {
+      if (!`${url}${decodeURIComponent(d.prefix ? request.postData() || '' : request.url())}`.includes('high.png')) return false;
+      waits.push(request);
+      return true;
+    };
+    await d.open({ project: s.name }, { keep: true });
+    await h.title('Who may extend a loan?');
+    await h.steady();
+    h.posts = 0;
+    // As Enter does, in every frame until the card can be seen.
+    const waited = await page.evaluate(async (stage, button) => {
+      const frame = () => new Promise(requestAnimationFrame);
+      const waiting = () => document.querySelector(`${stage} .ds-card.is-waiting`);
+      document.querySelector(`${stage} button.ds-pager`).click();
+      for (let i = 0; i < 60 && !waiting(); i++) await frame();
+      const from = performance.now();
+      while (waiting()) {
+        document.querySelector(button).click();
+        await frame();
+      }
+      return performance.now() - from;
+    }, STAGE, BUTTON);
+    assert.ok(waited > 700, `it waited ${waited} ms, too short to check anything`);
+    d.answer = null;
+    for (const request of waits) request.continue().catch(() => {});
+    await h.title('Should it look like this high one?');
+    await h.steady();
+    assert.deepEqual([h.posts, await page.$(DIALOG), s.read()], [0, null, s.text]);
+  });
   await step(`${at}: if the image takes long the question is there without it, and takes no tap while it moves`, async () => {
     s.write(s.name, asked(named('high')));
     await s.ok('GET', `/projects/${s.name}/design`);
@@ -1056,6 +1108,35 @@ async function comparing(d, at, phone, s, h) {
     await page.waitForSelector(`${DIALOG} .design-compare`, WAIT);
     assert.equal(h.posts, 0, 'nothing is saved before all of it was there to be seen');
   });
+  if (!phone) {
+    await step(`${at}: what was uncovered while it was cut off does not count once all of it has room`, async () => {
+      try {
+        await h.deviation(`${HEAD}\n## Screens\n\n### List\n\n- file: [list](assets/D-001/high.png)\n`, [[{ width: 200, height: 420 }, 'assets/D-001/high.png']]);
+        await h.slider();
+        await d.has(`${STAGE} .ds-notice`, 'You see only the top of the images.');
+        await page.focus(SLIDER);
+        await page.keyboard.press('Home');
+        await h.isAt(0);
+        await page.keyboard.press('End');
+        await h.isAt(100);
+        await page.setViewport({ ...WIDE, width: 1100 });
+        await d.has(`${STAGE} .ds-notice`, 'Drag to compare. To the left you see all of what was built.');
+        await h.steady();
+        assert.equal(await h.at(), 100);
+        assert.ok(!(await page.$eval(STAGE, node => node.textContent)).includes('You see only the top'), 'there is room for all of it');
+        assert.equal((await h.buttons())[0], 'Update design…');
+        await h.press('Update design…');
+        await page.waitForSelector(`${DIALOG} .design-compare`, WAIT);
+        assert.equal(h.posts, 0);
+        await page.keyboard.press('Escape');
+        await h.noDialog();
+        await h.uncover();
+        await page.waitForFunction(selector => document.querySelector(selector).textContent === 'Update design', WAIT, BUTTON);
+      } finally {
+        await page.setViewport(WIDE);
+      }
+    });
+  }
   await step(`${at}: one tap takes what was built, with the screenshot that was on screen, as the dialog does`, async () => {
     const send = async (press) => {
       const { screenshots: [{ path: file }] } = await h.deviation(PAIR, [[WIDE_SHOT, LIST]]);

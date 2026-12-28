@@ -118,7 +118,8 @@ function Slider({ name, design, built, drawn, onDrawn, onWhole, onUncovered, sti
   const width = ready ? Math.min(space.width, Math.max(space.width * least, space.height / highest)) : space?.width;
   const whole = ready ? width * highest <= space.height + 1 : null;
   useEffect(() => { onWhole(whole); }, [whole]);
-  useEffect(() => { if (ready && at <= UNCOVERED) onUncovered(true); }, [ready, at]);
+  // Of images that are cut off only the top was uncovered.
+  useEffect(() => { if (whole && at <= UNCOVERED) onUncovered(true); }, [whole, at]);
   useEffect(() => () => {
     onWhole(null);
     onUncovered(false);
