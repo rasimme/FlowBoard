@@ -1015,6 +1015,12 @@ async function meanwhile(v, view, { name, ids, P, api, create, take, complete, t
     await v.title(`Loans of`);
     await v.noPanel();
     assert.equal((await api('GET', `${P}/tasks/${ids.first}`)).body.task.title, `First of ${name}`);
+    // It waits at its own task (T-562), until it is given up.
+    await v.go({ project: name, task: ids.first });
+    await page.waitForFunction(selector => document.querySelector(`${selector} textarea`)?.value === 'Half a ti', WAIT, PANEL);
+    await page.focus(`${PANEL} textarea`);
+    await page.keyboard.press('Escape');
+    await v.has(`${PANEL} h2`, `First of ${name}`);
   });
   await step(`${view}: the ways out of the design section keep a panel with text that is not saved, and say so`, async () => {
     const mark = async (selector, text) => { // for a click with the mouse, which takes the keyboard along
@@ -1055,6 +1061,10 @@ async function meanwhile(v, view, { name, ids, P, api, create, take, complete, t
       await page.keyboard.type('Half a ti');
       await v.click(await mark(`${PANEL} ${selector}`, text));
       await stays(`${PANEL} textarea`, 'Half a ti');
+      // Given up, or it would be there again when the task is opened (T-562).
+      await page.focus(`${PANEL} textarea`);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector(`${PANEL} h2`, WAIT);
       await v.section(id); // opened anew
       await v.settled();
       // Nothing typed, nothing in the way.

@@ -117,7 +117,7 @@ an answer: its `change()` does nothing while another project is on screen. The b
 project, so that no open form, dialog, card in the hand or Undo goes along to a task with the same number. The task panel treats an answer the same way when it was
 closed or shows another task meanwhile.
 
-Polling is reconciliation. It is not the primary state propagation mechanism for a local action.
+Polling is reconciliation. It is not the primary state propagation mechanism for a local action. After a write of this page, confirmed or refused, the next poll sends no ETag and compares the answer with the board itself, because the board is no longer the one the last ETag stands for (T-562). An answer that is not taken over because somebody is typing leaves the ETag as it was.
 
 Polling is also transactional at the shell-snapshot boundary: projects, agents,
 active project, and tasks are schema-validated before updates are committed.

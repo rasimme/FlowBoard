@@ -26,7 +26,7 @@ The built-in CodeMirror editor opens on a file's preview. A few rules:
 
 You can leave the editor at any time: open another file, page or project, go back in the browser, or load the page again. Your text stays with its file, and is in the editor again when you open that. A dot in the file tree marks each file with such a text, also if the file was deleted meanwhile. **Save** writes it, **Cancel** and then **Discard** gives it up.
 
-It is kept in this browser tab only. If you close the tab, it is gone; the browser asks before that, and also before it loads the page again. If the file has changed in between, see [below](#if-somebody-else-changed-the-file).
+It is kept in this browser tab only. If you close the tab, it is gone; the browser asks before that, and also before it loads the page again, once you have clicked or typed anything on the page. If the file has changed in between, see [below](#if-somebody-else-changed-the-file).
 
 ### Only wording: correct the language of a design topic
 

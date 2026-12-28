@@ -6,6 +6,8 @@ actions. HZL is always enabled in current FlowBoard releases.
 
 **Convention:** Write requests with a body must send `Content-Type: application/json`; otherwise the dashboard answers `415 CONTENT_TYPE_REQUIRED`.
 
+A task in an answer is complete, also after claim, complete, approve, reject, route, move and the workflow endpoints: `specExists` says whether its spec file is there, `workState` and `workStateDetails` are always set.
+
 ## CRUD
 
 ### `GET /api/projects/:name/tasks`

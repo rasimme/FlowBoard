@@ -1905,6 +1905,15 @@ function taskWithSpecStatus(projectName, task) {
   };
 }
 
+// The tasks in the answers of claim, route, review and workflows (T-563). They are complete
+// like those of a list: the dashboard takes no task without `specExists`.
+const TASKS_IN_ANSWERS = ['task', 'claimed', 'resumed', 'sourceTask', 'delegatedTask', 'completedTask', 'followOnTask'];
+function withSpecStatus(projectName, answer) {
+  const complete = { ...answer };
+  for (const key of TASKS_IN_ANSWERS) if (answer[key]) complete[key] = taskWithSpecStatus(projectName, answer[key]);
+  return complete;
+}
+
 function enrichTasks(projectName, tasks = []) {
   return tasks.map(task => {
     const enriched = taskWithSpecStatus(projectName, task);
@@ -2959,7 +2968,7 @@ app.post('/api/snippets/apply', (req, res) => {
   }
   try {
     const result = snippetsDoctor.applyActions(OPENCLAW_HOME, actions);
-    res.json({ ok: true, ...result });
+    res.json({ ok: true, ...withSpecStatus(project, result) });
   } catch (err) {
     console.error('[snippets/apply]', err?.message || err);
     res.status(500).json({ error: 'Failed to apply snippet actions' });
@@ -5528,7 +5537,7 @@ app.post('/api/projects/:name/tasks/:id/claim', async (req, res) => {
     const response = { ok: true, task: { ...task, design }, assignment, agentIdentity: agentIdentity.responseMeta(identity) };
     if (sessionBinding) response.sessionBinding = sessionBinding;
     if (parentUpdated) response.parentUpdated = parentUpdated;
-    res.json(response);
+    res.json(withSpecStatus(req.params.name, response));
   } catch (err) {
     const status = httpStatusForError(err);
     res.status(status).json({ error: err.message });
@@ -5600,7 +5609,7 @@ app.post('/api/projects/:name/tasks/:id/complete', express.json({ limit: COMPLET
     const response = { ok: true, task };
     const parentUpdated = recalcParentForResponse(req.params.name, task.parentId);
     if (parentUpdated) response.parentUpdated = parentUpdated;
-    res.json({ ...response, ...designFeedback.record(req.params.name, task.id, feedback) });
+    res.json({ ...withSpecStatus(req.params.name, response), ...designFeedback.record(req.params.name, task.id, feedback) });
   } catch (err) {
     const status = httpStatusForError(err);
     res.status(status).json({ error: err.message, ...(typeof err.code === 'string' ? { code: err.code } : {}) });
@@ -5671,7 +5680,7 @@ app.post('/api/projects/:name/tasks/:id/approve', (req, res) => {
     const response = { ok: true, task };
     const parentUpdated = recalcParentForResponse(req.params.name, task.parentId);
     if (parentUpdated) response.parentUpdated = parentUpdated;
-    res.json(response);
+    res.json(withSpecStatus(req.params.name, response));
   } catch (err) {
     const status = httpStatusForError(err);
     // The service code (NOT_IN_REVIEW, …) lets API clients — the Gateway
@@ -5722,7 +5731,7 @@ app.post('/api/projects/:name/tasks/:id/reject', (req, res) => {
     const response = { ok: true, task };
     const parentUpdated = recalcParentForResponse(req.params.name, task.parentId);
     if (parentUpdated) response.parentUpdated = parentUpdated;
-    res.json(response);
+    res.json(withSpecStatus(req.params.name, response));
   } catch (err) {
     const status = httpStatusForError(err);
     // The service code (NOT_IN_REVIEW, …) lets API clients — the Gateway
@@ -5827,7 +5836,7 @@ app.post('/api/projects/:name/tasks/:id/move', (req, res) => {
     if (/[/\\]|\.\./.test(toProject)) return res.status(400).json({ error: 'Invalid project name' });
     if (!projectExists(toProject)) return res.status(404).json({ error: 'Target project not found' });
     const task = hzlService.moveTaskToProject(req.params.name, req.params.id, toProject);
-    res.json({ ok: true, task });
+    res.json(withSpecStatus(toProject, { ok: true, task }));
   } catch (err) {
     const status = httpStatusForError(err);
     res.status(status).json({ error: err.message, ...(typeof err.code === 'string' ? { code: err.code } : {}) });
@@ -5842,7 +5851,7 @@ app.post('/api/projects/:name/tasks/:id/parent', (req, res) => {
       return res.status(400).json({ error: 'parentId must be a task id string or null' });
     }
     const task = hzlService.setTaskParent(req.params.name, req.params.id, parentId);
-    res.json({ ok: true, task });
+    res.json(withSpecStatus(req.params.name, { ok: true, task }));
   } catch (err) {
     const status = httpStatusForError(err);
     res.status(status).json({ error: err.message, ...(typeof err.code === 'string' ? { code: err.code } : {}) });
@@ -6197,7 +6206,7 @@ app.post('/api/workflows/start', async (req, res) => {
       : null;
     const { assignment, design } = heldTaskId ? await deliverAssignment(project, heldTaskId, { hold: true }) : {};
     if (heldTaskId) (result.resumed || result.claimed).design = design;
-    res.json({ ok: true, ...result, ...(assignment ? { assignment } : {}), ...(sessionBinding ? { sessionBinding } : {}), agentIdentity: agentIdentity.responseMeta(identity) });
+    res.json({ ok: true, ...withSpecStatus(project, result), ...(assignment ? { assignment } : {}), ...(sessionBinding ? { sessionBinding } : {}), agentIdentity: agentIdentity.responseMeta(identity) });
   } catch (err) {
     const status = httpStatusForError(err);
     res.status(status).json({ error: err.message });
@@ -6224,7 +6233,7 @@ app.post('/api/workflows/handoff', (req, res) => {
       opId,
       governanceMode: governance.getGovernanceMode(fbMeta, project),
     });
-    res.json({ ok: true, ...result });
+    res.json({ ok: true, ...withSpecStatus(project, result) });
   } catch (err) {
     const status = httpStatusForError(err);
     res.status(status).json({ error: err.message });
@@ -6252,7 +6261,7 @@ app.post('/api/workflows/delegate', (req, res) => {
       opId,
       governanceMode: governance.getGovernanceMode(fbMeta, project),
     });
-    res.json({ ok: true, ...result });
+    res.json({ ok: true, ...withSpecStatus(project, result) });
   } catch (err) {
     const status = httpStatusForError(err);
     res.status(status).json({
@@ -6294,12 +6303,12 @@ app.post('/api/projects/:name/tasks/:id/route', (req, res) => {
     const { agent } = req.body;
     if (agent === null || agent === undefined || agent === '') {
       const task = hzlService.routeTask(req.params.name, req.params.id, null);
-      return res.json({ ok: true, task });
+      return res.json(withSpecStatus(req.params.name, { ok: true, task }));
     }
     const identity = agentIdentity.validateAgentId(agent, 'agent');
     if (!identity.ok) return res.status(400).json({ error: identity.error });
     const task = hzlService.routeTask(req.params.name, req.params.id, identity.id);
-    res.json({ ok: true, task });
+    res.json(withSpecStatus(req.params.name, { ok: true, task }));
   } catch (err) {
     res.status(httpStatusForError(err)).json({ error: err.message });
   }

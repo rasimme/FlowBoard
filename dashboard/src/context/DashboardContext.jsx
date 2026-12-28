@@ -21,7 +21,8 @@ import {
   markAuthHalted,
   subscribeAuthState,
 } from '../state/authState.mjs';
-import { getLastMutationAt } from '../state/taskMutations.mjs';
+import { endedWrites, withoutOlder } from '../state/taskWrites.mjs';
+import { sameTasks } from '../state/taskState.mjs';
 import { closeListWhenWider, shellQuery, toggleProjectList } from '../utils/shell.js';
 import { getLiveUpdates } from '../utils/liveUpdates.js';
 import { leaveScroll, restoreScroll } from '../hooks/useScrollMemory.js';
@@ -111,6 +112,9 @@ export function DashboardProvider({ children }) {
   // that path never returns an etag, which correctly means the interval
   // never backs off there.
   const lastSnapshotEtagRef = useRef(null);
+  // T-562: endedWrites() of the last poll whose answer was taken over. After another write the
+  // board is one that no ETag stands for: the next poll asks for all of it.
+  const seenWritesRef = useRef(0);
   // T-450-4: set by the poll's own commit path (commitPollSnapshot /
   // markPollUnchanged) for the *current* tick only; read once by pollOnce
   // right after startSnapshotRequest('poll') resolves, then irrelevant until
@@ -284,8 +288,8 @@ export function DashboardProvider({ children }) {
   // so it overwrote the just-applied canonical task with the older one.
   //
   // The reconciliation below is read-side only: for each polled task, if a
-  // CONFIRMED mutation (taskMutations.mjs's getLastMutationAt, written only
-  // from a validated server response — never a client guess) landed after
+  // CONFIRMED mutation (withoutOlder in taskWrites.mjs, which knows of answers
+  // of the server only — never a client guess) landed after
   // this poll's request started, keep the task already in the local store
   // instead of the poll's now-stale copy. Every other task in the response —
   // the overwhelming majority on any real board — is unaffected and still
@@ -293,28 +297,19 @@ export function DashboardProvider({ children }) {
   // path: it never invents or predicts a value, it only prefers a
   // already-confirmed newer one the store already has over a response that
   // predates it.
-  const reconcilePolledTasks = useCallback((tasks, requestStartedAt) => {
-    if (!Array.isArray(tasks) || typeof requestStartedAt !== 'number') return tasks;
-    let changed = false;
-    const next = tasks.map((polledTask) => {
-      const id = polledTask?.id;
-      if (!id || getLastMutationAt(id) <= requestStartedAt) return polledTask;
-      const local = bridge.getTasks().find((t) => t?.id === id);
-      if (!local || local === polledTask) return polledTask;
-      changed = true;
-      return local;
-    });
-    return changed ? next : tasks;
-  }, []);
-
+  //
   // T-450-4: returns { changed, interacting } so the poll scheduler can adapt
   // pollIntervalRef. This is purely an additional return value — every
   // existing reconciliation/dispatch decision below (including the T-454-7
-  // reconcilePolledTasks call and the isUserInteracting() dispatch guard) is
+  // withoutOlder call and the isUserInteracting() dispatch guard) is
   // unchanged.
-  const commitPollSnapshot = useCallback((snapshot, requestStartedAt) => {
+  //
+  // T-562: `whole` compares with the board itself, not with the last answer. `taken` is false if
+  // the board stays as it is although the answer has another one.
+  const commitPollSnapshot = useCallback((snapshot, requestStartedAt, whole) => {
     const { projects, agents, activeProject, viewedProject } = snapshot;
-    const tasks = reconcilePolledTasks(snapshot.tasks, requestStartedAt);
+    const tasks = withoutOlder(snapshot.tasks, viewedProject, requestStartedAt,
+      viewedProject === window.appState?.viewedProject ? bridge.getTasks() : []);
     const projectsJson = JSON.stringify(projects);
     const agentsJson = JSON.stringify(agents);
     const tasksJson = JSON.stringify(tasks);
@@ -322,7 +317,7 @@ export function DashboardProvider({ children }) {
       || activeProject !== prevActiveRef.current
       || viewedProject !== window.appState?.viewedProject;
     const agentsChanged = agentsJson !== prevAgentsRef.current;
-    const tasksChanged = tasksJson !== prevTasksRef.current;
+    const tasksChanged = whole ? !sameTasks(tasks, bridge.getTasks()) : tasksJson !== prevTasksRef.current;
 
     // Only a complete successful core snapshot clears a core failure; bootstrap
     // auth failures outrank it until /api/auth itself succeeds.
@@ -337,7 +332,10 @@ export function DashboardProvider({ children }) {
     }
 
     const interacting = isUserInteracting();
-    if (interacting && !projectsChanged) return { changed: tasksChanged || agentsChanged, interacting: true };
+    if (interacting && !projectsChanged) {
+      const changed = tasksChanged || agentsChanged;
+      return { changed, interacting: true, taken: !changed };
+    }
 
     if (projectsChanged || tasksChanged || agentsChanged) {
       prevProjectsRef.current = projectsJson;
@@ -345,10 +343,11 @@ export function DashboardProvider({ children }) {
       prevActiveRef.current = activeProject;
       prevTasksRef.current = tasksJson;
       dispatch({ projects, agents, activeProject, viewedProject, tasks });
-      return { changed: true, interacting };
+      return { changed: true, interacting, taken: true };
     }
-    return { changed: false, interacting };
-  }, [dispatch, markConnectionSuccess, reconcilePolledTasks]);
+    prevTasksRef.current = tasksJson;
+    return { changed: false, interacting, taken: true };
+  }, [dispatch, markConnectionSuccess]);
 
   // T-450-4: the server (T-450-3) answered this poll's If-None-Match with a
   // bodyless 304 — the digest of the complete snapshot is byte-identical to
@@ -357,7 +356,7 @@ export function DashboardProvider({ children }) {
   // successful poll (a 304 is a success, not a degraded response).
   const markPollUnchanged = useCallback(() => {
     markConnectionSuccess(window.appState?.projects || [], 'core');
-    return { changed: false, interacting: isUserInteracting() };
+    return { changed: false, interacting: isUserInteracting(), taken: true };
   }, [markConnectionSuccess]);
 
   const runSnapshotRequest = useCallback((kind, { showRetrying = false } = {}) => {
@@ -399,8 +398,10 @@ export function DashboardProvider({ children }) {
         // T-454-7: captured before the network call — the moment this
         // specific poll started reading task state — so commitPollSnapshot
         // can tell whether a mutation's confirmed success landed while this
-        // request was in flight (see reconcilePolledTasks above).
+        // request was in flight (see commitPollSnapshot above).
         const requestStartedAt = Date.now();
+        const writes = endedWrites();
+        const whole = writes !== seenWritesRef.current;
         try {
           const snapshot = await fetchDashboardSnapshot(controller.signal, {
             retryAuth,
@@ -409,16 +410,20 @@ export function DashboardProvider({ children }) {
             // 'retry' must always get an unconditional full body, so they
             // never risk a notModified response with no projects/agents/
             // tasks for commitFullSnapshot to destructure.
-            etag: kind === 'poll' ? lastSnapshotEtagRef.current : null,
+            etag: kind === 'poll' && !whole ? lastSnapshotEtagRef.current : null,
           });
           if (controller.signal.aborted
             || snapshotRequestRef.current.generation !== generation
             || snapshot.taskGeneration !== taskRequestRef.current.generation) return false;
           if (kind === 'poll') {
-            if (snapshot.etag) lastSnapshotEtagRef.current = snapshot.etag;
             pollOutcomeRef.current = snapshot.notModified
               ? markPollUnchanged()
-              : commitPollSnapshot(snapshot, requestStartedAt);
+              : commitPollSnapshot(snapshot, requestStartedAt, whole);
+            // With the ETag of what is not shown the server would say "unchanged" from now on.
+            if (pollOutcomeRef.current.taken) {
+              if (snapshot.etag) lastSnapshotEtagRef.current = snapshot.etag;
+              seenWritesRef.current = writes;
+            }
           } else {
             commitFullSnapshot(snapshot, retryAuth ? 'auth' : 'core');
           }
@@ -538,16 +543,18 @@ export function DashboardProvider({ children }) {
     if (currentProject !== project) return null;
 
     try {
+      const startedAt = Date.now();
       const result = await fetchCoordinatedTasks(project, 'Board refresh', options);
       const latestProject = window.appState?.viewedProject || window.appState?.activeProject;
       if (result === null
         || result.generation !== taskRequestRef.current.generation
         || latestProject !== project
         || projectSwitchRef.current) return null;
-      bridge.replaceTasks(result.tasks);
-      prevTasksRef.current = JSON.stringify(result.tasks);
+      const tasks = withoutOlder(result.tasks, project, startedAt, bridge.getTasks());
+      bridge.replaceTasks(tasks);
+      prevTasksRef.current = JSON.stringify(tasks);
       markConnectionSuccess(window.appState?.projects || [], 'tasks');
-      return result.tasks;
+      return tasks;
     } catch (error) {
       if (error?.kind !== 'aborted' && error?.name !== 'AbortError') {
         markConnectionFailure(error, 'Board refresh error', 'tasks');

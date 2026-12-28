@@ -61,7 +61,8 @@ export function applyTaskResponse(tasks, response) {
     return list === tasks ? tasks : list
   }
   let next = list === tasks ? tasks : list
-  if (response.task) next = upsertTask(next, response.task)
+  // Only a part of a task that is not there (any more) is no task, see taskWrites.mjs.
+  if (response.task) next = response.partly ? patchTask(next, response.task.id, response.task) : upsertTask(next, response.task)
   if (response.parentUpdated) next = mergeParentUpdated(next, response.parentUpdated)
   return next
 }
@@ -103,6 +104,14 @@ function sameValue(a, b) {
   if (Object.is(a, b)) return true
   if (a === undefined || b === undefined) return false
   try { return JSON.stringify(a) === JSON.stringify(b) } catch { return false }
+}
+
+/** Are these the same tasks? `blocked` is only added here, see normalizeTaskWorkState. */
+export function sameTasks(a, b) {
+  return a === b || (a.length === b.length && a.every((task, i) => {
+    const fields = new Set([...Object.keys(task), ...Object.keys(b[i])])
+    return [...fields].every(field => field === 'blocked' || sameValue(task[field], b[i][field]))
+  }))
 }
 
 /**

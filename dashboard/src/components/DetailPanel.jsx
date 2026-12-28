@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useEffect, useRef, useCallback, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef, useCallback, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Send, MessageSquare, CheckCircle2, ArrowRight, Inbox, ChevronDown, FileText, FilePlus, Archive as ArchiveIcon, Trash2, UserPlus, RotateCcw, FolderInput } from 'lucide-react';
 import { useAppState } from '../context/AppStateContext.jsx';
@@ -26,6 +26,8 @@ import { getState } from '../state/appStore.mjs';
 import { draftOf, keepDraft, onOtherDrafts } from '../state/drafts.mjs';
 import { staysOpen } from '../state/pageHistory.mjs';
 import { applyTaskResponse, patchTask, rollbackOptimisticFields, snapshotTask } from '../state/taskState.mjs';
+import { keepTaskText, madeFrom, taskText } from '../state/taskTexts.mjs';
+import { startWrite, withoutOlder } from '../state/taskWrites.mjs';
 import { apiJson as apiFetch } from '../utils/apiFetch.js';
 import { fetchTasksForProject } from '../utils/dashboardApi.js';
 import { isAuthHalted, subscribeAuthState } from '../state/authState.mjs';
@@ -37,6 +39,9 @@ import {
 import { waitsFor } from '../utils/waitsFor.mjs';
 import { getOverlayRoot, getPortalRoot } from '../utils/portalRoot.js';
 import { shellQuery } from '../utils/shell.js';
+
+// What the server changes together with the status.
+const OF_STATUS = ['completed', 'enteredStatusAt', 'agent', 'claimedAt', 'leaseUntil'];
 
 const TaskDesign = lazy(() => import('./design/TaskDesign.jsx'));
 
@@ -186,6 +191,19 @@ function showToast(msg, type = 'info') {
   }
 }
 
+/**
+ * The title or description while it is edited: `{ text, base }`, see taskTexts.mjs, or null.
+ * `restored` if it was typed earlier. `at` has what counts at once, before the next render.
+ */
+function useEditedText(field) {
+  const [edit, setEdit] = useState(null);
+  const at = useRef(null);
+  const show = (next) => { at.current = next; setEdit(next); };
+  return { field, edit, at, show };
+}
+
+const textSaves = new Map(); // "field project/id" -> the last save under way: { ended, text, base }
+
 // --- Main Component ---
 
 export default function DetailPanel() {
@@ -202,8 +220,9 @@ export default function DetailPanel() {
   const [submitting, setSubmitting] = useState(false);
   const [hzlAvailable, setHzlAvailable] = useState(true);
   const [syntheticItems, setSyntheticItems] = useState([]);
-  const [isEditingTitle, setIsEditingTitle] = useState(false);
-  const [editTitle, setEditTitle] = useState('');
+  const titleEditor = useEditedText('title');
+  const isEditingTitle = titleEditor.edit !== null;
+  const editTitle = titleEditor.edit?.text ?? '';
   // T-161-4: header popover (Status or Priority picker) — one shared state
   // so only one popover can be open at a time. T-454-5: `panelWidth` is the
   // panel's measured width at the moment the popover opened, forwarded only
@@ -218,8 +237,10 @@ export default function DetailPanel() {
   const [reviewingException, setReviewingException] = useState(false);
   const [reviewingStructure, setReviewingStructure] = useState(false);
   // T-161-4 Zone 3: description inline-edit
-  const [isEditingDescription, setIsEditingDescription] = useState(false);
-  const [editDescription, setEditDescription] = useState('');
+  const descriptionEditor = useEditedText('description');
+  const isEditingDescription = descriptionEditor.edit !== null;
+  const editDescription = descriptionEditor.edit?.text ?? '';
+  const editors = [titleEditor, descriptionEditor];
   // T-311: tag editor
   const [isAddingTag, setIsAddingTag] = useState(false);
   const [newTag, setNewTag] = useState('');
@@ -263,17 +284,14 @@ export default function DetailPanel() {
   taskRef.current = task;
 
   // Reset all transient panel state: editing modes, inline confirms,
-  // popovers, draft text. Called both on panel close and on task switch
-  // so a half-typed description from task A doesn't bleed into task B.
+  // popovers. Called both on panel close and on task switch so a half-typed
+  // description from task A doesn't bleed into task B. It is kept with task A.
   const resetPanelOverlays = useCallback(() => {
-    setIsEditingTitle(false);
-    setIsEditingDescription(false);
+    editors.forEach(editor => editor.show(null));
     setArchiveConfirmOpen(false);
     setMoveModalOpen(false);
     setHeaderPopover({ type: null, rect: null, panelWidth: null });
     setRoutePopover({ open: false, rect: null });
-    setEditTitle('');
-    setEditDescription('');
     setBusyStuckAction(null);
     setReviewingException(false);
     headerPopoverTriggerRef.current = null;
@@ -308,7 +326,14 @@ export default function DetailPanel() {
 
   // T-543-13: a comment that is not sent stays with its task, also after the page was left (T-543-14).
   const draftKey = `${opened?.project}/${opened?.id}`;
-  useEffect(() => onOtherDrafts(() => redraw(count => count + 1)), []);
+  useEffect(() => onOtherDrafts(() => {
+    const { project: of, id } = openedRef.current || {};
+    if (id) for (const editor of editors) {
+      const kept = taskText(editor.field, of, id);
+      if (kept || editor.at.current?.text !== editor.at.current?.base) editor.show(kept && { ...kept, restored: true });
+    }
+    redraw(count => count + 1);
+  }), []);
   const typedComment = () => String(draftOf('comment', draftKey) ?? '');
   const comment = typedComment();
   const setComment = (change) => {
@@ -317,16 +342,14 @@ export default function DetailPanel() {
   };
 
   // T-543-13: whoever goes back does not lose what they typed here, see PageLinks.
-  const unsaved = Boolean(task) && ((isEditingTitle && editTitle !== (task.title || ''))
-    || (isEditingDescription && editDescription !== (task.description || '')));
+  const shownText = (editor, t = task) => t?.[editor.field] || '';
+  const isUnsaved = editor => editor.edit && editor.edit.text !== editor.edit.base && editor.edit.text !== shownText(editor);
+  // T-562: somebody else changed it since it was opened here.
+  const isOutdated = editor => Boolean(isUnsaved(editor)) && editor.edit.base !== shownText(editor);
+  const unsaved = Boolean(task) && editors.some(isUnsaved);
   useEffect(() => {
     const { openTask: shown } = getState();
     if (shown && Boolean(shown.unsaved) !== unsaved) dispatch({ openTask: { ...shown, unsaved } });
-    if (!unsaved) return undefined;
-    // The browser asks before the whole page is left.
-    const ask = event => event.preventDefault();
-    window.addEventListener('beforeunload', ask);
-    return () => window.removeEventListener('beforeunload', ask);
   }, [unsaved]);
 
   // T-543-13: the back button leads to where no task was open.
@@ -353,14 +376,20 @@ export default function DetailPanel() {
 
     async function load() {
       try {
-        const tasks = await fetchTasksForProject(project, controller.signal);
-        const found = tasks.find((t) => t.id === taskId);
+        const startedAt = Date.now();
+        const read = await fetchTasksForProject(project, controller.signal);
         if (cancelled) return;
+        const found = withoutOlder(read, project, startedAt, getTasks()).find((t) => t.id === taskId);
         if (!found) throw new Error('Task not found');
         // The topic is at the top; the latest activity must not scroll it away.
         if (found.design) stickToBottomRef.current = false;
         setTask(found);
         setLoading(false);
+        for (const editor of editors) {
+          const kept = taskText(editor.field, project, taskId);
+          if (kept?.text === shownText(editor, found)) keepTaskText(editor.field, project, taskId, null); // saved by now
+          else if (kept) editor.show({ ...kept, restored: true });
+        }
       } catch (err) {
         if (cancelled || err?.kind === 'aborted') return;
         showToast('Failed to load: ' + err.message, 'danger');
@@ -388,6 +417,7 @@ export default function DetailPanel() {
       if (!prev) return prev; // initial load owns the first set
       // Cheap change check on the fields the panel renders.
       const same = prev.status === live.status && prev.priority === live.priority
+        && prev.description === live.description && JSON.stringify(prev.tags || []) === JSON.stringify(live.tags || [])
         && prev.blocked === live.blocked && prev.workState === live.workState
         && JSON.stringify(prev.workStateDetails || null) === JSON.stringify(live.workStateDetails || null)
         && JSON.stringify(prev.stuckIndicator || null) === JSON.stringify(live.stuckIndicator || null)
@@ -551,17 +581,6 @@ export default function DetailPanel() {
     return nextTask;
   }
 
-  function mergeTaskResponse(res, baseTask = taskRef.current) {
-    if (!baseTask && !res?.task) return null;
-    const merged = res?.task ? { ...(baseTask || {}), ...res.task } : baseTask;
-    if (showsSameTask()) {
-      setTask(merged);
-      taskRef.current = merged;
-    }
-    boardOf(project).change(tasks => applyTaskResponse(tasks, res));
-    return merged;
-  }
-
   // T-554: some fields of the task, here and on the board. What changed otherwise since
   // the click stays, also when they are taken back.
   function changeTask(change) {
@@ -572,6 +591,8 @@ export default function DetailPanel() {
     }
     boardOf(project).change(change);
   }
+  // T-562: what counts of an answer, see taskWrites.mjs, on top of what is shown by now.
+  const takeAnswer = answer => changeTask(tasks => applyTaskResponse(tasks, answer));
   const withPatch = (t, patch) => tasks => patchTask(tasks, t.id, patch);
   const withoutPatch = (t, patch) => tasks => rollbackOptimisticFields(tasks, snapshotTask([t], t.id), patch);
 
@@ -587,18 +608,32 @@ export default function DetailPanel() {
     return tasks;
   }
 
-  async function syncActionResult(result, fallbackTask = taskRef.current) {
+  /** Changes these fields of the task on the server, and takes the answer over. */
+  async function write(id, fields, path, options) {
+    const sent = startWrite(project, id, fields);
+    try {
+      const res = await apiFetch(path, options);
+      if (!res || res.error) throw new Error(res?.error || 'No answer');
+      takeAnswer(sent.answered(res));
+      return res;
+    } catch (err) {
+      sent.failed();
+      throw err;
+    }
+  }
+  const put = (id, body, more = []) => write(id, [...Object.keys(body), ...more], `/projects/${project}/tasks/${id}`, { method: 'PUT', body });
+
+  async function syncActionResult(result) {
     if (!result?.ok) {
       const error = new Error(result?.error || 'Unknown error');
       if (result?.canonicalTask) error.canonicalTask = result.canonicalTask;
       throw error;
     }
     if (result.task) {
-      const merged = { ...(fallbackTask || {}), ...result.task };
-      return syncPanelTask(merged.workState ? normalizeTaskWorkState(merged) : merged);
-    }
-    await refreshSharedTasks();
-    return taskRef.current;
+      const { task: { id, workState } } = result;
+      takeAnswer(result.answer);
+      if (workState) changeTask(tasks => tasks.map(entry => (entry.id === id ? normalizeTaskWorkState(entry) : entry)));
+    } else await refreshSharedTasks();
   }
 
   // --- Action Handlers (optimistic updates) ---
@@ -608,7 +643,7 @@ export default function DetailPanel() {
     if (!t) return;
     const agent = currentAgent();
     try {
-      await syncActionResult(await taskActions.claimTask(t.id), t);
+      await syncActionResult(await taskActions.claimTask(t.id));
       addSyntheticItem('status', `Task claimed by ${agent}`);
       showToast('Task claimed', 'success');
     } catch (err) {
@@ -623,7 +658,7 @@ export default function DetailPanel() {
     const t = taskRef.current;
     if (!t) return;
     try {
-      await syncActionResult(await taskActions.releaseTask(t.id), t);
+      await syncActionResult(await taskActions.releaseTask(t.id));
       addSyntheticItem('status', 'Task released');
       showToast('Task released', 'success');
     } catch (err) {
@@ -642,7 +677,7 @@ export default function DetailPanel() {
     const agent = currentAgent();
     const oldAgent = t.agent;
     try {
-      await syncActionResult(await taskActions.claimTask(t.id), t);
+      await syncActionResult(await taskActions.claimTask(t.id));
       addSyntheticItem('status', `Stolen by ${agent} (previous claim by ${oldAgent || 'unknown'})`);
       showToast('Task stolen', 'success');
     } catch (err) {
@@ -657,7 +692,7 @@ export default function DetailPanel() {
     if (!t) return { ok: false, error: 'The task is not loaded.' };
     const result = await taskActions.updateDesign(t.id, design);
     if (result.ok) {
-      await syncActionResult(result, t);
+      await syncActionResult(result);
       // Its subtasks may show the topic of this task.
       if (t.subtaskIds?.length) refreshSharedTasks();
     }
@@ -686,7 +721,7 @@ export default function DetailPanel() {
     if (!t || t.status === newStatus) return;
     const oldStatus = t.status;
     try {
-      await syncActionResult(await taskActions.updateStatus(t.id, newStatus), t);
+      await syncActionResult(await taskActions.updateStatus(t.id, newStatus));
       addSyntheticItem('status', `Status: ${oldStatus} -> ${newStatus}`);
     } catch (err) {
       showToast('Status change failed: ' + (err.message || 'Unknown'), 'error');
@@ -697,7 +732,7 @@ export default function DetailPanel() {
     const t = taskRef.current;
     if (!t || t.priority === newPriority) return;
     try {
-      await syncActionResult(await taskActions.updatePriority(t.id, newPriority), t);
+      await syncActionResult(await taskActions.updatePriority(t.id, newPriority));
     } catch (err) {
       showToast('Priority change failed: ' + (err.message || 'Unknown'), 'error');
     }
@@ -708,7 +743,7 @@ export default function DetailPanel() {
     if (!t) return false;
     try {
       const result = await taskActions.updateWorkState(t.id, nextWorkState, nextDetails);
-      await syncActionResult(result, taskRef.current || t);
+      await syncActionResult(result);
       loadActivity();
       showToast(`Work state: ${nextWorkState}`, 'success');
       return result;
@@ -737,7 +772,7 @@ export default function DetailPanel() {
     setBusyStuckAction(action);
     try {
       const result = await taskActions.runTransientIndicatorAction(t.id, request);
-      await syncActionResult(result, taskRef.current || t);
+      await syncActionResult(result);
       loadActivity();
       return result;
     } catch (err) {
@@ -785,7 +820,7 @@ export default function DetailPanel() {
     if (!t) return;
     closeRoutePopover();
     try {
-      await syncActionResult(await taskActions.routeTask(t.id, targetAgent), t);
+      await syncActionResult(await taskActions.routeTask(t.id, targetAgent));
       // The HZL event store emits a task_updated event with the new
       // routedAgent value; loadActivity picks it up on the next poll
       // so no local synthetic is needed. Trigger a refresh now for
@@ -802,12 +837,8 @@ export default function DetailPanel() {
     if (!t || t.exceptionReview?.status !== 'pending' || reviewingException) return;
     setReviewingException(true);
     try {
-      const result = await apiFetch(`/projects/${project}/tasks/${t.id}/exception-review`, {
-        method: 'POST',
-      });
-      if (result?.error) throw new Error(result.error);
-      if (!result?.task) throw new Error('Review response did not include a task');
-      syncPanelTask(result.task);
+      const result = await write(t.id, ['exceptionReview'], `/projects/${project}/tasks/${t.id}/exception-review`, { method: 'POST' });
+      if (!result.task) throw new Error('Review response did not include a task');
       showToast(`Exception review recorded for ${t.id}`, 'success');
     } catch (err) {
       showToast('Exception review failed: ' + (err.message || 'Unknown'), 'error');
@@ -825,12 +856,8 @@ export default function DetailPanel() {
     if (!t || t.structureReview?.status !== 'pending' || reviewingStructure) return;
     setReviewingStructure(true);
     try {
-      const result = await apiFetch(`/projects/${project}/tasks/${t.id}/structure-review`, {
-        method: 'POST',
-      });
-      if (result?.error) throw new Error(result.error);
-      if (!result?.task) throw new Error('Review response did not include a task');
-      syncPanelTask(result.task);
+      const result = await write(t.id, ['structureReview'], `/projects/${project}/tasks/${t.id}/structure-review`, { method: 'POST' });
+      if (!result.task) throw new Error('Review response did not include a task');
       showToast(`Structure review recorded for ${t.id}`, 'success');
     } catch (err) {
       showToast('Structure review failed: ' + (err.message || 'Unknown'), 'error');
@@ -882,23 +909,14 @@ export default function DetailPanel() {
       if (t.status !== 'done') {
         // T-186: archive-from-review must approve first (review -> done is
         // sensitive). Other non-done sources still chain via PUT.
-        const doneRes = (t.status === 'review')
-          ? await apiFetch(`/projects/${project}/tasks/${t.id}/approve`, {
-              method: 'POST',
-              body: { actor: window.appState?.agentId || 'human' },
-            })
-          : await apiFetch(`/projects/${project}/tasks/${t.id}`, {
-              method: 'PUT',
-              body: { status: 'done' },
-            });
-        if (doneRes?.error) throw new Error(doneRes.error);
+        if (t.status === 'review') {
+          await write(t.id, ['status', ...OF_STATUS], `/projects/${project}/tasks/${t.id}/approve`, {
+            method: 'POST',
+            body: { actor: window.appState?.agentId || 'human' },
+          });
+        } else await put(t.id, { status: 'done' }, OF_STATUS);
       }
-      const res = await apiFetch(`/projects/${project}/tasks/${t.id}`, {
-        method: 'PUT',
-        body: { status: 'archived' },
-      });
-      if (res?.error) throw new Error(res.error);
-      mergeTaskResponse(res, t);
+      await put(t.id, { status: 'archived' }, OF_STATUS);
       showToast(`${t.id} archived`, 'success');
       closeAfterAnswer();
     } catch (err) {
@@ -913,12 +931,7 @@ export default function DetailPanel() {
     const t = taskRef.current;
     if (!t) return;
     try {
-      const res = await apiFetch(`/projects/${project}/tasks/${t.id}`, {
-        method: 'PUT',
-        body: { status: 'done' },
-      });
-      if (res?.error) throw new Error(res.error);
-      mergeTaskResponse(res, t);
+      await put(t.id, { status: 'done' }, OF_STATUS);
       showToast(`${t.id} restored`, 'success');
       closeAfterAnswer();
     } catch (err) {
@@ -931,12 +944,7 @@ export default function DetailPanel() {
     const t = taskRef.current;
     if (!t) return;
     try {
-      const res = await apiFetch(`/projects/${project}/tasks/${t.id}`, {
-        method: 'PUT',
-        body: { trashedAt: new Date().toISOString() },
-      });
-      if (res?.error) throw new Error(res.error);
-      mergeTaskResponse(res, t);
+      await put(t.id, { trashedAt: new Date().toISOString() });
       showToast(`${t.id} moved to Trash`, 'success');
       closeAfterAnswer();
     } catch (err) {
@@ -944,16 +952,98 @@ export default function DetailPanel() {
     }
   }
 
-  // --- Title inline edit ---
-  function startEditingTitle() {
+  // --- Title and description, edited in place ---
+  const saveKey = editor => `${editor.field} ${project}/${taskId}`;
+  const savingOf = editor => textSaves.get(saveKey(editor)) || null;
+  function type(editor, text) {
+    const next = { ...editor.at.current, text };
+    editor.show(next);
+    keepTaskText(editor.field, project, taskId, next);
+  }
+  function startEditing(editor) {
     if (loading || !task) return;
-    setEditTitle(task.title || '');
-    setIsEditingTitle(true);
+    // T-562: a look for changes can have brought the text from before the save back.
+    const text = savingOf(editor)?.text ?? shownText(editor);
+    if (text !== shownText(editor)) changeTask(withPatch(task, { [editor.field]: text }));
+    editor.show({ text, base: text });
+  }
+  function stopEditing(editor) {
+    editor.show(null);
+    keepTaskText(editor.field, project, taskId, savingOf(editor)); // that has no answer yet
   }
 
-  function cancelEditingTitle() {
-    setIsEditingTitle(false);
-    setEditTitle('');
+  /** `over`: also if somebody else changed it, over what is shown of that. */
+  async function saveText(editor, { over = false } = {}) {
+    const { field } = editor;
+    const t = taskRef.current;
+    const edit = editor.at.current;
+    if (!t || !edit) return;
+    const text = field === 'title' ? edit.text.trim() : edit.text;
+    const shown = shownText(editor, t);
+    if (text === edit.base || text === shown || (field === 'title' && !text)) {
+      stopEditing(editor);
+      return;
+    }
+    if (edit.base !== shown && !over) return; // the notice beside it says why
+    const base = shown;
+    const patch = { [field]: text };
+    // Until the server has it, it stays with the task: the panel can be closed by then.
+    keepTaskText(field, project, t.id, { text, base });
+    editor.show(null);
+    changeTask(withPatch(t, patch));
+
+    const key = saveKey(editor);
+    const before = textSaves.get(key)?.ended;
+    const sent = startWrite(project, t.id, [field]);
+    let known = base; // what the server had last, without changes of others
+    const save = (async () => {
+      known = (await before) ?? base; // one after the other, or the older text could arrive last
+      const path = `/projects/${project}/tasks/${t.id}`;
+      const read = async () => (await apiFetch(path)).task;
+      const now = await read();
+      const found = now[field] || '';
+      if (found === text) return { task: now }; // an earlier attempt whose answer was lost
+      if (found !== known && found !== base) throw Object.assign(new Error('it was changed meanwhile'), { found });
+      try {
+        const res = await apiFetch(path, { method: 'PUT', body: patch });
+        if (!res || res.error) throw new Error(res?.error || 'No answer');
+        return res;
+      } catch (err) {
+        const after = await read().catch(() => null); // it can have been written all the same
+        if (after && (after[field] || '') === text) return { task: after };
+        throw after ? Object.assign(err, { found: after[field] || '' }) : err;
+      }
+    })();
+    const ended = save.then(() => text, () => known);
+    textSaves.set(key, { ended, text, base });
+    ended.then(() => { if (textSaves.get(key)?.ended === ended) textSaves.delete(key); });
+
+    const name = field === 'title' ? 'Title' : 'Description';
+    try {
+      takeAnswer(sent.answered(await save));
+      // What was typed since then stays.
+      const kept = taskText(field, project, t.id);
+      const since = edit => madeFrom(madeFrom(edit, base, text), known, text);
+      keepTaskText(field, project, t.id, kept?.text === text ? null : since(kept));
+      const open = showsSameTask() && editor.at.current;
+      if (open) editor.show(open.text === text && open.base !== text ? null : since(open));
+      if (field === 'title') showToast('Task title updated', 'success');
+      try { window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('light'); } catch {}
+    } catch (err) {
+      sent.failed();
+      // The text that was not saved, or what was made from it since.
+      const typed = taskText(field, project, t.id);
+      const left = typed && typed.text !== text ? madeFrom(typed, text, known) : { text, base: known };
+      keepTaskText(field, project, t.id, left);
+      if ((textSaves.get(key)?.ended ?? ended) !== ended) { // a newer text is on its way and shown
+        if (showsSameTask() && editor.at.current) editor.show(madeFrom(editor.at.current, text, known));
+        return;
+      }
+      changeTask(withoutPatch({ ...t, [field]: known }, patch));
+      if (err.found !== undefined) changeTask(withPatch(t, { [field]: err.found }));
+      if (showsSameTask()) editor.show({ ...left, restored: true });
+      showToast(`${name} ${field === 'title' ? 'update' : 'save'} failed: ${err.message || 'Unknown error'}${showsSameTask() ? '' : `. Your text is kept with ${t.id}`}`, 'error');
+    }
   }
 
   function autoResizeTitleTextarea() {
@@ -962,44 +1052,15 @@ export default function DetailPanel() {
     ta.style.height = 'auto';
     ta.style.height = ta.scrollHeight + 'px';
   }
-
-  async function saveTitle() {
-    const newTitle = editTitle.trim();
-    if (!newTitle || !task || !project) {
-      cancelEditingTitle();
-      return;
-    }
-    if (newTitle === task.title) {
-      setIsEditingTitle(false);
-      return;
-    }
-
-    const patch = { title: newTitle };
-    changeTask(withPatch(task, patch));
-    setIsEditingTitle(false);
-
-    try {
-      const res = await apiFetch(`/projects/${project}/tasks/${task.id}`, {
-        method: 'PUT',
-        body: { title: newTitle },
-      });
-      if (res?.error) throw new Error(res.error);
-      mergeTaskResponse(res);
-      showToast('Task title updated', 'success');
-      try { window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('light'); } catch {}
-    } catch (err) {
-      changeTask(withoutPatch(task, patch));
-      showToast('Title update failed: ' + (err.message || 'Unknown error'), 'error');
-    }
-  }
+  useLayoutEffect(autoResizeTitleTextarea, [editTitle, loading]);
 
   function handleTitleKeyDown(e) {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      saveTitle();
+      saveText(titleEditor);
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      cancelEditingTitle();
+      stopEditing(titleEditor);
     }
   }
 
@@ -1036,37 +1097,6 @@ export default function DetailPanel() {
     }
   }
 
-  // T-161-4 Zone 3: description inline-edit.
-  function startEditingDescription() {
-    setEditDescription(task?.description || '');
-    setIsEditingDescription(true);
-  }
-  async function saveDescription() {
-    const t = taskRef.current;
-    if (!t) { setIsEditingDescription(false); return; }
-    const next = editDescription;
-    if (next === (t.description || '')) { setIsEditingDescription(false); return; }
-    const patch = { description: next };
-    changeTask(withPatch(t, patch));
-    setIsEditingDescription(false);
-    try {
-      const res = await apiFetch(`/projects/${project}/tasks/${t.id}`, {
-        method: 'PUT',
-        body: { description: next },
-      });
-      if (res?.error) throw new Error(res.error);
-      mergeTaskResponse(res, taskRef.current);
-    } catch (err) {
-      changeTask(withoutPatch(t, patch));
-      if (isStillOpen()) setIsEditingDescription(true); // with the text that was not saved (T-553)
-      showToast('Description save failed: ' + (err.message || 'Unknown'), 'error');
-    }
-  }
-  function cancelEditingDescription() {
-    setIsEditingDescription(false);
-    setEditDescription('');
-  }
-
   // T-311: tag editor — same optimistic PUT pattern as the description.
   // milestone:<name> tags drive the overview milestones widget.
   async function saveTags(nextTags) {
@@ -1075,12 +1105,7 @@ export default function DetailPanel() {
     const patch = { tags: nextTags };
     changeTask(withPatch(t, patch));
     try {
-      const res = await apiFetch(`/projects/${project}/tasks/${t.id}`, {
-        method: 'PUT',
-        body: { tags: nextTags },
-      });
-      if (res?.error) throw new Error(res.error);
-      mergeTaskResponse(res, taskRef.current);
+      await put(t.id, patch);
     } catch (err) {
       changeTask(withoutPatch(t, patch));
       showToast('Saving tags failed: ' + (err.message || 'Unknown'), 'error');
@@ -1170,29 +1195,36 @@ export default function DetailPanel() {
               <textarea
                 ref={titleTextareaRef}
                 value={editTitle}
-                onChange={(e) => {
-                  setEditTitle(e.target.value);
-                  autoResizeTitleTextarea();
-                }}
-                onBlur={saveTitle}
+                onChange={(e) => type(titleEditor, e.target.value)}
+                onBlur={() => saveText(titleEditor)}
                 onKeyDown={handleTitleKeyDown}
                 maxLength={128}
                 rows={1}
-                autoFocus
-                onFocus={(e) => {
-                  e.target.select();
-                  autoResizeTitleTextarea();
-                }}
+                aria-label="Title"
+                autoFocus={!titleEditor.edit.restored}
+                onFocus={(e) => { if (!titleEditor.edit.restored) e.target.select(); }}
                 className="w-full m-0 p-0 text-lg leading-tight text-text-strong font-semibold bg-transparent border-0 border-b-2 border-accent outline-none resize-none overflow-hidden"
               />
               <div className={`text-xs mt-1 ${editTitle.length >= 120 ? 'text-red-400' : 'text-muted'}`}>
                 {editTitle.length}/128 characters
               </div>
+              {isOutdated(titleEditor) && (
+                <>
+                  <div role="alert" className="text-xs mt-1 text-warn">
+                    Changed meanwhile, it is “{shownText(titleEditor)}” now. Your title is still here, and nothing was replaced.
+                  </div>
+                  {/* The field keeps the focus: leaving it saves, and closes the keyboard of a phone below the finger. */}
+                  <div className="flex flex-wrap justify-end gap-2 mt-2" onMouseDown={e => e.preventDefault()}>
+                    <Button size="xs" variant="ghost" className="min-h-[44px]" onClick={() => stopEditing(titleEditor)}>Cancel</Button>
+                    <Button size="xs" variant="accent" className="min-h-[44px]" disabled={!editTitle.trim()} onClick={() => saveText(titleEditor, { over: true })}>Overwrite with my title</Button>
+                  </div>
+                </>
+              )}
             </div>
           ) : (
             <h2
               className="m-0 text-lg leading-tight text-text-strong font-semibold cursor-pointer hover:opacity-80 transition-opacity"
-              onClick={startEditingTitle}
+              onClick={() => startEditing(titleEditor)}
               title="Click to edit title"
             >
               {task?.title || 'Task Title'}
@@ -1655,27 +1687,35 @@ export default function DetailPanel() {
                 <div>
                   <Textarea
                     value={editDescription}
-                    onChange={(e) => setEditDescription(e.target.value)}
+                    onChange={(e) => type(descriptionEditor, e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === 'Escape') {
                         e.preventDefault();
                         if (hasUnsaved()) showToast(staysOpen(taskId), 'warn'); // Cancel gives it up
-                        else cancelEditingDescription();
+                        else stopEditing(descriptionEditor);
                       }
-                      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveDescription(); }
+                      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveText(descriptionEditor); }
                     }}
-                    autoFocus
+                    autoFocus={!descriptionEditor.edit.restored}
                     rows={4}
                     placeholder="Describe what this task is about"
                   />
+                  {isOutdated(descriptionEditor) && (
+                    <div role="alert" className="mt-2 text-xs">
+                      <div className="text-warn">The description was changed while you were editing. Your text is still here, and nothing was replaced. It says now:</div>
+                      <div className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap text-text">{shownText(descriptionEditor) || 'Nothing'}</div>
+                    </div>
+                  )}
                   <div className="flex justify-end gap-2 mt-2">
-                    <Button size="xs" variant="ghost" onClick={cancelEditingDescription}>Cancel</Button>
-                    <Button size="xs" variant="accent" onClick={saveDescription}>Save</Button>
+                    <Button size="xs" variant="ghost" onClick={() => stopEditing(descriptionEditor)}>Cancel</Button>
+                    {isOutdated(descriptionEditor)
+                      ? <Button size="xs" variant="accent" onClick={() => saveText(descriptionEditor, { over: true })}>Overwrite with my text</Button>
+                      : <Button size="xs" variant="accent" onClick={() => saveText(descriptionEditor)}>Save</Button>}
                   </div>
                 </div>
               ) : (
                 <div
-                  onClick={startEditingDescription}
+                  onClick={() => startEditing(descriptionEditor)}
                   className="text-sm text-text whitespace-pre-wrap cursor-text hover:bg-bg-hover rounded px-1 py-0.5 -mx-1"
                   title="Click to edit"
                 >

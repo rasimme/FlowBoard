@@ -21,6 +21,7 @@ import { apiFetch } from '../utils/apiFetch.js';
 import { createBacklogTask } from '../utils/taskCreation.js';
 import { boardOf, getTasks, notify } from '../state/appStateBridge.mjs';
 import { patchTask, applyTaskResponse, rollbackOptimisticFields, snapshotTask } from '../state/taskState.mjs';
+import { startWrite } from '../state/taskWrites.mjs';
 import { pendingReviewTasks, boardTopLevelTasks, describeStructureReasons } from '../utils/exceptionReview.mjs';
 import { openWithoutTopic } from '../utils/designTasks.mjs';
 import { getOverlayRoot } from '../utils/portalRoot.js';
@@ -1328,6 +1329,7 @@ function TasksBoard() {
   // from the Kanban via the grouped-filter re-run.
   const handleTaskTrashed = useCallback(async (taskId) => {
     const now = new Date().toISOString();
+    const write = startWrite(viewedProject, taskId, ['trashedAt']);
     try {
       const res = await apiFetch(`/api/projects/${viewedProject}/tasks/${taskId}`, {
         method: 'PUT',
@@ -1336,9 +1338,11 @@ function TasksBoard() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to move to trash');
-      boardOf(viewedProject).change(tasks => applyTaskResponse(tasks, data));
+      const answer = write.answered(data);
+      boardOf(viewedProject).change(tasks => applyTaskResponse(tasks, answer));
       setUndoState({ taskId });
     } catch (err) {
+      write.failed();
       if (window.showToast) window.showToast(`${taskId}${elsewhere(viewedProject)} was not deleted: ${err.message}`, 'error');
       throw err;
     }
@@ -1348,6 +1352,7 @@ function TasksBoard() {
   const handleUndoTrash = useCallback(async () => {
     if (!undoState) return;
     const { taskId } = undoState;
+    const write = startWrite(viewedProject, taskId, ['trashedAt']);
     try {
       const res = await apiFetch(`/api/projects/${viewedProject}/tasks/${taskId}`, {
         method: 'PUT',
@@ -1356,9 +1361,11 @@ function TasksBoard() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to restore');
-      boardOf(viewedProject).change(tasks => applyTaskResponse(tasks, data));
+      const answer = write.answered(data);
+      boardOf(viewedProject).change(tasks => applyTaskResponse(tasks, answer));
       if (window.showToast) window.showToast(`Restored ${taskId}${elsewhere(viewedProject)}`, 'success');
     } catch (err) {
+      write.failed();
       if (window.showToast) window.showToast(`${taskId}${elsewhere(viewedProject)} was not restored: ${err.message}`, 'error');
     } finally {
       setUndoState(null);
@@ -1367,6 +1374,7 @@ function TasksBoard() {
 
   // T-161-4: Restore a single task from the Trash panel (not the undo toast).
   const handleRestoreFromTrash = useCallback(async (task) => {
+    const write = startWrite(viewedProject, task.id, ['trashedAt']);
     try {
       const res = await apiFetch(`/api/projects/${viewedProject}/tasks/${task.id}`, {
         method: 'PUT',
@@ -1375,9 +1383,11 @@ function TasksBoard() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to restore');
-      boardOf(viewedProject).change(tasks => applyTaskResponse(tasks, data));
+      const answer = write.answered(data);
+      boardOf(viewedProject).change(tasks => applyTaskResponse(tasks, answer));
       if (window.showToast) window.showToast(`Restored ${task.id}${elsewhere(viewedProject)}`, 'success');
     } catch (err) {
+      write.failed();
       if (window.showToast) window.showToast(`${task.id}${elsewhere(viewedProject)} was not restored: ${err.message}`, 'error');
     }
   }, [viewedProject]);
@@ -1392,6 +1402,7 @@ function TasksBoard() {
   }, [viewedProject, refreshProjectsOnly]);
 
   const handleTaskUpdated = useCallback(async (taskId, updates) => {
+    const write = startWrite(viewedProject, taskId, Object.keys(updates));
     try {
       // T-186: status-picker review -> done goes through the explicit
       // /approve endpoint so the activity feed records the approval.
@@ -1411,8 +1422,10 @@ function TasksBoard() {
           });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to update task');
-      boardOf(viewedProject).change(tasks => applyTaskResponse(tasks, data));
+      const answer = write.answered(data);
+      boardOf(viewedProject).change(tasks => applyTaskResponse(tasks, answer));
     } catch (err) {
+      write.failed();
       console.warn('[update-task]', err);
       if (window.showToast) window.showToast(elsewhere(viewedProject) ? `${taskId}${elsewhere(viewedProject)}: ${err.message}` : err.message, 'error');
     }
@@ -1485,7 +1498,9 @@ function TasksBoard() {
       body: JSON.stringify(body),
     });
     const requests = [];
+    const writes = []; // in the same order
     if (reviewApproval) {
+      writes.push(startWrite(viewedProject, id, Object.keys(patches.get(id))));
       requests.push(apiFetch(`/api/projects/${viewedProject}/tasks/${id}/approve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1499,9 +1514,12 @@ function TasksBoard() {
         const body = {};
         if (orderChanged(t)) body.order = rankById.get(t.id);
         if (t.id === id && statusChanged && !reviewApproval) body.status = newStatus;
-        if (Object.keys(body).length > 0) requests.push(put(t.id, body));
+        if (Object.keys(body).length === 0) continue;
+        writes.push(startWrite(viewedProject, t.id, body.status ? Object.keys(patches.get(t.id)) : ['order']));
+        requests.push(put(t.id, body));
       }
     } else if (statusChanged && !reviewApproval) {
+      writes.push(startWrite(viewedProject, id, Object.keys(patches.get(id))));
       requests.push(put(id, { status: newStatus }));
     }
 
@@ -1511,12 +1529,14 @@ function TasksBoard() {
         if (!res.ok) throw new Error(data.error || 'Failed to move task');
         return data;
       }));
-      board.change(tasks => answers.reduce(applyTaskResponse, tasks));
+      const counts = answers.map((answer, i) => writes[i].answered(answer));
+      board.change(tasks => counts.reduce(applyTaskResponse, tasks));
       if (statusChanged && window.showToast) {
         window.showToast(`${task.title}: ${STATUS_LABELS[oldStatus]} → ${STATUS_LABELS[newStatus]}`, 'success');
       }
       window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('medium');
     }).catch(() => {
+      writes.forEach(write => write.failed());
       // Only what was moved here, and only where nothing newer has come since.
       board.change(tasks => [...patches].reduce((next, [taskId, patch]) => (
         rollbackOptimisticFields(next, snapshotTask(tasksBefore, taskId), patch)), tasks));

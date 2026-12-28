@@ -26,7 +26,9 @@ Break a task into subtasks (one level deep — a subtask can't have its own subt
 
 A title or description you changed in the detail panel and have not saved keeps the panel open: closing it, `Esc`, another task, the spec, archiving, moving and deleting wait until you **Save** or **Cancel**, and a message says so. Leaving the title field saves the title. If a description cannot be saved, it is in the field again.
 
-Two ways out still take the text along without a message: going back in the browser to another project, and, inside OpenClaw, opening another area of OpenClaw.
+If the panel goes anyway, the text stays with its task and is in the field again when you open that. This is so when you go back in the browser to another project, open another area of OpenClaw, load the page again, or close the panel before FlowBoard has refused to save. **Save** or **Cancel** ends it; for a title these are `Enter` and `Esc` in its field. No number of other drafts displaces it. The text is kept in this browser tab only, so the browser asks before you close it.
+
+If somebody else has changed the title or description in between, FlowBoard replaces nothing. The panel shows what it says now below your text: **Overwrite with my text**, or **Overwrite with my title**, replaces it, **Cancel** gives yours up. `Enter` and leaving the title field do not replace a title of somebody else.
 
 ## Trash, restore, archive
 

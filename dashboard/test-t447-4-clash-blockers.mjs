@@ -28,10 +28,10 @@ assert.match(detailPanel,
   /import \{ apiJson as apiFetch \} from '\.\.\/utils\/apiFetch\.js'/,
   'DetailPanel keeps the parsed JSON API wrapper for all CRUD calls');
 assert.match(detailPanel,
-  /apiFetch\(`\/projects\/\$\{project\}\/tasks\/\$\{t\.id\}\/exception-review`/,
+  /await write\(t\.id, \['exceptionReview'\], `\/projects\/\$\{project\}\/tasks\/\$\{t\.id\}\/exception-review`/,
   'DetailPanel uses the legacy path that apiJson normalizes for exception review');
 assert.match(detailPanel,
-  /const result = await apiFetch\(`\/projects\/\$\{project\}\/tasks\/\$\{t\.id\}\/exception-review`[\s\S]*?\n\s*\}\);[\s\S]*?if \(result\?\.error\)/,
+  /async function write\([\s\S]*?const res = await apiFetch\(path, options\);\s*if \(!res \|\| res\.error\)/,
   'DetailPanel consumes the parsed review response from apiJson');
 
 global.window = { location: { origin: 'http://127.0.0.1:18790' }, Telegram: {} };

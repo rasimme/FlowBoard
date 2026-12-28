@@ -1,57 +1,23 @@
 /**
  * What somebody typed in the editor of the Files page and has not saved (T-553), for each
- * file of each project by itself. It is in the storage of the tab, so it is there again
- * after another file, page or project, and after loading the page anew. Every change is
- * written at once: nothing says reliably when a page ends.
- *
- * Unlike the drafts in drafts.mjs none of them ever makes room for another. What the
- * storage does not take lasts as long as the page.
+ * file of each project by itself, see keptTexts.mjs.
  *
  * A text is `{ text, base, … }` with `base`, the file it was made from, see FilePreview.
  */
-const STORED_AS = 'flowboard:file-text:';
+import { keptTexts } from './keptTexts.mjs';
 
-const unstored = new Map(); // id -> what the storage did not take
-const touched = new Set(); // ids that were typed or shown since the page was loaded
+const texts = keptTexts('flowboard:file-text:', kept => typeof kept?.text === 'string' && Boolean(kept.base));
 const listeners = new Set();
 let version = 0;
 
 const idOf = (project, path) => `${project}/${path}`;
 
-function stored(id) {
-  try { return sessionStorage.getItem(STORED_AS + id); } catch { return null; }
-}
-
 /** The text of this file that is not saved, or null. */
-export function fileText(project, path) {
-  if (!project || !path) return null;
-  const id = idOf(project, path);
-  if (unstored.has(id)) return unstored.get(id);
-  try {
-    const kept = JSON.parse(stored(id));
-    if (typeof kept?.text !== 'string' || !kept.base) return null;
-    touched.add(id);
-    return kept;
-  } catch { return null; }
-}
+export const fileText = (project, path) => (project && path ? texts.get(idOf(project, path)) : null);
 
 /** Keep `value` for this file, or nothing any more. */
 export function keepFileText(project, path, value) {
-  if (!project || !path) return;
-  const id = idOf(project, path);
-  const known = unstored.has(id) || stored(id) !== null;
-  unstored.delete(id);
-  if (value) {
-    touched.add(id);
-    try { sessionStorage.setItem(STORED_AS + id, JSON.stringify(value)); } catch {
-      unstored.set(id, value);
-      try { sessionStorage.removeItem(STORED_AS + id); } catch { /* there is no storage */ }
-    }
-  } else {
-    touched.delete(id);
-    try { sessionStorage.removeItem(STORED_AS + id); } catch { /* there is no storage */ }
-  }
-  if (known === Boolean(value)) return;
+  if (!project || !path || !texts.keep(idOf(project, path), value)) return;
   version += 1;
   listeners.forEach(listener => listener());
 }
@@ -64,14 +30,7 @@ export function fileTextSaved(project, path, text) {
 /** The files of a project with a text that is not saved. */
 export function filesWithText(project) {
   const start = `${project}/`;
-  const ids = [...unstored.keys()];
-  try {
-    for (let i = 0; i < sessionStorage.length; i++) {
-      const key = sessionStorage.key(i);
-      if (key.startsWith(STORED_AS)) ids.push(key.slice(STORED_AS.length));
-    }
-  } catch { /* there is no storage */ }
-  return ids.filter(id => id.startsWith(start)).map(id => id.slice(start.length)).sort();
+  return texts.ids().filter(id => id.startsWith(start)).map(id => id.slice(start.length)).sort();
 }
 
 /** For useSyncExternalStore: another number once other files have such a text. */
@@ -80,8 +39,3 @@ export function onFileTexts(listener) {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
-
-// The storage ends with the tab, and nobody knows whether it is closed or loaded anew.
-globalThis.window?.addEventListener?.('beforeunload', (event) => {
-  if (touched.size) event.preventDefault();
-});
