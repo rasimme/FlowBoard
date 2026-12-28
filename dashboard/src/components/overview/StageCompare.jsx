@@ -3,14 +3,16 @@ import { ChevronsLeftRight, Maximize2 } from 'lucide-react';
 import { goneSaid, NOT_KNOWN, noPlaceSaid, REPLACED, sentBySaid, useImages } from '../design/Comparison.jsx';
 import { ImageDialog, useNear } from '../design/TopicImage.jsx';
 import { useDesignImage } from '../../hooks/useDesignImage.js';
+import { useImageSize } from '../../hooks/useImageSize.js';
 import { answerId, openImages, roundOf, sawImage } from '../../utils/designAnswers.mjs';
+import { shapeOf } from '../../utils/designStage.mjs';
 
 /**
  * T-557 (D-004): the design and what was built on top of each other, with a handle between
  * them. What was seen here counts as in the comparison under Design, see designAnswers.mjs.
  */
 
-const NARROWEST = 0.56; // of the place, for images that are higher than wide
+const NARROWEST = 0.56; // of the place, for images that are higher than wide. Beside the text the place is as wide as they need, see `--narrowest`
 const LOWEST = 110; // pixels: a flat image leaves room for the names below it
 const STEPS = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5, PageDown: -20, PageUp: 20, Home: -100, End: 100 };
 const UNCOVERED = 10; // percent of what was built that the design may still cover once somebody has looked at it
@@ -20,8 +22,8 @@ const within = value => Math.min(100, Math.max(0, value));
  * The screenshot of a deviation the stage shows, and its image of the design. The first pair
  * that can be used and shown; without one what there is of the first screenshot. `mode` is
  * `pair`, `design` or `built` if only that one can be shown, `loading`, or `none`. `hints` say
- * why there is no pair, or why the screenshot cannot be taken as it is. `images` is that of
- * imagesOf. While a dialog is open (`away`), nothing here counts as seen.
+ * why there is no pair, or why the screenshot cannot be taken as it is. `shape` is that of what
+ * is shown, see shapeOf. `images` is that of imagesOf. While a dialog is open (`away`), nothing here counts as seen.
  */
 export function useCompared(project, point, away) {
   const seenBy = useNear();
@@ -64,6 +66,9 @@ export function useCompared(project, point, away) {
   }
   useEffect(() => { if (another) setFailed(before => ({ ...before, [keyOf(shot)]: true })); }, [another]);
 
+  const sizes = { design: useImageSize(design.src), built: useImageSize(built.src) };
+  const shape = shapeOf({ pair: [sizes.design, sizes.built], design: [sizes.design], built: [sizes.built] }[mode] || []);
+
   // After each time it was loaded, also if it is the same image or problem again.
   useEffect(() => {
     if (!shot || away) return;
@@ -76,7 +81,7 @@ export function useCompared(project, point, away) {
 
   const onDrawn = ({ file }, { naturalWidth, naturalHeight }) => setDrawn(before => (before[file] ? before : { ...before, [file]: naturalHeight / naturalWidth }));
   const hints = shot && mode !== 'loading' ? [noDesign, noBuilt, noPlaceSaid(shot), sentBySaid(shot, point.deviation)].filter(Boolean) : [];
-  return { seenBy, id, mode, shot, design, built, drawn, onDrawn, whole, setWhole, uncovered, setUncovered, hints, images, more: shots.length - 1, version };
+  return { seenBy, id, mode, shape, shot, design, built, drawn, onDrawn, whole, setWhole, uncovered, setUncovered, hints, images, more: shots.length - 1, version };
 }
 
 /** One image on the paper, as wide as it is. */
@@ -100,14 +105,14 @@ function Slider({ name, design, built, drawn, onDrawn, onWhole, onUncovered, sti
   const [space, setSpace] = useState(null);
   const [at, setAt] = useState(50);
   useEffect(() => {
-    const observer = new ResizeObserver(([{ contentRect: { width, height } }]) => setSpace({ width, height }));
+    const observer = new ResizeObserver(([{ contentRect: { width, height } }]) => setSpace({ width, height, narrowest: Number(getComputedStyle(frame.current).getPropertyValue('--narrowest')) || NARROWEST }));
     observer.observe(frame.current);
     return () => observer.disconnect();
   }, []);
   const ratios = [drawn[design.file], drawn[built.file]];
   const ready = Boolean(space && ratios.every(Boolean));
   const highest = Math.max(...ratios);
-  const width = ready ? Math.min(space.width, Math.max(space.width * NARROWEST, space.height / highest)) : space?.width;
+  const width = ready ? Math.min(space.width, Math.max(space.width * space.narrowest, space.height / highest)) : space?.width;
   const whole = ready ? width * highest <= space.height + 1 : null;
   useEffect(() => { onWhole(whole); }, [whole]);
   useEffect(() => { if (ready && at <= UNCOVERED) onUncovered(true); }, [ready, at]);

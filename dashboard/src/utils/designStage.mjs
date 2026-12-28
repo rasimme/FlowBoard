@@ -120,15 +120,44 @@ export const answerText = ({ name, text }) => `${name}: ${text}`;
 const A_LINE = 24; // pixels: less than that shows nothing that could be read
 
 /**
- * Has somebody been able to read what follows from the buttons? `measured` is the list as it is
- * on screen, `{ high, full, read }`: how high its place is, how high all of it, and whether it
- * was scrolled to its end. Without a measure nobody has.
+ * What was in sight of a part that is `full` pixels high, as `[[from, to]]` from its top: `seen`,
+ * and now what lies between `from` and `to` as well. Joined where they meet.
  */
-const seenIn = (measured, line) => Boolean(measured) && measured.high >= Math.min(line, measured.full) && measured.full > 0
-  && (measured.read || measured.full <= measured.high + 1);
-export const thenSeen = measured => seenIn(measured, A_LINE);
-/** The same for the text of the card, which has no room above its first line. */
-export const textSeen = measured => seenIn(measured, 18);
+export function alsoSeen(seen, full, from, to) {
+  const now = [Math.max(0, from), Math.min(full, to)];
+  if (now[1] <= now[0]) return seen;
+  const joined = [];
+  for (const [start, end] of [...seen, now].sort((a, b) => a[0] - b[0])) {
+    const last = joined.at(-1);
+    if (last && start <= last[1] + 1) last[1] = Math.max(last[1], end);
+    else joined.push([start, end]);
+  }
+  return joined;
+}
+/** Whether that is all of it, without a gap. */
+export const allSeen = (seen, full) => full > 0 && seen.length === 1 && seen[0][0] <= 1 && seen[0][1] >= full - 1;
+
+const legible = ({ high, full }, line) => full > 0 && high >= Math.min(line, full);
+/**
+ * Has somebody been able to read what follows from this one answer? `measured` is it as it is, or
+ * was, on screen, `{ high, full, read }`: how high the place of the list is, how high the words
+ * are, and whether all of them were in sight, see allSeen. Without a measure nobody has.
+ */
+export const thenSeen = measured => Boolean(measured) && measured.read && legible(measured, A_LINE);
+/** The same for the text of the card, where `read` is whether it was scrolled to its end. */
+export const textSeen = measured => Boolean(measured) && legible(measured, 18) && (measured.read || measured.full <= measured.high + 1);
+
+const HIGH = 0.75; // width for each pixel of height: the end of such an image is cut off beside the text
+/**
+ * The shape of what is shown, from the sizes `[{ width, height }]` of its images: `{ shape, high }`,
+ * or null as long as one is not known. `shape` is the width for each pixel of height. Two images
+ * lie on top of each other, as wide as each other, so the higher one counts.
+ */
+export function shapeOf(sizes) {
+  if (!sizes.length || !sizes.every(size => size?.width > 0 && size.height > 0)) return null;
+  const shape = Math.min(...sizes.map(({ width, height }) => width / height));
+  return { shape: Math.round(shape * 1000) / 1000, high: shape < HIGH };
+}
 
 /**
  * What the button for an answer does: `{ label, direct, fill }`. `direct`: a tap saves it. That
@@ -163,19 +192,20 @@ export function savedSaid({ topic, topicTitle }, request) {
  * what follows to be seen; else the button leads to the dialog. `choice`, `chosen` and `opened`
  * are as in imagesOf of designAnswers.mjs. `whole` is whether all of the screenshot can be seen,
  * null as long as that is not known; `covered` whether too much of it still lies under the
- * design; `hints` whether anything is wrong with it; `measured` is that of thenSeen. `then` is
- * said before it is pressed. It is the same whether it was seen or not, so that it stays seen.
+ * design; `hints` whether anything is wrong with it; `measured` is that of thenSeen for `then`,
+ * which is said before the button is pressed, as short as it can be: the "…" says
+ * that it leads to the dialog. It is the same whether it was seen or not, so that it stays seen.
  */
 export function acceptOf(point, choice, { chosen, opened = openedImages(point) }, { whole = true, covered = false, hints = false, measured = null } = {}) {
-  const { button, taken, kept } = imagesSaid(point, choice, opened);
+  const { button, gets, kept } = imagesSaid(point, choice, opened);
   const count = point.deviation.screenshots?.length || 0;
   const wrong = chosen.some(({ state }) => !['ready', 'loading'].includes(state));
   const look = count > 1 || wrong || hints || covered || whole === false;
   const seen = thenSeen(measured);
-  const images = wrong ? 'The screenshot cannot take the place of its image as it is.' : taken || kept || (count > 0 && 'The design keeps its images.');
+  const images = wrong ? 'The screenshot cannot take the place of its image as it is.' : gets || kept || (count > 0 && 'The design keeps its images.');
   return {
     label: look || !seen ? `${button}…` : button,
     direct: !look && seen && (!count || whole === true) && !imagesProblem(chosen).length,
-    then: ['what was built becomes a decision of the topic.', images, look && `You look at the ${count > 1 ? 'screenshots' : 'screenshot'} first.`].filter(Boolean).join(' '),
+    then: ['what was built becomes a decision.', images].filter(Boolean).join(' '),
   };
 }

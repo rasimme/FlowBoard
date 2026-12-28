@@ -5,6 +5,9 @@
 .ds { display: flex; flex: 1; min-height: 0; min-width: 0; }
 .ds-card { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 
+/* Until the shape of the image is known, so that nothing moves afterwards. Who pages keeps the pager. */
+.ds-card.is-waiting :is(.ds-picture, .ds-main > :not(.ds-head), .ds-head > :not(.ds-pager)) { opacity: 0; pointer-events: none; }
+
 /* It gives way to the text first, down to a strip; see useRoom in DesignStage.jsx for the rest. */
 .ds-picture { position: relative; display: flex; flex: 0 1000 38%; min-height: 64px; overflow: hidden; background: var(--bg); }
 .ds-picture > .design-image-note { flex: 1; }
@@ -90,6 +93,11 @@ button.ds-pager:hover { background: var(--bg-hover); }
 .ds-then strong { font-weight: 500; color: var(--text); }
 .ds-then .is-recommended strong { font-weight: 600; color: var(--text-strong); }
 .ds-main > .ds-then { flex: 0 1 auto; min-height: 42px; min-height: calc-size(max-content, min(size, 42px)); padding-top: 8px; overflow-y: auto; scrollbar-width: thin; }
+.ds-then li[hidden] { display: none; }
+.ds-main > .ds-then:not(:has(> li:not([hidden]))) { min-height: 0; padding: 0; }
+.ds-fold { display: inline-flex; flex: none; align-items: center; align-self: flex-start; gap: 3px; position: relative; margin-top: 4px; font-size: 12.5px; line-height: 1.4; }
+.ds-fold::after { content: ''; position: absolute; inset: -4px -8px; }
+.ds-fold[aria-expanded="true"] svg { transform: rotate(180deg); }
 .ds-more { align-self: flex-start; font-size: 12.5px; }
 
 .ds-actions { display: flex; flex: none; flex-wrap: wrap; gap: 8px; padding-top: 10px; }
@@ -100,12 +108,32 @@ button.ds-pager:hover { background: var(--bg-hover); }
 .ds-button.design-outline:hover { background: var(--bg-hover); }
 .ds-button[aria-disabled] { cursor: default; opacity: .6; }
 
-@container widget (min-width: 560px) {
-  .ds-card { flex-direction: row; }
-  .ds-picture, .ds-picture.is-note { flex: 0 0 47%; min-height: 0; }
-  .ds-main { padding: 14px 18px 16px; }
-  .ds-main > h3 { font-size: 20px; }
-  .ds-main > h3.is-long { font-size: 17px; }
+/* Beside the text the image has the room its shape needs: `--shape` is its width for each pixel of
+   height, `--side` and `--top` the space around it. A wide one is there as a whole, a high one is
+   narrower and cut off at the end of the card. The text keeps 210 pixels. */
+@media (min-width: 721px) {
+  @container widget (min-width: 400px) {
+    .ds { container: stage / size; }
+    .ds-card:not(.has-note) { flex-direction: row; }
+    .ds-card:not(.has-note) > .ds-picture { --side: 8px; --top: 8px; flex: 0 0 clamp(max(33.3cqw, 180px), calc((100cqh - 2 * var(--top)) * var(--shape, 1.4) + 2 * var(--side)), min(62cqw, 100cqw - 210px)); min-height: 0; padding: var(--top) var(--side); }
+    .ds-card > .ds-picture.is-high { --side: 20px; --top: 14px; padding-bottom: 0; }
+    .ds-image, .ds-image.is-tall { width: 100%; margin: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-md); }
+    .is-high .ds-image { align-self: flex-start; }
+    .ds-compare { --narrowest: .9; }
+    .is-high > .ds-compare { align-items: flex-start; }
+    .is-high .ds-tag { bottom: 12px; }
+    .ds-main > h3 { font-size: 17px; }
+    .ds-main > h3.is-long { font-size: 15px; }
+  }
+  @container widget (min-width: 560px) {
+    .ds-card { flex-direction: row; }
+    .ds-picture.is-note { flex: 0 0 47%; min-height: 0; }
+    .ds-main { padding: 14px 18px 16px; }
+  }
+  @container widget (min-width: 640px) {
+    .ds-main > h3 { font-size: 20px; }
+    .ds-main > h3.is-long { font-size: 17px; }
+  }
 }
 /* As small as it can be made. */
 @container widget (max-width: 340px) {
@@ -113,6 +141,15 @@ button.ds-pager:hover { background: var(--bg-hover); }
   .ds-main > h3, .ds-main > h3.is-long { font-size: 16px; }
   .ds-button.ds-button { padding-inline: 10px; }
 }
+/* Less space around the words, so that the image can stay. */
+.ds-main.is-tight { padding: 8px 14px 10px; }
+.ds-main.is-tight > h3 { margin-bottom: 2px; font-size: 16px; }
+.ds-main.is-tight > h3.is-long { font-size: 14px; }
+.ds-main.is-tight > .ds-text:not(:empty) { min-height: 19px; }
+.ds-main.is-tight > .ds-then { min-height: 32px; min-height: calc-size(max-content, min(size, 32px)); padding-top: 4px; }
+.ds-main.is-tight > .ds-actions { gap: 6px; padding-top: 6px; }
+/* What was unfolded takes its room from the text above it, not from the image. */
+.ds-main.is-open > .ds-text { min-height: 0; }
 /* A smaller title and one line of each are left before the title scrolls. */
 .ds-main.is-cramped > .ds-text:not(:empty) { min-height: 19px; }
 .ds-main.is-cramped > .ds-then { flex-shrink: 1000; min-height: 26px; }
@@ -131,6 +168,8 @@ button.ds-pager:hover { background: var(--bg-hover); }
   /* 44 pixels for a finger, without room of their own. */
   .ds-title { margin-block: -9px; padding-block: 9px; }
   .ds-more { margin-block: -10.5px; padding-block: 10.5px; }
+  .ds-fold { margin-top: 0; font-size: 13.5px; }
+  .ds-fold::after { inset: -12.5px -8px; }
   h3 + .ds-text > .ds-more:first-child { margin-top: 0; }
   .ds-title, .ds-more, .ds-pager { position: relative; z-index: 1; }
   .ds-pager { z-index: 2; }

@@ -254,10 +254,12 @@ export function imagesSaid(point, choice, opened = openedImages(point)) {
   const staying = Object.keys(opened.images).filter(of => !chosen.some(image => image.of === of)).flatMap(of => opened.images[of].places);
   const names = staying.length ? placesNamed(staying, title => `${changed.includes(title) ? 'another ' : ''}${quoted(title)}`) : '';
   const several = taking.length > 1;
+  const gets = changed.length ? `${placesNamed(changed)} ${changed.length > 1 ? 'get' : 'gets'} the ${several ? 'screenshots' : 'screenshot'} as ${changed.length > 1 ? 'their' : 'its'} new ${several ? 'images' : 'image'}.` : '';
   return {
     button,
     kept: names && `${names[0].toUpperCase()}${names.slice(1)} ${staying.length > 1 ? 'keep their images' : 'keeps its image'}.`,
-    taken: changed.length ? `${placesNamed(changed)} ${changed.length > 1 ? 'get' : 'gets'} the ${several ? 'screenshots' : 'screenshot'} as ${changed.length > 1 ? 'their' : 'its'} new ${several ? 'images' : 'image'}. Earlier versions keep the old ${several ? 'ones' : 'one'}.` : '',
+gets,
+    taken: gets && `${gets} Earlier versions keep the old ${several ? 'ones' : 'one'}.`,
   };
 }
 
