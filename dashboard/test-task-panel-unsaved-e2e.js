@@ -299,7 +299,7 @@ async function walk(browser, view, { base, prefix, api, errors }) {
         await d.frames();
         await isValue(FIELD, more + MINE);
         // Not only in the field: it is kept, and made from the text that is saved now.
-        await page.reload({ waitUntil: 'domcontentloaded' });
+        await task(child, 'Roof', { keep: true });
         await isValue(FIELD, more + MINE);
         assert.equal(await page.$(`${PANEL} [role="alert"]`), null);
         await d.click(`${PANEL} button`, 'Save');
