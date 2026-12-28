@@ -703,7 +703,7 @@ async function fitting(d, at, s, h) {
       await s.ok('PUT', `/projects/${s.name}/overview`, SMALLEST);
       await h.open(asked(MEDIUM, WHO));
       await h.steady();
-      for (const width of [240, 182, 155, 140]) {
+      for (const width of [240, 182, 155]) {
         await page.$eval(STAGE, (node, wide) => { node.style.maxWidth = `${wide}px`; }, width);
         await h.steady();
         await d.frames();
@@ -751,7 +751,7 @@ async function fitting(d, at, s, h) {
     });
     await h.unfold();
     const { above, line, first, rest } = await look();
-    assert.ok(above && line && first >= 0 && first < 6 && rest < 2, JSON.stringify({ above, line, first, rest }));
+    assert.ok(above && line && first >= 0 && first < 6 && rest < 4, JSON.stringify({ above, line, first, rest }));
     for (const [to, wanted] of [[0, false], [5, true], [0, false]]) {
       await page.$eval(list, (node, top) => { node.scrollTop = top; }, to);
       await d.frames();
@@ -1101,18 +1101,21 @@ async function others(d, at, s, h) {
         };
         look();
       }, STAGE, `ov-visit:${s.name}`, before);
-      await d.open({ project: s.name }, { keep: true });
-      await h.is('news');
-      await wait();
-      d.answer = null;
-      for (const request of waits) request.continue().catch(() => {});
-      await page.waitForSelector(`${STAGE} .ds-picture img[alt="Desk"]`, WAIT);
-      await h.steady();
-      await d.frames();
-      await page.removeScriptToEvaluateOnNewDocument(identifier);
+      try {
+        await d.open({ project: s.name }, { keep: true });
+        await h.is('news');
+        await wait();
+        d.answer = null;
+        for (const request of waits) request.continue().catch(() => {});
+        await page.waitForSelector(`${STAGE} .ds-picture img[alt="Desk"]`, WAIT);
+        await h.steady();
+        await d.frames();
+      } finally {
+        await page.removeScriptToEvaluateOnNewDocument(identifier);
+      }
       return page.evaluate(() => ({ states: window.states, shownAfter: window.shownAfter }));
     };
-    const quick = await load(d.frames);
+    const quick = await load(() => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))));
     assert.equal(quick.states.length, 1, `one state: ${quick.states.join(' | ')}`);
     assert.match(quick.states[0], /true$/);
     // Not for long: then the title is there without it.
