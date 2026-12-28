@@ -782,8 +782,7 @@ async function fitting(d, at, s, h) {
     const seen = await page.evaluate(() => window.frames);
     assert.equal(seen.length, 6, `one state for each: ${seen.join('\n')}`);
   });
-  await step(`${at}: what had room only before the image was there was not read`, async () => {
-    // Long enough to be cut beside a high image, and not in the width the card has while it waits without one.
+  await step(`${at}: a recommended answer whose consequence is cut asks first, in every width`, async () => {
     const long = 'one line for each tool, with its place and who has it now, and nothing else. '.repeat(9).trim();
     await h.open(asked(named('high').replace('the list gets shorter.', long)));
     const { seen, names } = await h.inOrder();
