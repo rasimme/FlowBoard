@@ -293,19 +293,21 @@ function helpers(d, s) {
     label: () => page.$eval(BUTTON, node => node.firstChild.data),
     labelIs: text => page.waitForFunction((selector, wanted) => document.querySelector(selector)?.firstChild.data === wanted, WAIT, BUTTON, text)
       .catch(async () => assert.equal(await h.label(), text)),
-    /** Scrolls through what the card is about, in steps as of a wheel; on a phone it has a place of its own. Resolves to the steps. */
-    readAll: async (step = 100) => {
-      let steps = 0;
-      for (; steps < 200; steps++) {
-        const more = await page.evaluate((selector, by) => {
-          const text = document.querySelector(`${selector} .ds-text`);
+    /** Scrolls through what the card is about, a step in each frame; on a phone it has a place of its own. Resolves to the steps. */
+    readAll: async (step = 60) => {
+      const steps = await page.evaluate(async (selector, by) => {
+        const frame = () => new Promise(requestAnimationFrame);
+        const text = document.querySelector(`${selector} .ds-text`);
+        let done = 0;
+        for (; done < 500; done++) {
           const node = [text, ...text.children].find(part => getComputedStyle(part).overflowY !== 'visible' && part.scrollTop + part.clientHeight < part.scrollHeight - 1);
-          if (node) node.scrollTop += by;
-          return Boolean(node);
-        }, STAGE, step);
-        await d.frames();
-        if (!more) break;
-      }
+          if (!node) break;
+          node.scrollTop += by;
+          await frame();
+        }
+        return done;
+      }, STAGE, step);
+      await d.frames();
       return steps;
     },
     then: () => page.$$eval(THEN, nodes => nodes.map(node => node.textContent)),

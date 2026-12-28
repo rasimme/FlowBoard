@@ -89,7 +89,6 @@ function useScrolls(id, { past = false, away = false } = {}) {
     if (why === 'step' || why === 'layout') about.current = { ...about.current, read: false, parts: new Map() };
     if (why === 'layout') about.current.kept = new WeakMap();
     const { parts: before, kept } = about.current;
-    const scrolled = why?.type === 'scroll';
     const { clientHeight: high, scrollTop } = node;
     // On a phone nothing is cut, though a place for a finger may be larger than its line.
     const full = getComputedStyle(node).overflowY === 'visible' ? high : node.scrollHeight;
@@ -107,10 +106,12 @@ function useScrolls(id, { past = false, away = false } = {}) {
       const all = own ? part.scrollHeight : box.height;
       const at = own ? [part.scrollTop, part.scrollTop + part.clientHeight] : [top - box.top, top + end - box.top];
       const same = had?.full === all; // laid out as before
-      const [from, to] = past && same && scrolled ? [Math.min(had.at[0], at[0]), Math.max(had.at[1], at[1])] : at;
+      // Not only when a scroll is heard: the card can be drawn anew before that.
+      const [from, to] = past && same ? [Math.min(had.at[0], at[0]), Math.max(had.at[1], at[1])] : at;
       const seen = alsoSeen(same ? had.seen : [], all, from, to);
       const read = Boolean(had?.read) || kept.get(part) === part.textContent || allSeen(seen, all);
-      if (read && scrolled && !had?.read) kept.set(part, part.textContent); // nobody scrolls in what was not painted
+      // Nobody scrolls in what was not painted.
+      if (past && same && read && !had.read && at[0] !== had.at[0]) kept.set(part, part.textContent);
       return { asked: isAsked(part), high: own ? part.clientHeight : high, full: all, seen, read, at, lost: past && !same && !read && at[0] > 1 };
     };
     const parts = new Map([...node.children].map(part => [part, look(part)]));
