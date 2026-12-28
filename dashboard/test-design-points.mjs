@@ -43,7 +43,11 @@ check('each image of the design gets the first usable screenshot, unless somebod
   const [point] = pointsOf(topic('D-001', 'Loans', { images: [{ path: 'a' }], deviations: [deviation(1, 'D-001', { screenshots })] })).deviations
   const paths = choice => chosenImages(point, choice).map(({ path }) => path)
   assert.deepEqual([paths(), paths({ a: 'a2' }), paths({ a: null }), paths({ a: null, c: null }), paths({ a: 'gone', b: 'b1' })], [['a1', 'c1'], ['a2', 'c1'], ['c1'], [], ['b1', 'c1']])
-  const said = (choice, of = point) => Object.values(imagesSaid(of, choice)).filter(Boolean)
+  const said = (choice, of = point) => {
+    const { gets, ...all } = imagesSaid(of, choice)
+    assert.ok(gets ? all.taken.startsWith(`${gets} Earlier versions`) : !all.taken, 'the short words are the beginning of the long ones')
+    return Object.values(all).filter(Boolean)
+  }
   assert.deepEqual(said(), ['Update design', '“T b” keeps its image.', '“T a” and “T c” get the screenshots as their new images. Earlier versions keep the old ones.'])
   assert.deepEqual(said({ a: null }), ['Update design', '“T a” and “T b” keep their images.', '“T c” gets the screenshot as its new image. Earlier versions keep the old one.'])
   assert.deepEqual(said({ a: null, c: null }), ['Update design without screenshots', '“T a”, “T b” and “T c” keep their images.'])

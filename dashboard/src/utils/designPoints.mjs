@@ -258,7 +258,7 @@ export function imagesSaid(point, choice, opened = openedImages(point)) {
   return {
     button,
     kept: names && `${names[0].toUpperCase()}${names.slice(1)} ${staying.length > 1 ? 'keep their images' : 'keeps its image'}.`,
-gets,
+    gets,
     taken: gets && `${gets} Earlier versions keep the old ${several ? 'ones' : 'one'}.`,
   };
 }

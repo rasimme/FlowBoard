@@ -300,6 +300,8 @@ async function run() {
     const cells = r.body.overview.widgets.flatMap(({ grid }) => Array.from({ length: grid.w * grid.h }, (_, i) => `${grid.x + (i % grid.w)}/${grid.y + Math.floor(i / grid.w)}`));
     ok(r.body.overview.source === 'default' && types(r)[0] === 'design-stage' && !fs.existsSync(file), 'with a topic the default layout has it, and nothing is saved');
     ok(JSON.stringify(types(r).slice(1)) === JSON.stringify(without) && new Set(cells).size === cells.length, 'every widget of the default is still there, and none overlaps');
+    const high = Math.max(...r.body.overview.widgets.map(({ grid }) => grid.y + grid.h));
+    ok(r.body.overview.widgets[0].grid.h === 3 && cells.length === 12 * high, 'the stage is three rows high by itself, and there is no gap');
     ok((await api('PUT', '/projects/staged/overview', { version: 1, layout: 'grid', widgets: r.body.overview.widgets })).status === 200, 'what is shown can be sent back');
     fs.rmSync(file);
     r = await api('POST', '/projects/staged/overview/ops', { ops: [{ op: 'remove', id: 'w-stats' }, { op: 'resize', id: 'w-design', size: 's' }] });
