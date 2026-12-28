@@ -62,7 +62,9 @@ function useScrolls(id) {
   const about = useRef({ said: null, read: false });
   const measure = useCallback(() => {
     if (!node) return setMeasured(null);
-    const { clientHeight: high, scrollHeight: full, scrollTop } = node;
+    const { clientHeight: high, scrollTop } = node;
+    // On a phone nothing is cut, though a place for a finger may be larger than its line.
+    const full = getComputedStyle(node).overflowY === 'visible' ? high : node.scrollHeight;
     const below = full - high - scrollTop > 1;
     if (scrollTop > 0 && !below) about.current.read = true;
     const now = { high, full, read: about.current.read, below };
@@ -103,7 +105,7 @@ const Below = ({ measured, of }) => measured?.below && (
 const STEPS = 3;
 /**
  * How much has to give way so that the buttons are in the card: 1 the image, 2 the buttons of the
- * single answers, 3 the title scrolls. `[ref, step]`, the ref is for the part that holds them.
+ * single answers, 3 the title, which gets smaller and then scrolls. `[ref, step]`, the ref is for the part that holds them.
  * It is tried anew in another size, and with another `id`.
  */
 function useRoom(id) {

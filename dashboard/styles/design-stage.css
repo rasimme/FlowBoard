@@ -113,8 +113,10 @@ button.ds-pager:hover { background: var(--bg-hover); }
   .ds-main > h3, .ds-main > h3.is-long { font-size: 16px; }
   .ds-button.ds-button { padding-inline: 10px; }
 }
-/* Nothing else gives way any more. */
-.ds-main.is-cramped > h3 { flex: 0 1 auto; min-height: 42px; overflow-y: auto; scrollbar-width: thin; }
+/* A smaller title and one line of each are left before the title scrolls. */
+.ds-main.is-cramped > .ds-text:not(:empty) { min-height: 19px; }
+.ds-main.is-cramped > .ds-then { flex-shrink: 1000; min-height: 26px; }
+.ds-main.is-cramped > h3.is-long { flex: 0 1 auto; min-height: 42px; font-size: 14px; overflow-y: auto; scrollbar-width: thin; }
 /* On a phone the card is as high as what is in it, and fingers need room. */
 @media (max-width: 720px) {
   .ds-picture { flex: none; height: 210px; }
@@ -128,9 +130,10 @@ button.ds-pager:hover { background: var(--bg-hover); }
   .ds-actions { gap: 6px; }
   /* 44 pixels for a finger, without room of their own. */
   .ds-title { margin-block: -9px; padding-block: 9px; }
-  .ds-more { margin-block: -13px; padding-block: 13px; }
+  .ds-more { margin-block: -10.5px; padding-block: 10.5px; }
   h3 + .ds-text > .ds-more:first-child { margin-top: 0; }
-  .ds-pager { position: relative; z-index: 1; }
+  .ds-title, .ds-more, .ds-pager { position: relative; z-index: 1; }
+  .ds-pager { z-index: 2; }
 }
 @media (max-width: 720px), (pointer: coarse) {
   .ds-button.ds-button { min-height: 44px; padding: 9px 16px; font-size: 14px; }
