@@ -10,7 +10,43 @@ function toast(msg, type) {
   if (window.showToast) window.showToast(msg, type);
 }
 
-async function api(path, opts = {}) {
+// T-543-33: the writes that are under way, and how many there were.
+const writing = new Set();
+let writes = 0;
+const WAIT_FOR_WRITES_MS = 10000;
+
+function api(path, opts = {}) {
+  const request = send(path, opts);
+  writes += 1;
+  writing.add(request);
+  const done = () => writing.delete(request);
+  request.then(done, done);
+  return request;
+}
+
+/**
+ * The notes and connections of a project. A list that was read while something was being
+ * written may be without it, and would take away what is on the canvas already, such as a
+ * new note. So it is read once more then, after the writes, as long as `wanted()`.
+ * A write that gets no answer holds nothing up for good.
+ */
+export async function readCanvas(project, wanted = () => true) {
+  for (;;) {
+    const before = writes;
+    const clean = writing.size === 0;
+    const res = await apiFetch(`/api/projects/${project}/canvas`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (!wanted() || (clean && writes === before)) return data;
+    let timer;
+    const enough = new Promise((resolve) => { timer = setTimeout(resolve, WAIT_FOR_WRITES_MS, true); });
+    const gaveUp = await Promise.race([Promise.allSettled([...writing]), enough]) === true;
+    clearTimeout(timer);
+    if (gaveUp || !wanted()) return data;
+  }
+}
+
+async function send(path, opts) {
   // Route through apiFetch so canvas calls carry auth (session cookie via
   // credentials + Telegram init-data) like the rest of the app — a bare fetch
   // here 403'd under the Telegram/JWT tunnel deployment (T-355). apiFetch

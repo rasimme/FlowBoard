@@ -690,7 +690,10 @@ export function ImportProjectModal({ open, onClose, onImported, onOpenProject })
 
   useEffect(() => {
     if (open) reset();
-    return () => window.clearTimeout(previewTimer.current);
+    return () => {
+      window.clearTimeout(previewTimer.current);
+      previewRequest.current += 1; // closed: an import that waits for a preview does not start (T-543-33)
+    };
   }, [open, reset]);
 
   useEffect(() => {
@@ -749,6 +752,9 @@ export function ImportProjectModal({ open, onClose, onImported, onOpenProject })
 
   const processPickedFile = useCallback(async (picked) => {
     if (!picked) return;
+    // It takes a moment to read a file. Closing the dialog or another file ends that (T-543-33).
+    const reading = ++previewRequest.current;
+    setPreviewing(false);
     setFileError(null);
     setPreview(null);
     const looksLikeJson = picked.type === 'application/json' || picked.type === BUNDLE_MEDIA_TYPE || picked.name.toLowerCase().endsWith('.json');
@@ -764,6 +770,7 @@ export function ImportProjectModal({ open, onClose, onImported, onOpenProject })
     }
     try {
       const text = await picked.text();
+      if (reading !== previewRequest.current) return;
       let parsed;
       try { parsed = JSON.parse(text); } catch { throw new Error('The selected file is not valid JSON.'); }
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('The selected file is not a FlowBoard project bundle.');
@@ -773,6 +780,7 @@ export function ImportProjectModal({ open, onClose, onImported, onOpenProject })
       setTargetName(inferredTarget);
       await requestPreview(text, inferredTarget);
     } catch (error) {
+      if (reading !== previewRequest.current) return;
       setFile(null);
       setRawBody('');
       setFileError(error?.message || 'The selected file could not be read.');
@@ -820,6 +828,14 @@ export function ImportProjectModal({ open, onClose, onImported, onOpenProject })
   function refreshTargetOnBlur() {
     if (!rawBody || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(targetName)) return;
     requestPreview(rawBody, targetName);
+  }
+
+  // The click takes the focus from the name, which has just asked for a preview (T-543-33).
+  function chooseAnother() {
+    previewRequest.current += 1;
+    setPreviewing(false);
+    setStage('select');
+    setFileError(null);
   }
 
   function useSuggestedTarget() {
@@ -909,7 +925,7 @@ export function ImportProjectModal({ open, onClose, onImported, onOpenProject })
         <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
       ) : stage === 'review' ? (
         <>
-          <Button variant="ghost" size="sm" onClick={() => { setStage('select'); setFileError(null); }}>Choose another file</Button>
+          <Button variant="ghost" size="sm" onClick={chooseAnother}>Choose another file</Button>
           <Button size="sm" onClick={submitImport} disabled={!canImport} data-testid="import-submit">{previewing ? <><Spinner size="sm" /> Checking…</> : <><Upload size={13} /> Import as new project</>}</Button>
       </>
       ) : stage === 'progress' ? null : stage === 'failure' ? (

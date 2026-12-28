@@ -9,7 +9,7 @@ import {
   escapePrecedence, buildDeleteSnapshot,
 } from '../state/canvasStore.mjs';
 import {
-  createNoteAt, saveNoteText, saveNotePosition, deleteNote, repositionZeroNote,
+  readCanvas, createNoteAt, saveNoteText, saveNotePosition, deleteNote, repositionZeroNote,
   saveConnection, deleteConnection, setNoteColor, setNoteSize, duplicateNotes, pasteNotes,
   sendPromote, restoreNotes,
 } from '../state/canvasMutations.mjs';
@@ -17,7 +17,6 @@ import {
   screenToCanvas, routePath, stackOffset, portDotCss, buildConnectedPorts, centerViewOnNote,
 } from '../utils/canvasGeometry.mjs';
 import { NOTE_WIDTH, MAX_PORTS_PER_SIDE, COLOR_STROKE } from '../utils/canvasConstants.mjs';
-import { apiFetch } from '../utils/apiFetch.js';
 import { useNavigation } from '../context/NavigationContext.jsx';
 import NoteCard from '../components/canvas/NoteCard.jsx';
 import NoProject from '../components/NoProject.jsx';
@@ -236,9 +235,7 @@ export default function CanvasView() {
     dispatch({ type: 'load-start' });
     (async () => {
       try {
-        const res = await apiFetch(`/api/projects/${viewedProject}/canvas`);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
+        const data = await readCanvas(viewedProject, () => !cancelled);
         if (cancelled) return;
         dispatch({ type: 'loaded', project: viewedProject, notes: data.notes || [], connections: data.connections || [] });
       } catch (err) {
@@ -252,15 +249,12 @@ export default function CanvasView() {
 
   // Overview quick action "New Note" — consume the navigation intent (T-356). Only once the
   // notes of this project are there: `loading` is still false when the view has just opened, and
-  // a list that arrives after the new note would take its place (T-543-32). Whoever goes to
-  // another project meanwhile gets no note there.
+  // a list that arrives after the new note would take its place (T-543-32). DesignView forgets
+  // the wish once another project is on screen.
   useEffect(() => {
-    if (!navIntent.pendingNewNote || !viewedProject) return;
-    if (navIntent.pendingNewNote !== viewedProject) clearPendingNewNote();
-    else if (canvas.loadedFor === viewedProject) {
-      clearPendingNewNote();
-      onAddNote();
-    }
+    if (!viewedProject || navIntent.pendingNewNote !== viewedProject || canvas.loadedFor !== viewedProject) return;
+    clearPendingNewNote();
+    onAddNote();
   }, [navIntent.pendingNewNote, viewedProject, canvas.loadedFor]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Search-navigation (T-351/T-356): consume the scrollToNote intent set by the
@@ -303,16 +297,20 @@ export default function CanvasView() {
   // --- Reload after a completed Specify session (promoted notes vanish) ---
   useEffect(() => {
     if (!viewedProject) return undefined;
+    let latest = null;
     const reload = async () => {
+      const mine = latest = {};
+      const wanted = () => latest === mine;
       try {
-        const res = await apiFetch(`/api/projects/${viewedProject}/canvas`);
-        if (!res.ok) return;
-        const data = await res.json();
-        dispatch({ type: 'loaded', notes: data.notes || [], connections: data.connections || [] });
+        const data = await readCanvas(viewedProject, wanted);
+        if (wanted()) dispatch({ type: 'loaded', notes: data.notes || [], connections: data.connections || [] });
       } catch { /* next manual interaction refetches */ }
     };
     window.addEventListener('flowboard:canvas-reload', reload);
-    return () => window.removeEventListener('flowboard:canvas-reload', reload);
+    return () => {
+      latest = null;
+      window.removeEventListener('flowboard:canvas-reload', reload);
+    };
   }, [viewedProject]);
 
   // --- Measure note dimensions after every render (drives geometry) ---

@@ -26,7 +26,7 @@ const waiting = <div className="design-status">Loading…</div>;
 export default function DesignView() {
   const { state } = useAppState();
   const { openDesign, openSpec, openTasksWithoutTopic, showTopic, switchTab, watchDesign } = useDashboard();
-  const { intent } = useNavigation();
+  const { intent, clearPendingNewNote } = useNavigation();
   const project = state?.viewedProject || null;
   const chosen = project && state.design?.project === project ? state.design : null;
   const topicId = chosen?.view === 'topics' ? chosen.topic : null;
@@ -54,8 +54,11 @@ export default function DesignView() {
   // A new note or a note that was searched for is shown by the canvas.
   const { pendingNewNote, scrollToNote } = intent;
   useLayoutEffect(() => {
+    // Whoever goes to another project meanwhile gets no note there, and none later in the
+    // first one (T-543-33). Here, because a project with topics does not show the canvas.
+    if (pendingNewNote && project && pendingNewNote !== project) clearPendingNewNote();
     if ((pendingNewNote && pendingNewNote === project) || scrollToNote) openDesign({ view: 'ideas' });
-  }, [pendingNewNote, scrollToNote, project, openDesign]);
+  }, [pendingNewNote, scrollToNote, project, openDesign]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const canvas = useDesignData(project && view === 'topics' && !topicId ? `/api/projects/${project}/canvas` : null);
   const ideas = canvas.data?.notes?.length;
