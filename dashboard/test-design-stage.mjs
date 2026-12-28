@@ -77,6 +77,7 @@ check('what was built is taken with one tap only if its one screenshot was seen 
   }
   // Nothing takes the place of an image: chosen so in the dialog, or it never could.
   assert.deepEqual(accept([shot(1)], { choice: { 'list-1.png': null } }), { label: 'Update design without screenshot', direct: true, then: 'what was built becomes a decision of the topic. “List 1” keeps its image.' })
+  assert.match(accept([shot(1, { of: null, places: null, usable: false })], { hints: true }).then, /The design keeps its images\. You look/)
   assert.deepEqual(accept([]), { label: 'Update design', direct: true, then: 'what was built becomes a decision of the topic.' })
 })
 check('without topics, without an answer and with one of an older server there is nothing', () => {

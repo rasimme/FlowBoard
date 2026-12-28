@@ -9,6 +9,7 @@
  */
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -37,6 +38,12 @@ const STAGE = '.is-stage';
 const BUTTON = `${STAGE} .ds-actions button`;
 const DIALOG = '[role="dialog"]';
 const FIELD = `${DIALOG} textarea`;
+
+const PAPER = `${STAGE} .ds-paper`;
+const SLIDER = `${STAGE} [role="slider"]`;
+const THEN = `${STAGE} .ds-then li`;
+const LIST = 'assets/D-001/list.png';
+const PHONE_IMAGE = 'assets/D-001/phone.png';
 
 const HEAD = '# Loans\n\nVolunteers see at any time which tool is out.\n';
 const LOOK = `### Should the list look like this?
@@ -75,7 +82,26 @@ async function seed(api, projects, name) {
     s.text = text.replace('at any time', `at any time (${writes})`);
     fs.mkdirSync(s.file(project, 'design', 'assets', 'D-001'), { recursive: true });
     fs.writeFileSync(s.file(project, 'design', 'assets', 'D-001', 'list.png'), png({ width: 300, height: 200 }));
+    fs.writeFileSync(s.file(project, 'design', 'assets', 'D-001', 'phone.png'), png({ width: 100, height: 300, color: [40, 160, 90] }));
     fs.writeFileSync(s.file(project, 'design', 'D-001-loans.md'), s.text);
+  };
+  // Tasks whose result deviates. `shots` are `[size, of, more]` of their screenshots.
+  let files = 0;
+  s.noTasks = async () => {
+    for (const { id } of (await s.ok('GET', `/projects/${name}/tasks`)).tasks) await s.ok('PUT', `/projects/${name}/tasks/${id}`, { trashedAt: new Date().toISOString() });
+    await api('DELETE', `/projects/${name}/tasks/trash`, { confirmation: 'empty-trash' });
+  };
+  s.deviate = async (shots = [], { note = 'A loan takes 21 days.' } = {}) => {
+    const screenshots = [];
+    for (const [size, of, more] of shots) {
+      files += 1;
+      const { path: file } = await s.ok('POST', `/projects/${name}/design/D-001/assets`, { filename: `built-${files}.png`, contentBase64: png({ color: [30, files % 250, 200], ...size }).toString('base64') });
+      screenshots.push({ path: file, of, note: '', ...more });
+    }
+    const { task } = await s.ok('POST', `/projects/${name}/tasks`, { title: 'Lend a tool', description: 'One step.', status: 'open', design: { topic: 'D-001' } });
+    const { version } = (await s.ok('POST', `/projects/${name}/tasks/${task.id}/claim`, { agent: 'worker' })).task.design;
+    await s.ok('POST', `/projects/${name}/tasks/${task.id}/complete`, { agent: 'worker', design: { result: 'deviates', version, note, screenshots } });
+    return { id: task.id, screenshots };
   };
   s.read = () => fs.readFileSync(s.file(name, 'design', 'D-001-loans.md'), 'utf8');
   for (const project of [s.name, s.custom, s.bare]) await s.ok('POST', '/projects', { name: project });
@@ -110,6 +136,41 @@ function helpers(d, s) {
       await d.isTab('overview');
       h.posts = 0;
     },
+    /** A deviation is what the stage shows, and its images are there. */
+    deviation: async (text, shots, more) => {
+      await s.noTasks();
+      s.write(s.name, text);
+      await s.ok('GET', `/projects/${s.name}/design`);
+      const made = await s.deviate(shots, more);
+      await h.open();
+      await h.is('deviation');
+      return made;
+    },
+    slider: async () => {
+      await page.waitForSelector(`${PAPER}:not(.is-loading)`, WAIT);
+      await d.frames();
+    },
+    at: () => page.$eval(SLIDER, node => Number(node.getAttribute('aria-valuenow'))),
+    isAt: value => page.waitForFunction((selector, wanted) => Number(document.querySelector(selector).getAttribute('aria-valuenow')) === wanted, WAIT, SLIDER, value),
+    box: selector => page.$eval(selector, node => { const { left, top, width, height, right, bottom } = node.getBoundingClientRect(); return { left, top, width, height, right, bottom }; }),
+    /** All of each of these can be seen in the card, without scrolling in it. */
+    inSight: async selector => assert.deepEqual(await page.$$eval(selector, nodes => nodes.filter((node) => {
+      const box = node.getBoundingClientRect();
+      if (!box.height) return true;
+      for (let at = node.parentElement; at && !at.matches('.ov-cell'); at = at.parentElement) {
+        const { top, bottom } = at.getBoundingClientRect();
+        if (getComputedStyle(at).overflowY !== 'visible' && (box.top < top - 1 || box.bottom > bottom + 1)) return true;
+      }
+      return false;
+    }).map(node => node.textContent)), []),
+    /** The next answer goes on, and its body is what this resolves to. */
+    sent: () => new Promise((resolve) => {
+      h.instead((request) => {
+        resolve(JSON.parse(d.prefix ? JSON.parse(request.postData()).params.body : request.postData()));
+        request.continue().catch(() => {});
+      });
+    }),
+    then: () => page.$$eval(THEN, nodes => nodes.map(node => node.textContent)),
     noDialog: () => page.waitForFunction(selector => !document.querySelector(selector), WAIT, DIALOG),
     /** The next answer that is sent gets this instead: `(request) => …`. */
     instead: (fn) => {
@@ -135,6 +196,10 @@ async function answering(d, at, phone, s, h) {
     assert.equal((await d.text(`${STAGE} .ds-about`)).trim(), 'One line for each tool. Nothing is built yet.', 'without the answers and the recommendation');
     assert.deepEqual(await h.buttons(), ['Yes (recommended)', 'Only the rows', 'Other…']);
     assert.deepEqual(await page.$$eval(BUTTON, nodes => nodes.map(node => node.classList.contains('is-main'))), [true, false, false]);
+    assert.deepEqual(await h.then(), ['Yes (recommended): the list gets shorter.', 'Only the rows: late loans stay as they are.']);
+    assert.deepEqual(await page.$$eval(BUTTON, nodes => nodes.slice(0, 2).map(node => document.getElementById(node.getAttribute('aria-describedby')).textContent)), await h.then(), 'heard with the button');
+    await h.inSight(THEN);
+    if (phone) assert.equal(new Set(await page.$$eval(BUTTON, nodes => nodes.map(node => node.getBoundingClientRect().top))).size, 1, 'all buttons in one line');
     assert.equal(fs.existsSync(s.file(s.name, 'overview.json')), false, 'nothing is saved by that');
     await d.fits(STAGE);
     assert.deepEqual((await contrasts(page, STAGE)).filter(([ratio]) => ratio < 4.5), []);
@@ -304,21 +369,6 @@ async function failing(d, at, s, h) {
 
 async function others(d, at, s, h) {
   const { page } = d;
-  await step(`${at}: a deviation is settled in the known dialog, the title leads to the topic`, async () => {
-    await h.open(HEAD);
-    const { task } = await s.ok('POST', `/projects/${s.name}/tasks`, { title: 'Lend a tool', description: 'One step.', status: 'open', design: { topic: 'D-001' } });
-    const { version } = (await s.ok('POST', `/projects/${s.name}/tasks/${task.id}/claim`, { agent: 'worker' })).task.design;
-    await s.ok('POST', `/projects/${s.name}/tasks/${task.id}/complete`, { agent: 'worker', design: { result: 'deviates', version, note: 'A loan takes 21 days.' } });
-    await h.open();
-    await h.title(`${task.id} built something different`);
-    await d.has(`${STAGE} .ds-report`, 'A loan takes 21 days.');
-    await h.press('Compare and decide');
-    await d.click(`${DIALOG} button`, 'Update design');
-    await h.noDialog();
-    await d.has(`${STAGE} .ds-saved`, 'What was built is a decision of “Loans” now.');
-    await d.click(`${STAGE} .ds-title`);
-    await d.title('Loans');
-  });
   await step(`${at}: news since the last visit, then the latest prototype, which opens large`, async () => {
     await h.open(`${HEAD}\n## Limits\n\n- One.\n`);
     await page.waitForSelector(`${STAGE} h3`, WAIT);
@@ -340,6 +390,21 @@ async function others(d, at, s, h) {
     await page.waitForSelector(`${STAGE} .ds-picture img`, WAIT);
     await h.press('Try it');
     await d.has(`${DIALOG} h3`, 'Desk');
+    // A browser that cannot run it safely: its page says so, and nothing of the prototype is loaded.
+    await h.open();
+    await h.is('prototype');
+    const loaded = [];
+    d.answer = (request, url) => {
+      if (url.includes('/prototypes')) loaded.push(url);
+      if (!url.endsWith('/prototype-frame')) return false;
+      request.respond({ contentType: 'text/html', body: "<script>parent.postMessage({ type: 'flowboard:prototype', state: 'ready', isolated: false, reason: 'no-report' }, '*')</script>" }).catch(() => {});
+      return true;
+    };
+    await h.press('Try it');
+    await d.has(`${DIALOG} .design-prototype-notice`, 'This browser cannot run prototypes safely, so you see the preview image.');
+    await page.waitForFunction(selector => document.querySelector(`${selector} .design-image-large img`)?.naturalWidth === 300, WAIT, DIALOG);
+    assert.deepEqual([loaded, await page.$('iframe')], [[], null]);
+    await d.fits(DIALOG);
   });
   await step(`${at}: a topic that cannot be read is named, and nobody says that nothing waits`, async () => {
     fs.writeFileSync(s.file(s.name, 'design', 'D-002-big.md'), `# Big\n\n${'word '.repeat(120000)}`);
@@ -354,9 +419,290 @@ async function others(d, at, s, h) {
   });
 }
 
+const WIDE_SHOT = { width: 600, height: 400 };
+const PAIR = `${HEAD}\n## Screens\n\n### List\n\n- file: [list.png](${LIST})\n`;
+const TWO = `${PAIR}\n### On a phone\n\n- file: [phone.png](${PHONE_IMAGE})\n`;
+const TAKES = 'Update design: what was built becomes a decision of the topic. “List” gets the screenshot as its new image. Earlier versions keep the old one.';
+
+async function comparing(d, at, phone, s, h) {
+  const { page } = d;
+  await step(`${at}: design and result lie on top of each other, and the handle follows the mouse and the keyboard`, async () => {
+    const { id } = await h.deviation(PAIR, [[WIDE_SHOT, LIST]]);
+    await h.title(`${id} built something different`);
+    await h.slider();
+    const images = await page.$$eval(`${PAPER} img`, nodes => nodes.map((node) => { const { left, top, width, height } = node.getBoundingClientRect(); return [node.alt, left, top, width, height]; }));
+    assert.deepEqual(images.map(([alt]) => alt), ['List, design', 'List, built']);
+    assert.deepEqual(images[0].slice(1), images[1].slice(1), 'at the same place, as large as each other');
+    assert.ok(Math.abs(images[0][3] / images[0][4] - 1.5) < 0.02, 'not distorted');
+    assert.deepEqual(await page.$$eval(`${PAPER} .ds-tag`, nodes => nodes.map(node => node.textContent)), ['Design', 'Built']);
+    const paper = await h.box(PAPER);
+    // What is painted there: the colors of the two files.
+    const painted = async (x) => {
+      const shot = await page.screenshot({ encoding: 'base64', clip: { x: Math.round(paper.left + paper.width * x), y: Math.round(paper.top + 12), width: 2, height: 2 } });
+      return page.evaluate(async (data) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${data}`;
+        await image.decode();
+        const canvas = document.createElement('canvas').getContext('2d');
+        canvas.drawImage(image, 0, 0);
+        const [red, , blue] = canvas.getImageData(0, 0, 1, 1).data;
+        return red > blue ? 'design' : 'built';
+      }, shot);
+    };
+    assert.deepEqual([await h.at(), await painted(0.3), await painted(0.7)], [50, 'design', 'built']);
+    const y = paper.top + paper.height / 2;
+    if (!phone) {
+      await page.mouse.move(paper.left + paper.width / 2, y);
+      await page.mouse.down();
+      await page.mouse.move(paper.left + paper.width * 0.8, y, { steps: 4 });
+      await page.mouse.up();
+      await h.isAt(80);
+      assert.equal(await painted(0.7), 'design');
+      await page.mouse.move(paper.left + paper.width * 0.3, y);
+      await d.frames();
+      assert.equal(await h.at(), 80, 'let go');
+      await page.mouse.click(paper.left + paper.width * 0.25, y);
+      await h.isAt(25);
+      await page.waitForFunction(selector => document.activeElement === document.querySelector(selector), WAIT, SLIDER);
+    }
+    await page.focus(SLIDER);
+    const heard = () => page.$eval(SLIDER, node => [node.getAttribute('aria-label'), node.getAttribute('aria-valuetext')]);
+    for (const [key, value] of [['Home', 0], ['ArrowLeft', 0], ['ArrowRight', 5], ['ArrowUp', 10], ['ArrowDown', 5], ['PageUp', 25], ['End', 100], ['ArrowRight', 100], ['ArrowLeft', 95]]) {
+      await page.keyboard.press(key);
+      await h.isAt(value);
+    }
+    assert.deepEqual(await heard(), ['Compare design and built: List', '95 percent design, 5 percent built']);
+    await page.keyboard.press('Home');
+    await h.isAt(0);
+    assert.equal(await painted(0.05), 'built');
+    assert.equal(h.posts, 0);
+    await d.fits(STAGE);
+    assert.deepEqual((await contrasts(page, STAGE)).filter(([ratio]) => ratio < 4.5), []);
+  });
+  if (phone) {
+    await step(`${at}: a finger moves the handle sideways, and up or down it scrolls the page`, async () => {
+      await h.deviation(PAIR, [[WIDE_SHOT, LIST]]);
+      await h.slider();
+      const paper = await h.box(PAPER);
+      const [x, y] = [paper.left + paper.width / 2, paper.top + paper.height * 0.8];
+      const session = await page.createCDPSession();
+      const swipe = async (dx, dy) => {
+        const touch = (type, ...touchPoints) => session.send('Input.dispatchTouchEvent', { type, touchPoints });
+        await touch('touchStart', { x, y });
+        for (let i = 1; i <= 8; i++) await touch('touchMove', { x: x + (dx * i) / 8, y: y + (dy * i) / 8 });
+        await touch('touchEnd');
+      };
+      const scrolled = () => page.evaluate((selector) => {
+        for (let node = document.querySelector(selector); node; node = node.parentElement) if (node.scrollTop) return node.scrollTop;
+        return 0;
+      }, PAPER);
+      await swipe(paper.width * 0.3, 0);
+      await h.isAt(80);
+      assert.equal(await scrolled(), 0);
+      await swipe(0, -120);
+      await page.waitForFunction((selector) => {
+        for (let node = document.querySelector(selector); node; node = node.parentElement) if (node.scrollTop > 40) return true;
+        return false;
+      }, WAIT, PAPER);
+      assert.equal(await h.at(), 80, 'the handle stays where it was');
+      await session.detach();
+    });
+  }
+  await step(`${at}: one of another height ends where it ends, and of very high ones the top is shown and said`, async () => {
+    await h.deviation(PAIR, [[{ width: 900, height: 300 }, LIST]]);
+    await h.slider();
+    const sizes = () => page.$$eval(`${PAPER} img`, nodes => nodes.map((node) => { const { top, width, height } = node.getBoundingClientRect(); return { top, width, ratio: width / height }; }));
+    const [design, built] = await sizes();
+    assert.deepEqual([design.top, design.width], [built.top, built.width]);
+    assert.ok(Math.abs(design.ratio - 1.5) < 0.02 && Math.abs(built.ratio - 3) < 0.04, `not distorted: ${design.ratio}, ${built.ratio}`);
+    assert.deepEqual(await h.buttons(), ['Update design', 'Keep design, reopen task']);
+    await h.deviation(TWO, [[{ width: 100, height: 320 }, PHONE_IMAGE]]);
+    await h.slider();
+    const [high] = await sizes();
+    assert.ok(Math.abs(high.ratio - 1 / 3) < 0.02);
+    await d.has(`${STAGE} .ds-notice`, 'You see only the top of the images.');
+    await d.has(BUTTON, 'Update design…');
+    // The way to all of it, both images in turn.
+    await d.click(`${STAGE} .ds-large`);
+    await page.waitForFunction(selector => [...document.querySelectorAll(`${selector} .design-image-large img`)].filter(({ naturalWidth }) => naturalWidth).length === 2, WAIT, DIALOG);
+    assert.equal(await page.$$eval(`${DIALOG} .design-sides button`, nodes => nodes.map(node => node.textContent.replace(/\d+/, 'N')).join()), 'Design, version N,Built');
+    await page.keyboard.press('Escape');
+    await h.noDialog();
+    await h.press('Update design…');
+    await page.waitForSelector(`${DIALOG} .design-compare`, WAIT);
+    assert.equal(h.posts, 0, 'nothing is saved before all of it was there to be seen');
+  });
+  await step(`${at}: one tap takes what was built, with the screenshot that was on screen, as the dialog does`, async () => {
+    const send = async (press) => {
+      const { screenshots: [{ path: file }] } = await h.deviation(PAIR, [[WIDE_SHOT, LIST]]);
+      const { revision, deviations: [{ id }] } = await s.ok('GET', `/projects/${s.name}/design/D-001`);
+      const sha256 = crypto.createHash('sha256').update(fs.readFileSync(s.file(s.name, 'design', file))).digest('hex');
+      await h.slider();
+      const sent = h.sent();
+      await press();
+      const body = await sent;
+      await h.is('saved');
+      assert.deepEqual(body, { kind: 'accept', target: id, expectedRevision: revision, images: [{ of: LIST, path: file, sha256 }] });
+      assert.ok(s.read().includes(`(${file})`), 'the screenshot is the image of the design now');
+      await d.has(`${STAGE} .ds-saved`, 'What was built is a decision of “Loans” now.');
+      return Object.keys(body);
+    };
+    const direct = await send(async () => {
+      assert.deepEqual(await h.then(), [TAKES, 'Keep design: the task goes back to work with your reason.']);
+      await h.inSight(THEN);
+      await h.press('Update design');
+      assert.equal(await page.$(DIALOG), null);
+    });
+    const inDialog = await send(async () => {
+      await h.press('Keep design');
+      await page.waitForFunction(selector => [...document.querySelectorAll(`${selector} button`)].some(node => node.textContent === 'Update design' && !node.disabled), WAIT, DIALOG);
+      await d.click(`${DIALOG} button`, 'Update design');
+      await h.noDialog();
+    });
+    assert.deepEqual(direct, inDialog);
+  });
+  await step(`${at}: as long as the screenshot is not there, the button leads to the dialog`, async () => {
+    await s.noTasks();
+    s.write(s.name, PAIR);
+    await s.ok('GET', `/projects/${s.name}/design`);
+    const { screenshots: [{ path: file }] } = await s.deviate([[WIDE_SHOT, LIST]]);
+    const waits = [];
+    d.answer = (request, url) => {
+      const query = d.prefix ? request.postData() || '' : request.url();
+      if (!`${url}${decodeURIComponent(query)}`.includes(file) || url.endsWith('/answers')) return false;
+      waits.push(request);
+      return true;
+    };
+    const { answer } = d;
+    await page.evaluate(() => { if (location.protocol !== 'about:') sessionStorage.removeItem('flowboard:drafts'); });
+    await d.open({ project: s.name }, { keep: true });
+    assert.equal(d.answer, answer);
+    h.posts = 0;
+    await h.is('deviation');
+    await h.press('Update design');
+    await page.waitForSelector(`${DIALOG} .design-compare`, WAIT);
+    await d.has(`${DIALOG} [data-waits]`, 'The screenshots are still loading.');
+    assert.equal(h.posts, 0);
+    d.answer = null;
+    for (const request of waits) request.continue().catch(() => {});
+    await page.waitForFunction(selector => [...document.querySelectorAll(`${selector} button`)].some(node => node.textContent === 'Update design' && !node.disabled), WAIT, DIALOG);
+    await page.keyboard.press('Escape');
+    await h.noDialog();
+    await h.slider();
+    await h.press('Update design');
+    await h.is('saved');
+    assert.equal(h.posts, 1, 'what the dialog has forgotten counts again once it is seen here');
+  });
+  await step(`${at}: to keep the design takes a reason, in the known dialog, and the task goes back`, async () => {
+    const { id } = await h.deviation(PAIR, [[WIDE_SHOT, LIST]]);
+    await h.slider();
+    await h.press('Keep design, reopen task');
+    await page.waitForSelector(FIELD, WAIT);
+    await page.waitForFunction(selector => document.activeElement === document.querySelector(selector), WAIT, FIELD);
+    await page.type(FIELD, 'Loans are short.');
+    await page.keyboard.press('Escape');
+    await h.noDialog();
+    await d.has(`${STAGE} .ds-trouble`, 'You have begun an answer. It is not saved yet.');
+    await h.focusOn('built something different');
+    assert.deepEqual(await h.buttons(), ['Go on with your answer'], 'no tap forgets the reason');
+    await h.press('Go on with your answer');
+    await page.waitForFunction((selector, text) => document.querySelector(selector)?.value === text, WAIT, FIELD, 'Loans are short.');
+    await d.click(`${DIALOG} button[type="submit"]`, 'Reopen task');
+    await h.noDialog();
+    await d.has(`${STAGE} .ds-saved`, 'The design stays as it is. The task has your reason: “Loans are short.”');
+    const { task } = await s.ok('GET', `/projects/${s.name}/tasks/${id}`);
+    assert.deepEqual([task.status, s.read()], ['in-progress', s.text]);
+  });
+  await step(`${at}: a task that is at work again is not reopened, and that is said`, async () => {
+    const { id } = await h.deviation(PAIR, [[WIDE_SHOT, LIST]]);
+    await s.ok('PUT', `/projects/${s.name}/tasks/${id}`, { status: 'in-progress' });
+    await h.open();
+    await h.slider();
+    assert.deepEqual(await h.buttons(), ['Update design', 'Keep design']);
+    assert.equal((await h.then())[1], 'Keep design: whoever works on the task gets your reason.');
+    await d.has(`${STAGE} .ds-notice`, `${id} is open again already.`);
+  });
+  await step(`${at}: without a pair there is no handle: what is there has its name, and why is said`, async () => {
+    const shown = () => page.$$eval(`${STAGE} .ds-picture img`, nodes => nodes.map(node => node.alt));
+    const isAlone = async (alt, tag, why) => {
+      await page.waitForSelector(`${STAGE} .ds-picture > img[alt="${alt}"]`, WAIT);
+      await d.has(`${STAGE} .ds-notice`, why);
+      assert.deepEqual([await shown(), await d.text(`${STAGE} .ds-picture .ds-tag`), await page.$(SLIDER)], [[alt], tag, null]);
+      assert.match((await h.buttons())[0], /^Update design.*…$/);
+      await h.press('Update design');
+      await page.waitForSelector(`${DIALOG} .design-compare`, WAIT);
+      assert.equal(h.posts, 0);
+      await d.fits(STAGE);
+    };
+    // Not there any more, replaced, and not known where it belongs.
+    const gone = await h.deviation(PAIR, [[WIDE_SHOT, LIST]]);
+    fs.rmSync(s.file(s.name, 'design', gone.screenshots[0].path));
+    await h.open();
+    await isAlone('List, design', 'Design', 'The screenshot cannot be shown:');
+    const replaced = await h.deviation(PAIR, [[WIDE_SHOT, LIST]]);
+    fs.writeFileSync(s.file(s.name, 'design', replaced.screenshots[0].path), png({ width: 500, height: 100 }));
+    await h.open();
+    await isAlone('List, design', 'Design', 'this is not the screenshot that was reported.');
+    await h.deviation(PAIR, [[WIDE_SHOT, null]]);
+    await isAlone('Result, built', 'Built', 'It is not known which image of the design this belongs to.');
+    // None was sent: the text has the whole width, and one tap can answer.
+    await h.deviation(PAIR, []);
+    await d.has(`${STAGE} .ds-notice`, 'There is no screenshot of the result.');
+    const [stage, main] = await Promise.all([STAGE, `${STAGE} .ds-main`].map(h.box));
+    assert.ok(stage.width - main.width < 4);
+    const sent = h.sent();
+    await h.press('Update design');
+    assert.equal((await sent).images, undefined);
+    await h.is('saved');
+  });
+  await step(`${at}: of several screenshots the first one that can be used is shown, the others are named and lie in the dialog`, async () => {
+    const { screenshots } = await h.deviation(TWO, [[{ width: 100, height: 300 }, PHONE_IMAGE], [WIDE_SHOT, LIST]]);
+    fs.rmSync(s.file(s.name, 'design', screenshots[0].path));
+    await h.open();
+    await h.slider();
+    assert.equal(await page.$eval(`${PAPER} img`, node => node.alt), 'List, design');
+    await d.has(`${STAGE} .ds-more`, '1 more screenshot');
+    // The field for a reason nobody wrote is not there for the other answer.
+    await h.press('Keep design');
+    await page.waitForSelector(FIELD, WAIT);
+    await page.keyboard.press('Escape');
+    await h.noDialog();
+    await h.press('Update design…');
+    await page.waitForFunction(selector => document.querySelectorAll(`${selector} .design-compare`).length === 2, WAIT, DIALOG);
+    assert.deepEqual([h.posts, await page.$(FIELD)], [0, null]);
+  });
+  await step(`${at}: the pager leads from the comparison to the next, and the title to the topic`, async () => {
+    await h.deviation(`${PAIR}\n${ASSUMED}`, [[WIDE_SHOT, LIST]]);
+    await h.slider();
+    await page.focus(`${STAGE} button.ds-pager`);
+    for (const [place, kind] of [['2 of 3', 'assumption'], ['3 of 3', 'assumption'], ['1 of 3', 'deviation']]) {
+      await page.keyboard.press('Enter');
+      await page.waitForFunction((selector, wanted) => document.activeElement === document.querySelector(selector) && document.activeElement.textContent === wanted, WAIT, `${STAGE} .ds-pager`, place);
+      await h.is(kind);
+    }
+    await h.slider();
+    await d.click(`${STAGE} .ds-title`);
+    await d.title('Loans');
+    await s.noTasks();
+  });
+}
+
 async function offering(d, at, phone, s, h) {
   const { page } = d;
   const types = async project => (await s.ok('GET', `/projects/${project}/overview`)).overview.widgets.map(({ type }) => type);
+  await step(`${at}: whose layout it is stands in one line`, async () => {
+    for (const [project, short, long] of [[s.name, 'Default layout', 'Default layout — your agent can compose this page via the overview API'], [s.custom, 'Custom layout', 'Custom layout']]) {
+      await s.ok('PUT', `/projects/${s.custom}/overview`, LAYOUT);
+      await h.open(project === s.name ? HEAD : undefined, project);
+      await page.waitForSelector('.task-discipline-options', WAIT);
+      const [note] = await page.$$eval('.ov-toolbar-note', nodes => nodes.filter(node => node.checkVisibility()).map(node => ({ text: node.textContent, high: node.getBoundingClientRect().height, cut: node.scrollWidth > node.clientWidth })));
+      assert.equal(note.text, phone ? short : long);
+      assert.deepEqual([note.high < 24, note.cut], [true, false]);
+      const [{ top, bottom }, control] = await Promise.all(['.ov-toolbar', '.task-discipline-control'].map(h.box));
+      assert.ok(control.top >= top && control.bottom <= bottom && bottom - top < 50);
+      await d.fits('.ov-toolbar');
+    }
+  });
   await step(`${at}: a layout of somebody's own is not changed, the widget is offered when one is added`, async () => {
     await s.ok('PUT', `/projects/${s.custom}/overview`, LAYOUT);
     const before = fs.readFileSync(s.file(s.custom, 'overview.json'), 'utf8');
@@ -420,6 +766,7 @@ async function main() {
             const at = `${view}, ${phone ? 390 : 1400} pixels`;
             await answering(d, at, phone, s, h);
             await failing(d, at, s, h);
+            await comparing(d, at, phone, s, h);
             await others(d, at, s, h);
             await offering(d, at, phone, s, h);
             await page.close();

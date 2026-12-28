@@ -23,7 +23,7 @@ const SLOW = {
   'test-files-conflict-e2e.js': 265, 'test-design-question-images-e2e.js': 230, 'test-design-points-e2e.js': 205,
   'test-design-prototype-isolation-e2e.js': 200, 'test-design-prototype-gestures-e2e.js': 200, 'test-design-reach-e2e.js': 180,
   'test-design-list-e2e.js': 170, 'test-design-new-topic-e2e.js': 140, 'test-design-tasks-e2e.js': 110,
-  'test-design-stage-e2e.js': 130, 'test-design-prototypes-e2e.js': 110, 'test-design-area-e2e.js': 80, 'test-design-deep-text-e2e.js': 65,
+  'test-design-stage-e2e.js': 165, 'test-design-prototypes-e2e.js': 110, 'test-design-area-e2e.js': 80, 'test-design-deep-text-e2e.js': 65,
 };
 const usesBrowser = file => /require\('(?:\.\/test-support\/(?:browser-harness|prototype-browser)\.js|puppeteer-core)'\)/.test(fs.readFileSync(path.join(ROOT, file), 'utf8'));
 
