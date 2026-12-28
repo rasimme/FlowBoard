@@ -5,6 +5,16 @@ import { markdown } from '@codemirror/lang-markdown';
 import { Prec } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 
+/** Is this CSS color a dark one? */
+function isDark(color) {
+  const canvas = document.createElement('canvas').getContext('2d');
+  canvas.fillStyle = '#fff';
+  canvas.fillStyle = color.trim();
+  canvas.fillRect(0, 0, 1, 1);
+  const [r, g, b] = canvas.getImageData(0, 0, 1, 1).data;
+  return r * 0.299 + g * 0.587 + b * 0.114 < 128;
+}
+
 function insertText(text) {
   return (view) => {
     if (!view.state.readOnly) view.dispatch(view.state.replaceSelection(text));
@@ -175,8 +185,12 @@ const MarkdownEditor = forwardRef(function MarkdownEditor({
   // slotted into a host component, it would pick the host's shadow root and
   // the editor would render unstyled. Name the root the editor really lives in.
   const [styleRoot, setStyleRoot] = useState(null);
+  // The dark theme has pale colors of its own, which nobody can read in a light one of the
+  // host (T-553). There the colors of the page are enough.
+  const [light, setLight] = useState(false);
   const bodyRef = useCallback((el) => {
     if (!el) return;
+    setLight(isDark(getComputedStyle(el).getPropertyValue('--text')));
     const root = el.getRootNode();
     setStyleRoot(root.nodeType === 9 || root.nodeType === 11 ? root : document);
   }, []);
@@ -339,7 +353,7 @@ const MarkdownEditor = forwardRef(function MarkdownEditor({
           readOnly={readOnly}
           height={compact ? undefined : '100%'}
           minHeight={compact ? '40px' : undefined}
-          theme="dark"
+          theme={light ? 'none' : 'dark'}
           extensions={extensions}
           onChange={onChange}
           onCreateEditor={(view) => {

@@ -9,15 +9,17 @@ import { FolderOpen, Folder, FileText, FileJson, FileCode, File, Image as ImageI
 import { apiFetch } from '../utils/apiFetch.js';
 import { copyText } from '../utils/clipboard.js';
 import { isAuthHalted, subscribeAuthState } from '../state/authState.mjs';
+import { fileText, fileTextSaved, fileTextsVersion, filesWithText, keepFileText, onFileTexts } from '../state/fileTexts.mjs';
 import {
   fileExists,
   getDefaultFileSelectionAction,
   getFileReconciliationAction,
   getFileVersion,
+  withFiles,
 } from '../utils/fileRuntime.mjs';
 import { createFileTargetRuntime } from '../utils/fileTargetRuntime.mjs';
 import NoProject from '../components/NoProject.jsx';
-import { ownTextIn, saveWording, topicOfFile } from '../utils/topicWording.mjs';
+import { notKnown, ownTextIn, saveWording, topicOfFile } from '../utils/topicWording.mjs';
 import { hasTopics, imagesOfTopics, imageVersion, isImageName, linkedImage, withImageTotals, withTopicImages } from '../utils/designImages.mjs';
 
 const MarkdownEditor = lazy(() => import('../components/MarkdownEditor.jsx'));
@@ -109,7 +111,7 @@ function filenameFromTitle(title) {
 }
 
 // --- Tree node (uses legacy CSS classes) ---
-function TreeNode({ entry, depth, expandedDirs, onToggleDir, selectedFile, onSelectFile }) {
+function TreeNode({ entry, depth, expandedDirs, onToggleDir, selectedFile, onSelectFile, unsaved }) {
   const indent = 14 + depth * 16;
 
   if (entry.type === 'directory') {
@@ -136,6 +138,7 @@ function TreeNode({ entry, depth, expandedDirs, onToggleDir, selectedFile, onSel
             onToggleDir={onToggleDir}
             selectedFile={selectedFile}
             onSelectFile={onSelectFile}
+            unsaved={unsaved}
           />
         ))}
       </>
@@ -153,6 +156,7 @@ function TreeNode({ entry, depth, expandedDirs, onToggleDir, selectedFile, onSel
       {entry.category && <span className={`tree-badge ${entry.category}`} />}
       <span className="tree-icon">{getFileIcon(entry.name)}</span>
       <span className="tree-name">{entry.name}</span>
+      {unsaved.includes(entry.path) && <span className="unsaved-dot" role="img" aria-label="Not saved" title="Your text in this file is not saved" />}
       <span className="tree-meta">{formatSize(entry.size)}</span>
     </div>
   );
@@ -178,7 +182,7 @@ function FilePreview({
   conflict,
   onReloadFromDisk,
   onKeepLocalChanges,
-  onSaveRefused,
+  onConflict,
   onCancelled,
   onDirtyChange,
   images,
@@ -190,18 +194,34 @@ function FilePreview({
   // `wording`: it only corrects the language of a design topic (T-543-16).
   // `unknown`: what to say while nobody knows whether it was saved, `sent`: the texts
   // that is about. Found in the file, one of them is as good as `base` (T-543-20).
-  const [draft, setDraft] = useState(null); // { text, base, wording, unknown, sent }
+  // T-553: a changed text is kept for its file until it is saved or given up. This editor
+  // belongs to one file of one project (its `key`), and is there anew each time that is opened.
+  const [draft, showDraft] = useState(() => { // { text, base, wording, unknown, sent }
+    const kept = fileText(projectName, filePath);
+    return kept && kept.text !== fileData?.content ? kept : null;
+  });
   const editing = draft !== null;
-  const draftRef = useRef(null);
-  draftRef.current = draft; // what counts at once, before the next render
+  const draftRef = useRef(draft); // what counts at once, before the next render
+  const goneRef = useRef(false);
+  const setDraft = (change) => {
+    if (goneRef.current) return; // another editor can have this file by now
+    const next = typeof change === 'function' ? change(draftRef.current) : change;
+    if (next === draftRef.current) return;
+    draftRef.current = next;
+    keepFileText(projectName, filePath, next && next.text !== next.base.content ? next : null);
+    showDraft(next);
+  };
   const [saving, setSaving] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
-  const dirtyStateRef = useRef(false);
+  const [showDiscardModal, setShowDiscardModal] = useState(false);
 
   const fileVersion = getFileVersion(fileData);
   useEffect(() => {
-    setDraft(null);
-  }, [filePath]);
+    goneRef.current = false;
+    if (!draftRef.current) keepFileText(projectName, filePath, null); // it is what the file says by now
+    else if (fileData && getFileVersion(draftRef.current.base) !== fileVersion) onConflict?.({ path: filePath, version: fileVersion });
+    return () => { goneRef.current = true; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A project/visibility switch invalidates an in-flight save. Clear the
   // child-local busy flag for the new target without allowing the old
@@ -210,15 +230,15 @@ function FilePreview({
     setSaving(false);
   }, [isCurrentFileTarget]);
 
-  // A newer file takes the place of a text nobody has touched, and of no other.
+  // A newer file takes the place of a text nobody has touched, or of the same one, and of no other.
   useEffect(() => {
     if (conflict || !fileData) return;
-    setDraft(before => (before && before.text === before.base.content ? { text: fileData.content, base: fileData } : before));
+    setDraft(before => (before && before.base !== fileData && (before.text === before.base.content || before.text === fileData.content)
+      ? { text: fileData.content, base: fileData } : before));
   }, [conflict, fileData, fileVersion]);
 
   const dirty = editing && draft.text !== draft.base.content;
   useEffect(() => {
-    dirtyStateRef.current = dirty;
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
@@ -230,7 +250,10 @@ function FilePreview({
       if (e.key === 's' && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
         handleSave();
-      } else if (e.key === 'Escape') {
+      } else if (e.key === 'Escape' && !e.defaultPrevented) {
+        // One in the search or in a dialog is not about the text behind it (T-553).
+        const from = e.composedPath()[0];
+        if (from.closest && from !== document.body && !from.closest('.file-preview')) return;
         e.preventDefault();
         handleCancel();
       }
@@ -245,16 +268,21 @@ function FilePreview({
   };
 
   const discardDraft = () => {
-    dirtyStateRef.current = false;
     onDirtyChange?.(false);
-    draftRef.current = null;
     setDraft(null);
   };
 
-  const handleCancel = () => {
-    if (saving) return;
+  const cancelEditing = () => {
+    setShowDiscardModal(false);
     discardDraft();
     onCancelled?.();
+  };
+
+  const handleCancel = () => {
+    if (saving || !draftRef.current) return;
+    // Once this key press is over, or the dialog would take the same Escape for its own.
+    if (draftRef.current.text !== draftRef.current.base.content) setTimeout(() => setShowDiscardModal(true), 0);
+    else cancelEditing();
   };
 
   const handleReloadFromDisk = () => {
@@ -271,16 +299,19 @@ function FilePreview({
     const operationTarget = { project: projectName, path: filePath };
     if (isCurrentFileTarget && !isCurrentFileTarget(operationTarget)) return;
     setSaving(true);
-    setDraft(before => before && { ...before, unknown: null });
+    // Whoever leaves before the answer finds the text again, and that it was sent (T-553).
+    const sentBefore = draft.sent;
+    setDraft(before => before && { ...before, unknown: null, sent: [...(before.sent || []), draft.text] });
+    const notSent = () => setDraft(before => before && { ...before, sent: sentBefore });
     try {
       // To replace the text of somebody else is more than wording.
       const wordingOf = draft.wording && over === undefined ? draft.base.content : undefined;
-      const saved = await onSaveFile?.(operationTarget, draft.text, over === undefined ? draft.base.version : over, { wordingOf, sent: over === undefined ? draft.sent : undefined });
+      const saved = await onSaveFile?.(operationTarget, draft.text, over === undefined ? draft.base.version : over, { wordingOf, sent: over === undefined ? sentBefore : undefined });
       if (!saved || (isCurrentFileTarget && !isCurrentFileTarget(operationTarget))) return;
       if (saved.refused) {
         haptic.error();
-        setDraft(before => before && { ...before, wording: false });
-        onSaveRefused?.(saved.refused);
+        setDraft(before => before && { ...before, wording: false, sent: sentBefore });
+        onConflict?.(saved.refused);
         return;
       }
       haptic.medium();
@@ -296,8 +327,11 @@ function FilePreview({
       // It has to be read, so it stays, also if the next attempt fails, until FlowBoard
       // has said what became of the text.
       const unknown = err.unknown ? err.message : !err.certain && draft.unknown;
-      if (unknown) setDraft(before => before && { ...before, unknown, sent: [...(before.sent || []), draft.text] });
-      else if (window.showToast) window.showToast(err.message || 'Save failed', 'error');
+      if (unknown) setDraft(before => before && { ...before, unknown });
+      else {
+        if (err.certain) notSent();
+        if (window.showToast) window.showToast(err.message || 'Save failed', 'error');
+      }
     } finally {
       if (!isCurrentFileTarget || isCurrentFileTarget(operationTarget)) setSaving(false);
     }
@@ -466,6 +500,20 @@ function FilePreview({
           </pre>
         )}
       </div>
+
+      {showDiscardModal && editing && (
+        <Modal
+          open
+          onClose={() => setShowDiscardModal(false)}
+          title="Discard your changes?"
+          actions={<>
+            <Modal.Button variant="secondary" onClick={() => setShowDiscardModal(false)}>Keep editing</Modal.Button>
+            <Modal.Button variant="danger" onClick={cancelEditing}>Discard</Modal.Button>
+          </>}
+        >
+          <p className="text-sm text-muted">What you changed in {fileName} is not saved.</p>
+        </Modal>
+      )}
 
       {showDeleteModal && (
         <Modal
@@ -764,8 +812,10 @@ export default function FilesView() {
     return active.promise;
   }, [authHalted, captureTarget, fetchTopicImages, fileTargetRuntime, showHidden, viewedProject]);
 
+  const shownKeyRef = useRef(null); // the target whose file is on screen
   useEffect(() => {
     if (!viewedProject) {
+      shownKeyRef.current = null;
       const active = treeRequestRef.current;
       if (active) active.controller.abort(new DOMException('Files project cleared', 'AbortError'));
       treeRequestRef.current = null;
@@ -781,14 +831,22 @@ export default function FilesView() {
       setFileConflict(null);
       return;
     }
+    const before = shownKeyRef.current;
+    shownKeyRef.current = targetKey;
+    if (before === targetKey) { // signed out, or in again: nothing goes away for that (T-553)
+      fetchTree();
+      return;
+    }
     abortRef.current?.abort();
     abortRef.current = null;
     fetchTree();
+    setTreeError(null);
+    // Other files in the tree of the same project: the text in the editor stays where it is.
+    if (dirtyRef.current && before?.startsWith(`${viewedProject}\u0000`)) return;
     setSelectedFile(null);
     setFileData(null);
     setFileConflict(null);
-    setTreeError(null);
-  }, [viewedProject, fetchTree]);
+  }, [viewedProject, fetchTree, targetKey]);
 
   // Consume pending spec file from _openSpec bridge (T-221).
   // useRef guard prevents double-consumption within the same spec-open
@@ -859,6 +917,13 @@ export default function FilesView() {
     setExpandedDirs(prev => expandParentsOf(filePath, prev));
     setLastOpenedFile(filePath);
 
+    // T-553: a text that is not saved is shown also if its file is gone or cannot be read.
+    const showOwnText = () => {
+      const own = fileText(viewedProject, filePath);
+      if (own) setFileData(before => before || own.base);
+      return Boolean(own);
+    };
+
     try {
       const image = imagesOf(viewedProject).get(filePath);
       if (image) {
@@ -876,8 +941,8 @@ export default function FilesView() {
       const res = await apiFetch(`/api/projects/${viewedProject}/files/${filePath}${readQs}`, { signal: controller.signal });
       if (!isCurrentRead()) return null;
       if (res.status === 404) {
-        // Somebody began to type while this was read: the text stays.
-        if (opts.background && dirtyRef.current) {
+        if (showOwnText()) {
+          askedRef.current = null;
           setFileConflict(before => (before?.refused ? before : { path: filePath, deleted: true }));
           return null;
         }
@@ -893,7 +958,7 @@ export default function FilesView() {
       if (!isCurrentRead()) return null;
       if (data?.error) {
         console.warn('[file-load]', data.error);
-        setFileData(null);
+        if (!showOwnText()) setFileData(null);
         return null;
       }
       setFileData(data);
@@ -904,6 +969,7 @@ export default function FilesView() {
     } catch (err) {
       if (err.name !== 'AbortError') {
         console.warn('[file-load]', err);
+        if (isCurrentRead()) showOwnText();
       }
       return null;
     } finally {
@@ -928,6 +994,7 @@ export default function FilesView() {
     try {
       if (wordingOf !== undefined) {
         const saved = await saveWording({ ...operationTarget, content, base: wordingOf, sent, signal: active.controller.signal });
+        if (!saved.refused) fileTextSaved(operationTarget.project, operationTarget.path, content);
         return isCurrentMutation() ? saved : null;
       }
       if (sent) {
@@ -940,7 +1007,12 @@ export default function FilesView() {
         headers: content === undefined ? undefined : { 'Content-Type': 'application/json' },
         body: content === undefined ? undefined : JSON.stringify({ content, expectedVersion }),
         signal: active.controller.signal,
+      }).catch((error) => {
+        if (method !== 'PUT' || active.controller.signal.aborted) throw error;
+        throw notKnown();
       });
+      // Also if another file is on screen by now: this one has its text (T-553).
+      if (res.ok && method === 'PUT') fileTextSaved(operationTarget.project, operationTarget.path, content);
       if (!isCurrentMutation()) return null;
       if (!res.ok && method === 'PUT') {
         const answer = await res.json().catch(() => null);
@@ -948,6 +1020,8 @@ export default function FilesView() {
         if (answer?.code === 'FILE_VERSION_CONFLICT') {
           return { refused: { path: operationTarget.path, version: answer.version, deleted: answer.version === null, refused: true } };
         }
+        // Something in between has answered, such as a proxy, perhaps after it was saved.
+        if (!answer?.error && res.status >= 500) throw notKnown();
         throw Object.assign(new Error(answer?.error ? `Not saved: ${answer.error}` : 'Save failed'), { certain: Boolean(answer?.error) && res.status < 500 });
       }
       if (!res.ok) throw new Error('Delete failed');
@@ -1198,7 +1272,11 @@ export default function FilesView() {
   }, []);
 
   const images = topicImages.project === viewedProject ? topicImages.images : NO_IMAGES;
-  const tree = useMemo(() => withTopicImages(fileTree?.tree || [], images), [fileTree, images]);
+  // T-553: files with a text that is not saved are in the tree also if they are gone or hidden.
+  const textsVersion = useSyncExternalStore(onFileTexts, fileTextsVersion, fileTextsVersion);
+  const unsaved = useMemo(() => (viewedProject ? filesWithText(viewedProject) : []), [viewedProject, textsVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const listed = useMemo(() => withTopicImages(fileTree?.tree || [], images), [fileTree, images]);
+  const tree = useMemo(() => withFiles(listed, unsaved), [listed, unsaved]);
 
   useEffect(() => {
     if (!viewedProject || treeLoading || !fileTree?.tree?.length) return;
@@ -1223,7 +1301,7 @@ export default function FilesView() {
     }
   }, [fileConflict, fileTree, tree, topicImages, selectedFile, sayMissing, selectFile, treeLoading, viewedProject, isNarrow]);
 
-  const totals = fileTree ? withImageTotals(fileTree, tree) : null;
+  const totals = fileTree ? withImageTotals(fileTree, listed) : null;
 
   if (!viewedProject) {
     return (
@@ -1283,6 +1361,7 @@ export default function FilesView() {
                 onToggleDir={toggleDir}
                 selectedFile={selectedFile}
                 onSelectFile={selectFile}
+                unsaved={unsaved}
               />
             ))
           )}
@@ -1339,6 +1418,7 @@ export default function FilesView() {
           <div className="file-preview-empty">Loading…</div>
         ) : (
           <FilePreview
+            key={`${viewedProject}/${selectedFile}`}
             fileData={fileData}
             filePath={selectedFile}
             projectName={viewedProject}
@@ -1359,7 +1439,7 @@ export default function FilesView() {
               if (fileConflict) ignoredConflictRef.current = fileConflict;
               setFileConflict(null);
             }}
-            onSaveRefused={setFileConflict}
+            onConflict={setFileConflict}
             // Without the own text there is no conflict: show the file as it is.
             onCancelled={() => { if (fileConflict || ignoredConflictRef.current) reloadSelectedFromDisk(); }}
             onDirtyChange={handleDirtyChange}

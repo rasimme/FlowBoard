@@ -25,7 +25,7 @@ A quick reference. See [Keyboard and accessibility](../how-to/keyboard-and-acces
 | Keys | Action |
 |---|---|
 | `Cmd/Ctrl + S` | Save the file |
-| `Esc` | Cancel editing |
+| `Esc` | Cancel editing; asks first if you changed something |
 
 ## See also
 

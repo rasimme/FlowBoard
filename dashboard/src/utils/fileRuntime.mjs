@@ -18,6 +18,16 @@ export function findFileEntry(entries, filePath) {
   return flattenFiles(entries).find(entry => entry.path === filePath) || null;
 }
 
+/** The tree with these files in it, also if it does not list them. */
+export function withFiles(entries, paths) {
+  return paths.filter(path => !fileExists(entries, path)).reduce((tree, path) => {
+    const [folder, ...rest] = path.split('/');
+    const file = { type: 'file', name: rest.join('/'), path, category: 'optional' };
+    if (!tree.some(entry => entry.path === folder)) return [...tree, { type: 'directory', name: folder, path: folder, children: [file] }];
+    return tree.map(entry => (entry.path === folder ? { ...entry, children: [...(entry.children || []), file] } : entry));
+  }, entries);
+}
+
 export function getFileVersion(file) {
   if (!file) return null;
   return file.version || `${file.modified || ''}:${file.size ?? ''}`;
