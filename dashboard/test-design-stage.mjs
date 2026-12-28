@@ -124,10 +124,12 @@ const listeners = new Set()
 globalThis.localStorage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) }
 globalThis.window = { addEventListener: (type, fn) => listeners.add(fn), removeEventListener: (type, fn) => listeners.delete(fn) }
 const EARLIER = '2026-03-10T10:00:00.000Z'
+let clock = 0
+performance.now = () => clock
+const later = () => { clock += 60000 } // long enough for a visit of its own
 const noted = () => stored.get('ov-visit:p')
 
 check('one widget alone: it reads the time, and notes the new one when it goes or the page does', () => {
-  assert.equal(startVisit('p').leave() ?? noted() > EARLIER, true)
   stored.set('ov-visit:p', EARLIER)
   const visit = startVisit('p')
   assert.deepEqual([visit.since, noted(), listeners.size], [EARLIER, EARLIER, 1])
@@ -139,6 +141,7 @@ check('one widget alone: it reads the time, and notes the new one when it goes o
   assert.equal(listeners.size, 0)
 })
 check('two widgets see the same time, however late one comes; it is noted when the last one goes', () => {
+  later()
   stored.set('ov-visit:p', EARLIER)
   const [first, second] = [startVisit('p'), startVisit('p')]
   first.leave()
@@ -149,7 +152,36 @@ check('two widgets see the same time, however late one comes; it is noted when t
   second.leave()
   third.leave()
   assert.ok(noted() > EARLIER)
-  assert.equal(startVisit('p').since, noted(), 'the next visit starts from there')
+  later()
+  const next = startVisit('p')
+  assert.equal(next.since, noted(), 'the next visit starts from there')
+  next.leave()
+})
+check('widgets that are away for a moment come back to the same visit, unless another window noted one', () => {
+  later()
+  stored.set('ov-visit:p', EARLIER)
+  for (let i = 0; i < 3; i++) {
+    const { since, stored: read, leave } = startVisit('p')
+    assert.deepEqual([since, read === EARLIER], [EARLIER, i === 0], 'what is stored is given as it is')
+    leave()
+    assert.ok(noted() > EARLIER)
+    clock += 5000
+  }
+  const elsewhere = '2026-03-11T10:00:00.000Z'
+  stored.set('ov-visit:p', elsewhere)
+  const visit = startVisit('p')
+  assert.equal(visit.since, elsewhere)
+  visit.leave()
+  later()
+  const next = startVisit('p')
+  assert.equal(next.since, noted())
+  next.leave()
+})
+check('a first visit stays the first one while its widgets come and go', () => {
+  startVisit('new').leave()
+  const again = startVisit('new')
+  assert.deepEqual([again.since, again.stored === null], [null, false])
+  again.leave()
 })
 check('projects do not share it, without a visit there is none, and neither is there without a storage', () => {
   const other = startVisit('q')
