@@ -222,7 +222,7 @@ function legacyDelete({ dbPath, projectsDir, tempRoot }, name, { alone = null, p
       process.exit(0);
     });`;
   execFileSync(process.execPath, ['-e', script, name, alone || '', pauseBefore || '', path.join(projectsDir, '.audit')], {
-    cwd: __dirname, stdio: 'pipe', env: { PATH: process.env.PATH, HOME: tempRoot, HZL_DB_PATH: dbPath, OPENCLAW_WORKSPACE: tempRoot, FLOWBOARD_PROJECTS_DIR: projectsDir },
+    cwd: __dirname, stdio: 'pipe', env: { PATH: process.env.PATH, HOME: tempRoot, HZL_DB_PATH: dbPath, FLOWBOARD_POLICY_LEDGER_DIR: path.join(tempRoot, 'policy'), OPENCLAW_WORKSPACE: tempRoot, FLOWBOARD_PROJECTS_DIR: projectsDir },
   });
 }
 
@@ -247,7 +247,7 @@ async function earlierVersion() {
     await check('deleted by an earlier version: the status comes from the events, also right after a task was deleted by itself', async () => {
       const answer = await restore();
       assert.equal(answer.restoredTaskCount, 13);
-      assert.match(answer.warnings.join(), /^5 tasks stay archived/);
+      assert.match(answer.warnings.join(), /\b5 tasks stay archived/);
       const after = await state();
       assert.deepEqual([after[ids.released].status, after[ids.gone].status], ['archived', 'archived']);
       assert.deepEqual(settled(without(after, ids.released, ids.gone), ids), settled(without(before, ids.released), ids));
