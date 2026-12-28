@@ -24,7 +24,7 @@ Break a task into subtasks (one level deep — a subtask can't have its own subt
 
 ## Trash, restore, archive
 
-- **Trash** a task to soft-delete it — an **Undo** toast appears immediately, and trashed tasks collect in the **Trash** panel where you can restore them or **Empty Trash** to clear them.
+- **Trash** a task to soft-delete it — an **Undo** toast appears immediately, and trashed tasks collect in the **Trash** panel where you can restore them or **Empty Trash** to clear them. Undo is about the project you are in: when you open another one it goes away, and the task stays in the trash of its own project.
 - **Archive** a task (or restore it) from the card or its detail panel when you want it off the board without deleting it.
 
 ## See also

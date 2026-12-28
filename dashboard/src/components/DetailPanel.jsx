@@ -21,11 +21,11 @@ import AttentionWarning from './AttentionWarning.jsx';
 import useTaskActions from '../hooks/useTaskActions.jsx';
 import { isActivelyClaimed, ownerLabel } from '../utils/formatting.js';
 import { buildRoutableAgentRows } from '../utils/activeAgents.js';
-import { getTasks, replaceTasks } from '../state/appStateBridge.mjs';
+import { boardOf, getTasks } from '../state/appStateBridge.mjs';
 import { getState } from '../state/appStore.mjs';
 import { draftOf, keepDraft, onOtherDrafts } from '../state/drafts.mjs';
 import { staysOpen } from '../state/pageHistory.mjs';
-import { applyTaskResponse, patchTask } from '../state/taskState.mjs';
+import { applyTaskResponse, patchTask, rollbackOptimisticFields, snapshotTask } from '../state/taskState.mjs';
 import { apiJson as apiFetch } from '../utils/apiFetch.js';
 import { fetchTasksForProject } from '../utils/dashboardApi.js';
 import { isAuthHalted, subscribeAuthState } from '../state/authState.mjs';
@@ -527,7 +527,6 @@ export default function DetailPanel() {
   // For what runs after an answer: `opened` and `project` are those of the click.
   const isStillOpen = () => openedRef.current === opened;
   const showsSameTask = () => openedRef.current?.project === project && openedRef.current.id === taskId;
-  const isOnBoard = () => getState().viewedProject === project;
   function closeAfterAnswer() {
     if (isStillOpen()) close();
   }
@@ -546,7 +545,7 @@ export default function DetailPanel() {
       setTask(nextTask);
       taskRef.current = nextTask;
     }
-    if (isOnBoard()) replaceTasks(patchTask(getTasks(), nextTask.id, nextTask));
+    boardOf(project).change(tasks => patchTask(tasks, nextTask.id, nextTask));
     return nextTask;
   }
 
@@ -557,9 +556,22 @@ export default function DetailPanel() {
       setTask(merged);
       taskRef.current = merged;
     }
-    if (isOnBoard()) replaceTasks(applyTaskResponse(getTasks(), res));
+    boardOf(project).change(tasks => applyTaskResponse(tasks, res));
     return merged;
   }
+
+  // T-554: some fields of the task, here and on the board. What changed otherwise since
+  // the click stays, also when they are taken back.
+  function changeTask(change) {
+    if (showsSameTask() && taskRef.current) {
+      const [next] = change([taskRef.current]);
+      setTask(next);
+      taskRef.current = next;
+    }
+    boardOf(project).change(change);
+  }
+  const withPatch = (t, patch) => tasks => patchTask(tasks, t.id, patch);
+  const withoutPatch = (t, patch) => tasks => rollbackOptimisticFields(tasks, snapshotTask([t], t.id), patch);
 
   async function refreshSharedTasks() {
     const tasks = await refreshTasks(project);
@@ -770,7 +782,6 @@ export default function DetailPanel() {
     const t = taskRef.current;
     if (!t) return;
     closeRoutePopover();
-    const oldRouted = t.routedAgent || null;
     try {
       await syncActionResult(await taskActions.routeTask(t.id, targetAgent), t);
       // The HZL event store emits a task_updated event with the new
@@ -779,7 +790,7 @@ export default function DetailPanel() {
       // immediate feedback instead of waiting 12s.
       loadActivity();
     } catch (err) {
-      syncPanelTask({ ...t, routedAgent: oldRouted });
+      changeTask(withoutPatch(t, { routedAgent: targetAgent || null }));
       showToast('Route failed: ' + (err.message || 'Unknown'), 'error');
     }
   }
@@ -844,7 +855,7 @@ export default function DetailPanel() {
     try {
       const res = await apiFetch(`/projects/${project}/specs/${t.id}`, { method: 'POST' });
       if (res?.ok && res.specFile) {
-        syncPanelTask({ ...t, specFile: res.specFile });
+        changeTask(withPatch(t, { specFile: res.specFile, specExists: true }));
         showToast(`Spec created for ${t.id}`, 'success');
         if (!isStillOpen()) return;
         dispatch({ pendingSpecFromPanel: true });
@@ -961,9 +972,8 @@ export default function DetailPanel() {
       return;
     }
 
-    const oldTitle = task.title;
-    const updated = { ...task, title: newTitle };
-    syncPanelTask(updated);
+    const patch = { title: newTitle };
+    changeTask(withPatch(task, patch));
     setIsEditingTitle(false);
 
     try {
@@ -972,12 +982,11 @@ export default function DetailPanel() {
         body: { title: newTitle },
       });
       if (res?.error) throw new Error(res.error);
-      mergeTaskResponse(res, updated);
+      mergeTaskResponse(res);
       showToast('Task title updated', 'success');
       try { window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('light'); } catch {}
     } catch (err) {
-      const reverted = { ...updated, title: oldTitle };
-      syncPanelTask(reverted);
+      changeTask(withoutPatch(task, patch));
       showToast('Title update failed: ' + (err.message || 'Unknown error'), 'error');
     }
   }
@@ -1035,8 +1044,8 @@ export default function DetailPanel() {
     if (!t) { setIsEditingDescription(false); return; }
     const next = editDescription;
     if (next === (t.description || '')) { setIsEditingDescription(false); return; }
-    const oldDescription = t.description || '';
-    syncPanelTask({ ...t, description: next });
+    const patch = { description: next };
+    changeTask(withPatch(t, patch));
     setIsEditingDescription(false);
     try {
       const res = await apiFetch(`/projects/${project}/tasks/${t.id}`, {
@@ -1046,7 +1055,7 @@ export default function DetailPanel() {
       if (res?.error) throw new Error(res.error);
       mergeTaskResponse(res, taskRef.current);
     } catch (err) {
-      syncPanelTask({ ...t, description: oldDescription });
+      changeTask(withoutPatch(t, patch));
       showToast('Description save failed: ' + (err.message || 'Unknown'), 'error');
     }
   }
@@ -1060,8 +1069,8 @@ export default function DetailPanel() {
   async function saveTags(nextTags) {
     const t = taskRef.current;
     if (!t) return;
-    const oldTags = t.tags || [];
-    syncPanelTask({ ...t, tags: nextTags });
+    const patch = { tags: nextTags };
+    changeTask(withPatch(t, patch));
     try {
       const res = await apiFetch(`/projects/${project}/tasks/${t.id}`, {
         method: 'PUT',
@@ -1070,7 +1079,7 @@ export default function DetailPanel() {
       if (res?.error) throw new Error(res.error);
       mergeTaskResponse(res, taskRef.current);
     } catch (err) {
-      syncPanelTask({ ...t, tags: oldTags });
+      changeTask(withoutPatch(t, patch));
       showToast('Saving tags failed: ' + (err.message || 'Unknown'), 'error');
     }
   }

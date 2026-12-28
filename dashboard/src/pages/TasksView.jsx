@@ -19,8 +19,8 @@ import { getActiveSubtaskClaims, getSyncedPulseDelayMs } from '../parentActivity
 import { Plus, Trash2, FileText, FilePlus, Archive, ListTree, RotateCcw, ArrowUpDown, ChevronDown, Check, GripVertical, ListChecks } from 'lucide-react';
 import { apiFetch } from '../utils/apiFetch.js';
 import { createBacklogTask } from '../utils/taskCreation.js';
-import { getTasks, replaceTasks, notify } from '../state/appStateBridge.mjs';
-import { patchTask, applyTaskResponse } from '../state/taskState.mjs';
+import { boardOf, getTasks, notify } from '../state/appStateBridge.mjs';
+import { patchTask, applyTaskResponse, rollbackOptimisticFields, snapshotTask } from '../state/taskState.mjs';
 import { pendingReviewTasks, boardTopLevelTasks, describeStructureReasons } from '../utils/exceptionReview.mjs';
 import { openWithoutTopic } from '../utils/designTasks.mjs';
 import { getOverlayRoot } from '../utils/portalRoot.js';
@@ -44,6 +44,9 @@ function activeClaimColorsForAgent(agent, claimedAt = null, pulseDelayMs = null)
     ['--agent-pulse-delay']: `${delay}ms`,
   };
 }
+
+// T-554: a message about a task says where it is, if that is not on screen any more.
+const elsewhere = project => (boardOf(project).onScreen() ? '' : ` in ${project}`);
 
 const STATUS_KEYS = ['backlog', 'open', 'in-progress', 'review', 'done'];
 const STATUS_LABELS = {
@@ -216,9 +219,9 @@ const SubtaskCard = memo(function SubtaskCard({ task, project, onTaskUpdated, st
       const res = await apiFetch(`/api/projects/${project}/specs/${task.id}`, { method: 'POST' });
       const data = await res.json();
       if (data.ok && data.specFile) {
-        task.specFile = data.specFile;
-        if (window.showToast) window.showToast(`Spec created for ${task.id}`, 'success');
-        openSpec(data.specFile, task.id);
+        const here = boardOf(project).change(tasks => patchTask(tasks, task.id, { specFile: data.specFile, specExists: true }));
+        if (window.showToast) window.showToast(`Spec created for ${task.id}${elsewhere(project)}`, 'success');
+        if (here) openSpec(data.specFile, task.id);
       }
     } catch (err) {
       console.warn('[create-spec]', err);
@@ -343,17 +346,16 @@ const TaskCard = memo(function TaskCard({ task, allTasks, expanded, onToggleExpa
     // it exactly where it was. If the user chose "also move subtasks",
     // trash them too (cascade is handled one PUT per child so each one
     // can be independently restored from the Trash panel if needed).
+    // They are looked up before the first answer: another board can be there then (T-554).
+    const subs = options.deleteSubtasks
+      ? getTasks().filter(t => task.subtaskIds?.includes(t.id) && !t.trashedAt)
+      : [];
     try {
-      await onTaskTrashed?.(task.id, task.status);
-      if (options.deleteSubtasks && task.subtaskIds && task.subtaskIds.length > 0) {
-        const subs = getTasks().filter(t => task.subtaskIds.includes(t.id) && !t.trashedAt);
-        for (const sub of subs) {
-          try { await onTaskTrashed?.(sub.id, sub.status); } catch { /* best-effort per child */ }
-        }
+      await onTaskTrashed?.(task.id);
+      for (const sub of subs) {
+        try { await onTaskTrashed?.(sub.id); } catch { /* best-effort per child */ }
       }
-    } catch (err) {
-      if (window.showToast) window.showToast('Delete failed: ' + err.message, 'error');
-    }
+    } catch { /* said by onTaskTrashed */ }
   };
 
   // --- Archive (T-161-4): only available on done tasks via the card hover icon.
@@ -413,9 +415,9 @@ const TaskCard = memo(function TaskCard({ task, allTasks, expanded, onToggleExpa
       const res = await apiFetch(`/api/projects/${project}/specs/${task.id}`, { method: 'POST' });
       const data = await res.json();
       if (data.ok && data.specFile) {
-        task.specFile = data.specFile;
-        if (window.showToast) window.showToast(`Spec created for ${task.id}`, 'success');
-        openSpec(data.specFile, task.id);
+        const here = boardOf(project).change(tasks => patchTask(tasks, task.id, { specFile: data.specFile, specExists: true }));
+        if (window.showToast) window.showToast(`Spec created for ${task.id}${elsewhere(project)}`, 'success');
+        if (here) openSpec(data.specFile, task.id);
       }
     } catch (err) {
       console.warn('[create-spec]', err);
@@ -708,6 +710,9 @@ function ExpandedSubtasks({ task, allTasks, project, onTaskUpdated, showAddForm,
 }
 
 // --- Inline add-subtask form (inside subtask-container for tree-line continuity) ---
+// The form is gone once another project is on screen, so the message has the title then.
+const notCreated = (title, project, err) => (boardOf(project).onScreen() ? err.message : `“${title}” was not created in ${project}: ${err.message}`);
+
 function AddSubtaskForm({ parentId, project, onCreated, onCancel }) {
   const [title, setTitle] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -732,20 +737,19 @@ function AddSubtaskForm({ parentId, project, onCreated, onCancel }) {
       if (!res.ok) throw new Error(data.error || 'Failed to create subtask');
       haptic.medium();
       if (data.task) {
-        let next = applyTaskResponse(getTasks(), data);
-        const parent = next.find(t => t.id === parentId);
-        if (parent && !parent.subtaskIds?.includes(data.task.id)) {
-          const subtaskIds = [...(parent.subtaskIds || []), data.task.id];
-          next = patchTask(next, parentId, { subtaskIds });
-        }
-        replaceTasks(next);
+        boardOf(project).change((tasks) => {
+          const next = applyTaskResponse(tasks, data);
+          const parent = next.find(t => t.id === parentId);
+          if (!parent || parent.subtaskIds?.includes(data.task.id)) return next;
+          return patchTask(next, parentId, { subtaskIds: [...(parent.subtaskIds || []), data.task.id] });
+        });
       }
-      if (window.showToast) window.showToast(`Subtask ${data.task?.id} created`, 'success');
+      if (window.showToast) window.showToast(`Subtask ${data.task?.id} created${elsewhere(project)}`, 'success');
       onCreated?.();
     } catch (err) {
       console.warn('[add-subtask]', err);
       haptic.error();
-      if (window.showToast) window.showToast(err.message, 'error');
+      if (window.showToast) window.showToast(notCreated(trimmed, project, err), 'error');
       setSubmitting(false);
     }
   };
@@ -799,10 +803,8 @@ function ArchivedTaskCard({ task, project, onTaskUpdated, onTaskTrashed }) {
   const handleDeleteClick = async (e) => {
     e.stopPropagation();
     try {
-      await onTaskTrashed?.(task.id, task.status);
-    } catch {
-      if (window.showToast) window.showToast('Delete failed', 'error');
-    }
+      await onTaskTrashed?.(task.id);
+    } catch { /* said by onTaskTrashed */ }
   };
 
   // Structure mirrors TaskCard 1:1 so layout behaviour is identical:
@@ -961,24 +963,24 @@ function AddTaskForm({ project, onCreated }) {
       // explicit SPECIFY_REQUIRED recovery live in createBacklogTask.
       const result = await createBacklogTask({ project, title: trimmed, priority });
       if (result.kind === 'specify') {
-        specify.show(result.sessionId);
+        if (boardOf(project).onScreen()) specify.show(result.sessionId);
         setOpen(false);
-        if (window.showToast) window.showToast('Specify is required before creating this task', 'info');
+        if (window.showToast) window.showToast(`Specify is required before creating ${elsewhere(project) ? `“${trimmed}”${elsewhere(project)}` : 'this task'}`, 'info');
         setSubmitting(false);
         return;
       }
       const { data } = result;
       haptic.medium();
       if (data.task) {
-        replaceTasks(applyTaskResponse(getTasks(), data));
+        boardOf(project).change(tasks => applyTaskResponse(tasks, data));
       }
-      if (window.showToast) window.showToast(`Created ${data.task?.id || 'task'}`, 'success');
+      if (window.showToast) window.showToast(`Created ${data.task?.id || 'task'}${elsewhere(project)}`, 'success');
       onCreated?.(data.task?.id);
       reset();
     } catch (err) {
       console.warn('[add-task]', err);
       haptic.error();
-      if (window.showToast) window.showToast(err.message, 'error');
+      if (window.showToast) window.showToast(notCreated(trimmed, project, err), 'error');
       setSubmitting(false);
     }
   };
@@ -1149,7 +1151,17 @@ const Column = memo(function Column({ status, tasks, archivedTasks, allTasks, sh
   );
 });
 
+/**
+ * T-554: each project has a board of its own. Open forms and dialogs, a card in the
+ * hand and the Undo of a deleted task all name tasks by their number, which means
+ * another task in the next project, so none of them goes along.
+ */
 export default function TasksView() {
+  const { state } = useAppState();
+  return <TasksBoard key={state?.viewedProject || ''} />;
+}
+
+function TasksBoard() {
   const { state } = useAppState();
   const { refreshProjectsOnly, refreshTasks } = useDashboard();
   const viewedProject = state?.viewedProject;
@@ -1170,7 +1182,7 @@ export default function TasksView() {
   // handleTaskTrashed so the user can reverse a just-deleted task without
   // needing to open the Trash panel.
   const [trashPanelOpen, setTrashPanelOpen] = useState(false);
-  const [undoState, setUndoState] = useState(null); // { taskId, title, prevStatus }
+  const [undoState, setUndoState] = useState(null); // { taskId }
 
   const draggedId = useRef(null);
   // T-368-5: teardown for an in-flight pointer-drag, so unmounting mid-drag
@@ -1210,13 +1222,6 @@ export default function TasksView() {
   const handleKanbanScroll = useCallback((e) => {
     schedulePersist({ scrollLeft: e.currentTarget.scrollLeft });
   }, [schedulePersist]);
-
-  // Restore expanded parents when the viewed project changes (the component also
-  // remounts on tab/page navigation, where the useState initializer covers it).
-  useEffect(() => {
-    setExpandedParents(new Set(loadKanbanView(viewedProject)?.expanded || []));
-    restoredFor.current = null; // re-arm scroll restore for the new project
-  }, [viewedProject]);
 
   // Restore scroll once the columns have rendered with their tasks. Runs once per
   // project (guarded by restoredFor) so it doesn't fight the user's own scrolling.
@@ -1318,14 +1323,11 @@ export default function TasksView() {
     setAddingSubtaskParentId(null);
   }, []);
 
-  // T-161-4: soft-delete a task by setting metadata.flowboard.trashedAt.
-  // Previous status is stashed in undoState so the Undo toast can restore
-  // the task exactly where it was, not just into its nominal "previous"
-  // bucket. Card disappears from the Kanban via the grouped-filter re-run.
-  const handleTaskTrashed = useCallback(async (taskId, prevStatus) => {
+  // T-161-4: soft-delete a task by setting metadata.flowboard.trashedAt. Its
+  // status stays, so Undo brings it back where it was. The card disappears
+  // from the Kanban via the grouped-filter re-run.
+  const handleTaskTrashed = useCallback(async (taskId) => {
     const now = new Date().toISOString();
-    const existing = getTasks().find(t => t.id === taskId);
-    const title = existing?.title || taskId;
     try {
       const res = await apiFetch(`/api/projects/${viewedProject}/tasks/${taskId}`, {
         method: 'PUT',
@@ -1334,10 +1336,10 @@ export default function TasksView() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to move to trash');
-      replaceTasks(applyTaskResponse(getTasks(), data));
-      setUndoState({ taskId, title, prevStatus });
+      boardOf(viewedProject).change(tasks => applyTaskResponse(tasks, data));
+      setUndoState({ taskId });
     } catch (err) {
-      if (window.showToast) window.showToast('Delete failed: ' + err.message, 'error');
+      if (window.showToast) window.showToast(`${taskId}${elsewhere(viewedProject)} was not deleted: ${err.message}`, 'error');
       throw err;
     }
   }, [viewedProject]);
@@ -1354,10 +1356,10 @@ export default function TasksView() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to restore');
-      replaceTasks(applyTaskResponse(getTasks(), data));
-      if (window.showToast) window.showToast('Restored', 'success');
+      boardOf(viewedProject).change(tasks => applyTaskResponse(tasks, data));
+      if (window.showToast) window.showToast(`Restored ${taskId}${elsewhere(viewedProject)}`, 'success');
     } catch (err) {
-      if (window.showToast) window.showToast('Undo failed: ' + err.message, 'error');
+      if (window.showToast) window.showToast(`${taskId}${elsewhere(viewedProject)} was not restored: ${err.message}`, 'error');
     } finally {
       setUndoState(null);
     }
@@ -1373,10 +1375,10 @@ export default function TasksView() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to restore');
-      replaceTasks(applyTaskResponse(getTasks(), data));
-      if (window.showToast) window.showToast(`Restored ${task.id}`, 'success');
+      boardOf(viewedProject).change(tasks => applyTaskResponse(tasks, data));
+      if (window.showToast) window.showToast(`Restored ${task.id}${elsewhere(viewedProject)}`, 'success');
     } catch (err) {
-      if (window.showToast) window.showToast('Restore failed: ' + err.message, 'error');
+      if (window.showToast) window.showToast(`${task.id}${elsewhere(viewedProject)} was not restored: ${err.message}`, 'error');
     }
   }, [viewedProject]);
 
@@ -1409,10 +1411,10 @@ export default function TasksView() {
           });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to update task');
-      replaceTasks(applyTaskResponse(getTasks(), data));
+      boardOf(viewedProject).change(tasks => applyTaskResponse(tasks, data));
     } catch (err) {
       console.warn('[update-task]', err);
-      if (window.showToast) window.showToast(err.message, 'error');
+      if (window.showToast) window.showToast(elsewhere(viewedProject) ? `${taskId}${elsewhere(viewedProject)}: ${err.message}` : err.message, 'error');
     }
   }, [viewedProject]);
 
@@ -1456,7 +1458,7 @@ export default function TasksView() {
     if (!statusChanged && reordered.length === 0) return;
 
     // --- Optimistic apply: status (dragged) + new ranks (whole column) ---
-    let optimistic = tasksBefore;
+    const patches = new Map(); // task id -> what is shown before the answer
     const applyStatusPatch = (patch) => {
       if (newStatus === 'done') patch.completed = new Date().toISOString().slice(0, 10);
       if (oldStatus === 'done' && newStatus !== 'done') patch.completed = null;
@@ -1466,12 +1468,13 @@ export default function TasksView() {
       for (const t of ordered) {
         const patch = { order: rankById.get(t.id) };
         if (t.id === id && statusChanged) applyStatusPatch(patch).status = newStatus;
-        optimistic = patchTask(optimistic, t.id, patch);
+        patches.set(t.id, patch);
       }
     } else if (statusChanged) {
-      optimistic = patchTask(optimistic, id, applyStatusPatch({ status: newStatus }));
+      patches.set(id, applyStatusPatch({ status: newStatus }));
     }
-    replaceTasks(optimistic);
+    const board = boardOf(viewedProject);
+    board.change(tasks => [...patches].reduce((next, [taskId, patch]) => patchTask(next, taskId, patch), tasks));
 
     // --- Persist ---
     // T-186: review → done is an explicit approval, not a generic status PUT.
@@ -1503,20 +1506,21 @@ export default function TasksView() {
     }
 
     Promise.all(requests).then(async (responses) => {
-      let next = getTasks();
-      for (const res of responses) {
+      const answers = await Promise.all(responses.map(async (res) => {
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Failed to move task');
-        next = applyTaskResponse(next, data);
-      }
-      replaceTasks(next);
+        return data;
+      }));
+      board.change(tasks => answers.reduce(applyTaskResponse, tasks));
       if (statusChanged && window.showToast) {
         window.showToast(`${task.title}: ${STATUS_LABELS[oldStatus]} → ${STATUS_LABELS[newStatus]}`, 'success');
       }
       window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('medium');
     }).catch(() => {
-      replaceTasks(tasksBefore);
-      if (window.showToast) window.showToast('Failed to move task', 'error');
+      // Only what was moved here, and only where nothing newer has come since.
+      board.change(tasks => [...patches].reduce((next, [taskId, patch]) => (
+        rollbackOptimisticFields(next, snapshotTask(tasksBefore, taskId), patch)), tasks));
+      if (window.showToast) window.showToast(`Failed to move ${elsewhere(viewedProject) ? `${id}${elsewhere(viewedProject)}` : 'task'}`, 'error');
       window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred('error');
     });
   }, [viewedProject, sortMode, withoutTopic]);
@@ -1892,6 +1896,7 @@ export default function TasksView() {
       />
       {undoState && (
         <UndoToast
+          key={undoState.taskId}
           message={`${undoState.taskId} moved to Trash`}
           onUndo={handleUndoTrash}
           onDismiss={() => setUndoState(null)}

@@ -112,7 +112,9 @@ Every task mutation should follow the same sequence:
 8. Let background polling reconcile later as a safety net.
 
 The answer belongs to the project it was asked in. If another project is on the board by then, nothing of it is
-merged or rolled back there: every project has a `T-001`. The task panel treats an answer the same way when it was
+merged or rolled back there: every project has a `T-001`. `boardOf(project)` of the bridge is the one way to write after
+an answer: its `change()` does nothing while another project is on screen. The board itself is mounted anew for each
+project, so that no open form, dialog, card in the hand or Undo goes along to a task with the same number. The task panel treats an answer the same way when it was
 closed or shows another task meanwhile.
 
 Polling is reconciliation. It is not the primary state propagation mechanism for a local action.
