@@ -109,6 +109,14 @@ jobs:
         working-directory: dashboard
       - name: Build plugin metadata and Control UI bundle
         run: npm run build:plugin
+      # Two tests run prototypes in an Edge with its own process sandbox, as
+      # somebody runs it. The runner image leaves the helper for it without the
+      # rights it needs, and then this Edge does not start. Do not use
+      # `--no-sandbox` there instead: isolation is what they check.
+      - name: Give the sandbox of Edge the rights it asks for
+        run: |
+          sudo chown root:root /opt/microsoft/msedge/msedge-sandbox
+          sudo chmod 4755 /opt/microsoft/msedge/msedge-sandbox
       - name: Browser tests, part ${{ matrix.part }} of 4
         run: npm run test:browser -- --shard=${{ matrix.part }}/4
         working-directory: dashboard
