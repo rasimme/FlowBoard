@@ -510,6 +510,11 @@
     overflow-y: auto;
   }
   .ov-cell { min-height: 180px; flex-shrink: 0; }
+  /* One line: whose layout it is, and the type of the project. */
+  .ov-toolbar.ov-toolbar { gap: 4px; width: auto; margin-inline: -8px; }
+  .ov-toolbar-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ov-toolbar .task-discipline-control { flex: none; gap: 4px; padding-inline: 6px 2px; }
+  .ov-toolbar .task-discipline-option { padding-inline: 5px; letter-spacing: 0; }
   .ov-grid-guides { display: none; }
 }
 

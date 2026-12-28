@@ -9,6 +9,20 @@ import { ImageDialog, isLong, SideSwitch, useNear } from './TopicImage.jsx';
 const DESIGN = 0;
 const BUILT = 1;
 
+// Said in the comparison and on the overview (T-557).
+export const goneSaid = version => (version ? `The image of version ${version} is gone: another one was saved under its name outside FlowBoard.` : 'This image is gone: another one was saved under its name outside FlowBoard.');
+export const REPLACED = 'The file was replaced since the agent sent it: this is not the screenshot that was reported.';
+/** Why the screenshot `shot` has no place in the design any more, or null. */
+export const noPlaceSaid = ({ of, changed, places }) => {
+  if (of && changed) return 'The design has changed since: it does not show this image any more. So the screenshot cannot take its place.';
+  return of && changed === false && places?.length === 0 ? 'Only decisions of the topic still show this image. They keep it, because they say what was agreed then. So the screenshot cannot take its place.' : null;
+};
+export const NOT_KNOWN = 'It is not known which image of the design this belongs to.';
+export const sentBySaid = ({ agent }, deviation) => (agent && deviation.agent && agent !== deviation.agent ? `Last sent by ${agent}. The deviation was reported by ${deviation.agent}.` : null);
+export const NO_SCREENSHOT = 'There is no screenshot of the result. If the difference is one you can see, ask the agent for one before you decide.';
+/** Is a screenshot missing where there are images to compare with? */
+export const lacksScreenshot = ({ deviation, hasImages }) => Boolean(hasImages && deviation.screenshots?.length === 0);
+
 /** One of the two images. Only the server's words and the names of files say what is wrong with it. */
 function Side({ project, point, side, usable = null, near, isShown, onOpen, onRatio, onSeen }) {
   const { label, path, name, gone } = side;
@@ -55,7 +69,7 @@ function Side({ project, point, side, usable = null, near, isShown, onOpen, onRa
         ) : <span className="design-image-note" role="status">{problem || lost ? <><strong>{file}</strong>{problem || gone}</> : 'Loading image…'}{(problem || (trying && !src)) && again}</span>}
       </div>
       {long && !lost && !problem && <p className="design-image-hint">This is only the top. Open it to see the rest.</p>}
-      {src && replaced && !gone && <p className="design-image-hint is-warn">The file was replaced since the agent sent it: this is not the screenshot that was reported.</p>}
+      {src && replaced && !gone && <p className="design-image-hint is-warn">{REPLACED}</p>}
       {src && replaced && !gone && again}
     </figure>
   );
@@ -76,13 +90,15 @@ function Compared({ project, point, deviation, shot, choice, disabled, wanted, o
   const [side, setSide] = useState(BUILT);
   const [large, setLarge] = useState(null);
   const [ratios, setRatios] = useState({});
-  const { path, of, title, note, changed, places, agent } = shot;
+  const { path, of, title, note, changed } = shot;
+  const sentBy = sentBySaid(shot, deviation);
+  const noPlace = noPlaceSaid(shot);
   const { topic, version } = deviation;
   const name = title || 'Result';
   const sides = [
     of && {
       label: version ? `Design, version ${version}` : 'Design', path: of, name,
-      gone: version ? `The image of version ${version} is gone: another one was saved under its name outside FlowBoard.` : 'This image is gone: another one was saved under its name outside FlowBoard.',
+      gone: goneSaid(version),
     },
     { label: 'Built', path, name },
   ];
@@ -101,10 +117,9 @@ function Compared({ project, point, deviation, shot, choice, disabled, wanted, o
         {show(BUILT)}
       </div>
       <p className={note ? 'design-compare-note' : 'design-hint'}>{note || 'The agent did not say what is different here.'}</p>
-      {!of && <p className="design-hint">It is not known which image of the design this belongs to.</p>}
-      {of && changed && <p className="design-image-hint is-warn">The design has changed since: it does not show this image any more. So the screenshot cannot take its place.</p>}
-      {of && changed === false && places?.length === 0 && <p className="design-hint">Only decisions of the topic still show this image. They keep it, because they say what was agreed then. So the screenshot cannot take its place.</p>}
-      {agent && deviation.agent && agent !== deviation.agent && <p className="design-hint" data-sent-by>Last sent by {agent}. The deviation was reported by {deviation.agent}.</p>}
+      {!of && <p className="design-hint">{NOT_KNOWN}</p>}
+      {noPlace && <p className={changed ? 'design-image-hint is-warn' : 'design-hint'}>{noPlace}</p>}
+      {sentBy && <p className="design-hint" data-sent-by>{sentBy}</p>}
       {choice !== null && (
         <Checkbox checked={choice.chosen} disabled={disabled} onChange={event => onChoose(event.target.checked)} label={choice.moved === null ? 'When you update the design, use this screenshot as its new image' : `Chosen for ${choice.moved ? `“${choice.moved}”` : 'another image'}, which it does not belong to any more`} />
       )}
@@ -123,10 +138,7 @@ function Compared({ project, point, deviation, shot, choice, disabled, wanted, o
 }
 
 /** Said where there are images to compare with. Nobody but the agent knows whether it is about the look. */
-export function NoScreenshot({ point: { deviation, hasImages } }) {
-  if (!hasImages || deviation.screenshots?.length !== 0) return null;
-  return <p className="design-hint" data-no-screenshot>There is no screenshot of the result. If the difference is one you can see, ask the agent for one before you decide.</p>;
-}
+export const NoScreenshot = ({ point }) => (lacksScreenshot(point) ? <p className="design-hint" data-no-screenshot>{NO_SCREENSHOT}</p> : null);
 
 /** What imagesOf of designAnswers.mjs says, which changes when an image comes on screen or cannot. */
 export function useImages(project, point) {

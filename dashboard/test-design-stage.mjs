@@ -5,8 +5,8 @@
  * Run: node test-design-stage.mjs
  */
 import assert from 'node:assert/strict'
-import { waitingIn } from './src/utils/designPoints.mjs'
-import { answerText, changeName, designListUrl, inPlain, newsSaid, placeAmong, savedSaid, stageOf, statementOf } from './src/utils/designStage.mjs'
+import { chosenImages, openedImages, waitingIn } from './src/utils/designPoints.mjs'
+import { acceptOf, answerText, changeName, designListUrl, inPlain, newsSaid, placeAmong, savedSaid, stageOf, statementOf } from './src/utils/designStage.mjs'
 import { startVisit } from './src/utils/lastVisit.mjs'
 
 process.exitCode = 1 // until the end is reached
@@ -55,6 +55,29 @@ check('each kind alone decides, in the fixed order', () => {
     if (part) all[part] = nothing
   }
   assert.deepEqual(seen, [['waiting', 'question'], ['waiting', 'deviation'], ['waiting', 'assumption'], ['news', 'news'], ['prototype', 'prototype'], [null, undefined]])
+})
+check('what was built is taken with one tap only if its one screenshot was seen whole and nothing is wrong with it', () => {
+  const shot = (n, more) => ({ path: `built-${n}.png`, of: `list-${n}.png`, title: `List ${n}`, places: [`List ${n}`], usable: true, ...more })
+  const accept = (screenshots, { state = 'ready', choice = {}, ...seen } = {}) => {
+    const [point] = waitingIn({ topics: [topic('D-001', { deviations: [{ ...deviation(1, 'D-001'), screenshots }] })] }).needs
+    const opened = openedImages(point)
+    return acceptOf(point, choice, { opened, chosen: chosenImages(point, choice, opened).map(image => ({ ...image, state })) }, seen)
+  }
+  const taken = 'what was built becomes a decision of the topic. “List 1” gets the screenshot as its new image. Earlier versions keep the old one.'
+  assert.deepEqual(accept([shot(1)]), { label: 'Update design', direct: true, then: taken })
+  assert.deepEqual(accept([shot(1)], { state: 'loading', whole: null }), { label: 'Update design', direct: false, then: taken }, 'the words do not change once it is there')
+  assert.equal(accept([shot(1)], { whole: null }).direct, false)
+  for (const [shots, seen] of [[[shot(1)], { whole: false }], [[shot(1)], { hints: true }], [[shot(1), shot(2)], {}]]) {
+    const { label, direct, then } = accept(shots, seen)
+    assert.deepEqual([label, direct, /You look at the screenshots? first\.$/.test(then)], ['Update design…', false, true])
+  }
+  for (const state of ['failed', 'replaced', 'unusable', 'no-place', 'moved']) {
+    const { direct, then } = accept([shot(1)], { state })
+    assert.deepEqual([direct, then.includes('gets the screenshot'), then.includes('cannot take the place')], [false, false, true], state)
+  }
+  // Nothing takes the place of an image: chosen so in the dialog, or it never could.
+  assert.deepEqual(accept([shot(1)], { choice: { 'list-1.png': null } }), { label: 'Update design without screenshot', direct: true, then: 'what was built becomes a decision of the topic. “List 1” keeps its image.' })
+  assert.deepEqual(accept([]), { label: 'Update design', direct: true, then: 'what was built becomes a decision of the topic.' })
 })
 check('without topics, without an answer and with one of an older server there is nothing', () => {
   const nothing = { kind: null, items: [], unread: [], problem: null }

@@ -1,7 +1,7 @@
 // T-557 (D-004): the one thing of the design that matters most right now, from the answer of
 // the design list. Pure, without a browser. What waits is found by designPoints.mjs, as for the
 // tab "Design"; only the order is another one here.
-import { waitingIn } from './designPoints.mjs';
+import { imagesProblem, imagesSaid, openedImages, waitingIn } from './designPoints.mjs';
 import { countOf, dateOf } from './designTopics.mjs';
 
 /** The address of the design list. With the time of the last visit it says what is new since then. */
@@ -130,4 +130,25 @@ export function savedSaid({ topic, topicTitle }, request) {
   if (kind === 'accept') return `What was built is a decision of ${where} now.`;
   if (kind === 'reopen') return `The design stays as it is. The task has your reason: “${text}”`;
   return `Your decision in ${where}: “${text}”`;
+}
+
+/**
+ * What the button that takes what was built does on the stage: `{ label, direct, then }`.
+ * `direct`: it saves with the images `chosen`, as the same button in the dialog would. That
+ * needs the only screenshot whole and on screen, and nothing to be said about it; else the
+ * button leads to the dialog. `choice`, `chosen` and `opened` are as in imagesOf of
+ * designAnswers.mjs. `whole` is whether all of the screenshot can be seen, null as long as that
+ * is not known; `hints` whether anything is wrong with it. `then` is said before it is pressed.
+ */
+export function acceptOf(point, choice, { chosen, opened = openedImages(point) }, { whole = true, hints = false } = {}) {
+  const { button, taken, kept } = imagesSaid(point, choice, opened);
+  const count = point.deviation.screenshots?.length || 0;
+  const wrong = chosen.some(({ state }) => !['ready', 'loading'].includes(state));
+  const look = count > 1 || wrong || hints || whole === false;
+  const images = wrong ? 'The screenshot cannot take the place of its image as it is.' : taken || kept;
+  return {
+    label: look ? `${button}…` : button,
+    direct: !look && (!count || whole === true) && !imagesProblem(chosen).length,
+    then: ['what was built becomes a decision of the topic.', images, look && `You look at the ${count > 1 ? 'screenshots' : 'screenshot'} first.`].filter(Boolean).join(' '),
+  };
 }

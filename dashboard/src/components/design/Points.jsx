@@ -146,9 +146,10 @@ function Foot({ why, children }) {
  * The answers to one point, and the field for those that need words. `open` is the
  * answer whose field is there from the start. `gone` says that the point is not in
  * the topic any more; what was typed can still be read then. `children` are what the point is
- * about, in a dialog: the buttons can be reached from all of it.
+ * about, in a dialog: the buttons can be reached from all of it. `inField`: somebody comes to
+ * write, so the field that is open gets the focus.
  */
-export function PointForm({ project, point, open = null, gone = false, children = null }) {
+export function PointForm({ project, point, open = null, gone = false, inField = false, children = null }) {
   const id = answerId(project, point);
   const form = useAnswer(id);
   const { kind: chosen, text, open: unknown, sending, problem, images } = form;
@@ -167,7 +168,7 @@ export function PointForm({ project, point, open = null, gone = false, children 
   const fieldRef = useRef(null);
   const actionsRef = useRef(null);
   const rootRef = useRef(null);
-  const [wasOpened, setWasOpened] = useState(false);
+  const [wasOpened, setWasOpened] = useState(inField);
   useEffect(() => showAnswer(id), [id]);
   useEffect(() => { if (wasOpened) fieldRef.current?.focus(); }, [wasOpened, kind]);
   // A field that is there from the start gets the focus only if nothing above it goes out of
@@ -305,7 +306,7 @@ export function PointForm({ project, point, open = null, gone = false, children 
 }
 
 /** What an agent reported about its deviation: what can be seen first, then its text, line by line as it was sent. */
-export function Deviation({ project, point, gone, titled = true }) {
+export function Deviation({ project, point, gone, inField = false, titled = true }) {
   const { deviation, about } = point;
   useState(() => openImages(project, point)); // once, before anything of it is shown
   const seen = (
@@ -318,7 +319,7 @@ export function Deviation({ project, point, gone, titled = true }) {
       <NoScreenshot point={point} />
     </>
   );
-  if (!titled) return <PointForm project={project} point={point} gone={gone}>{seen}</PointForm>;
+  if (!titled) return <PointForm project={project} point={point} gone={gone} inField={inField}>{seen}</PointForm>;
   return (
     <>
       <h2>{about}</h2>
@@ -455,9 +456,10 @@ function Assumptions({ project, points, onOpenTopic }) {
 
 /**
  * What waits, settled without leaving the list. `chosen` is a point, or `assumed` for
- * all assumptions; one of them alone is opened to decide it differently (T-557). `points` are those there are now, `isThere` as for leftAnswers.
+ * all assumptions; one of them alone is opened to decide it differently (T-557). `points` are those there are now, `isThere` as for leftAnswers,
+ * `inField` as in PointForm.
  */
-export function PointDialog({ project, chosen, points, isThere, onOpenTopic, onOpenTask, onClose }) {
+export function PointDialog({ project, chosen, points, isThere, inField = false, onOpenTopic, onOpenTask, onClose }) {
   const id = chosen === 'assumed' ? null : answerId(project, chosen);
   const now = id ? points.find(point => answerId(project, point) === id) : null;
   const form = useSyncExternalStore(onAnswers, () => (id ? answerOf(id) : null));
@@ -489,7 +491,7 @@ export function PointDialog({ project, chosen, points, isThere, onOpenTopic, onO
         {chosen === 'assumed' && <LeftAnswers project={project} isThere={isThere} heading="h4" only="assumption:" />}
         {chosen === 'assumed' && <Assumptions project={project} points={points} onOpenTopic={go} />}
         {point && <p><OfTopic points={[point]}>{point.deviation && !point.deviation.task.sharesId && ` · Task: ${point.deviation.task.title}`}</OfTopic></p>}
-        {point?.type === 'deviation' && <Deviation project={project} point={point} titled={false} gone={!now && !form.sending} />}
+        {point?.type === 'deviation' && <Deviation project={project} point={point} titled={false} inField={inField} gone={!now && !form.sending} />}
         {point?.type === 'question' && (
           <PointForm project={project} point={point} open="answer" gone={!now && !form.sending}>
             <PointImages project={project} point={point} />

@@ -1,19 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChevronRight, Maximize2 } from 'lucide-react';
 import Button from '../Button.jsx';
 import MarkdownPreview from '../MarkdownPreview.jsx';
+import { lacksScreenshot, NO_SCREENSHOT } from '../design/Comparison.jsx';
 import { ImageDialog, useNear } from '../design/TopicImage.jsx';
 import { ASSUMED, ASSUMED_THEN, PointDialog, problemTitle, useAnswer, useReread, useSettled } from '../design/Points.jsx';
 import { PrototypeDialog, REPLACED } from '../design/TopicPrototype.jsx';
 import { useWaiting } from '../design/Waiting.jsx';
+import { StageCompare, useCompared } from './StageCompare.jsx';
 import { useAppState } from '../../context/AppStateContext.jsx';
 import { useDashboard } from '../../context/DashboardContext.jsx';
 import { someUnread, useDesignData, useDesignStamp } from '../../hooks/useDesignData.js';
 import { useDesignImage } from '../../hooks/useDesignImage.js';
 import { useLastVisit } from '../../hooks/useLastVisit.js';
-import { answerId, answerOf, isOutdated, sendAnswer, showAnswer, typeAnswer } from '../../utils/designAnswers.mjs';
-import { reportedBy } from '../../utils/designPoints.mjs';
-import { answerText, designListUrl, inPlain, newsSaid, placeAmong, savedSaid, stageOf, statementOf } from '../../utils/designStage.mjs';
+import { answerId, answerOf, closeAnswer, isOutdated, openAnswer, sendAnswer, showAnswer, typeAnswer } from '../../utils/designAnswers.mjs';
+import { limitOf, reportedBy } from '../../utils/designPoints.mjs';
+import { acceptOf, answerText, designListUrl, inPlain, newsSaid, placeAmong, savedSaid, stageOf, statementOf } from '../../utils/designStage.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
 import '../../../styles/design.css';
 import '../../../styles/design-stage.css';
@@ -49,11 +51,13 @@ const Other = props => <Button className="ds-button design-outline" variant="sec
 
 /**
  * What every state looks like. `image` is `{ topic, path, title, size, replaced }`, or null: then,
- * and if it cannot be shown, the text has the whole width. `note` stands in its place.
- * `actions` are only there while nobody edits the layout.
+ * and if it cannot be shown, the text has the whole width. `note` stands in its place, and so does
+ * `compare`; `seenBy` is the useNear of whoever loads that. `then` says what the `actions` do: it stays in
+ * sight with them. Both are only there while nobody edits the layout.
  */
-function Card({ project, tone = 'quiet', kind, of = null, pager = null, title, titleRef, onTitle = null, image = null, onImage = null, imageLabel = '', note = null, notices = [], actions = null, editing, children }) {
-  const [ref, near] = useNear();
+function Card({ project, tone = 'quiet', kind, of = null, pager = null, title, titleRef, onTitle = null, image = null, onImage = null, imageLabel = '', note = null, compare = null, seenBy = null, notices = [], then = null, actions = null, editing, children }) {
+  const own = useNear();
+  const [ref, near] = seenBy || own;
   const shown = useDesignImage(project, { topic: image?.topic, path: image?.path, size: image?.size, replaced: image?.replaced }, near && Boolean(image));
   const [shape, setShape] = useState('');
   const picture = image && !shown.problem;
@@ -71,6 +75,7 @@ function Card({ project, tone = 'quiet', kind, of = null, pager = null, title, t
             : content}
         </div>
       )}
+      {compare && <div className="ds-picture is-compare">{compare}</div>}
       {!picture && note && <div className="ds-picture is-note"><div className="ds-note">{note}</div></div>}
       <div className="ds-main">
         <div className="ov-whead ds-head">
@@ -85,6 +90,7 @@ function Card({ project, tone = 'quiet', kind, of = null, pager = null, title, t
           {children}
           {said.map(words => <p key={words} className="ds-notice">{words}</p>)}
         </div>
+        {then && !editing && <ul className="ds-then">{then}</ul>}
         {actions && !editing && <div className="ds-actions">{actions}</div>}
       </div>
     </div>
@@ -95,12 +101,18 @@ function Card({ project, tone = 'quiet', kind, of = null, pager = null, title, t
 const Text = ({ children, length = 0 }) => <div className="ds-about" tabIndex={length > LONG ? 0 : undefined}>{children}</div>;
 const Markdown = ({ children }) => <Text length={children.length}><MarkdownPreview content={children} links={false} loadImages={false} showHtml /></Text>;
 
+/** What follows from an answer, to be read before it is chosen. */
+const Then = ({ id, name, recommended = false, children }) => <li id={id} className={recommended ? 'is-recommended' : undefined}><strong>{name}</strong>{recommended && ' (recommended)'}: {children}</li>;
+
 /**
  * One thing that waits. `onSent` hears what is on its way, to say later what was saved.
- * `onOpen` opens the dialog of the point.
+ * `onOpen` opens the dialog of the point, with `true` to write in the field that is open, and
+ * `away` says that one is open.
  */
-function Point({ project, point, steady, onSent, onOpen, onShowImage, editing, ...card }) {
+function Point({ project, point, steady, onSent, onOpen, onShowImage, away, editing, ...card }) {
   const id = answerId(project, point);
+  const compared = useCompared(project, point, away);
+  const thenId = useId();
   const form = useAnswer(id);
   const { type, revision, images = [], moreImages = 0 } = point;
   const { sending, open, problem } = form;
@@ -117,7 +129,7 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, editing, .
   const begun = Boolean(form.text.trim());
   const outdated = isOutdated(form, point);
   // Only the dialog can say all of it, and what can be done.
-  const elsewhere = !sending && (open.length > 0 || (type === 'question' && begun));
+  const elsewhere = !sending && (open.length > 0 || (type !== 'assumption' && begun));
   let trouble = null;
   if (!sending && problem) trouble = [problemTitle(problem.type), problem.message?.replace(/\.$/, '')].filter(Boolean).join('. ');
   else if (!sending && outdated) trouble = problemTitle('outdated');
@@ -137,9 +149,11 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, editing, .
   const sent = sending && open.at(-1);
   const image = images[0] || null;
   const more = images.length - 1 + moreImages;
-  const goOn = <Main {...waits} onClick={press(onOpen)}>{open.length ? 'Look at it' : 'Go on with your answer'}</Main>;
+  const goOn = <Main {...waits} onClick={press(() => onOpen(type === 'deviation' && begun))}>{open.length ? 'Look at it' : 'Go on with your answer'}</Main>;
   let title = point.about;
   let note = null;
+  let compare = null;
+  let then = null;
   let content;
   let actions;
   if (type === 'question') {
@@ -147,22 +161,23 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, editing, .
     content = (
       <>
         {lead && <Markdown key={id}>{lead}</Markdown>}
+        {answers.length > 0 && <ul className="ds-then">{answers.map(({ name, text, recommended: best }, index) => <Then key={name} id={`${thenId}-${index}`} name={name} recommended={best}>{inPlain(text)}</Then>)}</ul>}
         {recommended && !answers.some(offered => offered.recommended) && <p className="ds-recommended"><strong>Recommended:</strong> {recommended}</p>}
         {point.cut && <p className="ds-notice">The text is longer than this. All of it is in the topic.</p>}
       </>
     );
     actions = elsewhere ? goOn : (
       <>
-        {answers.map((offered) => {
+        {answers.map((offered, index) => {
           const text = answerText(offered);
           const Kind = offered.recommended ? Main : Other;
           return (
-            <Kind key={offered.name} {...waits} title={text} onClick={answer(text)}>
+            <Kind key={offered.name} {...waits} aria-describedby={`${thenId}-${index}`} onClick={answer(text)}>
               {sent?.text === text ? 'Saving…' : offered.name}{offered.recommended && <span className="sr-only"> (recommended)</span>}
             </Kind>
           );
         })}
-        {answers.length ? <Other {...waits} onClick={press(onOpen)}>Other…</Other> : <Main {...waits} onClick={press(onOpen)}>Answer</Main>}
+        {answers.length ? <Other {...waits} title="Answer in your own words" onClick={press(onOpen)}>Other…</Other> : <Main {...waits} onClick={press(onOpen)}>Answer</Main>}
       </>
     );
   } else if (type === 'assumption') {
@@ -183,14 +198,52 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, editing, .
       </>
     );
   } else {
-    const { note: report } = point.deviation;
+    const { accept, reopen, working, deviation: { note: report, task } } = point;
+    const { mode, shot, hints, images: { chosen, opened }, whole, more: others } = compared;
+    const update = accept && acceptOf(point, form.images, { chosen, opened }, { whole, hints: hints.length > 0 });
+    // Never with the field for the other answer, as long as nothing is written in it.
+    const look = () => {
+      if (form.kind && !begun) closeAnswer(id);
+      onOpen();
+    };
+    const keep = () => {
+      openAnswer(project, point, 'reopen');
+      onOpen(true);
+    };
+    const said = [
+      mode === 'pair' && whole === false && 'You see only the top of the images. Show them large to see the rest.',
+      ...hints,
+      lacksScreenshot(point) && NO_SCREENSHOT,
+      limitOf(point),
+      reopen && working && `${task.sharesId ? 'The task' : task.id} is open again already.`,
+      reportedBy(point.deviation),
+    ].filter(Boolean);
+    if (mode !== 'none') compare = <StageCompare project={project} point={point} compared={compared} editing={editing} />;
     content = (
       <>
         <Text key={id} length={report?.length}><p className="ds-report">{report || 'The agent did not say what is different.'}</p></Text>
-        <p className="ds-notice">{reportedBy(point.deviation)}</p>
+        {shot?.note && mode !== 'none' && <p className="ds-report">{shot.note}</p>}
+        {others > 0 && !editing && <button type="button" className="design-link ds-more" onClick={press(look)}>{countOf(others, 'more screenshot')}</button>}
+        {said.map(words => <p key={words} className="ds-notice">{words}</p>)}
       </>
     );
-    actions = <Main {...waits} onClick={press(onOpen)}>Compare and decide</Main>;
+    if (elsewhere) actions = goOn;
+    else if (!accept && !reopen) actions = <Other {...waits} onClick={press(look)}>Look at it</Other>;
+    else {
+      const Keep = accept ? Other : Main;
+      then = (
+        <>
+          {accept && <Then id={`${thenId}-accept`} name="Update design">{update.then}</Then>}
+          {reopen && <Then id={`${thenId}-reopen`} name="Keep design">{working ? 'whoever works on the task gets your reason.' : 'the task goes back to work with your reason.'}</Then>}
+        </>
+      );
+      actions = (
+        <>
+          {accept && <Main {...waits} aria-describedby={`${thenId}-accept`} onClick={press(update.direct ? () => sendAnswer(project, point, 'accept', chosen) : look)}>{sending === 'accept' ? 'Saving…' : update.label}</Main>}
+          {reopen && <Keep {...waits} aria-describedby={`${thenId}-reopen`} onClick={press(keep)}>{working ? 'Keep design' : 'Keep design, reopen task'}</Keep>}
+        </>
+      );
+    }
   }
   return (
     <Card
@@ -206,6 +259,9 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, editing, .
       onImage={() => onShowImage(image)}
       imageLabel={`Show ${image?.title} large`}
       note={note}
+      compare={compare}
+      seenBy={compared.seenBy}
+      then={then}
       actions={actions}
     >
       {content}
@@ -257,6 +313,7 @@ function Stage({ project, editing, name }) {
 
   const [saved, setSaved] = useState(null); // what was just settled here: { point, text }
   const [dialog, setDialog] = useState(null); // the point whose dialog is open
+  const [inField, setInField] = useState(false); // it was opened to write in its field
   const [large, setLarge] = useState(null); // the image that is shown large
   const [running, setRunning] = useState(null); // the prototype that is open
   const [paged, setPaged] = useState(false);
@@ -328,7 +385,7 @@ function Stage({ project, editing, name }) {
     content = <Card {...card} kind={name} title={error ? 'What comes next cannot be loaded' : 'Loading…'} actions={error && <Other onClick={reload}>Try again</Other>} />;
   } else if (stage.kind === 'waiting') {
     const element = { question: item.target, assumption: 'assumptions', deviation: item.deviation?.element || null }[item.type];
-    content = <Point {...card} pager={pager} point={item} steady={steady} onSent={onSent} onOpen={() => setDialog(item)} onShowImage={setLarge} onTitle={() => toTopic(item.topic, element)} />;
+    content = <Point {...card} pager={pager} point={item} steady={steady} onSent={onSent} onOpen={(write = false) => { setDialog(item); setInField(write); }} away={Boolean(dialog)} onShowImage={setLarge} onTitle={() => toTopic(item.topic, element)} />;
   } else if (stage.kind === 'news') {
     content = <News {...card} pager={pager} news={item} topic={data.topics.find(({ id }) => id === item.topic)} onOpen={() => toTopic(item.topic)} onShowImage={setLarge} />;
   } else if (stage.kind === 'prototype') {
@@ -360,6 +417,7 @@ function Stage({ project, editing, name }) {
           chosen={dialog}
           points={stage.kind === 'waiting' ? stage.items : []}
           isThere={waiting.isThere}
+          inField={inField}
           onOpenTopic={toTopic}
           onOpenTask={openTask}
           onClose={() => setDialog(null)}
