@@ -30,6 +30,7 @@ import {
   GhIssuesWidget,
   AgentQuestionsWidget,
 } from './widgets3.jsx';
+import { DesignStageWidget } from './DesignStage.jsx';
 
 /**
  * Trusted widget registry (T-305) — the renderer instantiates ONLY types
@@ -42,6 +43,7 @@ export const WIDGET_REGISTRY = {
   'current-focus': CurrentFocusWidget,
   'blocked': BlockedWidget,
   'approvals': ApprovalsWidget,
+  'design-stage': DesignStageWidget,
   'since-last-visit': SinceLastVisitWidget,
   'activity-stream': ActivityStreamWidget,
   'task-stats': TaskStatsWidget,

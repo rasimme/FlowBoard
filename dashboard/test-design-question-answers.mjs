@@ -32,7 +32,7 @@ check('two or three items "Name: what follows" are the answers, beside what ther
   const text = 'What it is about.\n\n- Yes: the list is\n  built **like this**.\n- Only the rows: late loans: as they are.\n\nRecommended: Yes.'
   const { checksum, ...question } = parsed(text)
   assert.deepEqual(question, {
-    id: 'which-one', text: 'Which one?', details: text, recommended: 'Yes.', cut: false,
+    id: 'which-one', text: 'Which one?', details: text, recommended: 'Yes.', lead: 'What it is about.', cut: false,
     answers: [{ name: 'Yes', text: 'the list is built like this.', recommended: true }, { name: 'Only the rows', text: 'late loans: as they are.', recommended: false }],
   })
   assert.deepEqual(offered('- A: 1.\n- B: 2.\n- C: 3.'), ['A', 'B', 'C'])
@@ -56,6 +56,14 @@ check('only a name that is recommended exactly stands out', () => {
   }
   assert.deepEqual(recommended('Recommended: Yes\n\nRecommended: yes.'), ['Yes*', 'No, never'], 'the same twice is no contradiction')
   assert.deepEqual(offered('- Ja.: 1.\n- Für alle: 2.\n\nRecommended: fu\u0308r ALLE.'), ['Ja.', 'Für alle*'])
+})
+check('`lead` is the text without the answers and the recommendation, and only there if that is another one', () => {
+  const lead = text => parsed(text).lead?.replace(/\n{2,}/g, '\n\n')
+  assert.equal(lead('Text.\n\n- A: 1.\n- code: `a`\n- B: 2.\n- Recommended: A\n- source: `app.pen`\n\nWhy: it is fast.\n\nRecommended: A'), 'Text.\n\n- code: `a`\n\n- source: `app.pen`\n\nWhy: it is fast.')
+  assert.equal(lead('- shows: [Loan](#loan)\n- A: 1.\n- B: 2.\n- file: [a.png](assets/D-001/a.png)'), '', 'images and relations are data as before')
+  assert.equal(lead('One.\n\n- A: 1.\n- B\n\nRecommended: A'), 'One.\n\n- A: 1.\n- B', 'a list that is no answers stays')
+  assert.equal(lead('One.\n\n- A: 1.\n- B'), undefined)
+  assert.equal(lead('  - A: 1.\n  - B: 2.'), '')
 })
 check('another number of answers, or another list, gives none', () => none({
   'no text': '',
@@ -99,7 +107,7 @@ check('a name of the longest length counts, by characters', () => {
 check('a text that is cut offers none, whatever it says', () => {
   const text = '- A: 1.\n- B: 2.\n\nRecommended: A'
   const long = parsed(`${text}\n\n${'word '.repeat(LIMITS.question / 5)}`)
-  assert.deepEqual([long.cut, 'answers' in long, long.recommended], [true, false, null])
+  assert.deepEqual([long.cut, 'answers' in long, 'lead' in long, long.recommended], [true, false, false, null])
   // The room is that of all questions together.
   const many = parseTopic(`# T\n\n## Open questions\n${Array.from({ length: 30 }, (_, i) => `\n### Q${i}?\n\n${text}\n\n${'word '.repeat(700)}\n`).join('')}`).openQuestions
   assert.ok(many.some(({ cut }) => cut) && many.some(({ cut }) => !cut))
@@ -110,7 +118,7 @@ check('they arrive at the point of a view, as an empty list if there are none', 
   const { openQuestions } = resolveTopic(read, { id: 'D-001', elementsOf: () => undefined, file: path => ({ state: 'ok', path }), topicAt: () => null })
   const { questions } = pointsOf({ id: 'D-001', title: 'T', revision: 'r', openQuestions, assumptions: [] })
   assert.deepEqual(questions.map(({ answers }) => answers), [[{ name: 'A', text: '1.', recommended: true }, { name: 'B', text: '2.', recommended: false }], []])
-  assert.deepEqual(questions[0].recommended, 'A')
+  assert.deepEqual([questions[0].recommended, questions.map(({ lead }) => lead)], ['A', ['', 'Text.']])
 })
 check('the examples of the format offer what they say', () => {
   const doc = fs.readFileSync(new URL('../docs/reference/design-topics.md', import.meta.url), 'utf8')

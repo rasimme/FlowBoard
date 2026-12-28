@@ -6,10 +6,24 @@ Every widget you can place on a [project overview](../how-to/customize-overview.
 
 | Widget | `type` | What it shows |
 |---|---|---|
+| Design | `design-stage` | The one thing of the [design topics](../../reference/design-topics.md) that matters most now: an open question, a deviation, an assumption, else what is new since your last visit or the latest prototype. Answer right there. |
 | Approvals | `approvals` | Tasks in review, waiting for your sign-off. |
 | Blocked | `blocked` | Tasks flagged blocked, waiting for a human decision. |
 | Agent Questions | `agent-questions` | Open questions agents raised — answer them inline. |
 | Since your last visit | `since-last-visit` | What moved while you were away — status changes, checkpoints, comments. |
+
+### Design
+
+The widget shows one thing at a time, always in this order: questions, deviations, assumptions, news, the newest prototype. If several wait, **1 of 3** at the top right leads to the next one.
+
+- **Question:** select one of its answers, or **Other…** for your own words. The answer is saved as "Name: what follows" and becomes a decision of the topic. Without [answers to choose from](../../reference/design-topics.md#answers-to-choose-from) there is **Answer**.
+- **Assumption:** **Confirm**, or **Decide differently**.
+- **Deviation:** **Compare and decide** opens the dialog known from **Design**.
+- Afterwards the widget says what was saved. **Next** leads on, so that a second tap never answers the next question.
+
+An answer you have begun, one that could not be saved, and a text that changed meanwhile are finished in the same dialog as under **Design**. If a topic cannot be read, the widget names it and does not say that nothing waits.
+
+The widget appears by itself only where nobody has changed the layout and the project has design topics. A layout of your own is never changed: add the widget with **Edit layout → Add widget → Needs you**.
 
 ## Live
 

@@ -92,6 +92,7 @@ async function buildCss() {
     await fs.readFile(path.join(dash, 'styles', 'overview.css'), 'utf8'),
     await fs.readFile(path.join(dash, 'styles', 'canvas.css'), 'utf8'),
     await fs.readFile(path.join(dash, 'styles', 'design.css'), 'utf8'),
+    await fs.readFile(path.join(dash, 'styles', 'design-stage.css'), 'utf8'),
     tailwind,
   ];
   const scoped = (await postcss([scopePlugin]).process(sheets.join('\n'), { from: undefined })).css;

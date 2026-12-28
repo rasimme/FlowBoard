@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ReactGridLayout, verticalCompactor } from 'react-grid-layout';
-import { LayoutTemplate, Pencil, Plus, X, Users, Crosshair, OctagonAlert, CheckCheck, History, ListTodo, Target, BarChart3, FileText, Link2, Kanban, Activity, Flag, GanttChartSquare, Pin, Upload, StickyNote, ExternalLink, Coffee, GitBranch, GitPullRequest, Workflow, Rocket, CircleDot, HelpCircle } from 'lucide-react';
+import { LayoutTemplate, Pencil, Plus, X, Users, Crosshair, OctagonAlert, CheckCheck, History, ListTodo, Target, BarChart3, FileText, Link2, Kanban, Activity, Flag, GanttChartSquare, Pin, Upload, StickyNote, ExternalLink, Coffee, GitBranch, GitPullRequest, Workflow, Rocket, CircleDot, HelpCircle, Palette } from 'lucide-react';
 
 // thumbnail metadata: icon, short label and cluster tint per widget type
 const THUMB = {
@@ -30,11 +30,12 @@ const THUMB = {
   'gh-releases': { icon: Rocket, short: 'Releases' },
   'gh-issues': { icon: CircleDot, short: 'Issues' },
   'agent-questions': { icon: HelpCircle, short: 'Questions' },
+  'design-stage': { icon: Palette, short: 'Design' },
 };
 
 // add-widget picker: catalog grouped by concept cluster
 const PICKER_CLUSTERS = [
-  { label: 'Needs you', types: ['blocked', 'approvals', 'agent-questions', 'since-last-visit'] },
+  { label: 'Needs you', types: ['design-stage', 'blocked', 'approvals', 'agent-questions', 'since-last-visit'] },
   { label: 'Live', types: ['current-focus', 'active-agents', 'activity-stream', 'timeline', 'stall-detection'] },
   { label: 'Direction', types: ['next-up', 'project-goals', 'task-stats', 'milestones', 'kanban-mini'] },
   { label: 'GitHub', types: ['repo-status', 'gh-pulls', 'gh-ci', 'gh-releases', 'gh-issues'] },
@@ -45,6 +46,7 @@ import Modal from '../components/Modal.jsx';
 import NoProject from '../components/NoProject.jsx';
 import { useAppState } from '../context/AppStateContext.jsx';
 import { WIDGET_REGISTRY } from '../components/overview/registry.js';
+import { useDesignStamp } from '../hooks/useDesignData.js';
 import { apiFetch } from '../utils/apiFetch.js';
 import TaskDisciplineControl from '../components/TaskDisciplineControl.jsx';
 import 'react-grid-layout/css/styles.css';
@@ -121,6 +123,22 @@ export default function OverviewView() {
       .catch(e => { if (alive) setError(e.message); });
     return () => { alive = false; };
   }, [project]);
+
+  // T-557: the default layout has the stage once a project has design topics. The first one can
+  // come, or the last one go, while somebody is here. Asked once each time that changes.
+  const stamp = useDesignStamp(project);
+  const hasTopics = stamp === undefined ? null : stamp !== null;
+  const isDefault = overview?.source === 'default' && !overview.invalid;
+  useEffect(() => {
+    if (hasTopics === null || !isDefault || editing) return undefined;
+    if (overview.widgets.some(({ type }) => type === 'design-stage') === hasTopics) return undefined;
+    let alive = true;
+    apiFetch(`/api/projects/${project}/overview`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => { if (alive && d) setOverview(d.overview); })
+      .catch(() => {}); // the layout that is there stays
+    return () => { alive = false; };
+  }, [project, hasTopics, isDefault, editing]);
 
   const knownWidgets = useMemo(
     () => (overview?.widgets || []).filter(w => WIDGET_REGISTRY[w.type]),

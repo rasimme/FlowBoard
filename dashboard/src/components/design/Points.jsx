@@ -24,7 +24,7 @@ export function OfTopic({ points, onOpen, children }) {
   );
 }
 
-const useAnswer = id => useSyncExternalStore(onAnswers, () => answerOf(id));
+export const useAnswer = id => useSyncExternalStore(onAnswers, () => answerOf(id));
 
 /** Calls `done(topic, key)` when a point of `project` was settled or is another one now. */
 export function useSettled(project, done) {
@@ -58,6 +58,9 @@ const PROBLEMS = {
   unfinished: ['Not finished yet', ''],
   refused: ['Nothing was saved', ''],
 };
+
+/** What is said of an answer that did not go through, in a few words; null if there is nothing. */
+export const problemTitle = type => PROBLEMS[type]?.[0] || null;
 
 /** `earlier` names the answers nobody knows the outcome of, and says what the button does with them. */
 function Problem({ problem, earlier = [], typed, action }) {
@@ -452,7 +455,7 @@ function Assumptions({ project, points, onOpenTopic }) {
 
 /**
  * What waits, settled without leaving the list. `chosen` is a point, or `assumed` for
- * all assumptions; `points` are those there are now, `isThere` as for leftAnswers.
+ * all assumptions; one of them alone is opened to decide it differently (T-557). `points` are those there are now, `isThere` as for leftAnswers.
  */
 export function PointDialog({ project, chosen, points, isThere, onOpenTopic, onOpenTask, onClose }) {
   const id = chosen === 'assumed' ? null : answerId(project, chosen);
@@ -491,6 +494,12 @@ export function PointDialog({ project, chosen, points, isThere, onOpenTopic, onO
           <PointForm project={project} point={point} open="answer" gone={!now && !form.sending}>
             <PointImages project={project} point={point} />
             <QuestionText point={point} onOpenTopic={() => go(point.topic, point.target)} />
+          </PointForm>
+        )}
+        {point?.type === 'assumption' && (
+          <PointForm project={project} point={point} open="decide" gone={!now && !form.sending}>
+            <MarkdownPreview content={point.said} links={false} loadImages={false} showHtml />
+            <PointImages project={project} point={point} />
           </PointForm>
         )}
       </ScrollArea>

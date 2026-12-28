@@ -87,6 +87,13 @@ const WIDGET_TYPES = {
     minSize: { w: 2, h: 1 },
     props: { limit: 'number (optional, default 6)' },
   },
+  'design-stage': {
+    label: 'Design',
+    description: 'Needs you: the one thing of the design that matters most now — a question, a deviation, an assumption, else what is new or the latest prototype.',
+    defaultSize: { w: 8, h: 3 },
+    minSize: { w: 4, h: 3 },
+    props: {},
+  },
   'since-last-visit': {
     label: 'Since your last visit',
     description: 'What moved while you were away — status changes, checkpoints, comments.',
@@ -269,6 +276,21 @@ const PRESETS = {
 };
 
 const DEFAULT_PRESET = 'default';
+
+// T-557 (D-004): the default layout of a project with design topics. The widgets of the
+// preset around the stage, whose place and size the design says.
+const DEFAULT_WITH_STAGE = {
+  'w-timeline': { x: 8, y: 0, w: 4, h: 3 },
+  'w-stall': { x: 0, y: 3, w: 6, h: 3 },
+  'w-milestones': { x: 6, y: 3, w: 3, h: 2 },
+  'w-drop': { x: 9, y: 3, w: 3, h: 2 },
+  'w-quick': { x: 6, y: 5, w: 3, h: 3 },
+  'w-context': { x: 9, y: 5, w: 3, h: 3 },
+  'w-agents': { x: 0, y: 6, w: 6, h: 2 },
+  'w-notes': { x: 0, y: 8, w: 6, h: 2 },
+  'w-links': { x: 6, y: 8, w: 6, h: 2 },
+  'w-stats': { x: 0, y: 10, w: 12, h: 2 },
+};
 const MAX_WIDGETS = 40;
 const MAX_PROPS_BYTES = 2048;
 const GRID_COLUMNS = 12;
@@ -591,9 +613,21 @@ function readOverview(projectsDir, projectName) {
     if (result.ok) return { source: 'file', ...result.config };
     console.warn(`[overview] invalid overview.json in ${projectName}:`, result.errors.join('; '));
     return { source: 'default', invalid: result.errors, ...presetConfig(DEFAULT_PRESET) };
-  } catch {
-    return { source: 'default', ...presetConfig(DEFAULT_PRESET) };
+  } catch (error) {
+    // Somebody made this file, also if it cannot be read now.
+    const invalid = error.code === 'ENOENT' ? null : ['overview.json cannot be read'];
+    return { source: 'default', ...(invalid && { invalid }), ...presetConfig(DEFAULT_PRESET) };
   }
+}
+
+/**
+ * T-557: the layout as it is shown. Only one nobody has made gets the stage by itself, in a
+ * project with design topics. Nothing is saved.
+ */
+function withStage(overview, hasTopics) {
+  if (!hasTopics || overview.source !== 'default' || overview.invalid) return overview;
+  const widgets = overview.widgets.map(widget => ({ ...widget, grid: { ...DEFAULT_WITH_STAGE[widget.id] } }));
+  return { ...overview, widgets: [{ id: 'w-design', type: 'design-stage', grid: { x: 0, y: 0, w: 8, h: 3 } }, ...widgets] };
 }
 
 function writeOverview(projectsDir, projectName, config) {
@@ -622,6 +656,7 @@ module.exports = {
   buildNudge,
   presetConfig,
   readOverview,
+  withStage,
   writeOverview,
   widgetManifest,
 };

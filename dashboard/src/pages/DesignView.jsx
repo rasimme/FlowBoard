@@ -3,7 +3,7 @@ import Button from '../components/Button.jsx';
 import { useAppState } from '../context/AppStateContext.jsx';
 import { useDashboard } from '../context/DashboardContext.jsx';
 import { useNavigation } from '../context/NavigationContext.jsx';
-import { useDesignData, useDesignStamp } from '../hooks/useDesignData.js';
+import { someUnread, useDesignData, useDesignStamp } from '../hooks/useDesignData.js';
 import '../../styles/design.css';
 
 const CanvasView = lazy(() => import('./CanvasView.jsx'));
@@ -14,9 +14,6 @@ const TopicPage = lazy(() => import('../components/design/TopicPage.jsx'));
 const openTask = id => window.openTaskDetail?.(id, { focus: true });
 
 const waiting = <div className="design-status">Loading…</div>;
-
-// Topics that were not read within the time of one list come with the next one.
-const someUnread = ({ topics }) => topics.some(topic => !topic.interpreted);
 
 /**
  * The design area (T-543-10): the topics of a project and its ideas. Its tab

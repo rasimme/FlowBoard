@@ -285,7 +285,7 @@ async function sectionsAndTexts() {
     const questions = async (...texts) => (await read(`# T\n\n## Open questions\n\n${texts.map((text, i) => `### Q${i}?\n\n${text}`).join('\n\n')}\n\n## Parts\n\n### Loan\n`)).openQuestions.map(({ checksum, ...rest }) => rest);
     const text = 'What it is about.\n\n- A: safe.\n- B: fast.\n\nRecommended: **B**, once\nper `loan`.\n\nWhy: it is fast.';
     assert.deepEqual(await questions(`${text}\n\n- concerns: [Loan](#loan)`), [{ id: 'q0', text: 'Q0?', details: text, recommended: 'B, once per loan.', cut: false,
-      answers: [{ name: 'A', text: 'safe.', recommended: false }, { name: 'B', text: 'fast.', recommended: false }] }]);
+      lead: 'What it is about.\n\n\n\n\n\n\nWhy: it is fast.', answers: [{ name: 'A', text: 'safe.', recommended: false }, { name: 'B', text: 'fast.', recommended: false }] }]);
     assert.deepEqual(await questions('- concerns: [Loan](#loan)', ''), [0, 1].map(i => ({ id: `q${i}`, text: `Q${i}?`, details: '', recommended: null, cut: false })), 'a relation explains nothing');
     // What starts with the word counts, wherever it stands on the first level, and nothing else.
     const says = async (...texts) => (await questions(...texts)).map(({ recommended }) => recommended);

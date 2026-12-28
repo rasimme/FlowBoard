@@ -1,0 +1,78 @@
+/* The stage of the overview (T-557, D-004): image beside text, on a narrow card above it.
+   Everything follows the width of the card, not of the window. */
+
+.ov-widget.is-stage { container-type: inline-size; --muted: color-mix(in srgb, var(--text) 78%, var(--bg)); }
+.ds { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.ds-card { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+
+.ds-picture { position: relative; display: flex; flex: 0 0 38%; min-height: 0; overflow: hidden; background: var(--bg); }
+.ds-picture > .design-image-note { flex: 1; }
+.ds-picture-open { display: flex; flex: 1; min-width: 0; padding: 0; cursor: zoom-in; }
+.ds-picture-open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* As wide as its place, from the top: a page is recognized by its beginning. */
+.ds-image { display: block; align-self: safe center; width: 100%; height: auto; }
+.ds-image.is-tall { align-self: flex-start; width: 56%; margin: 14px auto 0; border: 1px solid var(--border-strong); border-bottom: 0; border-radius: var(--radius-md) var(--radius-md) 0 0; }
+.ds-picture-open .design-compare-open { opacity: 0; transition: opacity var(--duration-fast); }
+.ds-picture-open:hover .design-compare-open, .ds-picture-open:focus-visible .design-compare-open { opacity: 1; }
+@media (hover: none) { .ds-picture-open .design-compare-open { opacity: 1; } }
+
+/* An assumption without an image, as on a note. */
+.ds-picture.is-note { align-items: center; justify-content: center; padding: 14px 22px; }
+.ds-note { max-width: 100%; max-height: 100%; padding: 16px 20px; overflow: auto; border-radius: var(--radius-md); background: var(--text-strong); box-shadow: 5px 6px 0 var(--border-strong); transform: rotate(-1.5deg); text-align: center; }
+.ds-note .md-content { font-size: 15px; font-weight: 600; line-height: 1.35; color: var(--bg); overflow-wrap: anywhere; text-wrap: balance; }
+.ds-note .md-content :is(strong, code) { color: inherit; background: none; }
+
+.ds-main { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; padding: 12px 16px 14px; }
+.ov-whead.ds-head { gap: 8px; min-height: 28px; padding: 0; }
+.ds-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.ds-dot.is-waits { background: var(--warn); }
+.ds-dot.is-new { background: var(--ok); }
+.ds-kind { min-width: 0; overflow: hidden; font-size: 12.5px; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.ds-pager { display: inline-flex; flex: none; align-items: center; gap: 2px; margin-left: auto; font-size: 12.5px; font-weight: 500; color: var(--text-strong); }
+button.ds-pager { min-height: 28px; margin-right: -8px; padding: 0 8px; border-radius: var(--radius-sm); cursor: pointer; }
+button.ds-pager:hover { background: var(--bg-hover); }
+.ds :is(.ds-pager, .ds-title):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 3px; }
+
+.ds-text { display: flex; flex: 1 1 auto; flex-direction: column; gap: 6px; min-height: 0; overflow-y: auto; scrollbar-width: thin; font-size: 13px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
+.ds-text > * { flex: none; }
+.ds-text h3 { margin: 2px 0 0; font-size: 18px; font-weight: 600; line-height: 1.25; letter-spacing: -.01em; color: var(--text-strong); text-wrap: pretty; }
+:is(.ds-text h3, .ds-saved, .ds-trouble):focus { outline: none; }
+.ds-title { padding: 0; cursor: pointer; font: inherit; letter-spacing: inherit; text-align: left; color: inherit; }
+.ds-title:hover { text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 4px; }
+.ds-text .md-content { font-size: inherit; line-height: inherit; color: inherit; }
+.ds-text .md-content > :last-child { margin-bottom: 0; }
+.ds-statement .md-content { font-size: 14px; color: var(--text-strong); }
+.ds-report { white-space: pre-line; }
+.ds-notice { font-size: 12.5px; }
+.ds-recommended strong { font-weight: 600; color: var(--text); }
+.ds-saved { color: var(--text); }
+.ds-trouble { color: var(--warn); }
+.ds-more { align-self: flex-start; font-size: 12.5px; }
+
+.ds-actions { display: flex; flex: none; flex-wrap: wrap; gap: 8px; padding-top: 10px; }
+.ds-button.ds-button { min-height: 36px; max-width: 100%; padding: 7px 14px; font-size: 13px; line-height: 1.25; overflow-wrap: anywhere; }
+.ds-button.is-main { background: var(--text-strong); color: var(--bg); }
+.ds-button.is-main:hover { background: var(--text); }
+.ds-button.design-outline { background: transparent; }
+.ds-button.design-outline:hover { background: var(--bg-hover); }
+.ds-button[aria-disabled] { cursor: default; opacity: .6; }
+
+@container widget (min-width: 560px) {
+  .ds-card { flex-direction: row; }
+  .ds-picture { flex: 0 0 47%; }
+  .ds-main { padding: 14px 18px 16px; }
+  .ds-text h3 { font-size: 20px; }
+}
+/* On a phone the card is as high as what is in it, and fingers need room. */
+@media (max-width: 720px) {
+  .ds-picture { flex: none; height: 210px; }
+  .ds-main { gap: 4px; padding: 14px 18px 18px; }
+  .ds-text { overflow: visible; }
+  .ds-text h3 { font-size: 21px; }
+  .ds-text .ds-about, .ds-text .ds-statement { max-height: 260px; overflow-y: auto; }
+  .ds-text, .ds-kind, .ds-pager { font-size: 14px; }
+}
+@media (max-width: 720px), (pointer: coarse) {
+  .ds-button.ds-button { min-height: 44px; padding: 9px 16px; font-size: 14px; }
+  button.ds-pager { min-height: 44px; margin-block: -8px; padding: 0 10px; }
+}

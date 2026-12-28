@@ -97,7 +97,8 @@ Only registered widget `type`s render; `PUT` rejects unknown types with an
 error list (400). Fetch `GET /api/overview/widgets` for the current catalog
 with `defaultSize` and accepted `props` per widget. Do not invent types.
 
-Current catalog — needs-me cluster: `blocked` (blocked tasks waiting for a
+Current catalog — needs-me cluster: `design-stage` (the one thing of the
+design that matters most now, answerable in place), `blocked` (blocked tasks waiting for a
 human), `approvals` (the review lane as your inbox), `agent-questions`
 (open `kind: "question"` comments, answerable inline), `since-last-visit`
 (what moved while you were away); live: `current-focus` (claimed tasks,
@@ -137,7 +138,7 @@ materializes a named layout:
 
 When creating a new project, pick the preset that fits it — or compose a
 custom layout from the catalog. Projects without a stored file serve the
-`default` preset automatically; you only need to write when deviating.
+`default` preset automatically, with design topics also `design-stage`; you only need to write when deviating.
 
 **At creation time the server already suggests a best fit.** `POST
 /api/projects` returns an `overview` hint: `{ preset, rationale, applied,

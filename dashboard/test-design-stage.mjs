@@ -161,8 +161,8 @@ check('widgets that are away for a moment come back to the same visit, unless an
   later()
   stored.set('ov-visit:p', EARLIER)
   for (let i = 0; i < 3; i++) {
-    const { since, stored: read, leave } = startVisit('p')
-    assert.deepEqual([since, read === EARLIER], [EARLIER, i === 0], 'what is stored is given as it is')
+    const { since, leave } = startVisit('p')
+    assert.equal(since, EARLIER)
     leave()
     assert.ok(noted() > EARLIER)
     clock += 5000
@@ -180,7 +180,7 @@ check('widgets that are away for a moment come back to the same visit, unless an
 check('a first visit stays the first one while its widgets come and go', () => {
   startVisit('new').leave()
   const again = startVisit('new')
-  assert.deepEqual([again.since, again.stored === null], [null, false])
+  assert.equal(again.since, null)
   again.leave()
 })
 check('projects do not share it, without a visit there is none, and neither is there without a storage', () => {

@@ -112,7 +112,7 @@ const { isEditorVisible } = require('./file-visibility.js');
 const { createDesignAssignment } = require('./design-assignment.js');
 const { BODY_LIMIT: COMPLETION_BODY_LIMIT, createDesignFeedback, hasOwnParser: isCompletion } = require('./design-feedback.js');
 const { createReferenceRequests } = require('./design-references.js');
-const { DESIGN_DIR, designProblem } = require('./design-files.js');
+const { DESIGN_DIR, TOPIC_FILE, designProblem, namesIn } = require('./design-files.js');
 const { isHtml } = require('./design-prototypes.js');
 const { hasOwnParser: isDesignWrite, registerDesignRoutes } = require('./design-routes.js');
 const { isDirectLoopbackRequest, isLoopbackHost } = require('./host-utils.js');
@@ -5942,10 +5942,16 @@ app.get('/api/overview/widgets', (req, res) => {
   res.json({ ok: true, ...overview.widgetManifest() });
 });
 
+// T-557: the layout as it is shown, see withStage.
+const shownOverview = (name) => {
+  const hasTopics = namesIn(path.join(PROJECTS_DIR, name), DESIGN_DIR).some(entry => TOPIC_FILE.test(entry.name));
+  return overview.withStage(overview.readOverview(PROJECTS_DIR, name), hasTopics);
+};
+
 // GET /api/projects/:name/overview — layout config (default preset when no file exists)
 app.get('/api/projects/:name/overview', (req, res) => {
   if (!projectExists(req.params.name)) return res.status(404).json({ error: 'Project not found' });
-  const ov = overview.readOverview(PROJECTS_DIR, req.params.name);
+  const ov = shownOverview(req.params.name);
   // T-365-3: when the project never tailored its overview but now has tasks,
   // attach a gentle best-fit nudge so an agent is reminded to tailor it at a
   // useful moment. Best-effort — never break the read.
@@ -6005,7 +6011,7 @@ app.put('/api/projects/:name/overview', (req, res) => {
 app.post('/api/projects/:name/overview/ops', (req, res) => {
   if (!projectExists(req.params.name)) return res.status(404).json({ error: 'Project not found' });
   try {
-    const current = overview.readOverview(PROJECTS_DIR, req.params.name);
+    const current = shownOverview(req.params.name);
     let packed;
     try {
       packed = overview.applyOps(current, req.body && req.body.ops);

@@ -37,11 +37,11 @@ project's agents can shape.
   "mission" }` materializes a curated layout; the picker previews them
   as generated schematics.
 
-## The catalog (26 types)
+## The catalog (27 types)
 
 Grouped the way the picker groups them:
 
-- **Needs you** — `blocked`, `approvals`, `agent-questions` (open
+- **Needs you** — `design-stage` (see below), `blocked`, `approvals`, `agent-questions` (open
   `kind: "question"` comments, answerable inline), `since-last-visit`.
 - **Live** — `current-focus`, `active-agents`, `activity-stream`,
   `timeline`, `stall-detection` (momentum over a per-day aggregate,
@@ -64,6 +64,23 @@ Grouped the way the picker groups them:
 Universal props: `title` renames a card, `emphasis` lifts it visually
 out of the equal-weight grid — agents use it to mark what needs the
 human first.
+
+## The design on the overview
+
+`design-stage` shows the one thing of the design topics that matters most
+now. It has no logic of its own: what waits, in which order and what is
+said about it comes from `src/utils/designStage.mjs`, answers go through
+`designAnswers.mjs` and the dialog of the tab **Design**, so drafts,
+failed and outdated answers behave the same in both places.
+
+- **Offered, not imposed.** `readOverview` says `source: "default"` as long
+  as there is no `overview.json`. Only then, and only with a topic in
+  `design/`, `withStage` puts the widget into the answer of
+  `GET …/overview`. Nothing is saved; patch-ops start from the same layout.
+  A file that is there but cannot be read counts as customized.
+- **One tap, one answer.** After an answer the widget says what was saved
+  and waits for **Next**. What has just come to a place takes no tap for
+  half a second.
 
 ## Conventions that ride on tasks
 
@@ -96,6 +113,8 @@ Two overview features deliberately have **no data model of their own**:
   (activity aggregates, questions).
 - Client: `dashboard/src/pages/OverviewView.jsx` (renderer/editor),
   `dashboard/src/components/overview/` (registry + widget files),
-  `dashboard/styles/overview.css`.
+  `dashboard/styles/overview.css`; `DesignStage.jsx` and
+  `styles/design-stage.css` for the widget **Design**.
 - Tests: `test-overview-api.js`, `test-overview-registry-drift.js`,
+  `test-design-stage.mjs`, `test-design-stage-e2e.js`,
   plus the audit harness `dashboard/tools/ov-audit.mjs`.

@@ -456,6 +456,7 @@ A question has the id of its element; `text` is its heading. What somebody has t
 - `cut` is `true` if there is more than that: `details` holds up to 4,000 characters, and those of all questions of a topic up to 64 KB together. The whole text is in `elements` of the topic.
 - `recommended` is what follows `Recommended:` at the start of a paragraph or of an item of a list, as plain text on one line; the first one counts. `null` if there is none, or if the text was cut.
 - `answers` are the answers the text offers (T-557), `[{ name, text, recommended }]` as plain text on one line each, for a view that puts them on buttons. The field is there only if [the text leaves no doubt](../design-topics.md#answers-to-choose-from), never if it was cut. At most one has `recommended: true`, and often none.
+- `lead` is `details` without the list of these answers and without the recommendation, for a view that shows them in another place (T-557). The field is there only if that is another text.
 - `checksum` stands for the whole text, also where it is cut. It changes with the words of this text, not with white space, relations, images or other parts of the topic. A view can tell by it that somebody is answering a text that is not there any more.
 
 Assumptions have no heading: their id is `assumption-` and a short checksum of the text. It stays the same while the text does, also when the order or the line breaks change. The same text twice gets `-1`. If it has [links of its own](../design-topics.md#images-of-a-question-or-an-assumption), `said` is the text without them.

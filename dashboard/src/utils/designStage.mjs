@@ -2,7 +2,7 @@
 // the design list. Pure, without a browser. What waits is found by designPoints.mjs, as for the
 // tab "Design"; only the order is another one here.
 import { waitingIn } from './designPoints.mjs';
-import { countOf } from './designTopics.mjs';
+import { countOf, dateOf } from './designTopics.mjs';
 
 /** The address of the design list. With the time of the last visit it says what is new since then. */
 export const designListUrl = (project, visit = null) => `/api/projects/${project}/design${Number.isNaN(Date.parse(visit)) ? '' : `?since=${encodeURIComponent(visit)}`}`;
@@ -100,4 +100,31 @@ export function newsSaid(news, comparison = null, topic = null) {
     for (const { path, name } of images?.after || []) if (!before.has(path)) image ??= imageOf(topic, path, title || name);
   }
   return { label: 'New version', text: said.join(' '), image };
+}
+
+// "2026-03-10, planner: …", as the format has it.
+const SIGNED = /^\s*(\d{4}-\d{2}-\d{2})(?:,\s*([^:\n]{1,60}))?:\s*(?=\S)/;
+
+/** An assumption as a statement, and who assumed it when, if it says so: `{ text, by }`. */
+export function statementOf(said) {
+  const [signed, date, who] = SIGNED.exec(said) || [''];
+  return { text: said.slice(signed.length), by: signed ? `Assumed${who ? ` by ${who.trim()}` : ''}${dateOf(date) && ` on ${dateOf(date)}`}.` : '' };
+}
+
+/** What a tap on one of the answers of a question enters. */
+export const answerText = ({ name, text }) => `${name}: ${text}`;
+
+/**
+ * What was saved about a point, in a sentence. `request` is the one that settled it, as
+ * designAnswers.mjs sent it; `again` says that it was sent before, and then only the topic
+ * knows what is there now. Null if another part of the page sent it.
+ */
+export function savedSaid({ topic, topicTitle }, request) {
+  const where = `“${topicTitle || topic}”`;
+  if (!request || request.again) return `This is settled now. Look at the decisions of ${where}.`;
+  const { kind, text } = request;
+  if (kind === 'confirm') return `Confirmed. It is a decision of ${where} now.`;
+  if (kind === 'accept') return `What was built is a decision of ${where} now.`;
+  if (kind === 'reopen') return `The design stays as it is. The task has your reason: “${text}”`;
+  return `Your decision in ${where}: “${text}”`;
 }

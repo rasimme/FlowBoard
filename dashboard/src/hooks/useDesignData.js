@@ -15,6 +15,9 @@ function keep(url, text) {
   answers.set(url, before?.text === text ? before : { text, data: JSON.parse(text) });
   if (answers.size > KEPT) answers.delete(answers.keys().next().value);
 }
+/** Topics that were not read within the time of one list come with the next one: for `unfinished`. */
+export const someUnread = ({ topics }) => topics.some(topic => !topic.interpreted);
+
 const known = url => answers.get(url)?.data || null;
 
 /** One answer of the design API as it is now: `{ data }` or `{ error }`. */

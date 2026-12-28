@@ -695,7 +695,7 @@ export function parseTopic(text) {
   // T-543-22: what has to be read before a question can be answered: the text below it
   // without its relations and images, which are given as data (T-543-28, see imagesFor). Where it is too long for a list, `cut` says so. `checksum` tells
   // whether somebody still sees the text an answer was written for.
-  // `answers` is there only if the text offers some (T-557).
+  // `answers` is there only if the text offers some (T-557), `lead` only if it differs from `details`.
   let questionRoom = LIMITS.questions
   // `- source: `file`, …` says where an image is from.
   const isSource = ({ children: [first] }) => first?.type === 'paragraph' && first.children[1]?.type === 'inlineCode' && /^source:\s*$/i.test(first.children[0].value ?? '')
@@ -709,7 +709,12 @@ export function parseTopic(text) {
     const blocks = cut ? [] : below.get(question) || []
     const recommendations = blocks.flatMap(block => recommendationsIn(block, relationItems))
     const answers = answersIn(blocks, recommendations, { isAside, isUnclear: item => unclearItems.has(item) })
-    return { id: question.id, text: question.title, details, recommended: recommendations[0] ?? null, ...(answers && { answers }), cut, checksum: checksum(oneLine(whole.normalize('NFC'))) }
+    // For a view that shows both as buttons or in another place (T-557).
+    const start = startOfText.get(question)
+    const beside = blocks.flatMap(block => (block.type === 'list' ? block.children.filter(item => !relationItems.has(item) && (recommendedBy(item.children[0]) !== null || (answers && !isAside(item)))) : [block].filter(node => recommendedBy(node) !== null)))
+      .map(node => [startOf(node) - start, endOf(node) - start])
+    const lead = beside.length ? stripBlankLines(without(question.text, [...asData.get(question) || [], ...beside].sort((a, b) => a[0] - b[0]))) : null
+    return { id: question.id, text: question.title, details, recommended: recommendations[0] ?? null, ...(answers && { answers }), ...(lead !== null && { lead }), cut, checksum: checksum(oneLine(whole.normalize('NFC'))) }
   }
 
   // The parts of a section as one text, and where its assumptions are in it.

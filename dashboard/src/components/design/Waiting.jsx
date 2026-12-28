@@ -23,7 +23,7 @@ export function useWaiting(project, data) {
   const unreadCount = (data?.topics || []).filter(({ interpreted }) => !interpreted).length;
   const unread = unreadCount ? ` ${countOf(unreadCount, 'topic')} could not be read.` : '';
   const nothing = unread ? `Nothing known is waiting.${unread}` : 'Nothing is waiting for you.';
-  return { needs, assumed, isThere, sentence: waitingSentence({ needs, assumed, left }), nothing, unread };
+  return { needs, assumed, isThere, left, sentence: waitingSentence({ needs, assumed, left }), nothing, unread };
 }
 
 /** On a narrow window the topics come first: this says above them what waits, and leads there. */

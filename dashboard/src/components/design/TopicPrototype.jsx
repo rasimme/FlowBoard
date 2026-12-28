@@ -9,7 +9,7 @@ import { browserName } from '../../utils/browserName.mjs';
 import { fit, prototypeFrame } from '../../utils/prototype.mjs';
 import { useNear } from './TopicImage.jsx';
 
-const REPLACED = 'Replaced outside FlowBoard: this is not the prototype first seen under this name. A new state needs a new file name.';
+export const REPLACED = 'Replaced outside FlowBoard: this is not the prototype first seen under this name. A new state needs a new file name.';
 const NO_PREVIEW = 'This prototype has no preview image yet.';
 const WHERE = 'It works in a current Microsoft Edge, Chrome or Opera on a computer, not in Firefox or Safari and not on an iPhone.';
 

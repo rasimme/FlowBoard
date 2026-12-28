@@ -769,7 +769,7 @@ export function SinceLastVisitWidget({ widget, editing }) {
   // The widget does NOT remount on a project switch: the visit follows the
   // project. Without a stored one it shows the last 24 hours.
   const visit = useLastVisit(project);
-  const sinceTs = useMemo(() => visit && (visit.stored || new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()), [visit]);
+  const sinceTs = useMemo(() => visit && (visit.since || new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()), [visit]);
 
   const items = useActivity(project, sinceTs, widget?.props?.limit || 20);
   return (
