@@ -1,5 +1,7 @@
 'use strict';
 
+const { nameError } = require('./task-request.js');
+
 const DEFAULT_KNOWN_AGENT_IDS = [
   'main',
   'human',
@@ -128,6 +130,8 @@ function responseMeta(identity) {
  * Returns { ok, author } or { ok:false, error }.
  */
 function resolveActivityAuthor({ agent, author } = {}) {
+  const wrong = nameError('agent', agent) || nameError('author', author);
+  if (wrong) return { ok: false, error: wrong };
   if (agent !== undefined && agent !== null && String(agent).trim() !== '') {
     const result = validateAgentId(agent, 'agent');
     if (!result.ok) return { ok: false, error: result.error };

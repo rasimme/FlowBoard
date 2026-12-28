@@ -57,6 +57,7 @@ const INTEGRITY_WEBHOOK_TOKEN = process.env.INTEGRITY_WEBHOOK_TOKEN || '';
 const hzlService = require('./hzl-service.js');
 const fbMeta = require('./flowboard-metadata.js');
 const taskDiscipline = require('./task-discipline.js');
+const taskRequest = require('./task-request.js');
 const bundleFreshness = require('./bundle-freshness.js');
 const hzlIntegrity = require('./hzl-integrity.js');
 // Boot-time integrity snapshot — set by startServer(), exposed via
@@ -3309,6 +3310,8 @@ app.post('/api/projects/:name/tasks', taskDesign(), (req, res) => {
     }
   }
   const { title, priority, parentId } = req.body;
+  const nesting = taskRequest.nestingError('structuredDecisions', req.body.structuredDecisions);
+  if (nesting) return res.status(400).json({ error: nesting });
   // Reject empty/whitespace-only titles and bound the length (T-355).
   if (typeof title !== 'string' || !title.trim()) {
     return res.status(400).json({ error: 'Title required' });
@@ -3424,6 +3427,10 @@ app.put('/api/projects/:name/tasks/:id', taskDesign(req => hzlService.getTask(re
   const task = hzlService.getTask(req.params.name, req.params.id, { includeArchived: true });
   if (!task) return res.status(404).json({ error: 'Task not found' });
   const updates = req.body;
+
+  // Before the server sets it itself on the way to or from done.
+  const invalidCompleted = Object.prototype.hasOwnProperty.call(updates, 'completed') && taskRequest.completedError(updates.completed);
+  if (invalidCompleted) return res.status(400).json({ error: invalidCompleted });
 
   if (updates.priority !== undefined) {
     const normalized = normalizePriority(updates.priority);
@@ -4027,7 +4034,6 @@ const designTopics = registerDesignRoutes(app, {
     reopen: hzlService.reopenTask,
     comment: hzlService.addComment,
     isSaved: hzlService.isCommentSaved,
-    renewWrites: hzlService.renewEventWrites,
     databases: () => [hzlService.getEventsDb(), hzlService.getCacheDb()],
     parentOf: recalcParentForResponse,
   },
@@ -4053,7 +4059,6 @@ const designTopics = registerDesignRoutes(app, {
     // It does not yield, so the tasks are read when this returns.
     reload: () => { hzlService.rebuildCache().catch(e => console.error('[design] tasks not read again:', e.message)); },
     applyEvents: hzlService.applyEvents,
-    renewWrites: hzlService.renewEventWrites,
     databases: () => [hzlService.getEventsDb(), hzlService.getCacheDb()],
   },
 });
@@ -4080,7 +4085,6 @@ const designFeedback = createDesignFeedback({
     unasked: hzlService.getUnaskedDeviations,
     isSaved: hzlService.isCommentSaved,
     comments: hzlService.getComments,
-    renewWrites: hzlService.renewEventWrites,
     comment: hzlService.addComment,
     databases: () => [hzlService.getEventsDb(), hzlService.getCacheDb()],
   },
@@ -5008,7 +5012,7 @@ app.post('/api/specify/sessions', (req, res) => {
     const structuredDecisions = req.body?.structuredDecisions
       ?? incomingRequest?.structuredDecisions
       ?? {};
-    if (!project) return res.status(400).json({ error: 'project is required' });
+    if (!project || typeof project !== 'string') return res.status(400).json({ error: 'project is required' });
     if (!agentId) return res.status(400).json({ error: 'agentId is required' });
     // Path-traversal guard + existence check (review finding): the project
     // name becomes a filesystem path segment during persistence. Same
@@ -5660,6 +5664,8 @@ app.post('/api/projects/:name/tasks/:id/stuck-indicator/clear', (req, res) => {
 app.post('/api/projects/:name/tasks/:id/approve', (req, res) => {
   try {
     const { actor, reason } = req.body || {};
+    const invalid = taskRequest.nameError('actor', actor);
+    if (invalid) return res.status(400).json({ error: invalid });
     const task = hzlService.approveTask(req.params.name, req.params.id, { actor, reason });
     const response = { ok: true, task };
     const parentUpdated = recalcParentForResponse(req.params.name, task.parentId);
@@ -5704,6 +5710,8 @@ app.post('/api/projects/:name/tasks/:id/structure-review', (req, res) => {
 app.post('/api/projects/:name/tasks/:id/reject', (req, res) => {
   try {
     const { actor, reason, target } = req.body || {};
+    const invalid = taskRequest.nameError('actor', actor);
+    if (invalid) return res.status(400).json({ error: invalid });
     if (target !== undefined && target !== null && target !== 'in-progress' && target !== 'blocked') {
       return res.status(400).json({ error: `Invalid target: "${target}". Must be "in-progress" or "blocked".` });
     }
@@ -6163,7 +6171,7 @@ app.post('/api/workflows/start', async (req, res) => {
     const { agent, project, lease, resumePolicy, includeAlternates } = req.body || {};
     const identity = agentIdentity.validateAgentId(agent, 'agent');
     if (!identity.ok) return res.status(400).json({ error: identity.error });
-    if (!project) return res.status(400).json({ error: 'project is required' });
+    if (!project || typeof project !== 'string') return res.status(400).json({ error: 'project is required' });
     const session = readOptionalSessionKey(req.body);
     if (!session.ok) return res.status(400).json({ error: session.error });
     const result = hzlService.workflowStart(project, {
@@ -6191,7 +6199,7 @@ app.post('/api/workflows/start', async (req, res) => {
 app.post('/api/workflows/handoff', (req, res) => {
   try {
     const { project, fromTaskId, title, agent, carryCheckpoints, carryMaxChars, opId } = req.body || {};
-    if (!project) return res.status(400).json({ error: 'project is required' });
+    if (!project || typeof project !== 'string') return res.status(400).json({ error: 'project is required' });
     let routedAgent = null;
     if (agent !== undefined && agent !== null && agent !== '') {
       const identity = agentIdentity.validateAgentId(agent, 'agent');
@@ -6218,7 +6226,7 @@ app.post('/api/workflows/handoff', (req, res) => {
 app.post('/api/workflows/delegate', (req, res) => {
   try {
     const { project, fromTaskId, title, agent, noDepends, pauseParent, checkpoint, opId } = req.body || {};
-    if (!project) return res.status(400).json({ error: 'project is required' });
+    if (!project || typeof project !== 'string') return res.status(400).json({ error: 'project is required' });
     let routedAgent = null;
     if (agent !== undefined && agent !== null && agent !== '') {
       const identity = agentIdentity.validateAgentId(agent, 'agent');
