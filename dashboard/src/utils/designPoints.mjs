@@ -62,10 +62,11 @@ export function pointsOf(topic) {
   return {
     deviations: (topic.deviations || []).map(deviation => deviationPoint(deviation, topic)),
     // What explains a question comes with it: the text belongs to the revision that is answered.
+    // `answers` are those its text offers, none if it leaves a doubt (T-557).
     // `basis` stands for this text and its images. An assumption with another text is another
     // one, by its id, so only its images can change.
     questions: topic.openQuestions.map(question => ({
-      ...textPoint('question', question, topic), details: question.details, recommended: question.recommended || null, cut: Boolean(question.cut), basis: question.checksum ? basisOf(question.checksum, question) : null,
+      ...textPoint('question', question, topic), details: question.details, recommended: question.recommended || null, answers: question.answers || [], cut: Boolean(question.cut), basis: question.checksum ? basisOf(question.checksum, question) : null,
       ...imagesFor(question, topic),
     })),
     assumptions: topic.assumptions.map(assumption => ({ ...textPoint('assumption', assumption, topic), said: assumption.said ?? assumption.text, basis: basisOf('same', assumption), ...imagesFor(assumption, topic) })),

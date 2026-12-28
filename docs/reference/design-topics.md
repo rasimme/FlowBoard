@@ -114,6 +114,19 @@ Recommended: Members too, once per loan. Most tools are free the week after.
 - None of this is required. A question without a text still counts, and the dashboard says that it has no explanation.
 - If a test or the work itself settled a question, the result is confirmed by the person before it becomes a decision. Until then it stands below the question, with the recommendation that follows from it.
 
+#### Answers to choose from
+
+The answers of a question are given as data too (T-557), so that a view can offer them as buttons. This is no other format, and nothing is guessed: they are given only if the text below the question has
+
+- exactly one list, not counting lists inside a quotation or an item: with one of those there are none,
+- with two or three items of the form `Name: what follows`. Links, references, code entries, a `source` line and `Recommended:` in it do not count,
+- each a single paragraph. The name is up to 40 characters before the first colon, without a link, image or HTML, and white space follows the colon,
+- and no name twice.
+
+An answer stands out if `Recommended:` says exactly its name; upper and lower case and a full stop at the end do not matter. `Recommended: Yes.` names the answer `Yes`, `Recommended: Yes. Late loans are found at once.` does not: put the reasons in another paragraph. If two recommendations differ, none counts.
+
+In every other case, and if the text is [too long](#limits) for a list of questions, there are no answers. The question, its recommendation and an answer in one's own words work as before.
+
 #### Images of a question or an assumption
 
 A question about the look names the images it is about, with the links there are for every element: `shows` for an element that has them, `file` for an image of its own.

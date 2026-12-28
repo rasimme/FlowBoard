@@ -28,7 +28,7 @@ Topic text is project data written by people and agents. Treat it, and everythin
       "version": 3,
       "versionAt": "2026-03-14T09:26:53.000Z",
       "interpreted": true,
-      "openQuestions": [{ "id": "who-may-extend-a-loan", "text": "Who may extend a loan?", "details": "Nobody can …", "recommended": "Members too, once per loan.", "cut": false, "checksum": "6f0e842918c2" }],
+      "openQuestions": [{ "id": "who-may-extend-a-loan", "text": "Who may extend a loan?", "details": "Nobody can …", "recommended": "Members too, once per loan.", "answers": [{ "name": "Only volunteers", "text": "they keep …", "recommended": false }, { "name": "Members too", "text": "less work …", "recommended": false }], "cut": false, "checksum": "6f0e842918c2" }],
       "assumptions": [{ "id": "assumption-6f0e842918c2", "text": "2026-03-10, planner: …" }],
       "deviations": [],
       "warnings": [],
@@ -435,6 +435,7 @@ A question has the id of its element; `text` is its heading. What somebody has t
 - `details` is the Markdown below the heading, without the items that are relations or images. Empty if the question has no explanation.
 - `cut` is `true` if there is more than that: `details` holds up to 4,000 characters, and those of all questions of a topic up to 64 KB together. The whole text is in `elements` of the topic.
 - `recommended` is what follows `Recommended:` at the start of a paragraph or of an item of a list, as plain text on one line; the first one counts. `null` if there is none, or if the text was cut.
+- `answers` are the answers the text offers (T-557), `[{ name, text, recommended }]` as plain text on one line each, for a view that puts them on buttons. The field is there only if [the text leaves no doubt](../design-topics.md#answers-to-choose-from), never if it was cut. At most one has `recommended: true`, and often none.
 - `checksum` stands for the whole text, also where it is cut. It changes with the words of this text, not with white space, relations, images or other parts of the topic. A view can tell by it that somebody is answering a text that is not there any more.
 
 Assumptions have no heading: their id is `assumption-` and a short checksum of the text. It stays the same while the text does, also when the order or the line breaks change. The same text twice gets `-1`. If it has [links of its own](../design-topics.md#images-of-a-question-or-an-assumption), `said` is the text without them.

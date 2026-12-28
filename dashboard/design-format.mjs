@@ -25,6 +25,7 @@ export const LIMITS = Object.freeze({
   images: 12, // that are named for one question or assumption
   imageNames: 16 * 1024, // characters of paths and titles for all of them in a topic
   imagePath: 1024, // of one of them: a longer one is only counted
+  answerName: 40, // characters of the name of an answer: it has to fit on a button
 })
 
 const SECTIONS = ['Why', 'Behavior', 'Limits', 'What goes away', 'Screens', 'Parts', 'Decisions', 'Assumptions', 'Open questions']
@@ -199,16 +200,66 @@ function shortened(text, most) {
   return text.slice(0, end).trimEnd()
 }
 
+/** What a paragraph says after "Recommended:", null if it does not begin like that. */
+const recommendedBy = node => (node?.type === 'paragraph' ? /^\s*Recommended:([\s\S]*)/i.exec(visibleText(node, true))?.[1] ?? null : null)
+
 /**
- * What a paragraph or list item says after "Recommended:", for one block below a question.
+ * What the paragraphs or list items of one block below a question recommend.
  * An item that is a relation is no part of the text, so it recommends nothing.
  */
-function recommendationIn(block, relations) {
-  for (const node of block.type === 'list' ? block.children.filter(item => !relations.has(item)).map(item => item.children[0]) : [block]) {
-    const found = node?.type === 'paragraph' && /^\s*Recommended:([\s\S]*)/i.exec(visibleText(node, true))
-    if (found && found[1].trim()) return oneLine(found[1])
+const recommendationsIn = (block, relations) => (block.type === 'list' ? block.children.filter(item => !relations.has(item)).map(item => item.children[0]) : [block])
+  .map(node => oneLine(recommendedBy(node) ?? '')).filter(Boolean)
+
+/** `{ name, text }` of a list item that reads "Name: what follows" and nothing else, or null. */
+function answerIn(item) {
+  if (item.children.length !== 1 || item.children[0].type !== 'paragraph') return null
+  // The colon has to be in the text itself, before any link, image, code with a colon or HTML.
+  let name = ''
+  const stack = [item.children[0]]
+  while (stack.length) {
+    const node = stack.pop()
+    if (LINKS.has(node.type) || node.type === 'html' || node.type === 'break') return null
+    if (node.children) {
+      for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i])
+      continue
+    }
+    const at = node.value.indexOf(':')
+    name += at === -1 ? node.value : node.value.slice(0, at)
+    if (at === -1) continue
+    if (node.type !== 'text') return null
+    break
   }
-  return null
+  const said = visibleText(item.children[0], true)
+  const rest = said.slice(name.replace(/\r\n?/g, '\n').length)
+  const [short, text] = [oneLine(name), oneLine(rest.slice(1))]
+  if (!/^:\s/.test(rest) || !text || !/[\p{L}\p{N}]/u.test(short) || /[\p{Cc}\p{Bidi_Control}]/u.test(short)) return null
+  return Array.from(short).length <= LIMITS.answerName ? { name: short, text } : null
+}
+
+/** What two names of answers are compared by. */
+const answerKey = name => name.normalize('NFC').toLowerCase().replace(/[\s.]+$/, '')
+
+/**
+ * T-557: the answers a question offers, `[{ name, text, recommended }]`, or null. Only if its
+ * text leaves no doubt: one list with two or three items "Name: what follows". `isAside` says
+ * which items do not count, `isUnclear` which ones might be meant as something else.
+ */
+function answersIn(blocks, recommendations, { isAside, isUnclear }) {
+  const lists = []
+  for (const block of blocks) {
+    if (block.type === 'list') {
+      const items = block.children.filter(item => recommendedBy(item.children[0]) === null && !isAside(item))
+      if (items.length) lists.push(items)
+    } else if (flatten(block).some(({ node }) => node.type === 'list')) return null
+  }
+  if (lists.length !== 1 || lists[0].length < 2 || lists[0].length > 3 || lists[0].some(isUnclear)) return null
+  const answers = lists[0].map(answerIn)
+  if (answers.includes(null)) return null
+  const keys = answers.map(({ name }) => answerKey(name))
+  if (new Set(keys).size < keys.length) return null
+  // Two that recommend different things recommend none.
+  const [wanted, ...others] = new Set(recommendations.map(answerKey))
+  return answers.map((answer, i) => ({ ...answer, recommended: !others.length && keys[i] === wanted }))
 }
 
 /** A YAML header is skipped: `---`, lines that are neither blank nor `#…`, `---`. */
@@ -499,6 +550,7 @@ export function parseTopic(text) {
   // An item whose content is given as data: a view need not show it twice.
   const asData = new Map() // question -> where its relations and images are
   const relationItems = new Set()
+  const unclearItems = new Set() // kept as text, with a notice
   const listIn = (element, item, { isRelation = false, isImage = false } = {}) => {
     const start = startOfText.get(element)
     if (start === undefined) return
@@ -615,6 +667,7 @@ export function parseTopic(text) {
       const kept = code.filter(path => keep(place.element.references, { label: 'code', path, kind: 'code' }))
       if (kept.length === code.length) listIn(place.element, node)
     } else if (code || (startsWithCode(node) && !facts[i].hasLink)) {
+      unclearItems.add(node)
       note(node, 'This "code:" item is kept as text; write "- code: `a`, `b`" as a top-level item inside an element.')
     } else if (linked && assumptionArea) {
       // T-543-28: a link right below an assumption is a relation of it. It stays in its text.
@@ -632,6 +685,7 @@ export function parseTopic(text) {
     } else if (linked && !inElement) {
       note(node, 'This looks like a relation or reference but is not inside an element; it is kept as text.')
     } else if (inElement && facts[i].report) {
+      unclearItems.add(node)
       note(node, 'This list item is close to a relation or reference and is kept as text; write "- label: [name](target)" as a top-level item with nothing else.')
     }
   }
@@ -641,16 +695,21 @@ export function parseTopic(text) {
   // T-543-22: what has to be read before a question can be answered: the text below it
   // without its relations and images, which are given as data (T-543-28, see imagesFor). Where it is too long for a list, `cut` says so. `checksum` tells
   // whether somebody still sees the text an answer was written for.
+  // `answers` is there only if the text offers some (T-557).
   let questionRoom = LIMITS.questions
+  // `- source: `file`, …` says where an image is from.
+  const isSource = ({ children: [first] }) => first?.type === 'paragraph' && first.children[1]?.type === 'inlineCode' && /^source:\s*$/i.test(first.children[0].value ?? '')
+  const isAside = item => Boolean(exactLink(item) || exactCode(item) || isSource(item))
   const withText = (question) => {
     const whole = stripBlankLines(without(question.text, asData.get(question)))
     const most = Math.min(LIMITS.question, questionRoom)
     const cut = whole.length > most
     const details = cut ? shortened(whole, most) : whole
     questionRoom -= details.length
-    let recommended = null
-    for (const block of cut ? [] : below.get(question) || []) recommended ??= recommendationIn(block, relationItems)
-    return { id: question.id, text: question.title, details, recommended, cut, checksum: checksum(oneLine(whole.normalize('NFC'))) }
+    const blocks = cut ? [] : below.get(question) || []
+    const recommendations = blocks.flatMap(block => recommendationsIn(block, relationItems))
+    const answers = answersIn(blocks, recommendations, { isAside, isUnclear: item => unclearItems.has(item) })
+    return { id: question.id, text: question.title, details, recommended: recommendations[0] ?? null, ...(answers && { answers }), cut, checksum: checksum(oneLine(whole.normalize('NFC'))) }
   }
 
   // The parts of a section as one text, and where its assumptions are in it.
