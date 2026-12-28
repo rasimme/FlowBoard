@@ -16,9 +16,12 @@ Every widget you can place on a [project overview](../how-to/customize-overview.
 
 The widget shows one thing at a time, always in this order: questions, deviations, assumptions, news, the newest prototype. If several wait, **1 of 3** at the top right leads to the next one.
 
-- **Question:** select one of its answers, or **Other…** for your own words. The answer is saved as "Name: what follows" and becomes a decision of the topic. Without [answers to choose from](../../reference/design-topics.md#answers-to-choose-from) there is **Answer**.
+- **Question:** below the text stands what follows from each answer. Select one, or **Other…** for your own words. The answer is saved as "Name: what follows" and becomes a decision of the topic. Without [answers to choose from](../../reference/design-topics.md#answers-to-choose-from) there is **Answer**.
 - **Assumption:** **Confirm**, or **Decide differently**.
-- **Deviation:** **Compare and decide** opens the dialog known from **Design**.
+- **Deviation:** the design and the screenshot of the result lie on top of each other. Drag the handle, or use the arrow keys, Home and End. The button in the corner shows both images large. Above the buttons stands what they do:
+  - **Update design** saves with one tap if you have seen the only screenshot whole. With several screenshots, with one that is cut off, missing or replaced, and while one is loading, it opens the dialog known from **Design** instead.
+  - **Keep design, reopen task** (**Keep design** if the task is at work again) asks for your reason in that dialog.
+  - Without both images there is no handle. The widget shows the one that is there, or only the text, and says why.
 - Afterwards the widget says what was saved. **Next** leads on, so that a second tap never answers the next question.
 
 An answer you have begun, one that could not be saved, and a text that changed meanwhile are finished in the same dialog as under **Design**. If a topic cannot be read, the widget names it and does not say that nothing waits.

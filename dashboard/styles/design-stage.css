@@ -19,7 +19,7 @@
 /* The design and what was built on top of each other, see StageCompare.jsx. Fingers go up and
    down to scroll the page, and sideways to compare. */
 .ds-compare { display: flex; flex: 1; align-items: center; justify-content: center; min-width: 0; min-height: 0; overflow: hidden; }
-.ds-paper { position: relative; flex: none; overflow: hidden; cursor: ew-resize; touch-action: pan-y pinch-zoom; user-select: none; -webkit-user-select: none; }
+.ds-paper { --at: 50%; position: relative; flex: none; overflow: hidden; cursor: ew-resize; touch-action: pan-y pinch-zoom; user-select: none; -webkit-user-select: none; }
 .ds-paper.is-narrow { border-inline: 1px solid var(--border-strong); }
 .ds-paper.is-loading { position: absolute; visibility: hidden; }
 /* Where the lower image has ended, nothing of the other one may show through. */
@@ -27,7 +27,7 @@
 .ds-sheet.is-design { clip-path: inset(0 calc(100% - var(--at)) 0 0); }
 .ds-sheet.is-built { clip-path: inset(0 0 0 var(--at)); }
 .ds-sheet img { display: block; width: 100%; height: auto; pointer-events: none; }
-.ds-tag { position: absolute; bottom: 8px; padding: 3px 9px; border-radius: var(--radius-sm); font-size: 12px; font-weight: 600; line-height: 1.4; pointer-events: none; }
+.ds-tag { position: absolute; bottom: 8px; padding: 3px 9px; border-radius: var(--radius-sm); box-shadow: 0 0 0 1px var(--border-strong); font-size: 12px; font-weight: 600; line-height: 1.4; pointer-events: none; }
 .ds-tag.is-design { left: 8px; background: var(--text-strong); color: var(--bg); }
 .ds-tag.is-built { right: 8px; background: var(--warn); color: var(--bg); }
 .ds-picture > .ds-tag.is-built { right: auto; left: 8px; }

@@ -145,7 +145,7 @@ export function acceptOf(point, choice, { chosen, opened = openedImages(point) }
   const count = point.deviation.screenshots?.length || 0;
   const wrong = chosen.some(({ state }) => !['ready', 'loading'].includes(state));
   const look = count > 1 || wrong || hints || whole === false;
-  const images = wrong ? 'The screenshot cannot take the place of its image as it is.' : taken || kept;
+  const images = wrong ? 'The screenshot cannot take the place of its image as it is.' : taken || kept || (count > 0 && 'The design keeps its images.');
   return {
     label: look ? `${button}…` : button,
     direct: !look && (!count || whole === true) && !imagesProblem(chosen).length,

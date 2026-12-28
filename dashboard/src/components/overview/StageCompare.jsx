@@ -117,7 +117,7 @@ function Slider({ name, design, built, drawn, onDrawn, onWhole, still }) {
   // A finger that goes up or down scrolls the page (`touch-action`), so nothing moves before it goes sideways.
   const down = (event) => {
     if (event.button !== 0 || !event.isPrimary) return;
-    drag.current = { x: event.clientX, moved: event.pointerType === 'mouse' };
+    drag.current = { x: event.clientX, from: at, moved: event.pointerType === 'mouse' };
     event.currentTarget.setPointerCapture(event.pointerId);
     if (!drag.current.moved) return;
     event.preventDefault();
@@ -133,12 +133,17 @@ function Slider({ name, design, built, drawn, onDrawn, onWhole, still }) {
     if (drag.current && !drag.current.moved) moveTo(event); // a tap
     drag.current = null;
   };
+  // The browser scrolls the page after all.
+  const cancel = () => {
+    if (drag.current) setAt(drag.current.from);
+    drag.current = null;
+  };
   const press = (event) => {
     if (!Object.hasOwn(STEPS, event.key) || event.altKey || event.ctrlKey || event.metaKey) return;
     event.preventDefault();
     setAt(before => within(before + STEPS[event.key]));
   };
-  const pointer = still ? {} : { onPointerDown: down, onPointerMove: move, onPointerUp: up, onPointerCancel: () => { drag.current = null; } };
+  const pointer = still ? {} : { onPointerDown: down, onPointerMove: move, onPointerUp: up, onPointerCancel: cancel };
   const sheet = { name, onDrawn };
   return (
     <div className="ds-compare" ref={frame}>

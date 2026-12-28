@@ -81,6 +81,11 @@ failed and outdated answers behave the same in both places.
 - **One tap, one answer.** After an answer the widget says what was saved
   and waits for **Next**. What has just come to a place takes no tap for
   half a second.
+- **Seen is seen.** `StageCompare.jsx` puts the design and the screenshot of a
+  deviation on top of each other and reports what was on screen to
+  `designAnswers.mjs`, as the comparison under **Design** does. `acceptOf`
+  decides whether one tap may update the design; otherwise the button opens
+  the dialog. The request is the same in both cases.
 
 ## Conventions that ride on tasks
 
@@ -113,7 +118,7 @@ Two overview features deliberately have **no data model of their own**:
   (activity aggregates, questions).
 - Client: `dashboard/src/pages/OverviewView.jsx` (renderer/editor),
   `dashboard/src/components/overview/` (registry + widget files),
-  `dashboard/styles/overview.css`; `DesignStage.jsx` and
+  `dashboard/styles/overview.css`; `DesignStage.jsx`, `StageCompare.jsx` and
   `styles/design-stage.css` for the widget **Design**.
 - Tests: `test-overview-api.js`, `test-overview-registry-drift.js`,
   `test-design-stage.mjs`, `test-design-stage-e2e.js`,

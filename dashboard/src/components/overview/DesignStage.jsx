@@ -314,6 +314,19 @@ function Stage({ project, editing, name }) {
   const [saved, setSaved] = useState(null); // what was just settled here: { point, text }
   const [dialog, setDialog] = useState(null); // the point whose dialog is open
   const [inField, setInField] = useState(false); // it was opened to write in its field
+  const opener = useRef(null);
+  const openDialog = (write = false) => {
+    opener.current = document.activeElement;
+    setDialog(item);
+    setInField(write);
+  };
+  // A dialog that begins in its field does not know where somebody came from.
+  const closeDialog = useCallback(() => {
+    setDialog(null);
+    setTimeout(() => {
+      if (document.activeElement === document.body) (opener.current?.closest('.ds button') ? opener.current : titleRef.current)?.focus({ preventScroll: true });
+    }, 0);
+  }, []);
   const [large, setLarge] = useState(null); // the image that is shown large
   const [running, setRunning] = useState(null); // the prototype that is open
   const [paged, setPaged] = useState(false);
@@ -385,7 +398,7 @@ function Stage({ project, editing, name }) {
     content = <Card {...card} kind={name} title={error ? 'What comes next cannot be loaded' : 'Loading…'} actions={error && <Other onClick={reload}>Try again</Other>} />;
   } else if (stage.kind === 'waiting') {
     const element = { question: item.target, assumption: 'assumptions', deviation: item.deviation?.element || null }[item.type];
-    content = <Point {...card} pager={pager} point={item} steady={steady} onSent={onSent} onOpen={(write = false) => { setDialog(item); setInField(write); }} away={Boolean(dialog)} onShowImage={setLarge} onTitle={() => toTopic(item.topic, element)} />;
+    content = <Point {...card} pager={pager} point={item} steady={steady} onSent={onSent} onOpen={openDialog} away={Boolean(dialog)} onShowImage={setLarge} onTitle={() => toTopic(item.topic, element)} />;
   } else if (stage.kind === 'news') {
     content = <News {...card} pager={pager} news={item} topic={data.topics.find(({ id }) => id === item.topic)} onOpen={() => toTopic(item.topic)} onShowImage={setLarge} />;
   } else if (stage.kind === 'prototype') {
@@ -420,7 +433,7 @@ function Stage({ project, editing, name }) {
           inField={inField}
           onOpenTopic={toTopic}
           onOpenTask={openTask}
-          onClose={() => setDialog(null)}
+          onClose={closeDialog}
         />
       )}
       {large && <ImageDialog project={project} topic={large.topic} image={{ ...large, name: large.title }} onClose={() => setLarge(null)} />}

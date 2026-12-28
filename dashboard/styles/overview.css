@@ -514,8 +514,13 @@
   .ov-toolbar.ov-toolbar { gap: 4px; width: auto; margin-inline: -8px; }
   .ov-toolbar-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ov-toolbar .task-discipline-control { flex: none; gap: 4px; padding-inline: 6px 2px; }
-  .ov-toolbar .task-discipline-option { padding-inline: 5px; letter-spacing: 0; }
+  .ov-toolbar .task-discipline-options { gap: 0; }
+  .ov-toolbar .task-discipline-option { padding-inline: 4px; letter-spacing: 0; }
   .ov-grid-guides { display: none; }
+}
+@media (max-width: 380px) {
+  .ov-toolbar .task-discipline-control > svg { display: none; }
+  .ov-toolbar .task-discipline-option { padding-inline: 3px; }
 }
 
 /* ---------- react-grid-layout chrome (edit mode, T-305-5) ---------- */
