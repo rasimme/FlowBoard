@@ -186,6 +186,30 @@ async function walk(browser, view, { base, prefix, theme, api, projects, errors 
     await closed();
     assert.match(fs.readFileSync(fileOf(first, 'context/notes.md'), 'utf8'), /mine/);
   });
+  await step(`${view}: loaded anew, the browser asks also for a text nobody has opened since, and no more once that is given up`, async () => {
+    await start();
+    await edit('mine');
+    await open('other.md', `other of ${first}`);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(id => window.appState?.viewedProject === id && document.querySelector('#tabBar .tab.active'), WAIT, first);
+    await d.tab('tasks');
+    await page.waitForSelector('.kanban', WAIT);
+    await page.mouse.click(5, 5); // without that no browser asks
+    asked = 0;
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    assert.equal(asked, 1);
+    await page.waitForFunction(id => window.appState?.viewedProject === id && document.querySelector('#tabBar .tab.active'), WAIT, first);
+    await d.tab('files');
+    await open('notes.md');
+    await isTyped('mine');
+    await page.focus(EDITOR);
+    await page.keyboard.press('Escape');
+    await d.click('[role="dialog"] button', 'Discard');
+    await closed();
+    asked = 0;
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    assert.equal(asked, 0);
+  });
   await step(`${view}: Escape and Cancel ask first, and “Keep editing” or another Escape keeps the text`, async () => {
     await start();
     await edit('mine');

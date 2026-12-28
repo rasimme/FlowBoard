@@ -10,6 +10,7 @@ import DetailPanel from './components/DetailPanel.jsx';
 import PageLinks from './components/PageLinks.jsx';
 import DashboardConnectionState from './components/DashboardConnectionState.jsx';
 import { useDashboard } from './context/DashboardContext.jsx';
+import './state/fileTexts.mjs'; // asks before the tab is closed, also if Files was not opened (T-562)
 import { usesHostChrome } from './utils/shell.js';
 
 function DashboardShell() {
