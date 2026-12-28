@@ -435,6 +435,21 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     await look();
     await same(id);
   });
+  await step(`${view}: a change that somebody took back while something was typed here: the board shows that`, async () => {
+    const id = await start();
+    await put(id, { tags: ['wood', 'roof'] });
+    await look(); // the board is from a look for changes, as it is on most of them
+    const saves = d.holdChange(project, id);
+    await change.priority('high');
+    await (await done(await saves))();
+    await page.focus(`${PANEL} textarea[placeholder^="Write a comment"]`);
+    await look();
+    await put(id, { priority: 'medium' });
+    await page.focus(PANEL);
+    await look();
+    assert.equal((await board(id)).priority, 'medium');
+    await same(id);
+  });
   await step(`${view}: a change nobody else interferes with costs nothing: one whole answer, no new board, then “unchanged” again`, async () => {
     const id = await start();
     const asks = [];

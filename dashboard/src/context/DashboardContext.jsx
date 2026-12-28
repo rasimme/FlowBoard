@@ -334,6 +334,7 @@ export function DashboardProvider({ children }) {
     const interacting = isUserInteracting();
     if (interacting && !projectsChanged) {
       const changed = tasksChanged || agentsChanged;
+      if (!changed) prevTasksRef.current = tasksJson; // or a change back to what was there before is not seen
       return { changed, interacting: true, taken: !changed };
     }
 
