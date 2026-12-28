@@ -1,0 +1,165 @@
+/**
+ * T-557: the one thing of the design that matters most, from the design list, what is said
+ * about news, and the time of the last visit that several widgets share. Without a browser.
+ *
+ * Run: node test-design-stage.mjs
+ */
+import assert from 'node:assert/strict'
+import { waitingIn } from './src/utils/designPoints.mjs'
+import { changeName, designListUrl, newsSaid, placeAmong, stageOf } from './src/utils/designStage.mjs'
+import { startVisit } from './src/utils/lastVisit.mjs'
+
+process.exitCode = 1 // until the end is reached
+
+let passed = 0
+const check = (name, fn) => {
+  fn()
+  passed += 1
+  console.log(`  ok - ${name}`)
+}
+
+const deviation = (id, topic) => ({
+  id, topic, version: 2, scope: 'task', element: null, agent: 'worker', at: '2026-03-10T10:00:00.000Z', note: 'Other.',
+  task: { id: 'T-7', title: 'Lend a tool', status: 'review', sharesId: false }, finished: true, keptClosed: null,
+})
+const topic = (id, more = {}) => ({ id, title: `Topic ${id}`, goal: 'Goal.', revision: `r-${id}`, version: 3, interpreted: true, openQuestions: [], assumptions: [], deviations: [], images: [], prototypes: [], news: null, ...more })
+const question = (id, more) => ({ id, text: `${id}?`, details: '', recommended: null, cut: false, checksum: 'c', ...more })
+const news = (at, more = {}) => ({ isNew: false, from: 1, to: 3, at, earlier: false, ...more })
+const prototype = (path, since, more = {}) => ({ path, size: 9, replaced: false, problem: null, title: 'Return dialog', preview: null, since, ...more })
+const ids = ({ items }) => items.map(({ id }) => id)
+
+check('questions come first, then deviations, then assumptions, whatever their topic; the tab keeps its order', () => {
+  const data = {
+    topics: [
+      topic('D-001', { assumptions: [{ id: 'assumption-1', text: 'One.' }], deviations: [deviation(4, 'D-001')], news: news('2026-03-12T00:00:00.000Z'), prototypes: [prototype('p', '2026-03-12T00:00:00.000Z')] }),
+      topic('D-002', { openQuestions: [question('when', { answers: [{ name: 'Now', text: 'soon.', recommended: true }, { name: 'Later', text: 'late.', recommended: false }] }), question('who')], deviations: [deviation(9, 'D-002')] }),
+    ],
+    deviations: [deviation(6, 'D-007')],
+  }
+  const stage = stageOf(data)
+  assert.equal(stage.kind, 'waiting')
+  assert.deepEqual(ids(stage), ['D-002 question:when', 'D-002 question:who', 'D-002 deviation:9', 'D-007 deviation:6', 'D-001 deviation:4', 'D-001 assumption:assumption-1'])
+  assert.deepEqual(stage.items[0].answers.map(({ name }) => name), ['Now', 'Later'])
+  assert.deepEqual([stage.items[3].accept, stage.items[3].topicTitle], [false, null], 'a deviation without a file waits too')
+  assert.deepEqual(waitingIn(data).needs.map(({ type }) => type), ['deviation', 'deviation', 'deviation', 'question', 'question'])
+})
+check('each kind alone decides, in the fixed order', () => {
+  const all = {
+    openQuestions: [question('who')], deviations: [deviation(1, 'D-001')], assumptions: [{ id: 'a', text: 'A.' }],
+    news: news('2026-03-12T00:00:00.000Z'), prototypes: [prototype('p', '2026-03-12T00:00:00.000Z')],
+  }
+  const seen = []
+  for (const [part, nothing] of [['openQuestions', []], ['deviations', []], ['assumptions', []], ['news', null], ['prototypes', []], [null]]) {
+    const { kind, items } = stageOf({ topics: [topic('D-001', all)] })
+    seen.push([kind, items[0]?.type])
+    if (part) all[part] = nothing
+  }
+  assert.deepEqual(seen, [['waiting', 'question'], ['waiting', 'deviation'], ['waiting', 'assumption'], ['news', 'news'], ['prototype', 'prototype'], [null, undefined]])
+})
+check('without topics, without an answer and with one of an older server there is nothing', () => {
+  const nothing = { kind: null, items: [], unread: [], problem: null }
+  for (const data of [null, undefined, {}, { topics: [], deviations: [] }]) assert.deepEqual(stageOf(data), nothing)
+  assert.deepEqual(stageOf({ topics: [{ id: 'D-001', title: 'T', interpreted: true, openQuestions: [], assumptions: [] }] }), nothing)
+  assert.equal(stageOf({ topics: [], deviations: [deviation(6, 'D-007')] }).kind, 'waiting')
+  assert.equal(stageOf({ topics: [], deviations: [], problem: { message: 'design is a file', topics: 0 } }).problem, 'design is a file')
+})
+check('a topic that could not be read is named, and nothing is said about its news', () => {
+  const stage = stageOf({ topics: [topic('D-001', { interpreted: false, title: 'loans', news: news('2026-03-12T00:00:00.000Z') }), topic('D-002', { news: news('2026-03-11T00:00:00.000Z') })] })
+  assert.deepEqual([stage.unread, ids(stage)], [[{ id: 'D-001', title: 'loans' }], ['D-002 news']])
+  // A deviation comes from a task, so it is known all the same.
+  assert.equal(stageOf({ topics: [topic('D-001', { interpreted: false, deviations: [deviation(1, 'D-001')] })] }).kind, 'waiting')
+})
+check('news are the newest first; a new topic has its first image, another one none before the comparison', () => {
+  const images = [{ path: 'a.png', size: 5, replaced: false }, { path: 'b.png', size: 5, replaced: false }]
+  const { items } = stageOf({ topics: [
+    topic('D-001', { images, news: news('2026-03-10T00:00:00.000Z') }),
+    topic('D-002', { images, news: news('2026-03-12T00:00:00.000Z', { isNew: true, from: null }) }),
+    topic('D-003', { news: news('2026-03-11T00:00:00.000Z', { isNew: true, from: null }) }),
+  ] })
+  assert.deepEqual(items.map(({ topic: of, isNew, from, to, image }) => [of, isNew, from, to, image]), [
+    ['D-002', true, null, 3, { topic: 'D-002', title: 'Topic D-002', path: 'a.png', size: 5, replaced: false }], ['D-003', true, null, 3, null], ['D-001', false, 1, 3, null]])
+})
+check('the newest prototype that can be opened, with its preview if that is there', () => {
+  const images = [{ path: 'a.png', size: 5, replaced: false }]
+  const of = (...prototypes) => stageOf({ topics: [topic('D-001', { images, prototypes }), topic('D-002', { prototypes: [prototype('other.html', '2026-03-11T00:00:00.000Z')] })] })
+  const [shown, ...more] = of(prototype('old.html', '2026-03-10T00:00:00.000Z'), prototype('new.html', '2026-03-12T00:00:00.000Z', { preview: 'a.png' }), prototype('broken.html', '2026-03-13T00:00:00.000Z', { problem: 'Too large.' })).items
+  assert.deepEqual([shown.path, shown.title, shown.preview, more], ['new.html', 'Return dialog', { topic: 'D-001', title: 'Return dialog', path: 'a.png', size: 5, replaced: false }, []])
+  assert.equal(of(prototype('new.html', '2026-03-12T00:00:00.000Z', { preview: 'gone.png' })).items[0].preview, null)
+  assert.equal(of(prototype('new.html', null)).items[0].path, 'other.html', 'one whose time is not known is not called the newest')
+  assert.equal(of(prototype('new.html', '2026-03-12T00:00:00.000Z', { title: null })).items[0].title, 'Topic D-001')
+})
+check('"1 of 3" goes on to the next and round; what was answered makes room for the first', () => {
+  const items = [{ id: 'a' }, { id: 'b' }, { id: 'c' }]
+  const at = id => { const { item, place, next } = placeAmong(items, id); return [item.id, place, next] }
+  assert.deepEqual([at(null), at('b'), at('c'), at('gone')], [['a', '1 of 3', 'b'], ['b', '2 of 3', 'c'], ['c', '3 of 3', 'a'], ['a', '1 of 3', 'b']])
+  assert.deepEqual(placeAmong([{ id: 'a' }]), { item: { id: 'a' }, place: '', next: null })
+  assert.deepEqual(placeAmong([]), { item: null, place: '', next: null })
+})
+check('news say which parts changed and nothing else', () => {
+  const entry = (change, title, more = {}) => ({ kind: 'element', change, title, ...more })
+  const said = (changes, more) => newsSaid({ ...news('x'), ...more }, { changes }).text
+  assert.equal(said([entry('changed', 'Behavior', { kind: 'section' }), entry('added', 'List'), entry('removed', 'Who may?'), entry('changed', null, { kind: 'goal' })]), 'Changed: “Behavior”, Goal. Added: “List”. Removed: “Who may?”.')
+  assert.equal(said(['A', 'B', 'C', 'D'].map(title => entry('added', title))), 'Added: “A”, “B”, “C”, “D”.')
+  assert.equal(said(['A', 'B', 'C', 'D', 'E', 'A'].map(title => entry('added', title))), 'Added: “A”, “B”, “C” and 2 more parts.')
+  assert.equal(said([entry('changed', '')], { earlier: true }), 'Changed: “Untitled”. More had changed before your last answer.')
+  assert.deepEqual(newsSaid(news('x')), { label: 'New version', text: '', image: null }, 'nothing before the comparison is there')
+  assert.deepEqual(newsSaid(news('x', { isNew: true, image: null })), { label: 'New topic', text: '', image: null })
+  assert.equal(changeName({ kind: 'topic', title: null }), 'The whole topic')
+})
+check('the image of news is the first one that came with it and that is still there', () => {
+  const images = (before, after) => ({ before: before.map(path => ({ name: path, path })), after: after.map(path => ({ name: path, path })) })
+  const of = topic('D-001', { images: [{ path: 'b.png', size: 5, replaced: false }, { path: 'a.png', size: 5, replaced: false }] })
+  const changes = [{ kind: 'element', change: 'changed', title: 'Text' }, { kind: 'element', change: 'changed', title: 'List', images: images(['a.png'], ['a.png', 'gone.png', 'b.png']) }]
+  assert.deepEqual(newsSaid(news('x'), { changes }, of).image, { topic: 'D-001', title: 'List', path: 'b.png', size: 5, replaced: false })
+  assert.equal(newsSaid(news('x'), { changes: [{ kind: 'element', change: 'removed', title: 'List', images: images(['a.png'], []) }] }, of).image, null)
+})
+check('the list is asked for news only with a time', () => {
+  assert.deepEqual([designListUrl('p'), designListUrl('p', null), designListUrl('p', 'nonsense'), designListUrl('p', '2026-03-12T00:00:00.000Z')],
+    ['/api/projects/p/design', '/api/projects/p/design', '/api/projects/p/design', '/api/projects/p/design?since=2026-03-12T00%3A00%3A00.000Z'])
+})
+
+// --- The last visit ----------------------------------------------------------
+const stored = new Map()
+const listeners = new Set()
+globalThis.localStorage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) }
+globalThis.window = { addEventListener: (type, fn) => listeners.add(fn), removeEventListener: (type, fn) => listeners.delete(fn) }
+const EARLIER = '2026-03-10T10:00:00.000Z'
+const noted = () => stored.get('ov-visit:p')
+
+check('one widget alone: it reads the time, and notes the new one when it goes or the page does', () => {
+  assert.equal(startVisit('p').leave() ?? noted() > EARLIER, true)
+  stored.set('ov-visit:p', EARLIER)
+  const visit = startVisit('p')
+  assert.deepEqual([visit.since, noted(), listeners.size], [EARLIER, EARLIER, 1])
+  listeners.forEach(fn => fn())
+  assert.ok(noted() > EARLIER)
+  stored.set('ov-visit:p', EARLIER)
+  visit.leave()
+  assert.ok(noted() > EARLIER)
+  assert.equal(listeners.size, 0)
+})
+check('two widgets see the same time, however late one comes; it is noted when the last one goes', () => {
+  stored.set('ov-visit:p', EARLIER)
+  const [first, second] = [startVisit('p'), startVisit('p')]
+  first.leave()
+  first.leave() // twice counts once
+  assert.equal(noted(), EARLIER)
+  const third = startVisit('p')
+  assert.deepEqual([second.since, third.since, listeners.size], [EARLIER, EARLIER, 1])
+  second.leave()
+  third.leave()
+  assert.ok(noted() > EARLIER)
+  assert.equal(startVisit('p').since, noted(), 'the next visit starts from there')
+})
+check('projects do not share it, without a visit there is none, and neither is there without a storage', () => {
+  const other = startVisit('q')
+  assert.equal(other.since, null)
+  other.leave()
+  globalThis.localStorage = { getItem() { throw new Error('refused') }, setItem() { throw new Error('refused') } }
+  const refused = startVisit('r')
+  assert.equal(refused.since, null)
+  refused.leave()
+})
+
+console.log(`\n${passed} passed`)
+process.exitCode = 0

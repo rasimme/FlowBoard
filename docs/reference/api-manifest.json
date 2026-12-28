@@ -166,7 +166,7 @@
       "path": "/api/projects/:name/design",
       "auth": "user",
       "group": "design",
-      "description": "List the design topics of a project with goal, version, checksum, open questions, assumptions, open deviations and notices; answers within a time budget.",
+      "description": "List the design topics of a project with goal, version, checksum, open questions, assumptions, open deviations, images, prototypes and notices, with ?since=<time> also what is new since then; answers within a time budget.",
       "doc": "api/design.md"
     },
     {

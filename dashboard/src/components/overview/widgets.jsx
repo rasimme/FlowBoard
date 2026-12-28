@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useLayoutEffect, Fragment } from 'react';
+import { useEffect, useMemo, useState, useRef, useLayoutEffect, Fragment } from 'react';
 import { createPortal } from 'react-dom';
 import { Clock, Plus, Lightbulb, FileText, FilePlus } from 'lucide-react';
 import AgentChip from '../AgentChip.jsx';
@@ -6,6 +6,7 @@ import ScrollArea from '../ScrollArea.jsx';
 import { useAppState } from '../../context/AppStateContext.jsx';
 import { useDashboard } from '../../context/DashboardContext.jsx';
 import { useNavigation } from '../../context/NavigationContext.jsx';
+import { useLastVisit } from '../../hooks/useLastVisit.js';
 import { apiFetch } from '../../utils/apiFetch.js';
 import { extractGoal } from '../../utils/projectGoal.mjs';
 import { normalizeTaskWorkState } from '../../utils/workState.js';
@@ -765,22 +766,10 @@ export function SinceLastVisitWidget({ widget, editing }) {
   const goTab = useGoTab();
   const { state } = useAppState();
   const project = state?.viewedProject;
-  // re-read the previous visit whenever the project changes — the widget
-  // does NOT remount on a project switch, so a once-captured value kept the
-  // first project's baseline. Read this project's stored timestamp, then
-  // bump it on leave (tab switch unmounts → cleanup; full close → beforeunload).
-  const [sinceTs, setSinceTs] = useState(null);
-  useEffect(() => {
-    if (!project) return;
-    const stored = localStorage.getItem(`ov-visit:${project}`);
-    setSinceTs(stored || new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString());
-    const bump = () => localStorage.setItem(`ov-visit:${project}`, new Date().toISOString());
-    window.addEventListener('beforeunload', bump);
-    return () => {
-      window.removeEventListener('beforeunload', bump);
-      bump();
-    };
-  }, [project]);
+  // The widget does NOT remount on a project switch: the visit follows the
+  // project. Without a stored one it shows the last 24 hours.
+  const visit = useLastVisit(project);
+  const sinceTs = useMemo(() => visit && (visit.since || new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()), [visit]);
 
   const items = useActivity(project, sinceTs, widget?.props?.limit || 20);
   return (

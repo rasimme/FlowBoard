@@ -80,6 +80,32 @@ function imagesShownIn(parsed) {
 }
 
 /**
+ * The prototypes of a described topic with the element that shows each (T-557): its `title` and,
+ * as on the page of the topic, its first image as `preview`, a path or null. A decision only
+ * counts if nothing else shows it.
+ */
+function prototypesShownIn({ elements, images, prototypes }) {
+  const known = new Set(images.map(image => image.path));
+  const showing = new Map(prototypes.map(prototype => [prototype.path, null]));
+  for (const element of prototypes.length ? elements : []) {
+    for (const { kind, path: file } of element.references) {
+      if (kind !== 'file' || !showing.has(file)) continue;
+      const before = showing.get(file);
+      if (!before || (before.kind === 'decision' && element.kind !== 'decision')) showing.set(file, element);
+    }
+  }
+  const previews = new Map(); // of many prototypes in one element, looked for once
+  const previewOf = (element) => {
+    if (!previews.has(element)) previews.set(element, element?.references.find(({ kind, path: file }) => kind === 'image' || (kind === 'file' && known.has(file)))?.path ?? null);
+    return previews.get(element);
+  };
+  return prototypes.map((prototype) => {
+    const element = showing.get(prototype.path);
+    return { ...prototype, title: element?.title || null, preview: previewOf(element) };
+  });
+}
+
+/**
  * @param {object} options
  * @param {string} options.projectsDir
  * @param {Function} options.resolveFile the path guard of the file API, used
@@ -454,7 +480,11 @@ function createDesignReader({ projectsDir, resolveFile, versions = null, images 
       for (const { topic } of order) {
         const described = await describe(scanned, topic, shared, { deadline, imageBudget });
         const { id, title, goal, file, revision, version, versionAt, interpreted, openQuestions, assumptions, warnings, images: shown } = described;
-        list.push({ id, title, goal, file, revision, version, versionAt, interpreted, openQuestions, assumptions, warnings, images: shown });
+        const prototypes = prototypesShownIn({ elements: [], ...described });
+        // T-557: since when the topic shows each. Until its checksum is noted, that is the version there is.
+        const since = prototypes.length ? images.shownSince(projectName, id) : null;
+        for (const prototype of prototypes) prototype.since = since.get(prototype.path) ?? versionAt;
+        list.push({ id, title, goal, file, revision, version, versionAt, interpreted, openQuestions, assumptions, warnings, images: shown, prototypes });
         if (shownBy.has(described)) shownBy.set(list.at(-1), shownBy.get(described));
       }
       return list.sort(byNumber);

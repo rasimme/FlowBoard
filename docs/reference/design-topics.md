@@ -118,7 +118,7 @@ Recommended: Members too, once per loan. Most tools are free the week after.
 
 The answers of a question are given as data too (T-557), so that a view can offer them as buttons. This is no other format, and nothing is guessed: they are given only if the text below the question has
 
-- exactly one list, not counting lists inside a quotation or an item: with one of those there are none,
+- exactly one list; one inside a quotation or an item is one too many,
 - with two or three items of the form `Name: what follows`. Links, references, code entries, a `source` line and `Recommended:` in it do not count,
 - each a single paragraph. The name is up to 40 characters before the first colon, without a link, image or HTML, and white space follows the colon,
 - and no name twice.

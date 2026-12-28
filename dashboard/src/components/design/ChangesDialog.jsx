@@ -6,14 +6,13 @@ import ScrollArea from '../ScrollArea.jsx';
 import { REPLACED } from '../DesignImagePreview.jsx';
 import { useDesignData } from '../../hooks/useDesignData.js';
 import { useDesignImage } from '../../hooks/useDesignImage.js';
+import { CHANGE_WORDS as WORDS, changeName } from '../../utils/designStage.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
 import TextChange from './TextChange.jsx';
 import { useNear } from './TopicImage.jsx';
 import '../../../styles/design.css';
 
 const AT_FIRST = 30;
-const WORDS = { changed: 'Changed', added: 'Added', removed: 'Removed' };
-const NAMES = { title: 'Title', goal: 'Goal', outside: 'Text before the first section', topic: 'The whole topic' };
 
 /**
  * One image of a change. FlowBoard has only the file as it is now: one that was
@@ -54,8 +53,8 @@ function ChangedImages({ images, from, to, ...rest }) {
 }
 
 function Change({ entry, from, to, project, topic }) {
-  const { kind, change, title, section, before, after, renamedFrom, movedFrom, images } = entry;
-  const name = NAMES[kind] || title || 'Untitled';
+  const { change, title, section, before, after, renamedFrom, movedFrom, images } = entry;
+  const name = changeName(entry);
   const sameText = change === 'changed' && before === after;
   return (
     <section className="design-change" data-change={change} aria-label={`${WORDS[change]}: ${name}`}>

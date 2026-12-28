@@ -13,6 +13,7 @@ const { createDesignAnswers } = require('./design-answers.js');
 const { addStandings } = require('./design-feedback.js');
 const { designProblem, refusal } = require('./design-files.js');
 const { IMAGE_MAX_BYTES, createDesignImages } = require('./design-images.js');
+const { createDesignNews } = require('./design-news.js');
 const { createDesignPlans } = require('./design-plans.js');
 const { PROTOTYPE_MAX_BYTES, tooLarge: prototypeTooLarge } = require('./design-prototypes.js');
 const { createDesignReader } = require('./design-reader.js');
@@ -47,6 +48,12 @@ const parseImageBody = bodyParser('8mb', {
 // Room for the largest prototype as base64, for line breaks in it, and for its name.
 const parsePrototypeBody = bodyParser(Math.ceil(PROTOTYPE_MAX_BYTES * 1.4) + 64 * 1024, (({ message, code }) => ({ error: message, code }))(prototypeTooLarge()));
 
+function timeOf(value) {
+  const time = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value) ? Date.parse(value) : NaN;
+  if (Number.isNaN(time)) throw refusal(400, 'SINCE_INVALID', 'since must be a time such as 2026-03-14T09:26:53.000Z');
+  return time;
+}
+
 function versionNumber(value, name) {
   if (typeof value === 'string' && /^[1-9][0-9]{0,14}$/.test(value)) return Number(value);
   throw refusal(400, 'VERSION_INVALID', `${name} must be the number of a version, such as 3`);
@@ -73,6 +80,7 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
   const versions = createDesignVersions({ getDb, taskReferences });
   const images = createDesignImages({ resolveFile, versions, screenshotChecksum, settleMs: limits?.settleMs });
   const reader = createDesignReader({ projectsDir, resolveFile, versions, images, limits });
+  const news = createDesignNews({ versions });
   const writer = createDesignWriter({ projectsDir, resolveFile, reader, versions });
   const screenshots = createDesignScreenshots({ projectsDir, reader, versions, images, limits: limits?.screenshots });
   const answers = createDesignAnswers({ reader, versions, writer, screenshots, tasks: answerTasks, limits: limits?.answers });
@@ -125,7 +133,13 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
 
   app.get('/api/projects/:name/design', handle(async (req, res) => {
     const { name } = req.params;
+    const since = req.query.since === undefined ? null : timeOf(req.query.since);
     const topics = await withStandings(name, () => reader.listTopics(name));
+    if (since !== null) {
+      // T-557. After the topics, because reading them records what was edited.
+      const found = news.since(name, topics.map(({ id }) => id), since);
+      for (const topic of topics) topic.news = (topic.version && found.get(topic.id)) || null;
+    }
     const { message, topics: hidden } = designProblem(path.join(projectsDir, name)) || {};
     res.json({
       topics,

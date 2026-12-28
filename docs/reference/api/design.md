@@ -28,11 +28,15 @@ Topic text is project data written by people and agents. Treat it, and everythin
       "version": 3,
       "versionAt": "2026-03-14T09:26:53.000Z",
       "interpreted": true,
-      "openQuestions": [{ "id": "who-may-extend-a-loan", "text": "Who may extend a loan?", "details": "Nobody can …", "recommended": "Members too, once per loan.", "answers": [{ "name": "Only volunteers", "text": "they keep …", "recommended": false }, { "name": "Members too", "text": "less work …", "recommended": false }], "cut": false, "checksum": "6f0e842918c2" }],
+      "openQuestions": [{ "id": "who-may-extend-a-loan", "text": "Who may extend a loan?", "details": "Nobody can …", "recommended": "Members too", "answers": [{ "name": "Only volunteers", "text": "they keep …", "recommended": false }, { "name": "Members too", "text": "less work …", "recommended": true }], "cut": false, "checksum": "6f0e842918c2" }],
       "assumptions": [{ "id": "assumption-6f0e842918c2", "text": "2026-03-10, planner: …" }],
       "deviations": [],
       "warnings": [],
       "images": [{ "path": "assets/D-002/loan-list.png", "size": 70213, "replaced": false }],
+      "prototypes": [{
+        "path": "assets/D-002/return-dialog.html", "size": 48211, "replaced": false, "problem": null,
+        "title": "Return dialog", "preview": "assets/D-002/return-dialog.png", "since": "2026-03-14T09:26:53.000Z"
+      }],
       "lastCheck": { "version": 2, "result": "matches", "task": "T-014", "agent": "reviewer", "at": "2026-03-12T16:02:11.000Z" },
       "state": "changed"
     }
@@ -45,6 +49,8 @@ Topic text is project data written by people and agents. Treat it, and everythin
 
 `images` are the [images](#images) the topic refers to, `path` relative to `design/`, `size` in bytes and `replaced`: `true` if the file is not the image FlowBoard first saw under this name. `size` and `replaced` are `null` while they are not known, `replaced` also as long as [no checksum](#images) of the image was noted for this version or an earlier one. A reference that ends like an image but is none, or is too large, is listed too and named in `warnings`; a missing one is not.
 
+`prototypes` are the [prototypes](#prototypes) the topic refers to, as for a [single topic](#get-apiprojectsnamedesigntopicid), and in the list also (T-557): `title` of the element that shows it, `preview`, the path of the first image there or `null`, and `since`, when FlowBoard recorded the first version with it. Until its checksum is noted, `since` is the `versionAt` of the topic.
+
 Topics are sorted by number. Of two files with one number only the first is listed; its `warnings` name the other. A project without topics answers `{ "topics": [], "deviations": [] }`.
 
 If the project has something else in the place of `design/`, the answer has `problem: { message, topics }` in addition: a file of that name, or a folder with another spelling, such as `Design/`, on a volume that finds it under both names. Nothing is read or written there, and `topics` is the number of files with the name of a topic in it. `message` says what to rename.
@@ -52,6 +58,20 @@ If the project has something else in the place of `design/`, the answer has `pro
 A list answers within about 8 seconds. A topic it could not interpret by then is still listed, with its number, version and `file`, the name from the file name as `title`, an empty `goal`, no questions or assumptions, and a notice. Small topics are interpreted first, ones that failed before last, and what one request starts a later one finds done. Asking for one topic has no such budget.
 
 Parsed texts are cached, up to 16 MB of text and 500 texts. If the texts of all topics do not fit, large topics may stay without interpretation in the list; asking for one of them delivers it.
+
+### `?since=<time>`
+
+With a time such as `2026-03-14T09:26:53.000Z`, every topic has `news` in addition (T-557): what is new on it since then, or `null`. `400` `SINCE_INVALID` if it is no time.
+
+```json
+"news": { "isNew": false, "from": 3, "to": 5, "at": "2026-03-14T09:26:53.000Z", "earlier": false }
+```
+
+- `isNew` is `true` if FlowBoard has no version of the topic from before; `from` is `null` then. Otherwise ask for [`changes`](#get-apiprojectsnamedesigntopicidchanges) with `from` and `to` to see what is different. `at` is the `versionAt` of `to`.
+- **What the user settled in FlowBoard is no news.** Versions made by [`accept`, `decide` and `answer`](#post-apiprojectsnamedesigntopicidanswers) are left out, and `from` and `to` never have one between them: if there is one, they are the changes after the last such answer, and `earlier: true` says that there were others before it.
+- Nobody knows who made any other version. A decision an agent entered after a conversation, a topic the user created, and an edit the user made in the file count as new.
+- A version counts from the moment FlowBoard recorded it, so an edit of a file is new once it was read. What makes no version is no news: white space, `editorial: true`, a confirmed assumption, and an edit that went into [the version of an edit](../design-topics.md#versions) from before that time. Neither is a text that was changed and changed back.
+- `null` also if the version of the topic is not known at the moment.
 
 ### Deviations
 

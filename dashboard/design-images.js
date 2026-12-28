@@ -392,6 +392,18 @@ function createDesignImages({ resolveFile, versions, screenshotChecksum = () => 
       WHERE i.project = ? AND i.topic = ? AND i.path = ? LIMIT 1`, project, topic, wanted).length > 0);
   }
 
+  /** When the first version that had each image or prototype of a topic was recorded, by path (T-557). */
+  function shownSince(project, topic) {
+    try {
+      return withDb(false, db => new Map(rows(db, `SELECT i.path, v.created_at AS at FROM design_images AS i JOIN design_versions AS v
+        ON v.project = i.project AND v.topic = i.topic AND v.version = i.version
+        WHERE i.project = ? AND i.topic = ? ORDER BY i.version DESC`, project, topic).map(row => [row.path, row.at])));
+    } catch (error) {
+      if (error.code !== 'VERSIONS_UNAVAILABLE') throw error;
+      return new Map();
+    }
+  }
+
   /** The stored texts of a topic, newest first. */
   function storedTexts(project, topic) {
     return withDb(true, db => rows(db, 'SELECT revision, content FROM design_versions WHERE project = ? AND topic = ? ORDER BY version DESC', project, topic)
@@ -533,6 +545,7 @@ function createDesignImages({ resolveFile, versions, screenshotChecksum = () => 
     read: (project, topic, projectDir, relative, sha) => deliver(project, topic, projectDir, relative, 'image', sha),
     readPrototype: (project, topic, projectDir, relative) => deliver(project, topic, projectDir, relative, 'prototype'),
     recorded,
+    shownSince,
     storedTexts,
     write: (projectName, projectDir, topicId, body) => store(projectName, projectDir, topicId, body?.filename, acceptImage(body?.contentBase64)),
     writePrototype: (projectName, projectDir, topicId, body) => store(projectName, projectDir, topicId, body?.filename, acceptPrototype(decodeBase64(body?.contentBase64))),
