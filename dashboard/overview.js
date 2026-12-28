@@ -90,7 +90,7 @@ const WIDGET_TYPES = {
   'design-stage': {
     label: 'Design',
     description: 'Needs you: the one thing of the design that matters most now — a question, a deviation, an assumption, else what is new or the latest prototype.',
-    defaultSize: { w: 8, h: 4 },
+    defaultSize: { w: 8, h: 3 },
     minSize: { w: 4, h: 3 },
     props: {},
   },
@@ -278,19 +278,18 @@ const PRESETS = {
 const DEFAULT_PRESET = 'default';
 
 // T-557 (D-004): the default layout of a project with design topics. The widgets of the
-// preset around the stage, whose place and width the design says. It is one row higher than
-// there: with three, a comparison was only a strip where the window is not wide.
+// preset around the stage, whose place and size the design says.
 const DEFAULT_WITH_STAGE = {
-  'w-timeline': { x: 8, y: 0, w: 4, h: 4 },
-  'w-stall': { x: 0, y: 4, w: 6, h: 3 },
-  'w-milestones': { x: 6, y: 4, w: 3, h: 2 },
-  'w-drop': { x: 9, y: 4, w: 3, h: 2 },
-  'w-quick': { x: 6, y: 6, w: 3, h: 3 },
-  'w-context': { x: 9, y: 6, w: 3, h: 3 },
-  'w-agents': { x: 0, y: 7, w: 6, h: 2 },
-  'w-notes': { x: 0, y: 9, w: 6, h: 2 },
-  'w-links': { x: 6, y: 9, w: 6, h: 2 },
-  'w-stats': { x: 0, y: 11, w: 12, h: 2 },
+  'w-timeline': { x: 8, y: 0, w: 4, h: 3 },
+  'w-stall': { x: 0, y: 3, w: 6, h: 3 },
+  'w-milestones': { x: 6, y: 3, w: 3, h: 2 },
+  'w-drop': { x: 9, y: 3, w: 3, h: 2 },
+  'w-quick': { x: 6, y: 5, w: 3, h: 3 },
+  'w-context': { x: 9, y: 5, w: 3, h: 3 },
+  'w-agents': { x: 0, y: 6, w: 6, h: 2 },
+  'w-notes': { x: 0, y: 8, w: 6, h: 2 },
+  'w-links': { x: 6, y: 8, w: 6, h: 2 },
+  'w-stats': { x: 0, y: 10, w: 12, h: 2 },
 };
 const MAX_WIDGETS = 40;
 const MAX_PROPS_BYTES = 2048;
@@ -628,7 +627,7 @@ function readOverview(projectsDir, projectName) {
 function withStage(overview, hasTopics) {
   if (!hasTopics || overview.source !== 'default' || overview.invalid) return overview;
   const widgets = overview.widgets.map(widget => ({ ...widget, grid: { ...DEFAULT_WITH_STAGE[widget.id] } }));
-  return { ...overview, widgets: [{ id: 'w-design', type: 'design-stage', grid: { x: 0, y: 0, w: 8, h: 4 } }, ...widgets] };
+  return { ...overview, widgets: [{ id: 'w-design', type: 'design-stage', grid: { x: 0, y: 0, w: 8, h: 3 } }, ...widgets] };
 }
 
 function writeOverview(projectsDir, projectName, config) {
