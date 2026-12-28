@@ -786,15 +786,15 @@ async function fitting(d, at, s, h) {
     await step(`${at} and narrower: a ${name} question with an image has its title and all buttons in sight`, async () => {
       s.write(s.name, asked(question));
       const seen = [];
-      await everySize(async ({ seen: all, image }, { smallest }) => {
-        if (!smallest) seen.push(all);
+      await everySize(async ({ seen: all, read, image }, { smallest }) => {
+        if (!smallest) seen.push(all && read);
         // Where there is no room for the image, a link leads to it.
         if (image) return;
         await d.click(`${STAGE} .ds-without`, 'Show image');
         await page.waitForSelector(`${DIALOG} .design-image-large img`, WAIT);
       });
       assert.equal(h.posts, 0);
-      if (name === 'short') assert.ok(seen.every(Boolean), 'all that follows is in sight in the usual place');
+      if (name === 'short') assert.ok(seen.every(Boolean), 'all of it is in sight in the usual place, and takes one tap');
     });
   }
   await step(`${at} and narrower: one tap saves exactly if all of the question is in sight, however long it is`, async () => {
