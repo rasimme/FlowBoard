@@ -132,7 +132,7 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     assert.equal((await read(child)).description, 'What to do.');
     await d.click(`${PANEL} button`, 'Save');
     await page.waitForFunction(selector => !document.querySelector(selector), WAIT, FIELD);
-    await page.waitForFunction(() => sessionStorage.getItem('flowboard:drafts') === null, WAIT); // it has its answer
+    await page.waitForFunction(() => !Object.keys(sessionStorage).some(key => key.startsWith('flowboard:task-text:')), WAIT); // it has its answer
     assert.match((await read(child)).description, /Mine\./);
     await api('PUT', `/projects/${project}/tasks/${child}`, { description: 'What to do.' });
   });
@@ -159,7 +159,7 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     if (title) await d.panel(title);
   };
   const noField = () => page.waitForFunction((...targets) => targets.every(target => !document.querySelector(target)), WAIT, FIELD, TITLE);
-  const kept = () => page.evaluate(() => sessionStorage.getItem('flowboard:drafts'));
+  const kept = () => page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith('flowboard:task-text:')).join() || null);
   const reset = async () => {
     d.answer = null;
     await page.evaluate(() => { try { sessionStorage.clear(); } catch { /* not there yet */ } });
@@ -202,7 +202,7 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     await d.toast('Task title updated');
     await d.click(`${PANEL} button`, 'Save');
     await noField();
-    await page.waitForFunction(() => sessionStorage.getItem('flowboard:drafts') === null, WAIT);
+    await page.waitForFunction(() => !Object.keys(sessionStorage).some(key => key.startsWith('flowboard:task-text:')), WAIT);
     const saved = await read(parent);
     assert.deepEqual([saved.title, saved.description], ['Slate shed', MINE]);
     await nothingLeft(parent);
@@ -270,7 +270,7 @@ async function walk(browser, view, { base, prefix, api, errors }) {
       await isValue(selector, mine);
       if (field === 'title') { await page.focus(TITLE); await page.keyboard.press('Enter'); } else await d.click(`${PANEL} button`, 'Save');
       await noField();
-      await page.waitForFunction(() => sessionStorage.getItem('flowboard:drafts') === null, WAIT);
+      await page.waitForFunction(() => !Object.keys(sessionStorage).some(key => key.startsWith('flowboard:task-text:')), WAIT);
       assert.equal((await read(child))[field], mine);
     }
   });
@@ -299,7 +299,7 @@ async function walk(browser, view, { base, prefix, api, errors }) {
         await d.click(`${PANEL} button`, 'Save');
       }
       await noField();
-      await page.waitForFunction(() => sessionStorage.getItem('flowboard:drafts') === null, WAIT);
+      await page.waitForFunction(() => !Object.keys(sessionStorage).some(key => key.startsWith('flowboard:task-text:')), WAIT);
       assert.equal((await read(child)).description, more + MINE);
       assert.equal(await page.$(`${PANEL} [role="alert"]`), null);
     }
@@ -342,7 +342,7 @@ async function walk(browser, view, { base, prefix, api, errors }) {
         await page.keyboard.press('Enter');
         await d.click(`${PANEL} button`, 'Overwrite with my text');
         await noField();
-        await page.waitForFunction(() => sessionStorage.getItem('flowboard:drafts') === null, WAIT);
+        await page.waitForFunction(() => !Object.keys(sessionStorage).some(key => key.startsWith('flowboard:task-text:')), WAIT);
         const own = await read(child);
         assert.deepEqual([own.title, own.description], ['Slate roof', MINE]);
       }

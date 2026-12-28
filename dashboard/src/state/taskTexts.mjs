@@ -1,17 +1,17 @@
 /**
  * A title or description somebody changed in the panel of a task and has not saved (T-562).
- * It is a draft like the comment, see drafts.mjs, and stays with its task until it is saved
- * or given up: `{ text, base }` with `base`, the text it was made from. An unchanged text is
- * none.
+ * It stays with its task until it is saved or given up, see keptTexts.mjs: `{ text, base }`
+ * with `base`, the text it was made from. An unchanged text is none.
  */
-import { draftOf, draftsOf, keepDraft } from './drafts.mjs';
+import { keptTexts } from './keptTexts.mjs';
 
-const FIELDS = ['title', 'description'];
+const texts = keptTexts('flowboard:task-text:', kept => typeof kept?.text === 'string' && typeof kept.base === 'string');
+const idOf = (field, project, id) => `${field} ${project}/${id}`;
 
-export const taskText = (field, project, id) => draftOf(`task-${field}`, `${project}/${id}`);
+export const taskText = (field, project, id) => texts.get(idOf(field, project, id));
 
 export function keepTaskText(field, project, id, edit) {
-  keepDraft(`task-${field}`, `${project}/${id}`, edit && edit.text !== edit.base ? { text: edit.text, base: edit.base } : null);
+  texts.keep(idOf(field, project, id), edit && edit.text !== edit.base ? { text: edit.text, base: edit.base } : null);
 }
 
 /**
@@ -19,8 +19,3 @@ export function keepTaskText(field, project, id, edit) {
  * counted only until then, it is made from the other one.
  */
 export const madeFrom = (edit, before, now) => (edit?.base === before ? { ...edit, base: now } : edit);
-
-// The drafts end with the tab, and nobody knows whether it is closed or loaded anew.
-globalThis.window?.addEventListener?.('beforeunload', (event) => {
-  if (FIELDS.some(field => draftsOf(`task-${field}`).length)) event.preventDefault();
-});

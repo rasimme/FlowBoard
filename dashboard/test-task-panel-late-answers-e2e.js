@@ -187,7 +187,7 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     await answer();
     await saved(id, 'title', 'Hut');
     await d.panel('Hut');
-    await page.waitForFunction(() => sessionStorage.getItem('flowboard:drafts') === null, WAIT);
+    await page.waitForFunction(() => !Object.keys(sessionStorage).some(key => key.startsWith('flowboard:task-text:')), WAIT);
     await same(id);
   });
   await step(`${view}: a second change that is refused leaves the first one, whole`, async () => {
