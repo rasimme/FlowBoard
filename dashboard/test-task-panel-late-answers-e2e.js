@@ -165,7 +165,7 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     assert.deepEqual(wrong, []);
   });
   await step(`${view}: the same field twice: the later value stays`, async () => {
-    for (const [field, one, two, value] of [['priority', 'high', 'low', 'low'], ['status', 'In Progress', 'Backlog', 'backlog'], ['title', 'Barn', 'Hut', 'Hut']]) {
+    for (const [field, one, two, value] of [['priority', 'high', 'low', 'low'], ['status', 'In Progress', 'Backlog', 'backlog']]) {
       const id = await start();
       const held = d.holdChange(project, id);
       await change[field](one);
@@ -175,6 +175,20 @@ async function walk(browser, view, { base, prefix, api, errors }) {
       await answer();
       await same(id);
     }
+  });
+  await step(`${view}: the title twice: the second one is sent after the first one was answered, and stays`, async () => {
+    const id = await start();
+    const held = d.holdChange(project, id);
+    await change.title('Barn');
+    const answer = await done(await held);
+    await change.title('Hut');
+    await d.frames();
+    assert.equal((await read(id)).title, 'Barn');
+    await answer();
+    await saved(id, 'title', 'Hut');
+    await d.panel('Hut');
+    await page.waitForFunction(() => sessionStorage.getItem('flowboard:drafts') === null, WAIT);
+    await same(id);
   });
   await step(`${view}: a second change that is refused leaves the first one, whole`, async () => {
     const id = await start();
@@ -186,6 +200,21 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     d.reply(await held, 500, { error: 'Something broke' });
     await d.toast('Priority change failed');
     await answer();
+    await same(id);
+  });
+  await step(`${view}: a card moved on the board, then the description in the panel: the answer about the move takes nothing back`, async () => {
+    const id = await start();
+    await d.closePanel();
+    const held = d.holdChange(project, id);
+    await page.focus(`.column [data-task-id="${id}"]`);
+    for (const key of ['Space', 'ArrowRight', 'Space']) await page.keyboard.press(key);
+    const answer = await done(await held);
+    await page.evaluate(wanted => window.openTaskDetail(wanted), id);
+    await d.panel('Shed');
+    await change.description('New text.');
+    await saved(id, 'description', 'New text.');
+    await answer();
+    await d.toast('In Progress');
     await same(id);
   });
   await step(`${view}: a look for changes from before the change takes nothing back`, async () => {
