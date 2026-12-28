@@ -152,8 +152,8 @@ function helpers(d, s) {
     posts: 0,
     count: (request) => { if (isAnswer(request, d.pathOf(request))) h.posts += 1; },
     is: kind => page.waitForFunction((selector, wanted) => document.querySelector(`${selector} .ds`)?.dataset.stage === wanted, WAIT, STAGE, kind),
-    /** It takes a tap now. */
-    steady: () => page.waitForSelector(`${STAGE} .ds[data-steady] .ds-card[data-ready]`, WAIT),
+    /** It takes a tap now. Not before the topics were read: on a busy computer the first list comes without them. */
+    steady: () => page.waitForSelector(`${STAGE} .ds[data-steady]:not([data-stage="loading"], [data-stage="quiet"]) .ds-card[data-ready]`, WAIT),
     /** Shows what follows from the other answers, or folds it again. */
     unfold: async (open = true) => {
       await h.steady();
