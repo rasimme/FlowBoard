@@ -26,6 +26,7 @@ import { getState } from '../state/appStore.mjs';
 import { draftOf, keepDraft, onOtherDrafts } from '../state/drafts.mjs';
 import { staysOpen } from '../state/pageHistory.mjs';
 import { applyTaskResponse, patchTask, rollbackOptimisticFields, snapshotTask } from '../state/taskState.mjs';
+import { startWrite, withoutOlder } from '../state/taskWrites.mjs';
 import { apiJson as apiFetch } from '../utils/apiFetch.js';
 import { fetchTasksForProject } from '../utils/dashboardApi.js';
 import { isAuthHalted, subscribeAuthState } from '../state/authState.mjs';
@@ -37,6 +38,9 @@ import {
 import { waitsFor } from '../utils/waitsFor.mjs';
 import { getOverlayRoot, getPortalRoot } from '../utils/portalRoot.js';
 import { shellQuery } from '../utils/shell.js';
+
+// What the server changes together with the status.
+const OF_STATUS = ['completed', 'enteredStatusAt', 'agent', 'claimedAt', 'leaseUntil'];
 
 const TaskDesign = lazy(() => import('./design/TaskDesign.jsx'));
 
@@ -353,9 +357,10 @@ export default function DetailPanel() {
 
     async function load() {
       try {
-        const tasks = await fetchTasksForProject(project, controller.signal);
-        const found = tasks.find((t) => t.id === taskId);
+        const startedAt = Date.now();
+        const read = await fetchTasksForProject(project, controller.signal);
         if (cancelled) return;
+        const found = withoutOlder(read, project, startedAt, getTasks()).find((t) => t.id === taskId);
         if (!found) throw new Error('Task not found');
         // The topic is at the top; the latest activity must not scroll it away.
         if (found.design) stickToBottomRef.current = false;
@@ -388,6 +393,7 @@ export default function DetailPanel() {
       if (!prev) return prev; // initial load owns the first set
       // Cheap change check on the fields the panel renders.
       const same = prev.status === live.status && prev.priority === live.priority
+        && prev.description === live.description && JSON.stringify(prev.tags || []) === JSON.stringify(live.tags || [])
         && prev.blocked === live.blocked && prev.workState === live.workState
         && JSON.stringify(prev.workStateDetails || null) === JSON.stringify(live.workStateDetails || null)
         && JSON.stringify(prev.stuckIndicator || null) === JSON.stringify(live.stuckIndicator || null)
@@ -551,17 +557,6 @@ export default function DetailPanel() {
     return nextTask;
   }
 
-  function mergeTaskResponse(res, baseTask = taskRef.current) {
-    if (!baseTask && !res?.task) return null;
-    const merged = res?.task ? { ...(baseTask || {}), ...res.task } : baseTask;
-    if (showsSameTask()) {
-      setTask(merged);
-      taskRef.current = merged;
-    }
-    boardOf(project).change(tasks => applyTaskResponse(tasks, res));
-    return merged;
-  }
-
   // T-554: some fields of the task, here and on the board. What changed otherwise since
   // the click stays, also when they are taken back.
   function changeTask(change) {
@@ -572,6 +567,8 @@ export default function DetailPanel() {
     }
     boardOf(project).change(change);
   }
+  // T-562: what counts of an answer, see taskWrites.mjs, on top of what is shown by now.
+  const takeAnswer = answer => changeTask(tasks => applyTaskResponse(tasks, answer));
   const withPatch = (t, patch) => tasks => patchTask(tasks, t.id, patch);
   const withoutPatch = (t, patch) => tasks => rollbackOptimisticFields(tasks, snapshotTask([t], t.id), patch);
 
@@ -587,18 +584,32 @@ export default function DetailPanel() {
     return tasks;
   }
 
-  async function syncActionResult(result, fallbackTask = taskRef.current) {
+  /** Changes these fields of the task on the server, and takes the answer over. */
+  async function write(id, fields, path, options) {
+    const sent = startWrite(project, id, fields);
+    try {
+      const res = await apiFetch(path, options);
+      if (!res || res.error) throw new Error(res?.error || 'No answer');
+      takeAnswer(sent.answered(res));
+      return res;
+    } catch (err) {
+      sent.failed();
+      throw err;
+    }
+  }
+  const put = (id, body, more = []) => write(id, [...Object.keys(body), ...more], `/projects/${project}/tasks/${id}`, { method: 'PUT', body });
+
+  async function syncActionResult(result) {
     if (!result?.ok) {
       const error = new Error(result?.error || 'Unknown error');
       if (result?.canonicalTask) error.canonicalTask = result.canonicalTask;
       throw error;
     }
     if (result.task) {
-      const merged = { ...(fallbackTask || {}), ...result.task };
-      return syncPanelTask(merged.workState ? normalizeTaskWorkState(merged) : merged);
-    }
-    await refreshSharedTasks();
-    return taskRef.current;
+      const { task: { id, workState } } = result;
+      takeAnswer(result.answer);
+      if (workState) changeTask(tasks => tasks.map(entry => (entry.id === id ? normalizeTaskWorkState(entry) : entry)));
+    } else await refreshSharedTasks();
   }
 
   // --- Action Handlers (optimistic updates) ---
@@ -608,7 +619,7 @@ export default function DetailPanel() {
     if (!t) return;
     const agent = currentAgent();
     try {
-      await syncActionResult(await taskActions.claimTask(t.id), t);
+      await syncActionResult(await taskActions.claimTask(t.id));
       addSyntheticItem('status', `Task claimed by ${agent}`);
       showToast('Task claimed', 'success');
     } catch (err) {
@@ -623,7 +634,7 @@ export default function DetailPanel() {
     const t = taskRef.current;
     if (!t) return;
     try {
-      await syncActionResult(await taskActions.releaseTask(t.id), t);
+      await syncActionResult(await taskActions.releaseTask(t.id));
       addSyntheticItem('status', 'Task released');
       showToast('Task released', 'success');
     } catch (err) {
@@ -642,7 +653,7 @@ export default function DetailPanel() {
     const agent = currentAgent();
     const oldAgent = t.agent;
     try {
-      await syncActionResult(await taskActions.claimTask(t.id), t);
+      await syncActionResult(await taskActions.claimTask(t.id));
       addSyntheticItem('status', `Stolen by ${agent} (previous claim by ${oldAgent || 'unknown'})`);
       showToast('Task stolen', 'success');
     } catch (err) {
@@ -657,7 +668,7 @@ export default function DetailPanel() {
     if (!t) return { ok: false, error: 'The task is not loaded.' };
     const result = await taskActions.updateDesign(t.id, design);
     if (result.ok) {
-      await syncActionResult(result, t);
+      await syncActionResult(result);
       // Its subtasks may show the topic of this task.
       if (t.subtaskIds?.length) refreshSharedTasks();
     }
@@ -686,7 +697,7 @@ export default function DetailPanel() {
     if (!t || t.status === newStatus) return;
     const oldStatus = t.status;
     try {
-      await syncActionResult(await taskActions.updateStatus(t.id, newStatus), t);
+      await syncActionResult(await taskActions.updateStatus(t.id, newStatus));
       addSyntheticItem('status', `Status: ${oldStatus} -> ${newStatus}`);
     } catch (err) {
       showToast('Status change failed: ' + (err.message || 'Unknown'), 'error');
@@ -697,7 +708,7 @@ export default function DetailPanel() {
     const t = taskRef.current;
     if (!t || t.priority === newPriority) return;
     try {
-      await syncActionResult(await taskActions.updatePriority(t.id, newPriority), t);
+      await syncActionResult(await taskActions.updatePriority(t.id, newPriority));
     } catch (err) {
       showToast('Priority change failed: ' + (err.message || 'Unknown'), 'error');
     }
@@ -708,7 +719,7 @@ export default function DetailPanel() {
     if (!t) return false;
     try {
       const result = await taskActions.updateWorkState(t.id, nextWorkState, nextDetails);
-      await syncActionResult(result, taskRef.current || t);
+      await syncActionResult(result);
       loadActivity();
       showToast(`Work state: ${nextWorkState}`, 'success');
       return result;
@@ -737,7 +748,7 @@ export default function DetailPanel() {
     setBusyStuckAction(action);
     try {
       const result = await taskActions.runTransientIndicatorAction(t.id, request);
-      await syncActionResult(result, taskRef.current || t);
+      await syncActionResult(result);
       loadActivity();
       return result;
     } catch (err) {
@@ -785,7 +796,7 @@ export default function DetailPanel() {
     if (!t) return;
     closeRoutePopover();
     try {
-      await syncActionResult(await taskActions.routeTask(t.id, targetAgent), t);
+      await syncActionResult(await taskActions.routeTask(t.id, targetAgent));
       // The HZL event store emits a task_updated event with the new
       // routedAgent value; loadActivity picks it up on the next poll
       // so no local synthetic is needed. Trigger a refresh now for
@@ -802,12 +813,8 @@ export default function DetailPanel() {
     if (!t || t.exceptionReview?.status !== 'pending' || reviewingException) return;
     setReviewingException(true);
     try {
-      const result = await apiFetch(`/projects/${project}/tasks/${t.id}/exception-review`, {
-        method: 'POST',
-      });
-      if (result?.error) throw new Error(result.error);
-      if (!result?.task) throw new Error('Review response did not include a task');
-      syncPanelTask(result.task);
+      const result = await write(t.id, ['exceptionReview'], `/projects/${project}/tasks/${t.id}/exception-review`, { method: 'POST' });
+      if (!result.task) throw new Error('Review response did not include a task');
       showToast(`Exception review recorded for ${t.id}`, 'success');
     } catch (err) {
       showToast('Exception review failed: ' + (err.message || 'Unknown'), 'error');
@@ -825,12 +832,8 @@ export default function DetailPanel() {
     if (!t || t.structureReview?.status !== 'pending' || reviewingStructure) return;
     setReviewingStructure(true);
     try {
-      const result = await apiFetch(`/projects/${project}/tasks/${t.id}/structure-review`, {
-        method: 'POST',
-      });
-      if (result?.error) throw new Error(result.error);
-      if (!result?.task) throw new Error('Review response did not include a task');
-      syncPanelTask(result.task);
+      const result = await write(t.id, ['structureReview'], `/projects/${project}/tasks/${t.id}/structure-review`, { method: 'POST' });
+      if (!result.task) throw new Error('Review response did not include a task');
       showToast(`Structure review recorded for ${t.id}`, 'success');
     } catch (err) {
       showToast('Structure review failed: ' + (err.message || 'Unknown'), 'error');
@@ -882,23 +885,14 @@ export default function DetailPanel() {
       if (t.status !== 'done') {
         // T-186: archive-from-review must approve first (review -> done is
         // sensitive). Other non-done sources still chain via PUT.
-        const doneRes = (t.status === 'review')
-          ? await apiFetch(`/projects/${project}/tasks/${t.id}/approve`, {
-              method: 'POST',
-              body: { actor: window.appState?.agentId || 'human' },
-            })
-          : await apiFetch(`/projects/${project}/tasks/${t.id}`, {
-              method: 'PUT',
-              body: { status: 'done' },
-            });
-        if (doneRes?.error) throw new Error(doneRes.error);
+        if (t.status === 'review') {
+          await write(t.id, ['status', ...OF_STATUS], `/projects/${project}/tasks/${t.id}/approve`, {
+            method: 'POST',
+            body: { actor: window.appState?.agentId || 'human' },
+          });
+        } else await put(t.id, { status: 'done' }, OF_STATUS);
       }
-      const res = await apiFetch(`/projects/${project}/tasks/${t.id}`, {
-        method: 'PUT',
-        body: { status: 'archived' },
-      });
-      if (res?.error) throw new Error(res.error);
-      mergeTaskResponse(res, t);
+      await put(t.id, { status: 'archived' }, OF_STATUS);
       showToast(`${t.id} archived`, 'success');
       closeAfterAnswer();
     } catch (err) {
@@ -913,12 +907,7 @@ export default function DetailPanel() {
     const t = taskRef.current;
     if (!t) return;
     try {
-      const res = await apiFetch(`/projects/${project}/tasks/${t.id}`, {
-        method: 'PUT',
-        body: { status: 'done' },
-      });
-      if (res?.error) throw new Error(res.error);
-      mergeTaskResponse(res, t);
+      await put(t.id, { status: 'done' }, OF_STATUS);
       showToast(`${t.id} restored`, 'success');
       closeAfterAnswer();
     } catch (err) {
@@ -931,12 +920,7 @@ export default function DetailPanel() {
     const t = taskRef.current;
     if (!t) return;
     try {
-      const res = await apiFetch(`/projects/${project}/tasks/${t.id}`, {
-        method: 'PUT',
-        body: { trashedAt: new Date().toISOString() },
-      });
-      if (res?.error) throw new Error(res.error);
-      mergeTaskResponse(res, t);
+      await put(t.id, { trashedAt: new Date().toISOString() });
       showToast(`${t.id} moved to Trash`, 'success');
       closeAfterAnswer();
     } catch (err) {
@@ -979,12 +963,7 @@ export default function DetailPanel() {
     setIsEditingTitle(false);
 
     try {
-      const res = await apiFetch(`/projects/${project}/tasks/${task.id}`, {
-        method: 'PUT',
-        body: { title: newTitle },
-      });
-      if (res?.error) throw new Error(res.error);
-      mergeTaskResponse(res);
+      await put(task.id, patch);
       showToast('Task title updated', 'success');
       try { window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('light'); } catch {}
     } catch (err) {
@@ -1050,12 +1029,7 @@ export default function DetailPanel() {
     changeTask(withPatch(t, patch));
     setIsEditingDescription(false);
     try {
-      const res = await apiFetch(`/projects/${project}/tasks/${t.id}`, {
-        method: 'PUT',
-        body: { description: next },
-      });
-      if (res?.error) throw new Error(res.error);
-      mergeTaskResponse(res, taskRef.current);
+      await put(t.id, patch);
     } catch (err) {
       changeTask(withoutPatch(t, patch));
       if (isStillOpen()) setIsEditingDescription(true); // with the text that was not saved (T-553)
@@ -1075,12 +1049,7 @@ export default function DetailPanel() {
     const patch = { tags: nextTags };
     changeTask(withPatch(t, patch));
     try {
-      const res = await apiFetch(`/projects/${project}/tasks/${t.id}`, {
-        method: 'PUT',
-        body: { tags: nextTags },
-      });
-      if (res?.error) throw new Error(res.error);
-      mergeTaskResponse(res, taskRef.current);
+      await put(t.id, patch);
     } catch (err) {
       changeTask(withoutPatch(t, patch));
       showToast('Saving tags failed: ' + (err.message || 'Unknown'), 'error');

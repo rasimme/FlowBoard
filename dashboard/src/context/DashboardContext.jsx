@@ -21,7 +21,7 @@ import {
   markAuthHalted,
   subscribeAuthState,
 } from '../state/authState.mjs';
-import { getLastMutationAt } from '../state/taskMutations.mjs';
+import { withoutOlder } from '../state/taskWrites.mjs';
 import { closeListWhenWider, shellQuery, toggleProjectList } from '../utils/shell.js';
 import { getLiveUpdates } from '../utils/liveUpdates.js';
 import { leaveScroll, restoreScroll } from '../hooks/useScrollMemory.js';
@@ -284,8 +284,8 @@ export function DashboardProvider({ children }) {
   // so it overwrote the just-applied canonical task with the older one.
   //
   // The reconciliation below is read-side only: for each polled task, if a
-  // CONFIRMED mutation (taskMutations.mjs's getLastMutationAt, written only
-  // from a validated server response — never a client guess) landed after
+  // CONFIRMED mutation (withoutOlder in taskWrites.mjs, which knows of answers
+  // of the server only — never a client guess) landed after
   // this poll's request started, keep the task already in the local store
   // instead of the poll's now-stale copy. Every other task in the response —
   // the overwhelming majority on any real board — is unaffected and still
@@ -293,28 +293,16 @@ export function DashboardProvider({ children }) {
   // path: it never invents or predicts a value, it only prefers a
   // already-confirmed newer one the store already has over a response that
   // predates it.
-  const reconcilePolledTasks = useCallback((tasks, requestStartedAt) => {
-    if (!Array.isArray(tasks) || typeof requestStartedAt !== 'number') return tasks;
-    let changed = false;
-    const next = tasks.map((polledTask) => {
-      const id = polledTask?.id;
-      if (!id || getLastMutationAt(id) <= requestStartedAt) return polledTask;
-      const local = bridge.getTasks().find((t) => t?.id === id);
-      if (!local || local === polledTask) return polledTask;
-      changed = true;
-      return local;
-    });
-    return changed ? next : tasks;
-  }, []);
-
+  //
   // T-450-4: returns { changed, interacting } so the poll scheduler can adapt
   // pollIntervalRef. This is purely an additional return value — every
   // existing reconciliation/dispatch decision below (including the T-454-7
-  // reconcilePolledTasks call and the isUserInteracting() dispatch guard) is
+  // withoutOlder call and the isUserInteracting() dispatch guard) is
   // unchanged.
   const commitPollSnapshot = useCallback((snapshot, requestStartedAt) => {
     const { projects, agents, activeProject, viewedProject } = snapshot;
-    const tasks = reconcilePolledTasks(snapshot.tasks, requestStartedAt);
+    const tasks = withoutOlder(snapshot.tasks, viewedProject, requestStartedAt,
+      viewedProject === window.appState?.viewedProject ? bridge.getTasks() : []);
     const projectsJson = JSON.stringify(projects);
     const agentsJson = JSON.stringify(agents);
     const tasksJson = JSON.stringify(tasks);
@@ -348,7 +336,7 @@ export function DashboardProvider({ children }) {
       return { changed: true, interacting };
     }
     return { changed: false, interacting };
-  }, [dispatch, markConnectionSuccess, reconcilePolledTasks]);
+  }, [dispatch, markConnectionSuccess]);
 
   // T-450-4: the server (T-450-3) answered this poll's If-None-Match with a
   // bodyless 304 — the digest of the complete snapshot is byte-identical to
@@ -399,7 +387,7 @@ export function DashboardProvider({ children }) {
         // T-454-7: captured before the network call — the moment this
         // specific poll started reading task state — so commitPollSnapshot
         // can tell whether a mutation's confirmed success landed while this
-        // request was in flight (see reconcilePolledTasks above).
+        // request was in flight (see commitPollSnapshot above).
         const requestStartedAt = Date.now();
         try {
           const snapshot = await fetchDashboardSnapshot(controller.signal, {
@@ -538,16 +526,18 @@ export function DashboardProvider({ children }) {
     if (currentProject !== project) return null;
 
     try {
+      const startedAt = Date.now();
       const result = await fetchCoordinatedTasks(project, 'Board refresh', options);
       const latestProject = window.appState?.viewedProject || window.appState?.activeProject;
       if (result === null
         || result.generation !== taskRequestRef.current.generation
         || latestProject !== project
         || projectSwitchRef.current) return null;
-      bridge.replaceTasks(result.tasks);
-      prevTasksRef.current = JSON.stringify(result.tasks);
+      const tasks = withoutOlder(result.tasks, project, startedAt, bridge.getTasks());
+      bridge.replaceTasks(tasks);
+      prevTasksRef.current = JSON.stringify(tasks);
       markConnectionSuccess(window.appState?.projects || [], 'tasks');
-      return result.tasks;
+      return tasks;
     } catch (error) {
       if (error?.kind !== 'aborted' && error?.name !== 'AbortError') {
         markConnectionFailure(error, 'Board refresh error', 'tasks');

@@ -6,6 +6,7 @@
 
 import * as bridge from './appStateBridge.mjs'
 import * as state from './taskState.mjs'
+import { startWrite } from './taskWrites.mjs'
 import { apiJson } from '../utils/apiFetch.js'
 import { validateTaskMutationResponse, validateTaskPayload } from '../utils/dashboardApi.js'
 import {
@@ -23,34 +24,12 @@ function currentAgent() {
   return bridge.getAppState()?.agentId || 'human'
 }
 
-// T-454-7: per-task timestamp of the last CONFIRMED canonical publish this
-// tab has applied via mutate(). DashboardContext.jsx's 5s background poll
-// reads this to reconcile a stale in-flight response: if a poll's request
-// started before a mutation's success landed here, its `tasks` entry for
-// that task predates the mutation and must not overwrite it. This is purely
-// a read-side reconciliation signal — it is written only from a server
-// response mutate() has already validated as successful, never from a
-// client guess, so it does not turn any mutation (work-state included)
-// optimistic. See DashboardContext.jsx's commitPollSnapshot for the reader.
-//
-// Deliberately not pruned. An entry stops mattering once one poll cycle has
-// passed (~5s), but the map is keyed by task id, so it is bounded by the
-// number of distinct tasks mutated in a single browser session — a few
-// hundred small entries at worst. A stale entry cannot decide anything
-// wrongly either: the reader compares it against that poll's own start time,
-// so an old timestamp never wins. Pruning would add a code path to maintain
-// for no measurable gain.
-const lastMutationAt = new Map()
-
-export function getLastMutationAt(taskId) {
-  return lastMutationAt.get(taskId) || 0
-}
-
 async function apiRequest(url, method, body) {
   return apiJson(url, { method, body })
 }
 
-async function mutate(project, taskId, optimisticPatch, mutationFn, { requireCanonicalTask = false } = {}) {
+// `changes`: the fields this changes, if it is more than what is shown before the answer.
+async function mutate(project, taskId, optimisticPatch, mutationFn, { requireCanonicalTask = false, changes = [] } = {}) {
   if (!project) return { ok: false, error: 'No active project' }
 
   // T-543-11: the board can show another project when the answer comes.
@@ -63,6 +42,7 @@ async function mutate(project, taskId, optimisticPatch, mutationFn, { requireCan
     board.change(shown => state.patchTask(shown, taskId, optimisticPatch))
   }
 
+  const write = startWrite(project, taskId, [...Object.keys(optimisticPatch || {}), ...changes])
   try {
     const result = await mutationFn()
     if (!result || result.ok !== true) {
@@ -79,16 +59,13 @@ async function mutate(project, taskId, optimisticPatch, mutationFn, { requireCan
 
     // What was saved in another way than it was sent.
     const notices = Array.isArray(result.warnings) ? { warnings: result.warnings } : {}
-    // Merge server response
-    if (!board.change(shown => state.applyTaskResponse(shown, result))) return { ok: true, task: result.task, ...notices }
-    // T-454-7: record confirmation time for the poll-staleness reconciliation
-    // in DashboardContext.jsx's commitPollSnapshot. Keyed on `taskId` (not
-    // `result.task?.id`) so it still marks freshness for endpoints like
-    // release that intentionally return only `{ok}`.
-    lastMutationAt.set(taskId, Date.now())
+    // T-562: what counts of it, if there were other changes since.
+    const answer = write.answered(result)
+    board.change(shown => state.applyTaskResponse(shown, answer))
 
-    return { ok: true, task: result.task, ...notices }
+    return { ok: true, task: answer.task, answer, ...notices }
   } catch (err) {
+    write.failed()
     // Field-aware rollback: a poll or another agent may have published a
     // newer value while this request was in flight.  Restoring the complete
     // snapshot would erase that external state.
@@ -120,7 +97,8 @@ export async function claimTask(project, taskId) {
       `/api/projects/${encodeURIComponent(project)}/tasks/${encodeURIComponent(taskId)}/claim`,
       'POST',
       { agent, lease: 60 }
-    )
+    ),
+    { changes: ['leaseUntil', 'enteredStatusAt'] }
   )
 }
 
@@ -154,6 +132,8 @@ export async function routeTask(project, taskId, agentId) {
   )
 }
 
+const OF_STATUS = ['completed', 'enteredStatusAt']
+
 export async function updateTaskStatus(project, taskId, status, priority) {
   const optimistic = { status }
   if (priority !== undefined) optimistic.priority = priority
@@ -183,7 +163,7 @@ export async function updateTaskStatus(project, taskId, status, priority) {
         )
       }
       return approveRes
-    })
+    }, { changes: OF_STATUS })
   }
 
   return mutate(project, taskId, optimistic, () => {
@@ -194,7 +174,7 @@ export async function updateTaskStatus(project, taskId, status, priority) {
       'PUT',
       body
     )
-  })
+  }, { changes: OF_STATUS })
 }
 
 export async function updateTaskPriority(project, taskId, priority) {
@@ -219,9 +199,11 @@ export async function updateTaskDesign(project, taskId, design) {
       'PUT',
       { design }
     ),
-    { requireCanonicalTask: true },
+    { requireCanonicalTask: true, changes: ['design'] },
   )
 }
+
+const OF_WORK_STATE = ['workState', 'workStateDetails', 'blocked', 'stuckIndicator']
 
 /**
  * Update the canonical work state. The legacy `blocked` field is intentionally
@@ -265,7 +247,7 @@ export async function updateTaskWorkStatePayload(project, taskId, body) {
       'PUT',
       canonicalBody,
     ),
-    { requireCanonicalTask: true },
+    { requireCanonicalTask: true, changes: OF_WORK_STATE },
   )
 }
 
@@ -292,7 +274,7 @@ export async function runTransientIndicatorAction(project, taskId, descriptor) {
     taskId,
     null,
     () => apiRequest(canonicalDescriptor.path, canonicalDescriptor.method, canonicalDescriptor.body),
-    { requireCanonicalTask: true },
+    { requireCanonicalTask: true, changes: OF_WORK_STATE },
   )
 }
 
