@@ -117,6 +117,27 @@ export const inPlain = text => text.replace(/(\*\*|__|\*|`)(\S|\S.*?\S)\1/g, '$2
 /** What a tap on one of the answers of a question enters. */
 export const answerText = ({ name, text }) => `${name}: ${text}`;
 
+const A_LINE = 24; // pixels: less than that shows nothing that could be read
+
+/**
+ * Has somebody been able to read what follows from the buttons? `measured` is the list as it is
+ * on screen, `{ high, full, read }`: how high its place is, how high all of it, and whether it
+ * was scrolled to its end. Without a measure nobody has.
+ */
+export const thenSeen = measured => Boolean(measured) && measured.high >= Math.min(A_LINE, measured.full) && measured.full > 0
+  && (measured.read || measured.full <= measured.high + 1);
+
+/**
+ * What the button for an answer does: `{ label, direct, fill }`. `direct`: a tap saves it. That
+ * needs what follows from it to be seen; else the tap leads to the dialog, where `fill` says that
+ * the answer is put in the field. What is `written` there already is never replaced.
+ */
+export function tapOf({ name }, measured, written = '') {
+  const seen = thenSeen(measured);
+  const fill = !written.trim();
+  return { label: seen ? name : `${name}…`, direct: seen && fill, fill };
+}
+
 /**
  * What was saved about a point, in a sentence. `request` is the one that settled it, as
  * designAnswers.mjs sent it; `again` says that it was sent before, and then only the topic
@@ -135,20 +156,23 @@ export function savedSaid({ topic, topicTitle }, request) {
 /**
  * What the button that takes what was built does on the stage: `{ label, direct, then }`.
  * `direct`: it saves with the images `chosen`, as the same button in the dialog would. That
- * needs the only screenshot whole, on screen and uncovered, and nothing to be said about it; else the
- * button leads to the dialog. `choice`, `chosen` and `opened` are as in imagesOf of
- * designAnswers.mjs. `whole` is whether all of the screenshot can be seen, null as long as that
- * is not known; `covered` whether the design still lies on a part of it; `hints` whether anything is wrong with it. `then` is said before it is pressed.
+ * needs the only screenshot whole, on screen and uncovered, nothing to be said about it, and
+ * what follows to be seen; else the button leads to the dialog. `choice`, `chosen` and `opened`
+ * are as in imagesOf of designAnswers.mjs. `whole` is whether all of the screenshot can be seen,
+ * null as long as that is not known; `covered` whether too much of it still lies under the
+ * design; `hints` whether anything is wrong with it; `measured` is that of thenSeen. `then` is
+ * said before it is pressed. It is the same whether it was seen or not, so that it stays seen.
  */
-export function acceptOf(point, choice, { chosen, opened = openedImages(point) }, { whole = true, covered = false, hints = false } = {}) {
+export function acceptOf(point, choice, { chosen, opened = openedImages(point) }, { whole = true, covered = false, hints = false, measured = null } = {}) {
   const { button, taken, kept } = imagesSaid(point, choice, opened);
   const count = point.deviation.screenshots?.length || 0;
   const wrong = chosen.some(({ state }) => !['ready', 'loading'].includes(state));
   const look = count > 1 || wrong || hints || covered || whole === false;
+  const seen = thenSeen(measured);
   const images = wrong ? 'The screenshot cannot take the place of its image as it is.' : taken || kept || (count > 0 && 'The design keeps its images.');
   return {
-    label: look ? `${button}…` : button,
-    direct: !look && (!count || whole === true) && !imagesProblem(chosen).length,
+    label: look || !seen ? `${button}…` : button,
+    direct: !look && seen && (!count || whole === true) && !imagesProblem(chosen).length,
     then: ['what was built becomes a decision of the topic.', images, look && `You look at the ${count > 1 ? 'screenshots' : 'screenshot'} first.`].filter(Boolean).join(' '),
   };
 }

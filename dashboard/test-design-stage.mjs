@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { chosenImages, openedImages, waitingIn } from './src/utils/designPoints.mjs'
-import { acceptOf, answerText, changeName, designListUrl, inPlain, newsSaid, placeAmong, savedSaid, stageOf, statementOf } from './src/utils/designStage.mjs'
+import { acceptOf, answerText, changeName, designListUrl, inPlain, newsSaid, placeAmong, savedSaid, stageOf, statementOf, tapOf, thenSeen } from './src/utils/designStage.mjs'
 import { startVisit } from './src/utils/lastVisit.mjs'
 
 process.exitCode = 1 // until the end is reached
@@ -58,15 +58,17 @@ check('each kind alone decides, in the fixed order', () => {
 })
 check('what was built is taken with one tap only if its one screenshot was seen whole and nothing is wrong with it', () => {
   const shot = (n, more) => ({ path: `built-${n}.png`, of: `list-${n}.png`, title: `List ${n}`, places: [`List ${n}`], usable: true, ...more })
-  const accept = (screenshots, { state = 'ready', choice = {}, ...seen } = {}) => {
+  const accept = (screenshots, { state = 'ready', choice = {}, measured = { high: 60, full: 60, read: false }, ...seen } = {}) => {
     const [point] = waitingIn({ topics: [topic('D-001', { deviations: [{ ...deviation(1, 'D-001'), screenshots }] })] }).needs
     const opened = openedImages(point)
-    return acceptOf(point, choice, { opened, chosen: chosenImages(point, choice, opened).map(image => ({ ...image, state })) }, seen)
+    return acceptOf(point, choice, { opened, chosen: chosenImages(point, choice, opened).map(image => ({ ...image, state })) }, { measured, ...seen })
   }
   const taken = 'what was built becomes a decision of the topic. “List 1” gets the screenshot as its new image. Earlier versions keep the old one.'
   assert.deepEqual(accept([shot(1)]), { label: 'Update design', direct: true, then: taken })
   assert.deepEqual(accept([shot(1)], { state: 'loading', whole: null }), { label: 'Update design', direct: false, then: taken }, 'the words do not change once it is there')
   assert.equal(accept([shot(1)], { whole: null }).direct, false)
+  for (const measured of [null, { high: 40, full: 60, read: false }]) assert.deepEqual(accept([shot(1)], { measured }), { label: 'Update design…', direct: false, then: taken }, 'what follows was not seen')
+  assert.equal(accept([shot(1)], { measured: { high: 40, full: 60, read: true } }).direct, true)
   for (const [shots, seen] of [[[shot(1)], { whole: false }], [[shot(1)], { hints: true }], [[shot(1)], { covered: true }], [[shot(1), shot(2)], {}]]) {
     const { label, direct, then } = accept(shots, seen)
     assert.deepEqual([label, direct, /You look at the screenshots? first\.$/.test(then)], ['Update design…', false, true])
@@ -79,6 +81,16 @@ check('what was built is taken with one tap only if its one screenshot was seen 
   assert.deepEqual(accept([shot(1)], { choice: { 'list-1.png': null } }), { label: 'Update design without screenshot', direct: true, then: 'what was built becomes a decision of the topic. “List 1” keeps its image.' })
   assert.match(accept([shot(1, { of: null, places: null, usable: false })], { hints: true }).then, /The design keeps its images\. You look/)
   assert.deepEqual(accept([]), { label: 'Update design', direct: true, then: 'what was built becomes a decision of the topic.' })
+})
+check('one tap saves an answer only once all that follows was seen, and never replaces what is written', () => {
+  const measures = [[null, false], [{ high: 0, full: 0, read: false }, false], [{ high: 40, full: 60, read: false }, false], [{ high: 40, full: 60, read: true }, true],
+    [{ high: 60, full: 60, read: false }, true], [{ high: 59, full: 60, read: false }, true], [{ high: 6, full: 60, read: true }, false], [{ high: 20, full: 20, read: false }, true]]
+  for (const [measured, seen] of measures) {
+    assert.equal(thenSeen(measured), seen, JSON.stringify(measured))
+    assert.deepEqual(tapOf({ name: 'Yes' }, measured), { label: seen ? 'Yes' : 'Yes…', direct: seen, fill: true })
+    assert.deepEqual(tapOf({ name: 'Yes' }, measured, ' \n'), tapOf({ name: 'Yes' }, measured))
+    assert.deepEqual(tapOf({ name: 'Yes' }, measured, 'Mine.'), { label: seen ? 'Yes' : 'Yes…', direct: false, fill: false })
+  }
 })
 check('without topics, without an answer and with one of an older server there is nothing', () => {
   const nothing = { kind: null, items: [], unread: [], problem: null }
