@@ -679,6 +679,8 @@ async function talking(d, view, seeded, h, host) {
       await page.waitForFunction(() => window.appState.openTask?.unsaved, WAIT);
       await d.click(`${PANEL} button`, how);
       await page.waitForFunction(() => !window.appState.openTask?.unsaved, WAIT);
+      // Until the answer is there the text is kept, and the browser would ask.
+      await page.waitForFunction(() => !Object.keys(sessionStorage).some(key => key.startsWith('flowboard:task-text:')), WAIT);
       await page.reload({ waitUntil: 'domcontentloaded' });
       await d.title('Loans');
     }

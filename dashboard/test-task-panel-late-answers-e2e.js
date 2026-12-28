@@ -250,7 +250,10 @@ async function walk(browser, view, { base, prefix, api, errors }) {
       const { id, first, old } = await twice(field);
       const held = d.holdChange(project, id);
       d.reply(first, 500, { error: 'Something broke' });
-      d.reply(await held, 500, { error: 'Something broke' });
+      // Without the second one the test must not wait for ever.
+      const second = await Promise.race([held, new Promise(resolve => setTimeout(resolve, WAIT.timeout, null))]);
+      assert.ok(second, 'the second one is sent');
+      d.reply(second, 500, { error: 'Something broke' });
       await d.toast('Something broke');
       await inField(field, 'Second.');
       assert.equal((await board(id))[field], old);
