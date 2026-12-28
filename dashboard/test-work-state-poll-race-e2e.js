@@ -232,6 +232,10 @@ async function main() {
     await page.waitForFunction(() => {
       const el = document.querySelector('[data-work-state-trigger="true"]');
       const rect = el?.getBoundingClientRect();
+      // Its box can be inside the window before the panel stands still, and a click then misses it.
+      for (let node = el; node; node = node.parentElement) {
+        if (node.getAnimations().some(({ playState }) => playState !== 'finished')) return false;
+      }
       return !!rect && rect.width > 0 && rect.right <= window.innerWidth + 1;
     }, { timeout: 3000 });
     await page.click('[data-work-state-trigger="true"]');
