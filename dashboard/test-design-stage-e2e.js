@@ -1427,9 +1427,9 @@ async function comparing(d, at, phone, s, h) {
     assert.ok(Math.abs(images[0][3] / images[0][4] - 1.5) < 0.02, 'not distorted');
     assert.deepEqual(await page.$$eval(`${PAPER} .ds-tag`, nodes => nodes.map(node => node.textContent)), ['Design', 'Built']);
     const paper = await h.box(PAPER);
-    // What is painted there: the colors of the two files.
+    // What is painted there, beside all that lies on it: the colors of the two files.
     const painted = async (x) => {
-      const shot = await page.screenshot({ encoding: 'base64', clip: { x: Math.round(paper.left + paper.width * x), y: Math.round(paper.top + 12), width: 2, height: 2 } });
+      const shot = await page.screenshot({ encoding: 'base64', clip: { x: Math.round(paper.left + paper.width * x), y: Math.round(paper.top + paper.height * 0.3), width: 2, height: 2 } });
       return page.evaluate(async (data) => {
         const image = new Image();
         image.src = `data:image/png;base64,${data}`;
