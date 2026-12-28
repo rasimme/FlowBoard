@@ -31,10 +31,10 @@ const { spawn } = require('child_process');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
+const { reservePort } = require('./test-support/server-harness.js');
 const { BROWSER, closeBrowser, needBrowser, stopProcessTree, waitForServer } = require('./test-support/browser-harness.js');
 
 const ROOT = __dirname;
-const DASHBOARD_PORT = 18831;
 const PROJECT = 'canvas-links';
 const LINK_URL = 'https://example.com/';
 const GUARD_MS = 280; // must match LINK_OPEN_DELAY in CanvasView.jsx
@@ -335,13 +335,14 @@ async function run() {
   fs.mkdirSync(path.join(workspace, 'projects'), { recursive: true });
   fs.mkdirSync(projectsDir, { recursive: true });
 
-  const base = `http://127.0.0.1:${DASHBOARD_PORT}`;
+  const port = await reservePort();
+  const base = `http://127.0.0.1:${port}`;
 
   const child = spawn(process.execPath, ['server.js'], {
     cwd: ROOT,
     env: {
       ...process.env,
-      FLOWBOARD_PORT: String(DASHBOARD_PORT),
+      FLOWBOARD_PORT: String(port),
       FLOWBOARD_HOST: '127.0.0.1',
       OPENCLAW_WORKSPACE: workspace,
       FLOWBOARD_PROJECTS_DIR: projectsDir,

@@ -96,26 +96,28 @@ async function withViteDashboard(run) {
     path.join(ROOT, 'node_modules/vite/bin/vite.js'),
     '--host', '127.0.0.1',
     '--port', String(vitePort),
+    '--strictPort', // or it takes the next one if this one is gone, and nobody finds it there
   ], {
     cwd: ROOT,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
+  const processLogs = [];
+  for (const [label, child] of [['dashboard', dashboard], ['vite', vite]]) {
+    child.stdout.on('data', (chunk) => processLogs.push(`[${label}] ${chunk}`));
+    child.stderr.on('data', (chunk) => processLogs.push(`[${label}] ${chunk}`));
+  }
+
   let browser = null;
   try {
     const apiBase = `http://127.0.0.1:${apiPort}`;
     const viteBase = `http://127.0.0.1:${vitePort}`;
     await waitForHttp(`${apiBase}/api/health`, dashboard);
-    await waitForHttp(viteBase, vite);
+    await waitForHttp(viteBase, vite).catch((error) => { throw new Error(`${error.message}\n${processLogs.join('')}`); });
     browser = await puppeteer.launch({ executablePath: BROWSER, headless: 'new', args: ['--no-sandbox'] });
     const page = await browser.newPage();
     await page.setViewport({ width: 1400, height: 900 });
-    const processLogs = [];
-    for (const [label, child] of [['dashboard', dashboard], ['vite', vite]]) {
-      child.stdout.on('data', (chunk) => processLogs.push(`[${label}] ${chunk}`));
-      child.stderr.on('data', (chunk) => processLogs.push(`[${label}] ${chunk}`));
-    }
     const browserLogs = [];
     page.on('console', (message) => browserLogs.push(`[browser:${message.type()}] ${message.text()}`));
     page.on('pageerror', (error) => browserLogs.push(`[pageerror] ${error.stack || error.message}`));

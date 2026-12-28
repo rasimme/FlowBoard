@@ -14,7 +14,6 @@ const fs = require('fs');
 const { BROWSER, closeBrowser, needBrowser, stopProcessTree, waitForServer } = require('./test-support/browser-harness.js');
 
 const ROOT = __dirname;
-const PORT = 18831;
 const PROJECT = 'canvas-scroll-to-note';
 
 let pass = 0, fail = 0;
@@ -40,10 +39,11 @@ async function run() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-s2n-'));
   fs.mkdirSync(path.join(tmp, 'workspace/projects'), { recursive: true });
   fs.mkdirSync(path.join(tmp, 'projects'), { recursive: true });
-  const base = `http://127.0.0.1:${PORT}`;
+  const port = await require('./test-support/server-harness.js').reservePort();
+  const base = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, ['server.js'], {
     cwd: ROOT,
-    env: { ...process.env, FLOWBOARD_PORT: String(PORT), FLOWBOARD_HOST: '127.0.0.1', OPENCLAW_WORKSPACE: path.join(tmp, 'workspace'), FLOWBOARD_PROJECTS_DIR: path.join(tmp, 'projects'), HZL_DB_PATH: path.join(tmp, 'fb.db'), NODE_ENV: 'test', TELEGRAM_BOT_TOKEN: '', TELEGRAM_BOT_TOKENS: '' },
+    env: { ...process.env, FLOWBOARD_PORT: String(port), FLOWBOARD_HOST: '127.0.0.1', OPENCLAW_WORKSPACE: path.join(tmp, 'workspace'), FLOWBOARD_PROJECTS_DIR: path.join(tmp, 'projects'), HZL_DB_PATH: path.join(tmp, 'fb.db'), NODE_ENV: 'test', TELEGRAM_BOT_TOKEN: '', TELEGRAM_BOT_TOKENS: '' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let browser = null;
