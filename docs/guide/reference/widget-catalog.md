@@ -17,7 +17,7 @@ Every widget you can place on a [project overview](../how-to/customize-overview.
 The widget shows one thing at a time, always in this order: questions, deviations, assumptions, news, the newest prototype. If several wait, **1 of 3** at the top right leads to the next one.
 
 - **Question:** above the buttons stands what follows from each answer. Select one, or **Other…** for your own words. The answer is saved as "Name: what follows" and becomes a decision of the topic. Without [answers to choose from](../../reference/design-topics.md#answers-to-choose-from) there is **Answer**.
-- **Assumption:** **Confirm**, or **Decide differently**. Once you have begun a decision of your own, only **Go on with your decision** is there.
+- **Assumption:** **Confirm**, or **Decide differently**. As long as a part of a long one is not in sight, the first button is **Read on** and leads there. Once you have begun a decision of your own, only **Go on with your decision** is there.
 - **Deviation:** the design and the screenshot of the result lie on top of each other. Drag the handle, or use the arrow keys, Home and End. The button in the corner shows both images large. Above the buttons stands what they do:
   - **Update design** saves with one tap if you have seen the only screenshot whole: drag the handle to the left once, until the design covers no more than a tenth of it. Before that, with several screenshots, with one that is cut off, missing or replaced, and while one is loading, it opens the dialog known from **Design** instead.
   - **Keep design, reopen task** (**Keep design** if the task is at work again) asks for your reason in that dialog.

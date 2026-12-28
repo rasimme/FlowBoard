@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { chosenImages, openedImages, waitingIn } from './src/utils/designPoints.mjs'
-import { acceptOf, answerText, changeName, designListUrl, inPlain, newsSaid, placeAmong, savedSaid, stageOf, statementOf, tapOf, thenSeen } from './src/utils/designStage.mjs'
+import { acceptOf, answerText, changeName, designListUrl, inPlain, newsSaid, placeAmong, savedSaid, stageOf, statementOf, tapOf, textSeen, thenSeen } from './src/utils/designStage.mjs'
 import { startVisit } from './src/utils/lastVisit.mjs'
 
 process.exitCode = 1 // until the end is reached
@@ -90,6 +90,11 @@ check('one tap saves an answer only once all that follows was seen, and never re
     assert.deepEqual(tapOf({ name: 'Yes' }, measured), { label: seen ? 'Yes' : 'Yes…', direct: seen, fill: true })
     assert.deepEqual(tapOf({ name: 'Yes' }, measured, ' \n'), tapOf({ name: 'Yes' }, measured))
     assert.deepEqual(tapOf({ name: 'Yes' }, measured, 'Mine.'), { label: seen ? 'Yes' : 'Yes…', direct: false, fill: false })
+  }
+})
+check('an assumption is only confirmed once all of its text was in sight', () => {
+  for (const [measured, seen] of [[null, false], [{ high: 0, full: 0, read: false }, false], [{ high: 90, full: 90, read: false }, true], [{ high: 90, full: 140, read: false }, false], [{ high: 90, full: 140, read: true }, true], [{ high: 19, full: 60, read: true }, true], [{ high: 8, full: 60, read: true }, false]]) {
+    assert.equal(textSeen(measured), seen, JSON.stringify(measured))
   }
 })
 check('without topics, without an answer and with one of an older server there is nothing', () => {

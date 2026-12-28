@@ -15,7 +15,7 @@ import { useDesignImage } from '../../hooks/useDesignImage.js';
 import { useLastVisit } from '../../hooks/useLastVisit.js';
 import { answerId, answerOf, closeAnswer, isOutdated, openAnswer, sendAnswer, showAnswer, typeAnswer } from '../../utils/designAnswers.mjs';
 import { limitOf, reportedBy } from '../../utils/designPoints.mjs';
-import { acceptOf, answerText, designListUrl, inPlain, newsSaid, placeAmong, savedSaid, stageOf, statementOf, tapOf } from '../../utils/designStage.mjs';
+import { acceptOf, answerText, designListUrl, inPlain, newsSaid, placeAmong, savedSaid, stageOf, statementOf, tapOf, textSeen } from '../../utils/designStage.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
 import '../../../styles/design.css';
 import '../../../styles/design-stage.css';
@@ -141,7 +141,7 @@ function useRoom(id) {
  * `compare`; `seenBy` is the useNear of whoever loads that. Where there is no room for it, a link
  * leads there: `without`, `{ words, onClick }`. `then` says what the `actions` do, and stays in
  * sight with them; `thenAt` is its useScrolls. `fewer` are the actions where there is no room for all.
- * They are only there while nobody edits the layout.
+ * They are only there while nobody edits the layout. `actions` can be a function of the useScrolls of the text.
  */
 function Card({ project, id = '', tone = 'quiet', kind, of = null, pager = null, title, titleRef, onTitle = null, image = null, onImage = null, imageLabel = '', without = { words: 'Show image', onClick: onImage }, note = null, compare = null, seenBy = null, notices = [], then = null, thenAt = [], trouble = null, actions = null, fewer = null, editing, children }) {
   const own = useNear();
@@ -188,7 +188,7 @@ function Card({ project, id = '', tone = 'quiet', kind, of = null, pager = null,
         {then && !editing && <ul {...scrolling(thenAt, 'ds-then')} aria-label="What follows">{then}</ul>}
         {then && !editing && <Below measured={thenAt[1]} of=".ds-then" />}
         {trouble}
-        {actions && !editing && <div className="ds-actions">{(step > 1 && fewer) || actions}</div>}
+        {actions && !editing && <div className="ds-actions">{(step > 1 && fewer) || (typeof actions === 'function' ? actions(text[1]) : actions)}</div>}
       </div>
     </div>
   );
@@ -200,6 +200,27 @@ const Markdown = ({ children }) => <Text length={children.length}><MarkdownPrevi
 
 /** What follows from an answer, to be read before it is chosen. */
 const Then = ({ id, name, recommended = false, children }) => <li id={id} className={recommended ? 'is-recommended' : undefined}><strong>{name}</strong>{recommended && ' (recommended)'}: {children}</li>;
+
+/**
+ * Confirms an assumption. As long as a part of it, or of what follows, was not in sight, the button
+ * leads there instead. A second tap of that is not meant for what the button says then.
+ */
+function Confirm({ measured, saving, onConfirm, ...rest }) {
+  const readAt = useRef(-STEADY_MS);
+  const seen = textSeen(measured);
+  const press = (event) => {
+    if (seen) {
+      if (performance.now() - readAt.current >= STEADY_MS) onConfirm();
+      return;
+    }
+    readAt.current = performance.now();
+    const text = event.currentTarget.closest('.ds-main').querySelector('.ds-text');
+    text.scrollBy({ top: Math.max(text.clientHeight / 2, text.clientHeight - 24) });
+  };
+  let label = seen ? 'Confirm' : 'Read on';
+  if (saving) label = 'Saving…';
+  return <Main {...rest} onClick={press}>{label}</Main>;
+}
 
 /**
  * One thing that waits. `onSent` hears what is on its way, to say later what was saved.
@@ -296,9 +317,9 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
         <p>{by || ASSUMED} {ASSUMED_THEN}</p>
       </>
     );
-    actions = elsewhere ? goOn : (
+    actions = elsewhere ? goOn : measured => (
       <>
-        <Main {...waits} onClick={press(() => sendAnswer(project, point, 'confirm'))}>{sending === 'confirm' ? 'Saving…' : 'Confirm'}</Main>
+        <Confirm key={id} {...waits} measured={measured} saving={sending === 'confirm'} onConfirm={press(() => sendAnswer(project, point, 'confirm'))} />
         <Other {...waits} onClick={press(onOpen)}>Decide differently</Other>
       </>
     );

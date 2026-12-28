@@ -457,6 +457,37 @@ async function answering(d, at, phone, s, h) {
     await d.has(`${STAGE} .ds-saved`, 'Old ones are.');
     assert.match(s.read(), /### Instead of “Tools are never sold”\n\n[^\n]+Old ones are\./);
   });
+  await step(`${at}: a long assumption is not confirmed before all of it was in sight`, async () => {
+    const words = `${'When somebody leaves the club the loans of that member are looked at one by one, and whoever is on duty calls. '.repeat(6)}Then all data of the member is deleted.`;
+    if (!phone) await s.ok('PUT', `/projects/${s.name}/overview`, LOW);
+    await h.open(`${HEAD}\n## Assumptions\n\n- 2026-03-10, planner: ${words}\n`);
+    await h.is('assumption');
+    await h.steady();
+    const label = () => page.$eval(BUTTON, node => node.textContent);
+    if (phone) {
+      // Nothing scrolls in the card: the page does.
+      assert.deepEqual(await page.$$eval(`${STAGE} .ds-text, ${STAGE} .ds-statement`, nodes => nodes.filter(node => node.scrollHeight > node.clientHeight + 1).length), 0);
+      assert.equal(await label(), 'Confirm');
+    } else {
+      let taps = 0;
+      for (; taps < 40 && await label() === 'Read on'; taps++) {
+        // The second tap comes at once, as of a finger that is too fast.
+        await page.evaluate((selector) => {
+          const node = document.querySelector(selector);
+          node.click();
+          return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => { if (node.textContent === 'Confirm') node.click(); done(); })));
+        }, BUTTON);
+        await d.frames();
+      }
+      assert.ok(taps > 0, 'there was more to read');
+      assert.deepEqual([await label(), h.posts, s.read()], ['Confirm', 0, s.text]);
+      assert.ok(await page.$eval(`${STAGE} .ds-text`, node => node.scrollTop + node.clientHeight >= node.scrollHeight - 1), 'the end is in sight');
+    }
+    await page.waitForFunction((selector) => { if (document.querySelector('.ds')?.dataset.stage === 'assumption') document.querySelector(selector)?.click(); return document.querySelector('.ds')?.dataset.stage === 'saved'; }, { ...WAIT, polling: 100 }, BUTTON);
+    assert.equal(h.posts, 1);
+    assert.match(s.read(), /Then all data of the member is deleted/);
+    if (!phone) fs.rmSync(s.file(s.name, 'overview.json'));
+  });
   await step(`${at}: the pager leads through all that waits, and keeps the focus`, async () => {
     await h.open(LOANS);
     await h.title('Should the list look like this?');

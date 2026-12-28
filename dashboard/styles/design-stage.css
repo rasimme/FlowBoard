@@ -125,7 +125,7 @@ button.ds-pager:hover { background: var(--bg-hover); }
   .ds-text { flex: none; min-height: 0; overflow: visible; }
   .ds-main > .ds-then { flex: none; min-height: 0; padding-top: 2px; overflow: visible; }
   .ds-then { gap: 4px; font-size: 13.5px; }
-  .ds-text .ds-about, .ds-text .ds-statement { max-height: 260px; overflow-y: auto; }
+  .ds-text .ds-about { max-height: 260px; overflow-y: auto; }
   .ds-text, .ds-kind, .ds-pager { font-size: 14px; }
   .ds-actions { gap: 6px; }
   /* 44 pixels for a finger, without room of their own. */

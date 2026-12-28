@@ -124,8 +124,11 @@ const A_LINE = 24; // pixels: less than that shows nothing that could be read
  * on screen, `{ high, full, read }`: how high its place is, how high all of it, and whether it
  * was scrolled to its end. Without a measure nobody has.
  */
-export const thenSeen = measured => Boolean(measured) && measured.high >= Math.min(A_LINE, measured.full) && measured.full > 0
+const seenIn = (measured, line) => Boolean(measured) && measured.high >= Math.min(line, measured.full) && measured.full > 0
   && (measured.read || measured.full <= measured.high + 1);
+export const thenSeen = measured => seenIn(measured, A_LINE);
+/** The same for the text of the card, which has no room above its first line. */
+export const textSeen = measured => seenIn(measured, 18);
 
 /**
  * What the button for an answer does: `{ label, direct, fill }`. `direct`: a tap saves it. That
