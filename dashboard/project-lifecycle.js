@@ -449,8 +449,9 @@ function deleteProject(name, { hzlService, fbMeta, projectsDir }) {
   }
 
   // 1. Tombstone in flowboard metadata — must succeed
+  let deletedAt;
   try {
-    fbMeta.deleteProjectMeta(name);
+    deletedAt = fbMeta.deleteProjectMeta(name);
   } catch (e) {
     throw Object.assign(
       new Error(`Metadata tombstone failed: ${e.message}`),
@@ -462,7 +463,7 @@ function deleteProject(name, { hzlService, fbMeta, projectsDir }) {
   let archivedTaskCount = 0;
 
   // 2. Archive the tasks
-  try { archivedTaskCount = hzlService.archiveProjectTasks(name); }
+  try { archivedTaskCount = hzlService.archiveProjectTasks(name, deletedAt); }
   catch (e) { warnings.push(`archive tasks: ${e.message}`); }
 
   // 3. Move project dir into .trash (reversible by hand)

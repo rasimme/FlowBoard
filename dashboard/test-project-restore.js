@@ -199,6 +199,37 @@ async function stoppedInBetween() {
   });
 }
 
+/** Up to a restart a deleted project takes changes to its tasks, so a note can stay behind. */
+async function noteFromBefore() {
+  const kept = path.join(root, 'note');
+  let id;
+  await withIsolatedDashboard(async (server) => {
+    const { ok, remove } = client(server);
+    await ok('POST', '/projects', { name: 'alpha' });
+    id = (await ok('POST', `${P}/tasks`, { title: 'Put away', description: 'x', status: 'open' })).task.id;
+    await ok('POST', `${P}/tasks`, { title: 'Stays', description: 'x', status: 'open' });
+    await remove();
+    fs.cpSync(server.tempRoot, kept, { recursive: true });
+  });
+  await withIsolatedDashboard(async (server) => {
+    const { ok, remove, restore, state } = client(server);
+    await check('a note from an earlier deletion does not reopen what the user archived since', async () => {
+      const db = new Database(server.cacheDbPath, { readonly: true });
+      const noted = () => db.prepare("SELECT count(*) AS n FROM tasks_current WHERE json_extract(metadata, '$.flowboard.deletedWithProject') IS NOT NULL").all()[0].n;
+      await server.api('PUT', `${P}/tasks/${id}`, { status: 'open' });
+      await restore();
+      assert.equal(noted(), 1, 'a note stayed behind, or this checks nothing');
+      db.close();
+      await ok('PUT', `${P}/tasks/${id}`, { status: 'archived' });
+      const before = await state();
+      assert.deepEqual(Object.values(before).map(({ status }) => status), ['archived', 'open']);
+      await remove();
+      assert.equal((await restore()).restoredTaskCount, 1);
+      assert.deepEqual(await state(), before);
+    });
+  }, { prepare: ({ tempRoot }) => { fs.cpSync(kept, tempRoot, { recursive: true }); } });
+}
+
 /** What deleting a project did up to 5.4.3: one task after the other, then the tombstone. */
 function legacyDelete({ dbPath, projectsDir, tempRoot }, name, { alone = null, pauseBefore = null } = {}) {
   const script = `
@@ -274,6 +305,7 @@ async function earlierVersion() {
 async function main() {
   await currentVersion();
   await stoppedInBetween();
+  await noteFromBefore();
   await earlierVersion();
 }
 

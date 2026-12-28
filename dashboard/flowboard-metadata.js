@@ -380,7 +380,7 @@ function updateProjectMeta(name, patch) {
 /**
  * T-136: Tombstone-delete a project from flowboard metadata.
  * Removes the flowboard_projects row and inserts a tombstone row so listProjects()
- * filters this name out even though HZL retains the projection.
+ * filters this name out even though HZL retains the projection. Returns its deleted_at.
  */
 function deleteProjectMeta(name) {
   if (!_db) throw new Error('[flowboard-meta] Not initialized — call init() first');
@@ -392,6 +392,7 @@ function deleteProjectMeta(name) {
     ).run(n, now);
   });
   tx.immediate(name);
+  return now;
 }
 
 /**

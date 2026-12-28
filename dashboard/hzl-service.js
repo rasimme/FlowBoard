@@ -2384,10 +2384,11 @@ const PROJECT_TASKS_WAIT_MS = 5000; // as long as any other write waits for a lo
 /**
  * T-555: archive all tasks of a project that is deleted, all of them or none. Each notes in
  * its metadata how it was (`deletedWithProject`), which tells it from a task that was archived
- * or deleted by itself. Claims stay in the database, archiving does not touch them. Returns
- * how many top-level tasks it were.
+ * or deleted by itself. `deletedAt` of the project in it says which deletion it was: a note
+ * that stayed behind from an earlier one must not reopen a task. Claims stay in the database,
+ * archiving does not touch them. Returns how many top-level tasks it were.
  */
-function archiveProjectTasks(project) {
+function archiveProjectTasks(project, deletedAt) {
   const tasks = [..._cache].filter(([, task]) => task._project === project && task.status !== 'archived');
   if (tasks.length === 0) return 0;
   const stored = _cacheDb.prepare('SELECT status, terminal_at FROM tasks_current WHERE task_id = ?');
@@ -2399,7 +2400,7 @@ function archiveProjectTasks(project) {
       _updateMetadata(ulid, { flowboard: {
         ..._clearStuckStateMetadata(flowboard),
         status: 'archived',
-        deletedWithProject: { status, hzlStatus: row.status, enteredStatusAt, terminalAt: row.terminal_at },
+        deletedWithProject: { at: deletedAt, status, hzlStatus: row.status, enteredStatusAt, terminalAt: row.terminal_at },
       } });
       _projectionEngine.applyEvent(_eventStore.append({ task_id: ulid, type: _EventType.TaskArchived, data: {} }));
     }
@@ -2446,7 +2447,8 @@ function _statesBeforeLegacyDelete(ulids, { deletedAt, notBefore }) {
 
 /**
  * T-555: undo archiveProjectTasks, all of it or nothing. A second call changes nothing.
- * `deletedAt` and `notBefore`: see above, for a project that an earlier version deleted.
+ * `deletedAt` is that of the deletion to undo. `notBefore`: see above, for a project that an
+ * earlier version deleted.
  * Returns `{ restored, legacy, left }`: how many tasks, whether their status was taken from
  * the events, and how many are still archived.
  */
@@ -2455,7 +2457,7 @@ function restoreProjectTasks(project, { deletedAt = null, notBefore = null } = {
   const states = new Map();
   for (const { task_id: ulid, metadata } of rows) {
     const state = safeJson(metadata).flowboard?.deletedWithProject;
-    if (state) states.set(ulid, state);
+    if (state && state.at === deletedAt) states.set(ulid, state);
   }
   const legacy = states.size === 0 && deletedAt !== null;
   if (legacy) for (const [ulid, state] of _statesBeforeLegacyDelete(rows.map(row => row.task_id), { deletedAt, notBefore })) states.set(ulid, state);
