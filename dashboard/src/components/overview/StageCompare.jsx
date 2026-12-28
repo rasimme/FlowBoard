@@ -107,7 +107,7 @@ function Slider({ name, design, built, drawn, onDrawn, onWhole, onUncovered, sti
   const [space, setSpace] = useState(null);
   const [at, setAt] = useState(50);
   useEffect(() => {
-    const observer = new ResizeObserver(([{ contentRect: { width, height } }]) => setSpace({ width, height, beside: Boolean(getComputedStyle(frame.current).getPropertyValue('--beside')) }));
+    const observer = new ResizeObserver(([{ target, contentRect: { width, height } }]) => setSpace({ width, height, beside: Boolean(getComputedStyle(target).getPropertyValue('--beside')) }));
     observer.observe(frame.current);
     return () => observer.disconnect();
   }, []);
