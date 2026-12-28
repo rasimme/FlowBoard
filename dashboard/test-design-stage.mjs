@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict'
 import { waitingIn } from './src/utils/designPoints.mjs'
-import { changeName, designListUrl, newsSaid, placeAmong, stageOf } from './src/utils/designStage.mjs'
+import { answerText, changeName, designListUrl, inPlain, newsSaid, placeAmong, savedSaid, stageOf, statementOf } from './src/utils/designStage.mjs'
 import { startVisit } from './src/utils/lastVisit.mjs'
 
 process.exitCode = 1 // until the end is reached
@@ -139,6 +139,21 @@ check('one widget alone: it reads the time, and notes the new one when it goes o
   visit.leave()
   assert.ok(noted() > EARLIER)
   assert.equal(listeners.size, 0)
+})
+check('what was saved is said with the words that were sent, and only of what was sent here for the first time', () => {
+  const point = { topic: 'D-001', topicTitle: 'Loans' }
+  assert.equal(answerText({ name: 'Yes', text: 'the list gets shorter.' }), 'Yes: the list gets shorter.')
+  assert.equal(savedSaid(point, { kind: 'answer', text: 'Yes: all.' }), 'Your decision in “Loans”: “Yes: all.”')
+  assert.equal(savedSaid(point, { kind: 'decide', text: 'No.' }), 'Your decision in “Loans”: “No.”')
+  assert.equal(savedSaid(point, { kind: 'confirm' }), 'Confirmed. It is a decision of “Loans” now.')
+  assert.equal(savedSaid({ topic: 'D-007', topicTitle: null }, { kind: 'reopen', text: 'As agreed.' }), 'The design stays as it is. The task has your reason: “As agreed.”')
+  for (const request of [null, { kind: 'answer', text: 'Yes.', again: true }]) assert.equal(savedSaid(point, request), 'This is settled now. Look at the decisions of “Loans”.')
+})
+check('an assumption is a statement; who assumed it when stands beside it', () => {
+  assert.deepEqual(statementOf('2026-03-10, planner: Late: **no** box.'), { text: 'Late: **no** box.', by: 'Assumed by planner on 10 Mar 2026.' })
+  assert.deepEqual(statementOf('2026-03-10: One each.'), { text: 'One each.', by: 'Assumed on 10 Mar 2026.' })
+  assert.equal(inPlain('Tools are **never** sold, *nor* `lent`: 2 * 3 * 4.'), 'Tools are never sold, nor lent: 2 * 3 * 4.')
+  for (const text of ['One each.', 'planner: One each.', '2026-03-10, planner:', '']) assert.deepEqual(statementOf(text), { text, by: '' })
 })
 check('two widgets see the same time, however late one comes; it is noted when the last one goes', () => {
   later()

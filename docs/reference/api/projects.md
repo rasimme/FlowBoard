@@ -199,7 +199,9 @@ presets (`default`, `coding`, `knowledge`, `mission`) and the grid contract
 ### GET /api/projects/:name/overview
 **200** `{ ok, overview }` — the stored config (`source: "file"`), or the
 `default` preset (`source: "default"`) when no file exists or the
-stored file no longer validates.
+stored file no longer validates (`invalid` says why). Without a file, the answer for a
+project with design topics also has the widget `design-stage` (T-557); nothing is
+saved by that, and [ops](#post-apiprojectsnameoverviewops) start from the same layout.
 
 ### GET /api/projects/:name/export
 

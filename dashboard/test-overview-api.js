@@ -280,6 +280,35 @@ async function run() {
     r = await api('GET', '/projects/ov/overview');
     ok(r.status === 200 && r.body?.overview?.source === 'default', 'corrupt overview.json falls back to the default');
 
+    // T-557: the widget Design comes by itself only where nobody has made a layout.
+    const types = answer => (answer.body?.overview?.widgets || []).map(({ type }) => type);
+    const addTopic = (name) => {
+      fs.mkdirSync(path.join(tmp, 'projects', name, 'design'), { recursive: true });
+      fs.writeFileSync(path.join(tmp, 'projects', name, 'design', 'D-001-loans.md'), '# Loans\n');
+    };
+    addTopic('ov');
+    r = await api('GET', '/projects/ov/overview');
+    ok(!types(r).includes('design-stage') && r.body.overview.invalid?.length === 1, 'a file that cannot be read is somebody\'s layout: no design-stage by itself');
+    await api('POST', '/projects', { name: 'staged' });
+    const file = path.join(tmp, 'projects', 'staged', 'overview.json');
+    fs.rmSync(file, { force: true });
+    r = await api('GET', '/projects/staged/overview');
+    ok(r.body.overview.source === 'default' && !types(r).includes('design-stage'), 'no design-stage without a design topic');
+    const without = types(r);
+    addTopic('staged');
+    r = await api('GET', '/projects/staged/overview');
+    const cells = r.body.overview.widgets.flatMap(({ grid }) => Array.from({ length: grid.w * grid.h }, (_, i) => `${grid.x + (i % grid.w)}/${grid.y + Math.floor(i / grid.w)}`));
+    ok(r.body.overview.source === 'default' && types(r)[0] === 'design-stage' && !fs.existsSync(file), 'with a topic the default layout has it, and nothing is saved');
+    ok(JSON.stringify(types(r).slice(1)) === JSON.stringify(without) && new Set(cells).size === cells.length, 'every widget of the default is still there, and none overlaps');
+    ok((await api('PUT', '/projects/staged/overview', { version: 1, layout: 'grid', widgets: r.body.overview.widgets })).status === 200, 'what is shown can be sent back');
+    fs.rmSync(file);
+    r = await api('POST', '/projects/staged/overview/ops', { ops: [{ op: 'remove', id: 'w-stats' }, { op: 'resize', id: 'w-design', size: 's' }] });
+    ok(r.status === 200 && r.body.overview.widgets.find(({ id }) => id === 'w-design')?.grid.w === 4, 'ops start from the layout that is shown');
+    r = await api('PUT', '/projects/staged/overview', { preset: 'default' });
+    ok(r.status === 200 && !types(await api('GET', '/projects/staged/overview')).includes('design-stage'), 'a preset somebody chose stays as it is');
+    r = await api('PUT', '/projects/staged/overview', { layout: 'flow', widgets: [{ type: 'design-stage', size: 'l' }, { type: 'notes' }] });
+    ok(r.status === 200 && types(r).join() === 'design-stage,notes', 'flow takes it like any other widget');
+
     r = await api('GET', '/projects/nope/overview');
     ok(r.status === 404, 'unknown project is a 404');
   } catch (err) {

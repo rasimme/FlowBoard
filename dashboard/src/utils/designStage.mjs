@@ -111,6 +111,9 @@ export function statementOf(said) {
   return { text: said.slice(signed.length), by: signed ? `Assumed${who ? ` by ${who.trim()}` : ''}${dateOf(date) && ` on ${dateOf(date)}`}.` : '' };
 }
 
+/** One line of Markdown as somebody would say it: without the signs for bold, italic and code. */
+export const inPlain = text => text.replace(/(\*\*|__|\*|`)(\S|\S.*?\S)\1/g, '$2');
+
 /** What a tap on one of the answers of a question enters. */
 export const answerText = ({ name, text }) => `${name}: ${text}`;
 

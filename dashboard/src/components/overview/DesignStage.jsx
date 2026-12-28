@@ -13,7 +13,7 @@ import { useDesignImage } from '../../hooks/useDesignImage.js';
 import { useLastVisit } from '../../hooks/useLastVisit.js';
 import { answerId, answerOf, isOutdated, sendAnswer, showAnswer, typeAnswer } from '../../utils/designAnswers.mjs';
 import { reportedBy } from '../../utils/designPoints.mjs';
-import { answerText, designListUrl, newsSaid, placeAmong, savedSaid, stageOf, statementOf } from '../../utils/designStage.mjs';
+import { answerText, designListUrl, inPlain, newsSaid, placeAmong, savedSaid, stageOf, statementOf } from '../../utils/designStage.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
 import '../../../styles/design.css';
 import '../../../styles/design-stage.css';
@@ -315,7 +315,7 @@ function Stage({ project, editing, name }) {
   if (saved) {
     const { point, text } = saved;
     content = (
-      <Card {...card} tone="new" kind="Saved" of={point.topicTitle || point.topic} title={statementOf(point.about).text} onTitle={point.revision ? () => toTopic(point.topic) : null} actions={<Main onClick={goOn}>{stage.kind === 'waiting' && items.length ? 'Next' : 'Done'}</Main>}>
+      <Card {...card} tone="new" kind="Saved" of={point.topicTitle || point.topic} title={inPlain(statementOf(point.about).text)} onTitle={point.revision ? () => toTopic(point.topic) : null} actions={<Main onClick={goOn}>{stage.kind === 'waiting' && items.length ? 'Next' : 'Done'}</Main>}>
         <p ref={savedRef} tabIndex={-1} role="status" className="ds-saved">{text}</p>
       </Card>
     );
@@ -352,7 +352,7 @@ function Stage({ project, editing, name }) {
     <div ref={root} className="ds" data-stage={saved ? 'saved' : (data && (item?.type || (stage.kind ? 'loading' : 'quiet'))) || (error ? 'error' : 'loading')} data-steady={steady ? '' : undefined}>
       {content}
       {/* The pager keeps the focus, so somebody has to hear what came. */}
-      <p className="sr-only" role="status">{paged && item && !saved ? `${place}: ${statementOf(item.about || item.title || item.topicTitle).text}` : ''}</p>
+      <p className="sr-only" role="status">{paged && item && !saved ? `${place}: ${inPlain(statementOf(item.about || item.title || item.topicTitle).text)}` : ''}</p>
       {dialog && (
         <PointDialog
           key={dialog.id}

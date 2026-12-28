@@ -42,6 +42,29 @@ async function run() {
     await page.click('#tabBar .tab[data-tab="tasks"]');
     const left = await page.waitForFunction(() => localStorage.getItem('ov-visit:fresh'), { timeout: 8000 }).then(() => true, () => false);
     r.ok(left, 'another tab ends it');
+
+    // The overview takes the widgets of the new project away while its layout loads, and puts
+    // them back: for the widget that is no second visit (T-557).
+    await open('fresh');
+    await page.evaluate((time) => { localStorage.setItem('ov-visit:visited', time); }, EARLIER);
+    const asked = [];
+    page.on('request', (request) => {
+      const { pathname, searchParams } = new URL(request.url());
+      if (pathname === '/api/projects/visited/activity' && searchParams.has('since')) asked.push(searchParams.get('since'));
+    });
+    // The layout takes a moment, so that the widget of the project before is there meanwhile.
+    await page.setRequestInterception(true);
+    let layout = null;
+    page.on('request', (request) => {
+      if (!layout && new URL(request.url()).pathname === '/api/projects/visited/overview') layout = request;
+      else request.continue().catch(() => {});
+    });
+    await page.click('[data-project="visited"]');
+    await page.waitForFunction(() => window.appState?.viewedProject === 'visited' && !document.querySelector('.ov-widget'), { timeout: 8000 });
+    layout.continue();
+    await page.waitForSelector('.ov-widget', { timeout: 8000 });
+    await page.waitForNetworkIdle({ idleTime: 300, timeout: 8000 });
+    r.ok(asked.length > 0 && asked.at(-1) === EARLIER, `after a change of the project it still asks for what happened since the noted visit (${asked.join(', ')})`);
   });
   if (res?.skipped) { r.skip(res.reason); return; }
   r.done();
