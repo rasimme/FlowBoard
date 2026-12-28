@@ -67,7 +67,7 @@ check('what was built is taken with one tap only if its one screenshot was seen 
   assert.deepEqual(accept([shot(1)]), { label: 'Update design', direct: true, then: taken })
   assert.deepEqual(accept([shot(1)], { state: 'loading', whole: null }), { label: 'Update design', direct: false, then: taken }, 'the words do not change once it is there')
   assert.equal(accept([shot(1)], { whole: null }).direct, false)
-  for (const [shots, seen] of [[[shot(1)], { whole: false }], [[shot(1)], { hints: true }], [[shot(1), shot(2)], {}]]) {
+  for (const [shots, seen] of [[[shot(1)], { whole: false }], [[shot(1)], { hints: true }], [[shot(1)], { covered: true }], [[shot(1), shot(2)], {}]]) {
     const { label, direct, then } = accept(shots, seen)
     assert.deepEqual([label, direct, /You look at the screenshots? first\.$/.test(then)], ['Update design…', false, true])
   }

@@ -13,6 +13,7 @@ import { answerId, openImages, roundOf, sawImage } from '../../utils/designAnswe
 const NARROWEST = 0.56; // of the place, for images that are higher than wide
 const LOWEST = 110; // pixels: a flat image leaves room for the names below it
 const STEPS = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5, PageDown: -20, PageUp: 20, Home: -100, End: 100 };
+const UNCOVERED = 10; // percent of what was built that the design may still cover once somebody has looked at it
 const within = value => Math.min(100, Math.max(0, value));
 
 /**
@@ -44,6 +45,7 @@ export function useCompared(project, point, away) {
   const built = named(useDesignImage(project, { ...read, path: shot?.path, replaced: shot?.usable, round: shot ? roundOf(project, point, shot.path) : 0 }, near && Boolean(shot)), shot?.path);
   const [drawn, setDrawn] = useState({}); // the images that are on screen, by file: height for each pixel of width
   const [whole, setWhole] = useState(null);
+  const [uncovered, setUncovered] = useState(false); // the handle was far enough to the left to see what was built
 
   let noDesign = null;
   if (shot && !shot.of) noDesign = NOT_KNOWN;
@@ -74,7 +76,7 @@ export function useCompared(project, point, away) {
 
   const onDrawn = ({ file }, { naturalWidth, naturalHeight }) => setDrawn(before => (before[file] ? before : { ...before, [file]: naturalHeight / naturalWidth }));
   const hints = shot && mode !== 'loading' ? [noDesign, noBuilt, noPlaceSaid(shot), sentBySaid(shot, point.deviation)].filter(Boolean) : [];
-  return { seenBy, id, mode, shot, design, built, drawn, onDrawn, whole, setWhole, hints, images, more: shots.length - 1, version };
+  return { seenBy, id, mode, shot, design, built, drawn, onDrawn, whole, setWhole, uncovered, setUncovered, hints, images, more: shots.length - 1, version };
 }
 
 /** One image on the paper, as wide as it is. */
@@ -91,7 +93,7 @@ const Tag = ({ side }) => <span className={`ds-tag is-${side}`} aria-hidden="tru
  * narrower until all of the higher one can be seen, but not too narrow to compare them.
  * `still` while the layout is edited.
  */
-function Slider({ name, design, built, drawn, onDrawn, onWhole, still }) {
+function Slider({ name, design, built, drawn, onDrawn, onWhole, onUncovered, still }) {
   const frame = useRef(null);
   const handle = useRef(null);
   const drag = useRef(null);
@@ -108,7 +110,11 @@ function Slider({ name, design, built, drawn, onDrawn, onWhole, still }) {
   const width = ready ? Math.min(space.width, Math.max(space.width * NARROWEST, space.height / highest)) : space?.width;
   const whole = ready ? width * highest <= space.height + 1 : null;
   useEffect(() => { onWhole(whole); }, [whole]);
-  useEffect(() => () => onWhole(null), []);
+  useEffect(() => { if (ready && at <= UNCOVERED) onUncovered(true); }, [ready, at]);
+  useEffect(() => () => {
+    onWhole(null);
+    onUncovered(false);
+  }, []);
 
   const moveTo = ({ clientX, currentTarget }) => {
     const { left, width: wide } = currentTarget.getBoundingClientRect();
@@ -176,7 +182,7 @@ function Slider({ name, design, built, drawn, onDrawn, onWhole, still }) {
 /** What of useCompared can be seen, in the place of the image. */
 export function StageCompare({ project, point, compared, editing }) {
   const [large, setLarge] = useState(null); // the side that is shown first
-  const { id, mode, shot, design, built, drawn, onDrawn, setWhole, version } = compared;
+  const { id, mode, shot, design, built, drawn, onDrawn, setWhole, setUncovered, version } = compared;
   const name = shot.title || 'Result';
   const sides = [{ label: version ? `Design, version ${version}` : 'Design', path: shot.of, name }, { label: 'Built', path: shot.path, name }];
   const alone = mode === 'pair' ? null : { design, built }[mode];
@@ -186,7 +192,7 @@ export function StageCompare({ project, point, compared, editing }) {
   return (
     <>
       {mode === 'loading' && <span className="design-image-note" role="status">Loading image…</span>}
-      {mode === 'pair' && <Slider key={`${id} ${shot.path}`} name={name} design={design} built={built} drawn={drawn} onDrawn={onDrawn} onWhole={setWhole} still={editing} />}
+      {mode === 'pair' && <Slider key={`${id} ${shot.path}`} name={name} design={design} built={built} drawn={drawn} onDrawn={onDrawn} onWhole={setWhole} onUncovered={setUncovered} still={editing} />}
       {alone && (
         <>
           <img src={alone.src} alt={`${name}, ${mode}`} className={`ds-image${drawn[alone.file] > 1 ? ' is-tall' : ''}`} onLoad={({ currentTarget }) => onDrawn(alone, currentTarget)} onError={alone.onDamaged} />

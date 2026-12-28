@@ -150,6 +150,15 @@ function helpers(d, s) {
       await page.waitForSelector(`${PAPER}:not(.is-loading)`, WAIT);
       await d.frames();
     },
+    /** Looks at all of what was built. */
+    uncover: async () => {
+      await h.slider();
+      await page.focus(SLIDER);
+      await page.keyboard.press('Home');
+      await h.isAt(0);
+      // The card has taken it in once it no longer asks for it.
+      await page.waitForFunction(selector => !document.querySelector(selector).textContent.includes('Drag to compare.'), WAIT, STAGE);
+    },
     at: () => page.$eval(SLIDER, node => Number(node.getAttribute('aria-valuenow'))),
     isAt: value => page.waitForFunction((selector, wanted) => Number(document.querySelector(selector).getAttribute('aria-valuenow')) === wanted, WAIT, SLIDER, value),
     box: selector => page.$eval(selector, node => { const { left, top, width, height, right, bottom } = node.getBoundingClientRect(); return { left, top, width, height, right, bottom }; }),
@@ -515,7 +524,18 @@ async function comparing(d, at, phone, s, h) {
     const [design, built] = await sizes();
     assert.deepEqual([design.top, design.width], [built.top, built.width]);
     assert.ok(Math.abs(design.ratio - 1.5) < 0.02 && Math.abs(built.ratio - 3) < 0.04, `not distorted: ${design.ratio}, ${built.ratio}`);
-    assert.deepEqual(await h.buttons(), ['Update design', 'Keep design, reopen task']);
+    // Only what somebody has seen is taken with one tap.
+    assert.deepEqual(await h.buttons(), ['Update design…', 'Keep design, reopen task']);
+    await d.has(`${STAGE} .ds-notice`, 'Drag to compare. To the left you see all of what was built.');
+    await page.focus(SLIDER);
+    await page.keyboard.press('End');
+    await h.isAt(100);
+    assert.equal((await h.buttons())[0], 'Update design…', 'to the right there is only the design');
+    await h.uncover();
+    await d.has(BUTTON, 'Update design');
+    await page.keyboard.press('End');
+    await h.isAt(100);
+    assert.deepEqual(await h.buttons(), ['Update design', 'Keep design, reopen task'], 'it was seen');
     await h.deviation(TWO, [[{ width: 100, height: 320 }, PHONE_IMAGE]]);
     await h.slider();
     const [high] = await sizes();
@@ -548,6 +568,7 @@ async function comparing(d, at, phone, s, h) {
       return Object.keys(body);
     };
     const direct = await send(async () => {
+      await h.uncover();
       assert.deepEqual(await h.then(), [TAKES, 'Keep design: the task goes back to work with your reason.']);
       await h.inSight(THEN);
       await h.press('Update design');
@@ -588,7 +609,7 @@ async function comparing(d, at, phone, s, h) {
     await page.waitForFunction(selector => [...document.querySelectorAll(`${selector} button`)].some(node => node.textContent === 'Update design' && !node.disabled), WAIT, DIALOG);
     await page.keyboard.press('Escape');
     await h.noDialog();
-    await h.slider();
+    await h.uncover();
     await h.press('Update design');
     await h.is('saved');
     assert.equal(h.posts, 1, 'what the dialog has forgotten counts again once it is seen here');
@@ -618,7 +639,7 @@ async function comparing(d, at, phone, s, h) {
     await s.ok('PUT', `/projects/${s.name}/tasks/${id}`, { status: 'in-progress' });
     await h.open();
     await h.slider();
-    assert.deepEqual(await h.buttons(), ['Update design', 'Keep design']);
+    assert.deepEqual(await h.buttons(), ['Update design…', 'Keep design']);
     assert.equal((await h.then())[1], 'Keep design: whoever works on the task gets your reason.');
     await d.has(`${STAGE} .ds-notice`, `${id} is open again already.`);
   });

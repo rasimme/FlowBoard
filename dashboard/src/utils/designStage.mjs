@@ -135,16 +135,16 @@ export function savedSaid({ topic, topicTitle }, request) {
 /**
  * What the button that takes what was built does on the stage: `{ label, direct, then }`.
  * `direct`: it saves with the images `chosen`, as the same button in the dialog would. That
- * needs the only screenshot whole and on screen, and nothing to be said about it; else the
+ * needs the only screenshot whole, on screen and uncovered, and nothing to be said about it; else the
  * button leads to the dialog. `choice`, `chosen` and `opened` are as in imagesOf of
  * designAnswers.mjs. `whole` is whether all of the screenshot can be seen, null as long as that
- * is not known; `hints` whether anything is wrong with it. `then` is said before it is pressed.
+ * is not known; `covered` whether the design still lies on a part of it; `hints` whether anything is wrong with it. `then` is said before it is pressed.
  */
-export function acceptOf(point, choice, { chosen, opened = openedImages(point) }, { whole = true, hints = false } = {}) {
+export function acceptOf(point, choice, { chosen, opened = openedImages(point) }, { whole = true, covered = false, hints = false } = {}) {
   const { button, taken, kept } = imagesSaid(point, choice, opened);
   const count = point.deviation.screenshots?.length || 0;
   const wrong = chosen.some(({ state }) => !['ready', 'loading'].includes(state));
-  const look = count > 1 || wrong || hints || whole === false;
+  const look = count > 1 || wrong || hints || covered || whole === false;
   const images = wrong ? 'The screenshot cannot take the place of its image as it is.' : taken || kept || (count > 0 && 'The design keeps its images.');
   return {
     label: look ? `${button}…` : button,

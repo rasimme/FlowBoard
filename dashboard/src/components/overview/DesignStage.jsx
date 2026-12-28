@@ -199,8 +199,8 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
     );
   } else {
     const { accept, reopen, working, deviation: { note: report, task } } = point;
-    const { mode, shot, hints, images: { chosen, opened }, whole, more: others } = compared;
-    const update = accept && acceptOf(point, form.images, { chosen, opened }, { whole, hints: hints.length > 0 });
+    const { mode, shot, hints, images: { chosen, opened }, whole, uncovered, more: others } = compared;
+    const update = accept && acceptOf(point, form.images, { chosen, opened }, { whole, covered: Boolean(shot) && !uncovered, hints: hints.length > 0 });
     // Never with the field for the other answer, as long as nothing is written in it.
     const look = () => {
       if (form.kind && !begun) closeAnswer(id);
@@ -211,6 +211,7 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
       onOpen(true);
     };
     const said = [
+      mode === 'pair' && !uncovered && !editing && 'Drag to compare. To the left you see all of what was built.',
       mode === 'pair' && whole === false && 'You see only the top of the images. Show them large to see the rest.',
       ...hints,
       lacksScreenshot(point) && NO_SCREENSHOT,

@@ -19,7 +19,7 @@ The widget shows one thing at a time, always in this order: questions, deviation
 - **Question:** below the text stands what follows from each answer. Select one, or **Other…** for your own words. The answer is saved as "Name: what follows" and becomes a decision of the topic. Without [answers to choose from](../../reference/design-topics.md#answers-to-choose-from) there is **Answer**.
 - **Assumption:** **Confirm**, or **Decide differently**.
 - **Deviation:** the design and the screenshot of the result lie on top of each other. Drag the handle, or use the arrow keys, Home and End. The button in the corner shows both images large. Above the buttons stands what they do:
-  - **Update design** saves with one tap if you have seen the only screenshot whole. With several screenshots, with one that is cut off, missing or replaced, and while one is loading, it opens the dialog known from **Design** instead.
+  - **Update design** saves with one tap if you have seen the only screenshot whole: drag the handle to the left once, until the design no longer covers it. Before that, with several screenshots, with one that is cut off, missing or replaced, and while one is loading, it opens the dialog known from **Design** instead.
   - **Keep design, reopen task** (**Keep design** if the task is at work again) asks for your reason in that dialog.
   - Without both images there is no handle. The widget shows the one that is there, or only the text, and says why.
 - Afterwards the widget says what was saved. **Next** leads on, so that a second tap never answers the next question.
