@@ -330,6 +330,13 @@ function staticGuards() {
       names('bbb');
       assert.equal(clean().status, 0);
       assert.deepEqual([fs.readdirSync(builds), fs.readdirSync(path.join(builds, 'bbb'))], [['bbb'], ['index.js']]);
+      // Somebody keeps the builds in another place: what else lies there is theirs.
+      const other = path.join(root, 'other');
+      fs.renameSync(builds, other);
+      fs.mkdirSync(path.join(other, 'mine'));
+      fs.symlinkSync(other, builds);
+      assert.equal(clean().status, 0);
+      assert.deepEqual(fs.readdirSync(other).sort(), ['bbb', 'mine']);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

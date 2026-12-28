@@ -96,7 +96,8 @@ failed and outdated answers behave the same in both places.
   `styles/design-stage.css` makes the place as wide as that needs, between a
   third and 62 percent of the card. The card is shown once the shape is known,
   for news also what changed, or after a second without it. On a phone the
-  place is 210 pixels high, and only a high image is cut off in it.
+  place is 210 pixels high, and only a high image is cut off in it; in a
+  comparison also a little of one that is just higher than wide.
 - **The buttons are always in the card.** `useRoom` in `DesignStage.jsx` measures
   that and takes away step by step: space around the words, what the image has
   beyond half of the card, the image, the buttons of the single answers, which

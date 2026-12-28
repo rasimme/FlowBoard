@@ -15,7 +15,7 @@ import { someUnread, useDesignData, useDesignStamp } from '../../hooks/useDesign
 import { useDesignImage } from '../../hooks/useDesignImage.js';
 import { useImageSize } from '../../hooks/useImageSize.js';
 import { useLastVisit } from '../../hooks/useLastVisit.js';
-import { answerId, answerOf, closeAnswer, isOutdated, openAnswer, sendAnswer, showAnswer, typeAnswer } from '../../utils/designAnswers.mjs';
+import { answerId, answerOf, closeAnswer, isOutdated, onAnswers, openAnswer, sendAnswer, showAnswer, typeAnswer } from '../../utils/designAnswers.mjs';
 import { limitOf, reportedBy } from '../../utils/designPoints.mjs';
 import { acceptOf, allSeen, alsoSeen, answerText, designListUrl, inPlain, leftSaid, newsSaid, placeAmong, savedSaid, shapeOf, stageOf, statementOf, tapOf, textSeen } from '../../utils/designStage.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
@@ -302,6 +302,8 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
   const toggle = (event) => {
     const list = event.currentTarget.closest('.ds-main').querySelector('.ds-then');
     const first = [...list.children].find(({ hidden }) => hidden);
+    // It is measured as it is laid out, and what would lie in sight at the old place never was there.
+    if (first && !all) list.scrollTop = 0;
     flushSync(() => setUnfolded(all ? null : id));
     // Where not all of it has room, what is new comes first, without a rest of the line above it.
     if (first && !all) list.scrollTop += first.getBoundingClientRect().top - list.getBoundingClientRect().top - 3;
@@ -534,6 +536,10 @@ function Stage({ project, editing, name }) {
   // An answer that was only put in the field, and that nobody has changed or sent, was not begun:
   // it goes with the dialog, however that is left.
   const filled = useRef(null);
+  useEffect(() => onAnswers(() => {
+    // Whoever changed it has written, also if it says the same again later.
+    if (filled.current && answerOf(filled.current.id).text !== filled.current.text) filled.current = null;
+  }), []);
   useEffect(() => (dialog ? () => {
     if (!filled.current) return;
     const { id, text } = filled.current;

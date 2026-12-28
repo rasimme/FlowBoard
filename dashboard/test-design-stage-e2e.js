@@ -540,6 +540,17 @@ async function answering(d, at, phone, s, h) {
     await value('Only the rows: late loans stay as they are. Mine.');
     await d.click(`${DIALOG} button`, 'Clear');
     await close('Yes…');
+    // The same after the one that was put there is gone.
+    await h.press('Yes…');
+    await value(YES);
+    await d.click(`${DIALOG} button`, 'Clear');
+    await value('');
+    await page.type(FIELD, YES);
+    await close('Go on with your answer');
+    await h.press('Go on with your answer');
+    await value(YES);
+    await d.click(`${DIALOG} button`, 'Clear');
+    await close('Yes…');
     // The very same words, but written by hand.
     await h.press('Other…');
     await page.waitForSelector(FIELD, WAIT);
@@ -758,6 +769,30 @@ async function fitting(d, at, s, h) {
       assert.equal((await look()).line, wanted, `scrolled to ${to}`);
     }
     assert.equal(h.posts, 0);
+  });
+  await step(`${at}: unfolding does not count as reading, also in a browser that keeps no scroll position`, async () => {
+    const words = 'one line for each tool, with its place and who has it now, and nothing else. ';
+    const list = `${STAGE} .ds-then`;
+    let cut = 0;
+    const wrong = [];
+    // Beside a wide image there is the least room. Which length just ends below it depends on the font.
+    for (const times of [6, 7, 8, 9]) {
+      for (const share of [0.5, 0.75, 1]) {
+        await h.open(asked(`### Should it look like this?\n\n- Yes: ${words.repeat(times).trim()}\n- No: ${words.repeat(8).trim()}\n- file: [New list](assets/D-001/wide.png)\n\nRecommended: No\n`));
+        await h.steady();
+        await page.$eval(list, (node, part) => { node.style.overflowAnchor = 'none'; node.scrollTop = (node.scrollHeight - node.clientHeight) * part; }, share);
+        await d.frames();
+        await h.unfold();
+        const now = await page.$eval(list, node => ({ below: node.children[0].getBoundingClientRect().bottom - node.getBoundingClientRect().bottom, hidden: node.children[0].hidden }));
+        assert.equal(now.hidden, false);
+        if (now.below <= 1) continue; // there is room for all of it
+        cut += 1;
+        if ((await h.buttons())[0] !== 'Yes…') wrong.push(`${times} times, scrolled to ${share}, ${Math.round(now.below)} pixels below`);
+        assert.equal(h.posts, 0);
+      }
+    }
+    assert.ok(cut >= 6, `only ${cut} whose end is not in sight`);
+    assert.deepEqual(wrong, [], 'taken for read');
   });
   await step(`${at}: each answer is saved with one tap once it was read itself, until it or the question is another`, async () => {
     const TITLE = 'Should the tool list show the same columns on a tablet as on a computer?';
@@ -1115,7 +1150,10 @@ async function others(d, at, s, h) {
       }
       return page.evaluate(() => ({ states: window.states, shownAfter: window.shownAfter }));
     };
-    const quick = await load(() => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))));
+    let quick = null;
+    // On a busy machine the second it waits can be over first: then this look says nothing.
+    for (let i = 0; i < 4 && !(quick?.shownAfter < 900); i++) quick = await load(() => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))));
+    assert.ok(quick.shownAfter < 900, `shown after ${quick.shownAfter} ms`);
     assert.equal(quick.states.length, 1, `one state: ${quick.states.join(' | ')}`);
     assert.match(quick.states[0], /true$/);
     // Not for long: then the title is there without it.
@@ -1486,6 +1524,20 @@ async function offering(d, at, phone, s, h) {
       const [{ top, bottom }, control] = await Promise.all(['.ov-toolbar', '.task-discipline-control'].map(h.box));
       assert.ok(control.top >= top && control.bottom <= bottom && bottom - top < 50);
       await d.fits('.ov-toolbar');
+    }
+  });
+  await step(`${at}: a layout that is not valid is named, before a new one is saved over it`, async () => {
+    const file = s.file(s.custom, 'overview.json');
+    fs.writeFileSync(file, '{ "version": 1, "widgets": [');
+    try {
+      await h.open(undefined, s.custom);
+      await d.has('.ov-toolbar-note', phone ? 'Layout not valid' : 'Saving a layout replaces it.');
+      const shown = await page.$$eval('.ov-toolbar-note', nodes => nodes.filter(node => node.checkVisibility()).map(node => node.textContent));
+      assert.deepEqual(shown, [phone ? 'Layout not valid' : 'The layout of this project is not valid, so the default is shown. Saving a layout replaces it.']);
+      await d.fits('.ov-toolbar');
+      assert.equal(fs.readFileSync(file, 'utf8'), '{ "version": 1, "widgets": [', 'looking changes nothing');
+    } finally {
+      await s.ok('PUT', `/projects/${s.custom}/overview`, LAYOUT);
     }
   });
   await step(`${at}: a layout of somebody's own is not changed, the widget is offered when one is added`, async () => {

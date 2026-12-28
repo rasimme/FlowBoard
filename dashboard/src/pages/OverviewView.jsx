@@ -281,10 +281,12 @@ export default function OverviewView() {
   return (
     <div className="flex flex-col h-full min-h-0 px-1">
       <div className="ov-toolbar max-w-[1500px] mx-auto w-full">
-        {!editing && <span className="ov-toolbar-note md:hidden">{overview.source === 'default' ? 'Default layout' : 'Custom layout'}</span>}
+        {!editing && <span className="ov-toolbar-note md:hidden">{overview.invalid ? 'Layout not valid' : overview.source === 'default' ? 'Default layout' : 'Custom layout'}</span>}
         <span className={`ov-toolbar-note${editing ? '' : ' max-md:hidden'}`}>
           {editing
             ? 'Editing layout — drag a card by its hatched title row, pull an edge bar to resize'
+            : overview.invalid
+              ? 'The layout of this project is not valid, so the default is shown. Saving a layout replaces it.'
             : overview.source === 'default'
               ? 'Default layout — your agent can compose this page via the overview API'
               : overview.preset
