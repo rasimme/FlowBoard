@@ -293,6 +293,17 @@ function helpers(d, s) {
     label: () => page.$eval(BUTTON, node => node.firstChild.data),
     labelIs: text => page.waitForFunction((selector, wanted) => document.querySelector(selector)?.firstChild.data === wanted, WAIT, BUTTON, text)
       .catch(async () => assert.equal(await h.label(), text)),
+    /** Scrolls through what follows from the answers. How much of it, and of the text, has room depends on the font. */
+    readThen: async () => {
+      await page.evaluate(async (selector) => {
+        const list = document.querySelector(`${selector} .ds-then`);
+        for (let i = 0; i < 500 && list.scrollTop + list.clientHeight < list.scrollHeight - 1; i++) {
+          list.scrollTop += 8;
+          await new Promise(requestAnimationFrame);
+        }
+      }, STAGE);
+      await d.frames();
+    },
     /** Scrolls through what the card is about, a step in each frame; on a phone it has a place of its own. Resolves to the steps. */
     readAll: async (step = 60) => {
       const steps = await page.evaluate(async (selector, by) => {
@@ -1582,7 +1593,9 @@ async function comparing(d, at, phone, s, h) {
     await h.isAt(100);
     assert.equal((await h.buttons())[0], 'Update design…', 'to the right there is only the design');
     await h.uncover();
-    await d.has(BUTTON, 'Update design');
+    await h.readAll();
+    await h.readThen();
+    await h.labelIs('Update design');
     await page.keyboard.press('End');
     await h.isAt(100);
     assert.deepEqual(await h.buttons(), ['Update design', 'Keep design, reopen task'], 'it was seen');
@@ -1648,9 +1661,13 @@ async function comparing(d, at, phone, s, h) {
     };
     const direct = await send(async () => {
       await h.uncover();
+      await h.readAll();
+      await h.readThen();
+      await h.labelIs('Update design');
       assert.deepEqual(await h.then(), [TAKES, 'Keep design: the task goes back to work with your reason.']);
       assert.equal(await page.$$eval(SHOWN, nodes => nodes.map(node => node.textContent).join()), TAKES);
-      await h.inSight(SHOWN);
+      // With a large font it has to be scrolled, which readThen did.
+      if (await page.$eval(`${STAGE} .ds-then`, node => node.scrollHeight <= node.clientHeight + 1)) await h.inSight(SHOWN);
       await h.press('Update design');
       assert.equal(await page.$(DIALOG), null);
     });
