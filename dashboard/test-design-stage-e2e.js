@@ -782,6 +782,20 @@ async function fitting(d, at, s, h) {
     const seen = await page.evaluate(() => window.frames);
     assert.equal(seen.length, 6, `one state for each: ${seen.join('\n')}`);
   });
+  await step(`${at}: what had room only before the image was there was not read`, async () => {
+    // Long enough to be cut beside a high image, and not in the width the card has while it waits without one.
+    const long = 'one line for each tool, with its place and who has it now, and nothing else. '.repeat(9).trim();
+    await h.open(asked(named('high').replace('the list gets shorter.', long)));
+    const { seen, names } = await h.inOrder();
+    assert.deepEqual([seen, names[0]], [false, 'Yes…']);
+    await page.setViewport({ ...WIDE, width: 2400 });
+    try {
+      await h.inOrder();
+    } finally {
+      await page.setViewport(WIDE);
+    }
+    assert.equal(h.posts, 0);
+  });
   await step(`${at}: if the image takes long the question is there without it, and takes no tap while it moves`, async () => {
     s.write(s.name, asked(named('high')));
     await s.ok('GET', `/projects/${s.name}/design`);

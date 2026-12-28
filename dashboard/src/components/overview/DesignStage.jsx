@@ -58,15 +58,17 @@ const Other = props => <Button className="ds-button design-outline" variant="sec
  * A part of the card that may have to scroll: `[ref, measured, measure]`. `measured` is null until it was
  * measured, then `{ high, full, read, below }`: how high its place is, how high all of it,
  * whether somebody scrolled to its end, and whether there is more below. `parts` says the same of
- * each of its entries, for thenSeen: one that is folded stays as it was. It begins anew with
+ * each of its entries, for thenSeen: one that is folded stays as it was. `measure(true)` forgets
+ * what was read: it was laid out in another way, maybe one nobody saw. It begins anew with
  * another text, and with another `id`.
  */
 function useScrolls(id) {
   const [node, ref] = useState(null);
   const [measured, setMeasured] = useState(null);
   const about = useRef({ said: null, read: false, parts: [] });
-  const measure = useCallback(() => {
+  const measure = useCallback((anew = false) => {
     if (!node) return setMeasured(null);
+    if (anew === true) about.current = { ...about.current, read: false, parts: [] };
     const { clientHeight: high, scrollTop } = node;
     // On a phone nothing is cut, though a place for a finger may be larger than its line.
     const full = getComputedStyle(node).overflowY === 'visible' ? high : node.scrollHeight;
@@ -121,9 +123,9 @@ const SMALL = 400; // pixels: in such a card the image is not worth words that a
 /**
  * How much has to give way so that the buttons are in the card: 1 the space around the words, 2 what
  * the image has beyond half of the card, 3 the image, 4 the buttons of the single answers, 5 the
- * title, which gets smaller and then scrolls. `[ref, step]`, the ref is for the part that holds them. It is tried anew in another size, and with
- * another `id`. While it is null nothing is known yet. The first steps, `forThen`, are also taken so
- * that all that follows can be read.
+ * title, which gets smaller and then scrolls. `[ref, step]`, the ref is for the part that holds them.
+ * It is tried anew in another size, and with another `id`. While that is null nothing is known yet.
+ * The first steps, `forThen`, are also taken so that all that follows can be read.
  */
 function useRoom(id, forThen) {
   const ref = useRef(null);
@@ -197,7 +199,12 @@ function Card({ project, id = '', tone = 'quiet', kind, of = null, pager = null,
   const [mainRef, step] = useRoom(ready ? layout : null, compare ? 1 : 3);
   const text = useScrolls(about);
   // The observers do not hear of a place that got another size and back before it was painted.
-  useLayoutEffect(() => { for (const [, , measure] of [text, thenAt]) measure?.(); });
+  const laid = useRef(null);
+  useLayoutEffect(() => {
+    const now = `${layout} ${step}`;
+    for (const [, , measure] of [text, thenAt]) measure?.(laid.current !== now);
+    laid.current = now;
+  });
   const bare = step > 2;
   const beside = { className: `ds-picture${shape?.high ? ' is-high' : ''}${step > 1 ? ' is-half' : ''}`, style: shape ? { '--shape': shape.shape } : undefined };
   const hold = (event) => {
