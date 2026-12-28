@@ -88,7 +88,8 @@ reads the current layout, applies the ops in order, re-packs into a clean grid
 `size` uses the same coarse buckets as flow authoring. Ops apply atomically:
 an unknown `id`, unknown `op`, or `add` without a `type` fails the whole batch
 with a `400` naming the offending op index (e.g. `ops[2]: no widget with id
-"x"`) and nothing is written. The response is the saved `grid` config, so the
+"x"`) and nothing is written. A project whose `overview.json` is not valid gets
+`409`: tell the user, and correct or replace the file only if they agree. The response is the saved `grid` config, so the
 UI drag-editor and later edits work unchanged.
 
 ## Trusted registry
