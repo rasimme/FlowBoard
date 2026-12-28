@@ -787,7 +787,8 @@ async function fitting(d, at, s, h) {
       s.write(s.name, asked(question));
       const seen = [];
       await everySize(async ({ seen: all, read, image }, { smallest }) => {
-        if (!smallest) seen.push(all && read);
+        const wide = await page.$eval(`${STAGE} .ds-card`, node => node.offsetWidth);
+        if (!smallest) seen.push(wide < 400 || (all && read)); // in a smaller card the image stays, and the text scrolls
         // Where there is no room for the image, a link leads to it.
         if (image) return;
         await d.click(`${STAGE} .ds-without`, 'Show image');
@@ -797,6 +798,73 @@ async function fitting(d, at, s, h) {
       if (name === 'short') assert.ok(seen.every(Boolean), 'all of it is in sight in the usual place, and takes one tap');
     });
   }
+  await step(`${at}: the focus on its way to the answers reads nothing`, async () => {
+    await h.open(asked(UNREAD.replace('\n\nRecommended', '\n- file: [Second](assets/D-001/square.png)\n\nRecommended')));
+    await h.steady();
+    const at = () => page.evaluate(selector => ({ more: document.activeElement.matches('.ds-more'), button: document.activeElement.matches(selector), top: document.querySelector('.is-stage .ds-text').scrollTop }), BUTTON);
+    await page.focus(`${STAGE} .ds-title`);
+    let now = await at();
+    for (let i = 0; i < 12 && !now.more; i++) { await page.keyboard.press('Tab'); await d.frames(); now = await at(); }
+    assert.ok(now.more && now.top > 100, `it led to the end of the text: ${JSON.stringify(now)}`);
+    await d.frames();
+    assert.equal(await h.label(), 'Yes…');
+    for (let i = 0; i < 12 && !now.button; i++) { await page.keyboard.press('Tab'); await d.frames(); now = await at(); }
+    assert.ok(now.button);
+    await page.keyboard.press('Enter');
+    await page.waitForSelector(FIELD, WAIT);
+    assert.deepEqual([h.posts, s.read()], [0, s.text]);
+    await page.keyboard.press('Escape');
+    await h.noDialog();
+    // Whoever scrolls through it has read it, from there as well.
+    await page.$eval(`${STAGE} .ds-text`, (node) => { node.scrollTop = 0; });
+    await d.frames();
+    await h.readAll();
+    await h.labelIs('Yes');
+  });
+  await step(`${at}: an image that comes late takes nothing back that was read`, async () => {
+    const later = async (file, open) => {
+      const waits = [];
+      d.answer = (request, url) => {
+        if (!`${url}${decodeURIComponent(d.prefix ? request.postData() || '' : request.url())}`.includes(file)) return false;
+        waits.push(request);
+        return true;
+      };
+      await open();
+      await h.steady();
+      await h.readAll();
+      return () => { d.answer = null; for (const request of waits) request.continue().catch(() => {}); };
+    };
+    const place = () => page.$eval(`${STAGE} .ds-text`, node => node.scrollTop);
+    s.write(s.name, asked(UNREAD));
+    await s.ok('GET', `/projects/${s.name}/design`);
+    let go = await later('wide.png', () => d.open({ project: s.name }, { keep: true }));
+    await d.has(PICTURE, 'Loading image…');
+    await h.labelIs('Yes');
+    assert.ok(await place() > 0);
+    go();
+    await page.waitForSelector(`${PICTURE} img`, WAIT);
+    await h.steady();
+    assert.equal(await h.label(), 'Yes');
+    assert.ok(await place() > 0, 'nobody is taken back to its beginning');
+    await s.noTasks();
+    s.write(s.name, `${HEAD}\n## Screens\n\n### List\n\n- file: [list](assets/D-001/wide.png)\n`);
+    await s.ok('GET', `/projects/${s.name}/design`);
+    await s.deviate([[{ width: 640, height: 400 }, 'assets/D-001/wide.png']], { note: MUCH });
+    go = await later('wide.png', () => d.open({ project: s.name }, { keep: true }));
+    await h.is('deviation');
+    assert.equal(await h.label(), 'Update design…', 'the images were not seen');
+    go();
+    await h.uncover();
+    await h.steady();
+    await h.labelIs('Update design');
+    assert.equal(h.posts, 0);
+    await s.noTasks();
+  });
+  await step(`${at}: a long line of code is there as a whole`, async () => {
+    await h.open(asked(`### Should this run?\n\n\`\`\`\nclub loans --all --older-than 21 --remind ${'--member somebody '.repeat(14)}--delete-everything\n\`\`\`\n\n- Yes: every night.\n- No: never.\n\nRecommended: Yes\n`));
+    await h.steady();
+    assert.deepEqual(await page.$$eval(`${STAGE} .ds-text pre, ${STAGE} .ds-text pre code`, nodes => nodes.map(node => node.scrollWidth <= node.clientWidth + 1 || getComputedStyle(node).display === 'inline')), [true, true]);
+  });
   await step(`${at} and narrower: one tap saves exactly if all of the question is in sight, however long it is`, async () => {
     const sentence = 'Today people scroll sideways there to see the return date. ';
     const reads = new Set();

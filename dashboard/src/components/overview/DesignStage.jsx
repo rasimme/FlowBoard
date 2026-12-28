@@ -83,6 +83,7 @@ function useScrolls(id, { past = false, away = false } = {}) {
   const about = useRef(null);
   about.current ??= { said: null, read: false, parts: new Map(), kept: new WeakMap() };
   const keeping = useRef(null);
+  const jumped = useRef(false); // the focus went to something further down, and nobody scrolled there
   useEffect(() => () => clearTimeout(keeping.current), []);
   const measure = useCallback((why) => {
     if (!node) return setMeasured(null);
@@ -94,7 +95,7 @@ function useScrolls(id, { past = false, away = false } = {}) {
     const full = getComputedStyle(node).overflowY === 'visible' ? high : node.scrollHeight;
     const below = full - high - scrollTop > 1;
     const above = scrollTop > 1;
-    if (scrollTop > 0 && !below) about.current.read = true;
+    if (scrollTop > 0 && !below && !jumped.current) about.current.read = true;
     const { top } = node.getBoundingClientRect();
     const end = below ? high - FADED : high;
     const look = (part) => {
@@ -107,7 +108,7 @@ function useScrolls(id, { past = false, away = false } = {}) {
       const at = own ? [part.scrollTop, part.scrollTop + part.clientHeight] : [top - box.top, top + end - box.top];
       const same = had?.full === all; // laid out as before
       // Not only when a scroll is heard: the card can be drawn anew before that.
-      const [from, to] = past && same ? [Math.min(had.at[0], at[0]), Math.max(had.at[1], at[1])] : at;
+      const [from, to] = past && same && !jumped.current ? [Math.min(had.at[0], at[0]), Math.max(had.at[1], at[1])] : at;
       const seen = alsoSeen(same ? had.seen : [], all, from, to);
       const read = Boolean(had?.read) || kept.get(part) === part.textContent || allSeen(seen, all);
       // Nobody scrolls in what was not painted.
@@ -143,7 +144,19 @@ function useScrolls(id, { past = false, away = false } = {}) {
     parts.observe(node, { childList: true });
     const listen = { passive: true, capture: true }; // also to an entry that scrolls itself
     node.addEventListener('scroll', measure, listen);
+    let frame = 0;
+    const jump = ({ target }) => {
+      if (target === node || isAsked(target)) return;
+      jumped.current = true;
+      cancelAnimationFrame(frame);
+      // The scroll it causes is heard before the second frame.
+      frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => { jumped.current = false; }); });
+    };
+    node.addEventListener('focusin', jump);
     return () => {
+      cancelAnimationFrame(frame);
+      jumped.current = false;
+      node.removeEventListener('focusin', jump);
       observer.disconnect();
       parts.disconnect();
       node.removeEventListener('scroll', measure, listen);
@@ -159,16 +172,13 @@ const Below = ({ measured, of }) => measured?.below && (
 );
 
 const STEPS = 5;
-const SMALL = 400; // pixels: in such a card the image is not worth words that are cut
-/** Is there less room for the text than for what has to be read of it, wherever it is scrolled to? */
-const isShort = text => [...text.children].some(part => isAsked(part) && part.getBoundingClientRect().bottom + text.scrollTop > text.getBoundingClientRect().bottom + 1);
+const SMALL = 400; // pixels: in such a card the image is not worth it that what follows is cut
 /**
  * How much has to give way so that the buttons are in the card: 1 the space around the words, 2 what
  * the image has beyond half of the card, 3 the image, 4 the buttons of the single answers, 5 the
  * title, which gets smaller and then scrolls. `[ref, step]`, the ref is for the part that holds them.
  * It is tried anew in another size, and with another `id`. While that is null nothing is known yet.
- * The first steps, `forThen`, are also taken so that all that follows can be read, in a small card
- * also the text.
+ * The first steps, `forThen`, are also taken so that all that follows can be read.
  */
 function useRoom(id, forThen) {
   const ref = useRef(null);
@@ -183,9 +193,7 @@ function useRoom(id, forThen) {
     const end = main.getBoundingClientRect().bottom - parseFloat(getComputedStyle(main).paddingBottom);
     const list = main.querySelector('.ds-then');
     // What follows is worth more than the space around it, and than a very large or a very small image.
-    const small = main.parentElement.offsetWidth < SMALL;
-    const cut = step < forThen && !main.classList.contains('is-open')
-      && (((step < 2 || small) && list && list.scrollHeight > list.clientHeight + 1) || (small && isShort(main.querySelector('.ds-text'))));
+    const cut = step < forThen && (step < 2 || main.parentElement.offsetWidth < SMALL) && !main.classList.contains('is-open') && list && list.scrollHeight > list.clientHeight + 1;
     if (cut || (step < STEPS && main.lastElementChild.getBoundingClientRect().bottom > end + 1)) setFound({ key, step: step + 1 });
   };
   useLayoutEffect(() => check.current());
@@ -243,8 +251,8 @@ function Card({ project, id = '', state = '', away = false, tone = 'quiet', kind
   const pictured = picture ? `${project} ${image.topic} ${image.path}` : compare && `${project} ${id}`;
   const { shape, ready } = useShape(pictured, picture ? size && shapeOf([size]) : compareShape, pending);
   // What moves in the card takes no tap at once either.
-  const place = `${about} ${ready} ${shape?.shape}`;
-  const layout = `${place} ${state}`;
+  const place = `${about} ${ready}`;
+  const layout = `${place} ${shape?.shape} ${state}`; // an image that comes late takes nothing back that was read
   const steady = useSteady(layout);
   const [mainRef, step] = useRoom(ready ? layout : null, compare ? 1 : 3);
   const text = useScrolls(about, { past: true, away });
@@ -326,7 +334,9 @@ function Confirm({ measured, saving, onConfirm, ...rest }) {
     }
     readAt.current = performance.now();
     const text = event.currentTarget.closest('.ds-main').querySelector('.ds-text');
-    text.scrollBy({ top: Math.max(text.clientHeight / 2, text.clientHeight - 24) });
+    // At its end without having been read: the focus led there.
+    if (!measured?.below) text.scrollTop = 0;
+    else text.scrollBy({ top: Math.max(text.clientHeight / 2, text.clientHeight - 24) });
   };
   let label = seen ? 'Confirm' : 'Read on';
   if (saving) label = 'Saving…';

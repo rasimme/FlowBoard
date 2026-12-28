@@ -86,6 +86,8 @@ button.ds-pager:hover { background: var(--bg-hover); }
 .ds-title:hover { text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 4px; }
 .ds-text .md-content { font-size: inherit; line-height: inherit; color: inherit; }
 .ds-text .md-content > :last-child { margin-bottom: 0; }
+/* Only its height is measured, so nothing may be cut at the side. */
+:is(.ds-text, .ds-note) :is(pre, pre code) { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ds-statement .md-content { font-size: 14px; color: var(--text-strong); }
 .ds-report { white-space: pre-line; }
 .ds-notice { font-size: 12.5px; }

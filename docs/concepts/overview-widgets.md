@@ -106,8 +106,7 @@ failed and outdated answers behave the same in both places.
 - **The buttons are always in the card.** `useRoom` in `DesignStage.jsx` measures
   that and takes away step by step: space around the words, what the image has
   beyond half of the card, the image, the buttons of the single answers, which
-  become one. In a card under 400 pixels the image also goes for the text of a
-  question that is cut. At last the title scrolls.
+  become one. At last the title scrolls.
 - **Seen is seen.** `StageCompare.jsx` puts the design and the screenshot of a
   deviation on top of each other and reports what was on screen to
   `designAnswers.mjs`, as the comparison under **Design** does. `acceptOf`
