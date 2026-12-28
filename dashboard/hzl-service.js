@@ -22,7 +22,7 @@ const taskDiscipline = require('./task-discipline.js');
 const policyLedger = require('./policy-ledger.js');
 const { stuckIndicatorMateriallyEqual } = require('./hzl-compaction.js');
 const { stageSpecTransfer, syncDirectory, writeNewFileSynced } = require('./spec-links.js');
-const { lockBeforeWrites } = require('./sqlite-write.js');
+const { keepStatementsUsable, lockBeforeWrites } = require('./sqlite-write.js');
 const designReferences = require('./design-references.js');
 
 // =============================================================================
@@ -750,6 +750,23 @@ function _ensureCanonicalWorkStateMetadata(hzlTask) {
 
 // --- Init ---
 
+/**
+ * The database refuses an event it cannot read, which means nested too deeply: everything else
+ * is JSON made here. That is a wrong request, wherever the value came from (T-552).
+ */
+function _refuseUnreadableEvents(store) {
+  const { append } = store;
+  store.append = (input) => {
+    try {
+      return append.call(store, input);
+    } catch (error) {
+      if (error?.code !== 'SQLITE_CONSTRAINT_CHECK') throw error;
+      throw Object.assign(new Error('The data is nested too deeply to be stored', { cause: error }), { status: 400, code: 'EVENT_DATA_TOO_DEEP' });
+    }
+  };
+  return store;
+}
+
 /** T-533: upper bound for the WAL file left on disk after a checkpoint. */
 const WAL_JOURNAL_SIZE_LIMIT_BYTES = 64 * 1024 * 1024;
 
@@ -780,8 +797,11 @@ async function init(dbPath) {
     events: { path: eventsDbPath },
     cache:  { path: cacheDbPath },
   });
-  // Before anybody prepares a statement on them (T-543-30).
-  for (const db of new Set([datastore.eventsDb, datastore.cacheDb])) lockBeforeWrites(db);
+  // Before anybody prepares a statement on them (T-543-30, T-552).
+  for (const db of new Set([datastore.eventsDb, datastore.cacheDb])) {
+    keepStatementsUsable(db);
+    lockBeforeWrites(db);
+  }
 
   // T-533: hzl-core enables WAL but sets no journal_size_limit, so the WAL
   // file stays at its high-water mark (hundreds of MB) after a checkpoint.
@@ -803,7 +823,7 @@ async function init(dbPath) {
     try { if (fs.existsSync(f)) fs.chmodSync(f, 0o600); } catch { /* best-effort */ }
   }
 
-  _eventStore       = new EventStore(datastore.eventsDb);
+  _eventStore       = _refuseUnreadableEvents(new EventStore(datastore.eventsDb));
   _projectionEngine = new ProjectionEngine(datastore.cacheDb, datastore.eventsDb);
   _projectionEngine.register(new TasksCurrentProjector());
   _projectionEngine.register(new DependenciesProjector());
@@ -3932,15 +3952,6 @@ function getUnaskedDeviations(project, flowboardId) {
     .map(t => ({ project: t._project, id: t.id }));
 }
 
-/**
- * After an event was refused, the driver answers every later use of that statement
- * with the same error: no task could be changed until the next start. Whoever goes
- * on after such an error has to replace the statement.
- */
-function renewEventWrites() {
-  _eventStore.insertReturningStmt = new _eventStore.constructor(_eventsDb).insertReturningStmt;
-}
-
 const isCommentSaved = id => _eventsDb.prepare("SELECT 1 FROM events WHERE id = ? AND type = 'comment_added'").all(id).length > 0;
 
 // hzl-core's getByTaskId returns at most 1000 events per call (T-534). Page
@@ -5539,6 +5550,15 @@ function _canvasError(status, message) {
   return err;
 }
 
+/** Numbers and text only: a boolean ended the server, an object cannot be stored (T-552). */
+function _assertCanvasValues(fields) {
+  for (const [name, value] of Object.entries(fields)) {
+    if (typeof value === 'boolean' || (value !== null && typeof value === 'object')) {
+      throw _canvasError(400, `${name} must be text or a number`);
+    }
+  }
+}
+
 function _canvasDb() {
   if (!_eventsDb) throw new Error('[hzl-service] Not initialized — call init() first');
   return _eventsDb;
@@ -5600,6 +5620,7 @@ function canvasGet(project) {
  */
 function canvasCreateNote(project, { text = '', x = 0, y = 0, color = 'yellow', size = 'small' } = {}) {
   const db = _canvasDb();
+  _assertCanvasValues({ text, x, y, color, size });
   _assertNoteTextSize(text);
   const created = new Date().toISOString().slice(0, 10);
   const updatedAt = new Date().toISOString();
@@ -5636,6 +5657,7 @@ function canvasUpdateNote(project, id, fields = {}) {
   for (const k of allowed) {
     if (Object.prototype.hasOwnProperty.call(fields, k)) row[k] = fields[k];
   }
+  _assertCanvasValues({ text: row.text, x: row.x, y: row.y, color: row.color, size: row.size });
   db.prepare(
     'UPDATE canvas_notes SET text = ?, x = ?, y = ?, color = ?, size = ?, updated_at = ? WHERE project = ? AND id = ?'
   ).run(row.text, row.x, row.y, row.color, row.size, new Date().toISOString(), project, id);
@@ -5667,6 +5689,7 @@ function canvasDeleteNotesBatch(project, noteIds) {
   if (!noteIds || !Array.isArray(noteIds) || noteIds.length === 0) {
     throw _canvasError(400, 'noteIds array required');
   }
+  for (const id of noteIds) _assertCanvasValues({ 'each of noteIds': id });
   const placeholders = noteIds.map(() => '?').join(', ');
   let deleted = 0;
   db.transaction(() => {
@@ -5691,6 +5714,7 @@ function canvasDeleteNotesBatch(project, noteIds) {
 function canvasSaveConnection(project, { from, to, fromPort, toPort } = {}) {
   const db = _canvasDb();
   if (!from || !to) throw _canvasError(400, 'from and to required');
+  _assertCanvasValues({ from, to, fromPort, toPort });
   if (from === to) throw _canvasError(400, 'Cannot connect note to itself');
   const noteExists = db.prepare('SELECT 1 FROM canvas_notes WHERE project = ? AND id = ?');
   if (!noteExists.get(project, from) || !noteExists.get(project, to)) {
@@ -5744,6 +5768,7 @@ function canvasSaveConnection(project, { from, to, fromPort, toPort } = {}) {
 function canvasDeleteConnection(project, { from, to } = {}) {
   const db = _canvasDb();
   if (!from || !to) throw _canvasError(400, 'from and to required');
+  _assertCanvasValues({ from, to });
   db.prepare(`
     DELETE FROM canvas_connections
     WHERE project = ? AND ((from_id = ? AND to_id = ?) OR (from_id = ? AND to_id = ?))
@@ -5849,7 +5874,6 @@ module.exports = {
   reopenTask,
   getUnaskedDeviations,
   isCommentSaved,
-  renewEventWrites,
   designStandings,
   moveTaskToProject,
   setTaskParent,

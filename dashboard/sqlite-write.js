@@ -45,4 +45,61 @@ function lockBeforeWrites(db) {
   };
 }
 
-module.exports = { lockBeforeWrites, writeLocked };
+const NAMED = /[@:$][A-Za-z_]\w*/;
+
+/**
+ * Refuse what ends the whole process in the driver instead of raising an error (libsql 0.5.29):
+ * a boolean, and an object as the only value of a statement without named parameters.
+ */
+function assertBindable(sql, values) {
+  const [only] = values;
+  let bound = values.flat();
+  if (values.length === 1 && only !== null && typeof only === 'object' && !Array.isArray(only)) {
+    if (!NAMED.test(sql) || sql.includes('?')) throw new TypeError('An object cannot be stored as a value in the database');
+    bound = Object.values(only);
+  }
+  if (bound.some(value => typeof value === 'boolean')) throw new TypeError('A boolean cannot be stored as a value in the database');
+}
+
+/**
+ * Make every statement that is prepared on `db` from now on survive an error, also those that
+ * hzl-core keeps (T-552). After an error in `get` the driver answers each later use of the same
+ * statement with that error, whatever the values. So the next use gets a new one. The error
+ * itself is passed on. Modes such as `pluck` or `raw` are not carried over; nobody keeps such
+ * a statement.
+ */
+function keepStatementsUsable(db) {
+  const { prepare } = db;
+  db.prepare = (sql) => {
+    const statement = prepare.call(db, sql);
+    const driver = Object.getPrototypeOf(statement);
+    let current = statement;
+    let failed = false;
+    const usable = () => {
+      if (failed) {
+        current = prepare.call(db, sql);
+        failed = false;
+      }
+      return current;
+    };
+    for (const way of ['run', 'get', 'all']) {
+      statement[way] = (...values) => {
+        assertBindable(sql, values);
+        const target = usable();
+        try {
+          return driver[way].apply(target, values);
+        } catch (error) {
+          failed = true;
+          throw error;
+        }
+      };
+    }
+    statement.iterate = (...values) => {
+      assertBindable(sql, values);
+      return driver.iterate.apply(usable(), values);
+    };
+    return statement;
+  };
+}
+
+module.exports = { keepStatementsUsable, lockBeforeWrites, writeLocked };

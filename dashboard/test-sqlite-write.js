@@ -15,7 +15,7 @@ const path = require('node:path');
 const Database = require('libsql');
 const meta = require('./flowboard-metadata.js');
 const migrations = require('./migrations.js');
-const { lockBeforeWrites, writeLocked } = require('./sqlite-write.js');
+const { keepStatementsUsable, lockBeforeWrites, writeLocked } = require('./sqlite-write.js');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-sqlite-write-'));
 const file = path.join(root, 'cache.db');
@@ -126,6 +126,54 @@ try {
     commits();
     run();
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM flowboard_migrations WHERE id = ?').get(last.id).n, 1);
+  });
+  check('a kept statement works again after an error, for whoever uses it next (T-552)', () => {
+    const mine = new Database(file);
+    try {
+      mine.exec('CREATE TABLE events (id INTEGER PRIMARY KEY, data TEXT NOT NULL CHECK (json_valid(data)))');
+      keepStatementsUsable(mine);
+      lockBeforeWrites(mine);
+      const deep = '['.repeat(1100) + ']'.repeat(1100);
+      const insert = 'INSERT INTO events (data) VALUES (?)';
+      const write = mine.prepare(`${insert} RETURNING id`);
+      const writes = { get: write, all: write, run: mine.prepare(insert) }; // as hzl-core does
+      const read = mine.prepare("SELECT json_extract(?, '$[0]') AS v");
+      for (const way of ['get', 'all', 'run']) {
+        for (let again = 0; again < 2; again += 1) {
+          assert.throws(() => writes[way][way](deep), { code: 'SQLITE_CONSTRAINT_CHECK' }, 'the error itself is not hidden');
+          writes[way][way]('1');
+          if (way === 'run') continue; // nobody runs a query
+          assert.throws(() => read[way](deep), /malformed JSON/);
+          assert.equal([read[way]('[7]')].flat()[0].v, 7);
+        }
+      }
+      assert.equal(other.prepare('SELECT COUNT(*) AS n FROM events').get().n, 6, 'another connection sees what was right');
+      // In a transaction of the caller, taken back and then tried again.
+      mine.exec('BEGIN IMMEDIATE');
+      write.get('2');
+      assert.throws(() => write.get(deep));
+      mine.exec('ROLLBACK');
+      mine.exec('BEGIN IMMEDIATE');
+      write.get('3');
+      mine.exec('COMMIT');
+      assert.equal(other.prepare('SELECT COUNT(*) AS n FROM events').get().n, 7);
+    } finally { mine.close(); }
+  });
+  check('a value that ends the process in the driver is an error (T-552)', () => {
+    const mine = new Database(':memory:');
+    try {
+      keepStatementsUsable(mine);
+      const one = mine.prepare('SELECT ? AS v');
+      const two = mine.prepare('SELECT ? AS v, ? AS w');
+      for (const way of ['run', 'get', 'all', 'iterate']) {
+        for (const value of [true, false, [true], {}, { a: 1 }, new Date(), Buffer.from('a')]) assert.throws(() => one[way](value), TypeError);
+        for (const value of [true, false]) assert.throws(() => two[way]('x', value), TypeError);
+      }
+      assert.deepEqual([one.get('x').v, one.get(['y']).v, one.get(undefined).v, one.all(5)[0].v], ['x', 'y', null, 5]);
+      const named = mine.prepare('SELECT @a AS v');
+      assert.equal(named.get({ a: 'n' }).v, 'n');
+      assert.throws(() => named.get({ a: true }), TypeError);
+    } finally { mine.close(); }
   });
   check('a closed database is an error, not the end of the process', () => {
     const closed = new Database(file);
