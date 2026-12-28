@@ -57,8 +57,15 @@ function driver(page, { base, prefix, asked, theme }) {
   const has = (selector, text = '') => page.waitForFunction((target, wanted) => [...document.querySelectorAll(target)]
     .some(node => node.textContent.includes(wanted)), WAIT, selector, text);
   const click = async (selector, text = '') => {
-    await has(selector, text);
-    await page.evaluate((target, wanted) => [...document.querySelectorAll(target)].find(node => node.textContent.includes(wanted)).click(), selector, text);
+    // Between the two looks it can be drawn anew, such as the file tree while it loads.
+    for (let hit = false; !hit;) {
+      await has(selector, text);
+      hit = await page.evaluate((target, wanted) => {
+        const found = [...document.querySelectorAll(target)].find(node => node.textContent.includes(wanted));
+        found?.click();
+        return Boolean(found);
+      }, selector, text);
+    }
   };
   const d = {
     page, has, click, asked, prefix,
