@@ -85,6 +85,7 @@ async function check(name, fn) {
 async function behindTheRoutes() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-refused-'));
   try {
+    Object.assign(process.env, { OPENCLAW_WORKSPACE: root, FLOWBOARD_POLICY_LEDGER_DIR: path.join(root, 'policy') });
     const hzl = require('./hzl-service.js');
     await hzl.init(path.join(root, 'flowboard.db'));
     const { id } = hzl.createTask('p', { title: 'A task' });

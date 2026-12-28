@@ -70,34 +70,26 @@ function assertBindable(sql, values) {
  */
 function keepStatementsUsable(db) {
   const { prepare } = db;
+  const waysOf = statement => Object.fromEntries(['run', 'get', 'all', 'iterate'].map(way => [way, statement[way].bind(statement)]));
   db.prepare = (sql) => {
     const statement = prepare.call(db, sql);
-    const driver = Object.getPrototypeOf(statement);
-    let current = statement;
+    let ways = waysOf(statement);
     let failed = false;
-    const usable = () => {
-      if (failed) {
-        current = prepare.call(db, sql);
-        failed = false;
-      }
-      return current;
-    };
-    for (const way of ['run', 'get', 'all']) {
+    for (const way of Object.keys(ways)) {
       statement[way] = (...values) => {
         assertBindable(sql, values);
-        const target = usable();
+        if (failed) {
+          ways = waysOf(prepare.call(db, sql));
+          failed = false;
+        }
         try {
-          return driver[way].apply(target, values);
+          return ways[way](...values);
         } catch (error) {
           failed = true;
           throw error;
         }
       };
     }
-    statement.iterate = (...values) => {
-      assertBindable(sql, values);
-      return driver.iterate.apply(usable(), values);
-    };
     return statement;
   };
 }

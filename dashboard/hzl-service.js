@@ -756,10 +756,9 @@ function _ensureCanonicalWorkStateMetadata(hzlTask) {
  * is JSON made here. That is a wrong request, wherever the value came from (T-552).
  */
 function _refuseUnreadableEvents(store) {
-  const { append } = store;
   store.append = (input) => {
     try {
-      return append.call(store, input);
+      return Object.getPrototypeOf(store).append.call(store, input);
     } catch (error) {
       if (error?.code !== 'SQLITE_CONSTRAINT_CHECK') throw error;
       throw Object.assign(new Error('The data is nested too deeply to be stored', { cause: error }), { status: 400, code: 'EVENT_DATA_TOO_DEEP' });
