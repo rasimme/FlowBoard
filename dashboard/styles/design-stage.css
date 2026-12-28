@@ -73,10 +73,10 @@ button.ds-pager:hover { background: var(--bg-hover); }
 .ds-text { display: flex; flex: 1 1 0px; flex-direction: column; gap: 6px; min-height: 38px; min-height: calc-size(max-content, min(size, 38px)); overflow-y: auto; scrollbar-width: thin; font-size: 13px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
 .ds-text:empty { min-height: 0; }
 .ds-text > * { flex: none; }
-/* There is more below. What follows from the answers also says that there is more above. */
-:is(.ds-text, .ds-then).is-cut { --end: 14px; }
-.ds-then.is-under { --start: min(8px, 12.5%); }
-:is(.ds-text.is-cut, .ds-then.is-cut, .ds-then.is-under) { mask-image: linear-gradient(transparent, #000 var(--start, 0px), #000 calc(100% - var(--end, 0px)), transparent); }
+/* There is more below. */
+:is(.ds-text, .ds-then).is-cut { mask-image: linear-gradient(to top, transparent, #000 14px); }
+/* There is more above: the line it went under. A part that fades would take the room to read. */
+.ds-then.is-under { box-shadow: inset 0 1px var(--border-strong); }
 .ds-below { position: relative; z-index: 1; flex: none; height: 0; }
 .ds-below button { position: absolute; right: 0; bottom: 0; display: grid; place-content: center; width: 22px; height: 22px; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--card); color: var(--text); cursor: pointer; }
 .ds-below button:hover { color: var(--text-strong); background: var(--bg-hover); }

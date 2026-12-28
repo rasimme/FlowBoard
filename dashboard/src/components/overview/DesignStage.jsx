@@ -32,7 +32,6 @@ const KINDS = { question: 'Question', deviation: 'Built differently', assumption
 const STEADY_MS = 500;
 const UNKNOWN_MS = 1000; // so long the card waits for the shape of its image
 const FADED = 14; // pixels at the end of a part that goes on below, see `is-cut`
-const FADED_ABOVE = 8; // at the beginning of a list that was scrolled, see `is-under`; in a very low one an eighth of it
 const LONG = 300; // characters: such a text may have to scroll, also with the keyboard
 const LONG_TITLE = 60; // characters: smaller, so that more of the rest is in sight
 const ON_NOTE = 160; // characters that can be read on the note of an assumption
@@ -77,13 +76,12 @@ function useScrolls(id) {
     const above = scrollTop > 1;
     if (scrollTop > 0 && !below) about.current.read = true;
     const { top } = node.getBoundingClientRect();
-    const start = above ? Math.min(FADED_ABOVE, high / 8) : 0;
     const end = below ? high - FADED : high;
     about.current.parts = [...node.children].map((part, index) => {
       const before = about.current.parts[index];
       const box = part.getBoundingClientRect();
       if (!box.height) return before || null;
-      const seen = alsoSeen(before?.full === box.height ? before.seen : [], box.height, top + start - box.top, top + end - box.top);
+      const seen = alsoSeen(before?.full === box.height ? before.seen : [], box.height, top - box.top, top + end - box.top);
       return { high, full: box.height, seen, read: Boolean(before?.read) || allSeen(seen, box.height) };
     });
     const now = { high, full, read: about.current.read, below, above, parts: about.current.parts };
@@ -305,8 +303,8 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
     const list = event.currentTarget.closest('.ds-main').querySelector('.ds-then');
     const first = [...list.children].find(({ hidden }) => hidden);
     flushSync(() => setUnfolded(all ? null : id));
-    // Where not all of it has room, what is new comes first, below what is faded.
-    if (first && !all) list.scrollTop += first.getBoundingClientRect().top - list.getBoundingClientRect().top - FADED_ABOVE - 2;
+    // Where not all of it has room, what is new comes first, without a rest of the line above it.
+    if (first && !all) list.scrollTop += first.getBoundingClientRect().top - list.getBoundingClientRect().top - 3;
   };
   const form = useAnswer(id);
   const { type, revision, images = [], moreImages = 0 } = point;

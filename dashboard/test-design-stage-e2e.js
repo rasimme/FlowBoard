@@ -738,18 +738,24 @@ async function fitting(d, at, s, h) {
     assert.match(s.read(), /, user\. Own view: cards [^\n]+ up to date\. Mine\./);
     assert.equal(h.posts, 1);
   });
-  await step(`${at}: unfolded answers begin with a whole line, and what lies above them fades out`, async () => {
+  await step(`${at}: unfolded answers begin with a whole line, and a line says that there is more above`, async () => {
     const much = 'one line for each tool, with its place and who has it now, and nothing else. '.repeat(5).trim();
     await h.open(asked(`### Should it look like this?\n\n- Yes: ${much}\n- No: ${much}\n- Later: ${much}\n\nRecommended: Yes\n`));
     const list = `${STAGE} .ds-then`;
-    const look = () => page.$eval(list, node => ({ above: node.scrollTop > 1, faded: node.classList.contains('is-under') && getComputedStyle(node).maskImage !== 'none', first: node.children[1].getBoundingClientRect().top - node.getBoundingClientRect().top }));
+    const look = () => page.$eval(list, (node) => {
+      const { top } = node.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(node.children[0]);
+      const letters = [...range.getClientRects()].at(-1).bottom; // of the last line above
+      return { above: node.scrollTop > 1, line: getComputedStyle(node).boxShadow !== 'none', first: node.children[1].getBoundingClientRect().top - top, rest: letters - top };
+    });
     await h.unfold();
-    const { above, faded, first } = await look();
-    assert.ok(above && faded && first >= 8 && first < 14, JSON.stringify({ above, faded, first }));
+    const { above, line, first, rest } = await look();
+    assert.ok(above && line && first >= 0 && first < 6 && rest < 2, JSON.stringify({ above, line, first, rest }));
     for (const [to, wanted] of [[0, false], [5, true], [0, false]]) {
       await page.$eval(list, (node, top) => { node.scrollTop = top; }, to);
       await d.frames();
-      assert.equal((await look()).faded, wanted, `scrolled to ${to}`);
+      assert.equal((await look()).line, wanted, `scrolled to ${to}`);
     }
     assert.equal(h.posts, 0);
   });
@@ -1162,6 +1168,8 @@ async function comparing(d, at, phone, s, h) {
     const { id } = await h.deviation(PAIR, [[WIDE_SHOT, LIST]]);
     await h.title(`${id} built something different`);
     await h.slider();
+    const slow = await page.$$eval(BUTTON, nodes => [...new Set(nodes.flatMap(node => getComputedStyle(node).transitionProperty.split(', ')))]);
+    assert.deepEqual(slow.filter(name => !/color|shadow|opacity/.test(name)), [], 'a button that changes its size does it at once');
     const images = await page.$$eval(`${PAPER} img`, nodes => nodes.map((node) => { const { left, top, width, height } = node.getBoundingClientRect(); return [node.alt, left, top, width, height]; }));
     assert.deepEqual(images.map(([alt]) => alt), ['List, design', 'List, built']);
     assert.deepEqual(images[0].slice(1), images[1].slice(1), 'at the same place, as large as each other');
