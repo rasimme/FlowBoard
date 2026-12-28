@@ -813,6 +813,9 @@ export default function FilesView() {
   }, [authHalted, captureTarget, fetchTopicImages, fileTargetRuntime, showHidden, viewedProject]);
 
   const shownKeyRef = useRef(null); // the target whose file is on screen
+  // Right after a change of the project the file of the former one is still here. An editor
+  // that took it for a file of this project would compare, and maybe drop, its text (T-553).
+  const ofOtherProject = Boolean(fileData && shownKeyRef.current && !shownKeyRef.current.startsWith(`${viewedProject}\u0000`));
   useEffect(() => {
     if (!viewedProject) {
       shownKeyRef.current = null;
@@ -1414,7 +1417,7 @@ export default function FilesView() {
 
       {/* File preview */}
       <div className="file-preview">
-        {loading ? (
+        {loading || ofOtherProject ? (
           <div className="file-preview-empty">Loading…</div>
         ) : (
           <FilePreview

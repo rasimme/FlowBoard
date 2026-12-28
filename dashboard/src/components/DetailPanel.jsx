@@ -1058,6 +1058,7 @@ export default function DetailPanel() {
       mergeTaskResponse(res, taskRef.current);
     } catch (err) {
       changeTask(withoutPatch(t, patch));
+      if (isStillOpen()) setIsEditingDescription(true); // with the text that was not saved (T-553)
       showToast('Description save failed: ' + (err.message || 'Unknown'), 'error');
     }
   }

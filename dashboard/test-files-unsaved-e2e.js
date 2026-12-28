@@ -124,6 +124,17 @@ async function walk(browser, view, { base, prefix, theme, api, projects, errors 
     assert.equal(fs.readFileSync(fileOf(second, 'context/notes.md'), 'utf8'), `# notes of ${second}\n`);
     assert.equal(await page.$('.unsaved-dot'), null, 'nothing is marked any more');
   });
+  await step(`${view}: the same text in the same file of another project does not count as saved here`, async () => {
+    await start(second);
+    await edit('taken over');
+    fs.writeFileSync(fileOf(first, 'context/notes.md'), `# notes of ${second}\ntaken over`);
+    await d.project(first);
+    await open('notes.md', 'taken over');
+    await d.project(second);
+    await isTyped('taken over');
+    assert.equal(fs.readFileSync(fileOf(second, 'context/notes.md'), 'utf8'), `# notes of ${second}\n`);
+    assert.ok(await page.$('.unsaved-dot'), 'it is marked');
+  });
   await step(`${view}: another page and back`, async () => {
     await start();
     await edit('mine');

@@ -24,7 +24,9 @@ Break a task into subtasks (one level deep — a subtask can't have its own subt
 
 ## Text you have not saved
 
-A title or description you changed in the detail panel and have not saved keeps the panel open: closing it, `Esc`, another task, the spec, archiving, moving and deleting wait until you **Save** or **Cancel**, and a message says so. Leaving the title field saves the title.
+A title or description you changed in the detail panel and have not saved keeps the panel open: closing it, `Esc`, another task, the spec, archiving, moving and deleting wait until you **Save** or **Cancel**, and a message says so. Leaving the title field saves the title. If a description cannot be saved, it is in the field again.
+
+Two ways out still take the text along without a message: going back in the browser to another project, and, inside OpenClaw, opening another area of OpenClaw.
 
 ## Trash, restore, archive
 

@@ -45,6 +45,8 @@ async function walk(browser, view, { base, prefix, api, errors }) {
   await page.setViewport(WIDE);
   await instrument(page);
   const d = driver(page, { base, prefix, asked: [] });
+  await page.setRequestInterception(true);
+  page.on('request', (request) => { if (!d.answer?.(request, d.pathOf(request))) request.continue().catch(() => {}); });
   const task = async (id, title) => {
     await d.open({ project, task: id });
     await d.panel(title);
@@ -108,6 +110,21 @@ async function walk(browser, view, { base, prefix, api, errors }) {
       assert.equal(await page.$('.toast'), null);
     }
     await page.waitForFunction(id => window.appState.tasks.find(entry => entry.id === id).description.startsWith('Mine.'), WAIT, child);
+    await api('PUT', `/projects/${project}/tasks/${child}`, { description: 'What to do.' });
+  });
+  await step(`${view}: a description that could not be saved is in the field again`, async () => {
+    await task(child, 'Roof');
+    await type();
+    const held = d.holdChange(project, child);
+    await d.click(`${PANEL} button`, 'Save');
+    d.reply(await held, 500, { error: 'Something broke' });
+    await d.toast('Description save failed');
+    await page.waitForFunction(selector => document.querySelector(selector)?.value.includes('Mine.'), WAIT, FIELD);
+    assert.equal((await read(child)).description, 'What to do.');
+    await d.click(`${PANEL} button`, 'Save');
+    await page.waitForFunction(selector => !document.querySelector(selector), WAIT, FIELD);
+    await d.toast('Description');
+    assert.match((await read(child)).description, /Mine\./);
     await api('PUT', `/projects/${project}/tasks/${child}`, { description: 'What to do.' });
   });
   await step(`${view}: an unchanged text asks nothing`, async () => {
