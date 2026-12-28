@@ -79,8 +79,15 @@ failed and outdated answers behave the same in both places.
   `GET …/overview`. Nothing is saved; patch-ops start from the same layout.
   A file that is there but cannot be read counts as customized.
 - **One tap, one answer.** After an answer the widget says what was saved
-  and waits for **Next**. What has just come to a place takes no tap for
-  half a second.
+  and waits for **Next**. What has just come to a place, also another text
+  of the same question, takes no tap for half a second.
+- **Read before it is saved.** What follows from the buttons stands right above
+  them. `thenSeen` says from its measured size whether all of it was in
+  sight or scrolled to its end, `tapOf` and `acceptOf` whether a tap saves or
+  opens the dialog. Without a measure it opens the dialog.
+- **The buttons are always in the card.** `useRoom` in `DesignStage.jsx` measures
+  that: the image gives way first, then the buttons of the single answers,
+  which become one, then the title scrolls.
 - **Seen is seen.** `StageCompare.jsx` puts the design and the screenshot of a
   deviation on top of each other and reports what was on screen to
   `designAnswers.mjs`, as the comparison under **Design** does. `acceptOf`

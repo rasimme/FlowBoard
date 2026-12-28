@@ -66,7 +66,7 @@ Neither changes the project context an agent receives, so the model's prompt cac
 
 ### 🧩 Project Overview
 
-A widget dashboard per project that you and your agents can both arrange: what needs you, live activity and momentum, milestones, board preview, GitHub status, notes and links. 26 widgets, drag-and-drop editing, presets.
+A widget dashboard per project that you and your agents can both arrange: what needs you, live activity and momentum, milestones, board preview, GitHub status, notes and links. 27 widgets, drag-and-drop editing, presets.
 
 ![FlowBoard Overview](https://raw.githubusercontent.com/rasimme/FlowBoard/main/docs/screenshot-overview.png)
 

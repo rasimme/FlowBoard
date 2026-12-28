@@ -16,12 +16,14 @@ Every widget you can place on a [project overview](../how-to/customize-overview.
 
 The widget shows one thing at a time, always in this order: questions, deviations, assumptions, news, the newest prototype. If several wait, **1 of 3** at the top right leads to the next one.
 
-- **Question:** below the text stands what follows from each answer. Select one, or **Other…** for your own words. The answer is saved as "Name: what follows" and becomes a decision of the topic. Without [answers to choose from](../../reference/design-topics.md#answers-to-choose-from) there is **Answer**.
-- **Assumption:** **Confirm**, or **Decide differently**.
+- **Question:** above the buttons stands what follows from each answer. Select one, or **Other…** for your own words. The answer is saved as "Name: what follows" and becomes a decision of the topic. Without [answers to choose from](../../reference/design-topics.md#answers-to-choose-from) there is **Answer**.
+- **Assumption:** **Confirm**, or **Decide differently**. Once you have begun a decision of your own, only **Go on with your decision** is there.
 - **Deviation:** the design and the screenshot of the result lie on top of each other. Drag the handle, or use the arrow keys, Home and End. The button in the corner shows both images large. Above the buttons stands what they do:
-  - **Update design** saves with one tap if you have seen the only screenshot whole: drag the handle to the left once, until the design no longer covers it. Before that, with several screenshots, with one that is cut off, missing or replaced, and while one is loading, it opens the dialog known from **Design** instead.
+  - **Update design** saves with one tap if you have seen the only screenshot whole: drag the handle to the left once, until the design covers no more than a tenth of it. Before that, with several screenshots, with one that is cut off, missing or replaced, and while one is loading, it opens the dialog known from **Design** instead.
   - **Keep design, reopen task** (**Keep design** if the task is at work again) asks for your reason in that dialog.
   - Without both images there is no handle. The widget shows the one that is there, or only the text, and says why.
+- **What follows has to be seen.** If there is no room for all that follows from the buttons, a small arrow leads to the rest, and the buttons end with "…": such a tap saves nothing and opens the dialog, with the answer in its field. Once you have scrolled to the end, one tap saves.
+- **In a small card** the image gives way to the text, and **Show image** or **Compare images** leads to it. If there is not even room for one button per answer, **Answer…** opens the dialog.
 - Afterwards the widget says what was saved. **Next** leads on, so that a second tap never answers the next question.
 
 An answer you have begun, one that could not be saved, and a text that changed meanwhile are finished in the same dialog as under **Design**. If a topic cannot be read, the widget names it and does not say that nothing waits.
