@@ -995,18 +995,26 @@ export default function DetailPanel() {
     const key = saveKey(editor);
     const before = textSaves.get(key)?.ended;
     const sent = startWrite(project, t.id, [field]);
+    let known = base; // what the server had last, without changes of others
     const save = (async () => {
-      await before; // one after the other, or the older text could arrive last
+      known = (await before) ?? base; // one after the other, or the older text could arrive last
       const path = `/projects/${project}/tasks/${t.id}`;
-      const { task: now } = await apiFetch(path);
-      const found = now?.[field] || '';
-      if (found === text) return {}; // an earlier attempt whose answer was lost
-      if (found !== base) throw Object.assign(new Error('it was changed meanwhile'), { found });
-      const res = await apiFetch(path, { method: 'PUT', body: patch });
-      if (!res || res.error) throw new Error(res?.error || 'No answer');
-      return res;
+      const read = async () => (await apiFetch(path)).task;
+      const now = await read();
+      const found = now[field] || '';
+      if (found === text) return { task: now }; // an earlier attempt whose answer was lost
+      if (found !== known && found !== base) throw Object.assign(new Error('it was changed meanwhile'), { found });
+      try {
+        const res = await apiFetch(path, { method: 'PUT', body: patch });
+        if (!res || res.error) throw new Error(res?.error || 'No answer');
+        return res;
+      } catch (err) {
+        const after = await read().catch(() => null); // it can have been written all the same
+        if (after && (after[field] || '') === text) return { task: after };
+        throw after ? Object.assign(err, { found: after[field] || '' }) : err;
+      }
     })();
-    const ended = save.then(() => {}, () => {});
+    const ended = save.then(() => text, () => known);
     textSaves.set(key, { ended, text, base });
     ended.then(() => { if (textSaves.get(key)?.ended === ended) textSaves.delete(key); });
 
@@ -1015,19 +1023,24 @@ export default function DetailPanel() {
       takeAnswer(sent.answered(await save));
       // What was typed since then stays.
       const kept = taskText(field, project, t.id);
-      keepTaskText(field, project, t.id, kept?.text === text ? null : madeFrom(kept, base, text));
+      const since = edit => madeFrom(madeFrom(edit, base, text), known, text);
+      keepTaskText(field, project, t.id, kept?.text === text ? null : since(kept));
       const open = showsSameTask() && editor.at.current;
-      if (open) editor.show(open.text === text && open.base === base ? null : madeFrom(open, base, text));
+      if (open) editor.show(open.text === text && open.base !== text ? null : since(open));
       if (field === 'title') showToast('Task title updated', 'success');
       try { window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('light'); } catch {}
     } catch (err) {
       sent.failed();
-      changeTask(withoutPatch(t, patch));
-      if (err.found !== undefined) changeTask(withPatch(t, { [field]: err.found }));
       // The text that was not saved, or what was made from it since.
       const typed = taskText(field, project, t.id);
-      const left = typed && typed.text !== text ? madeFrom(typed, text, base) : { text, base };
+      const left = typed && typed.text !== text ? madeFrom(typed, text, known) : { text, base: known };
       keepTaskText(field, project, t.id, left);
+      if ((textSaves.get(key)?.ended ?? ended) !== ended) { // a newer text is on its way and shown
+        if (showsSameTask() && editor.at.current) editor.show(madeFrom(editor.at.current, text, known));
+        return;
+      }
+      changeTask(withoutPatch({ ...t, [field]: known }, patch));
+      if (err.found !== undefined) changeTask(withPatch(t, { [field]: err.found }));
       if (showsSameTask()) editor.show({ ...left, restored: true });
       showToast(`${name} ${field === 'title' ? 'update' : 'save'} failed: ${err.message || 'Unknown error'}${showsSameTask() ? '' : `. Your text is kept with ${t.id}`}`, 'error');
     }
@@ -1044,7 +1057,7 @@ export default function DetailPanel() {
   function handleTitleKeyDown(e) {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      saveText(titleEditor, { over: true }); // the notice says that it replaces the other one
+      saveText(titleEditor);
     } else if (e.key === 'Escape') {
       e.preventDefault();
       stopEditing(titleEditor);
@@ -1196,9 +1209,16 @@ export default function DetailPanel() {
                 {editTitle.length}/128 characters
               </div>
               {isOutdated(titleEditor) && (
-                <div role="alert" className="text-xs mt-1 text-warn">
-                  Changed meanwhile, it is “{shownText(titleEditor)}” now. Enter replaces it, Escape gives your title up.
-                </div>
+                <>
+                  <div role="alert" className="text-xs mt-1 text-warn">
+                    Changed meanwhile, it is “{shownText(titleEditor)}” now. Your title is still here, and nothing was replaced.
+                  </div>
+                  {/* The field keeps the focus: leaving it saves, and closes the keyboard of a phone below the finger. */}
+                  <div className="flex flex-wrap justify-end gap-2 mt-2" onMouseDown={e => e.preventDefault()}>
+                    <Button size="xs" variant="ghost" className="min-h-[44px]" onClick={() => stopEditing(titleEditor)}>Cancel</Button>
+                    <Button size="xs" variant="accent" className="min-h-[44px]" disabled={!editTitle.trim()} onClick={() => saveText(titleEditor, { over: true })}>Overwrite with my title</Button>
+                  </div>
+                </>
               )}
             </div>
           ) : (

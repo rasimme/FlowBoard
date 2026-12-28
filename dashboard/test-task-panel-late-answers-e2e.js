@@ -233,6 +233,67 @@ async function walk(browser, view, { base, prefix, api, errors }) {
       await same(id);
     }
   });
+  // Two saves of one field, one right after the other. The first one waits for `first`.
+  const twice = async (field) => {
+    const id = await start();
+    const held = d.holdChange(project, id);
+    await change[field]('First.');
+    const first = await held;
+    await change[field]('Second.');
+    return { id, first, old: (await read(id))[field] };
+  };
+  const inField = (field, text) => page.waitForFunction((target, wanted) => document.querySelector(target)?.value === wanted, WAIT, edits[field].selector, text);
+  const said = text => page.evaluate(wanted => [...document.querySelectorAll('.toast, [data-detail-panel] [role="alert"]')].some(node => node.textContent.includes(wanted)), text);
+  await step(`${view}: two saves, both refused: panel and board show what the server has, and the last text is in the field`, async () => {
+    for (const field of ['title', 'description']) {
+      const { id, first, old } = await twice(field);
+      const held = d.holdChange(project, id);
+      d.reply(first, 500, { error: 'Something broke' });
+      d.reply(await held, 500, { error: 'Something broke' });
+      await d.toast('Something broke');
+      await inField(field, 'Second.');
+      assert.equal((await board(id))[field], old);
+      assert.equal(await said('hanged'), false, 'nobody else changed it');
+      await page.focus(edits[field].selector);
+      await edits[field].cancel();
+      await noDraft();
+      await page.waitForFunction(target => !document.querySelector(target), WAIT, edits[field].selector);
+      await same(id);
+    }
+  });
+  await step(`${view}: two saves, the first one refused: the second one is saved`, async () => {
+    for (const field of ['title', 'description']) {
+      const { id, first } = await twice(field);
+      d.reply(first, 500, { error: 'Something broke' });
+      await saved(id, field, 'Second.');
+      await noDraft();
+      assert.equal(await said('hanged'), false);
+      assert.equal(await page.$(edits[field].selector), null);
+      await same(id);
+    }
+  });
+  await step(`${view}: written, but the answer was lost: it counts as saved, and the next save goes on from it`, async () => {
+    for (const field of ['title', 'description']) {
+      const { id, first } = await twice(field);
+      await done(first);
+      d.reply(first, 500, { error: 'Something broke' });
+      await saved(id, field, 'Second.');
+      await noDraft();
+      assert.equal(await said('Something broke') || await said('hanged'), false);
+      await same(id);
+    }
+  });
+  await step(`${view}: two saves, and somebody else was faster: neither of them replaces that`, async () => {
+    for (const field of ['title', 'description']) {
+      const { id, first } = await twice(field);
+      assert.equal((await api('PUT', `/projects/${project}/tasks/${id}`, { [field]: 'Theirs.' })).status, 200);
+      d.reply(first, 409, { error: 'Refused' });
+      await d.toast('it was changed meanwhile');
+      await inField(field, 'Second.');
+      await d.has(`${PANEL} [role="alert"]`, 'Theirs.');
+      assert.deepEqual([(await read(id))[field], (await board(id))[field]], ['Theirs.', 'Theirs.']);
+    }
+  });
   await step(`${view}: a second change that is refused leaves the first one, whole`, async () => {
     const id = await start();
     let held = d.holdChange(project, id);
