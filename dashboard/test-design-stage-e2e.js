@@ -93,6 +93,8 @@ const LOANS = `${HEAD}\n${ASSUMED}\n## Open questions\n\n${LOOK}\n${WHO}`;
 const LAYOUT = { version: 1, layout: 'grid', widgets: [{ id: 'links', type: 'quick-links', grid: { x: 0, y: 0, w: 4, h: 2 } }] };
 
 // As small as the widget can be made, see `minSize` in overview.js.
+/** Three rows: less than it has by itself, so that a text of some length is cut. */
+const LOW = { version: 1, layout: 'grid', widgets: [{ id: 'design', type: 'design-stage', grid: { x: 0, y: 0, w: 8, h: 3 } }] };
 const SMALLEST = { version: 1, layout: 'grid', widgets: [{ id: 'design', type: 'design-stage', grid: { x: 0, y: 0, w: 4, h: 3 } }] };
 
 /** A project with a topic, one with a layout of its own, and one without topics. */
@@ -523,6 +525,7 @@ async function fitting(d, at, s, h) {
     await s.noTasks();
   });
   await step(`${at}: an answer whose consequences are cut goes to the dialog, in its field, and is saved only there`, async () => {
+    await s.ok('PUT', `/projects/${s.name}/overview`, LOW);
     await h.open(asked(MEDIUM));
     assert.equal((await h.inOrder()).seen, false);
     await h.press('Fewer columns…');
@@ -572,6 +575,7 @@ async function fitting(d, at, s, h) {
     await h.is('saved');
     assert.deepEqual([await page.$(DIALOG), h.posts], [null, 1]);
     assert.match(s.read(), /, user\. Own view: cards instead of a table, which has to be built and looked after\./);
+    fs.rmSync(s.file(s.name, 'overview.json'));
   });
 }
 

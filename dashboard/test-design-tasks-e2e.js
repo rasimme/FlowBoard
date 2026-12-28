@@ -946,11 +946,23 @@ async function meanwhile(v, view, { name, ids, P, api, create, take, complete, t
     await v.section(ids.free);
     await v.says('Choose a topic');
     // One timer, and that at the first pace: the look after the change does not slow it down.
-    const paces = await page.waitForFunction(() => {
+    const paces = async () => (await page.waitForFunction(() => {
       const found = [...window.timers.values()].filter(ms => ms >= 5000 && ms % 5000 === 0);
       return found.length > 0 && found;
-    }, WAIT);
-    assert.deepEqual(await paces.jsonValue(), [v.prefix ? 30000 : 5000]); // a host says itself when something changes
+    }, WAIT)).jsonValue();
+    // A host says itself when something changes. But the overview shows the design (T-557), and
+    // files edited outside FlowBoard are announced by nobody.
+    if (!v.prefix) { // the name of this project gave it a layout without the stage
+      assert.deepEqual(await paces(), [5000]);
+      return;
+    }
+    await page.waitForSelector('.is-stage .ds', WAIT);
+    assert.deepEqual(await paces(), [10000]);
+    await v.tab('tasks');
+    await page.waitForFunction(() => !document.querySelector('.is-stage'), WAIT);
+    await page.evaluate(() => { window.show(false); window.show(true); }); // the next look, with nothing of the design on screen
+    await page.waitForFunction(() => [...window.timers.values()].includes(30000), WAIT);
+    assert.deepEqual(await paces(), [30000]);
   });
   const editor = '[data-detail-panel] textarea[placeholder="Describe what this task is about"]';
   await step(`${view}: back does not lose a description that is not saved; screen, address and history stay together`, async () => {
