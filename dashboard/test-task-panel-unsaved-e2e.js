@@ -13,7 +13,7 @@
 
 const assert = require('node:assert/strict');
 const { withDashboard, reporter } = require('./test-support/browser-harness.js');
-const { WAIT, WIDE, driver, instrument } = require('./test-support/design-views.js');
+const { PHONE, WAIT, WIDE, driver, instrument } = require('./test-support/design-views.js');
 const { bundleDir, close, pageHost } = require('./test-support/native-page.js');
 
 process.exitCode = 1; // until the end is reached: a promise that never settles ends the process
@@ -159,6 +159,8 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     if (title) await d.panel(title);
   };
   const noField = () => page.waitForFunction((...targets) => targets.every(target => !document.querySelector(target)), WAIT, FIELD, TITLE);
+  // The panel has come in from the side.
+  const settledPanel = () => page.waitForFunction(selector => document.querySelector(selector)?.getAnimations().length === 0, WAIT, PANEL);
   const kept = () => page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith('flowboard:task-text:')).join() || null);
   const reset = async () => {
     d.answer = null;
@@ -296,6 +298,10 @@ async function walk(browser, view, { base, prefix, api, errors }) {
       if (more) {
         await d.frames();
         await isValue(FIELD, more + MINE);
+        // Not only in the field: it is kept, and made from the text that is saved now.
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await isValue(FIELD, more + MINE);
+        assert.equal(await page.$(`${PANEL} [role="alert"]`), null);
         await d.click(`${PANEL} button`, 'Save');
       }
       await noField();
@@ -333,19 +339,76 @@ async function walk(browser, view, { base, prefix, api, errors }) {
       await page.focus(TITLE);
       if (reopened) {
         await page.keyboard.press('Escape');
+        await page.waitForFunction(selector => !document.querySelector(selector), WAIT, TITLE);
         await d.click(`${PANEL} button`, 'Cancel');
         await noField();
         await d.has(`${PANEL} [title="Click to edit"]`, 'Their text.');
         await d.has(`${PANEL} h2`, 'Theirs');
         await nothingLeft();
       } else {
-        await page.keyboard.press('Enter');
+        await d.click(`${PANEL} button`, 'Overwrite with my title');
         await d.click(`${PANEL} button`, 'Overwrite with my text');
         await noField();
         await page.waitForFunction(() => !Object.keys(sessionStorage).some(key => key.startsWith('flowboard:task-text:')), WAIT);
         const own = await read(child);
         assert.deepEqual([own.title, own.description], ['Slate roof', MINE]);
       }
+    }
+  });
+  // Somebody else changes the title while it is typed here; the page hears of it with the answer about a tag.
+  const theirs = async () => {
+    await reset();
+    await task(child, 'Roof');
+    const held = d.holdChange(project, child);
+    await d.click(`${PANEL} button`, '+ Add tag');
+    await page.waitForSelector(`${PANEL} input[placeholder^="tag or"]`, WAIT);
+    await page.keyboard.type(`tag${++tags}`);
+    await page.keyboard.press('Enter');
+    const request = await held;
+    await typeTitle('Slate roof');
+    await api('PUT', `/projects/${project}/tasks/${child}`, { title: 'Theirs' });
+    request.continue();
+    await d.has(`${PANEL} [role="alert"]`, 'it is “Theirs” now');
+  };
+  let tags = 0;
+  await step(`${view}: the title of somebody else shows up while typing: neither Enter nor leaving the field replaces it`, async () => {
+    for (const leave of [() => page.keyboard.press('Enter'), () => page.keyboard.press('Tab'), () => page.mouse.click(1100, 700)]) {
+      await theirs();
+      await leave();
+      await d.frames();
+      await isValue(TITLE, 'Slate roof');
+      await d.has(`${PANEL} [role="alert"]`, 'it is “Theirs” now');
+      assert.equal(await page.$('.toast'), null);
+      assert.equal((await read(child)).title, 'Theirs');
+    }
+  });
+  await step(`${view}: on a phone two buttons settle it, with the field in use or not`, async () => {
+    const tap = async (text) => {
+      const button = await page.evaluateHandle((selector, wanted) => [...document.querySelectorAll(`${selector} button`)].find(node => node.textContent === wanted), PANEL, text);
+      const box = await button.boundingBox();
+      assert.ok(box.height >= 44 && box.width >= 44 && box.x >= 0 && box.x + box.width <= PHONE.width, `${text}: ${JSON.stringify(box)}`);
+      await button.tap();
+    };
+    await page.setViewport({ ...PHONE, hasTouch: true, isMobile: true });
+    try {
+      for (const inUse of [true, false]) for (const [button, title] of [['Cancel', 'Theirs'], ['Overwrite with my title', 'Slate roof']]) {
+        await theirs();
+        if (!inUse) {
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          await d.has(`${PANEL} [role="alert"]`, 'it is “Theirs” now');
+          assert.equal(await page.evaluate(selector => document.activeElement.matches(selector), TITLE), false);
+        }
+        await settledPanel();
+        await tap(button);
+        await noField();
+        await d.has(`${PANEL} h2`, title);
+        if (title !== 'Theirs') await d.toast('Task title updated');
+        else assert.equal(await page.$('.toast'), null);
+        assert.equal((await read(child)).title, title);
+        assert.equal(await kept(), null);
+      }
+    } finally {
+      await page.setViewport(WIDE);
     }
   });
   await step(`${view}: an unchanged text, or one changed back, is not kept and asks nothing`, async () => {
