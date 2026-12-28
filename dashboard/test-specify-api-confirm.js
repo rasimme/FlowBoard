@@ -26,7 +26,8 @@ const dashboardCookie = `flowboard_session=${jwt.sign({ id: 42, username: 'dashb
 
 fs.rmSync(path.join(WORKSPACE, 'projects', TEST_PROJECT), { recursive: true, force: true });
 fs.mkdirSync(path.join(WORKSPACE, 'projects'), { recursive: true });
-try { fs.unlinkSync(HZL_DB_PATH); } catch {}
+// The cache as well: the server would list the tasks of the last run from it.
+for (const db of [HZL_DB_PATH, HZL_DB_PATH.replace(/\.db$/, '-cache.db')]) for (const end of ['', '-wal', '-shm']) fs.rmSync(db + end, { force: true });
 
 function makeRequest(method, requestPath, body = null) {
   return new Promise((resolve, reject) => {
