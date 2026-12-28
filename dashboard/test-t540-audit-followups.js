@@ -60,8 +60,9 @@ function restoreUnitTest() {
     fs.mkdirSync(path.join(trash, sibling));
     fs.writeFileSync(path.join(trash, sibling, 'marker'), 'foo-2026');
     fs.mkdirSync(path.join(trash, 'foo-2'));
-    const fbMeta = { isProjectDeleted: () => true, restoreProjectMeta: () => true };
-    const result = lifecycle.restoreProject('foo', { fbMeta, projectsDir: root });
+    const fbMeta = { isProjectDeleted: () => true, listDeletedProjects: () => [], restoreProjectMeta: () => true };
+    const hzlService = { restoreProjectTasks: () => ({ restored: 0, legacy: false, left: 0 }) };
+    const result = lifecycle.restoreProject('foo', { hzlService, fbMeta, projectsDir: root });
     ok(result.restoredFrom === own, `restore of "foo" uses its own snapshot (${result.restoredFrom})`);
     ok(fs.readFileSync(path.join(root, 'foo', 'marker'), 'utf8') === 'foo', 'restored directory is the right project');
     ok(fs.existsSync(path.join(trash, sibling)), 'the sibling project snapshot stays in .trash');

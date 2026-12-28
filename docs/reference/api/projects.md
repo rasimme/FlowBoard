@@ -125,9 +125,12 @@ Lists tombstoned (hard-deleted) projects so the UI can offer restore.
 
 ## `POST /api/projects/:name/restore`
 
-Reverses a hard-delete: untombstones the project and moves its folder back from `.trash/`; tasks reappear from the HZL projection. A deleted project stays restorable until the `.trash/` directory is cleared manually on disk.
+Reverses a hard-delete: moves its folder back from `.trash/`, gives its tasks back the status, claim and dates they had, and untombstones the project. A task that was archived or deleted before the project stays that way; a lease went on running. The project itself is active again and has its name as display name. A deleted project stays restorable until the `.trash/` directory is cleared manually on disk.
 
-**Response 200:** `{"ok": true, "restoredFrom": "<trash path>", "warnings"?: [...]}`
+**Response 200:** `{"ok": true, "restoredFrom": "<trash path>", "restoredTaskCount": 12, "warnings"?: [...]}`
+**404** the project is not deleted. **503** `TASKS_NOT_RESTORED`: the tasks could not be written, for example because the database is locked. The project is still deleted; send the request again.
+
+A project that FlowBoard 5.4.3 or earlier deleted gets the status of its tasks from their history (T-555), as far as that is certain: tasks that were archived together, right before the project was deleted and after the last task that was deleted by itself. The others stay archived, and `warnings` says how many. One that such a version has already restored is not repaired; its tasks are still there as archived.
 **404** no tombstoned project by that name.
 
 ## `GET /api/projects/:name/bootstrap`

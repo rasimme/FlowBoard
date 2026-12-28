@@ -89,7 +89,6 @@ const invalid = (code, message) => refusal(400, code, message);
  * @param {(project: string, id: string) => object} deps.tasks.reopen
  * @param {(project: string, id: string, comment: object) => object} deps.tasks.comment
  * @param {(id: number) => boolean} deps.tasks.isSaved
- * @param {() => void} deps.tasks.renewWrites
  * @param {() => object[]} deps.tasks.databases
  * @param {(project: string, parentId: string) => object|null} deps.tasks.parentOf what
  *   an answer says about the parent of a task that changed
@@ -267,7 +266,6 @@ function createDesignAnswers({ reader, versions, writer, screenshots, tasks, now
       });
     } catch (error) {
       console.warn('[design] answer not saved:', error.message);
-      try { tasks.renewWrites(); } catch (again) { console.warn('[design] event writes not renewed:', again.message); }
       // Of the two databases the first counts: what is in there is saved.
       let saved = false;
       try { saved = written !== null && tasks.isSaved(written); } catch { /* then it is not known */ }

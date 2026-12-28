@@ -516,7 +516,7 @@ async function locked() {
     const { read, record } = feedback.createDesignFeedback({
       versions: {}, limits: { writeWaitMs: 200 },
       tasks: {
-        get: () => ({ design: { topic: 'D-001', version: 1, pinned: true } }), openDeviations: () => [{ id: 7, design: {} }], isSaved: () => false, renewWrites() {}, databases: () => databases,
+        get: () => ({ design: { topic: 'D-001', version: 1, pinned: true } }), openDeviations: () => [{ id: 7, design: {} }], isSaved: () => false, databases: () => databases,
         comment: (project, id, { kind }) => { for (const db of databases) db.prepare('INSERT INTO said VALUES (?)').run(kind); return { id: 8 }; },
       },
     });

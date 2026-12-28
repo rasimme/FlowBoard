@@ -65,10 +65,9 @@ function withSavepoints(databases, work) {
  * @param {() => object[]} deps.databases events first, then the tasks
  * @param {(first: number, last: number) => void} deps.applyEvents put events into the tasks
  * @param {() => void} deps.reload read all tasks again
- * @param {() => void} deps.renewWrites see hzl-service.js
  * @param {() => number} [deps.now] for tests
  */
-function createPlanStore({ database: { withDb, rows }, databases, applyEvents, reload, renewWrites, now = Date.now }) {
+function createPlanStore({ database: { withDb, rows }, databases, applyEvents, reload, now = Date.now }) {
   const lastEvent = db => Number(db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM events').all()[0].id);
   const setMark = (db, id) => db.prepare('INSERT OR REPLACE INTO hzl_local_meta (key, value) VALUES (?, ?)').run(MARK, String(id));
   const markOf = db => db.prepare('SELECT value FROM hzl_local_meta WHERE key = ?').all(MARK)[0]?.value;
@@ -141,7 +140,6 @@ function createPlanStore({ database: { withDb, rows }, databases, applyEvents, r
         }));
       } catch (error) {
         console.warn('[design] plan not written in one step:', error.message);
-        try { renewWrites(); } catch (again) { console.warn('[design] event writes not renewed:', again.message); }
         let saved = false;
         let unknown = false;
         try { saved = Boolean(read(planId)); } catch { unknown = true; }

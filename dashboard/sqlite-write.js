@@ -45,4 +45,53 @@ function lockBeforeWrites(db) {
   };
 }
 
-module.exports = { lockBeforeWrites, writeLocked };
+const NAMED = /[@:$][A-Za-z_]\w*/;
+
+/**
+ * Refuse what ends the whole process in the driver instead of raising an error (libsql 0.5.29):
+ * a boolean, and an object as the only value of a statement without named parameters.
+ */
+function assertBindable(sql, values) {
+  const [only] = values;
+  let bound = values.flat();
+  if (values.length === 1 && only !== null && typeof only === 'object' && !Array.isArray(only)) {
+    if (!NAMED.test(sql) || sql.includes('?')) throw new TypeError('An object cannot be stored as a value in the database');
+    bound = Object.values(only);
+  }
+  if (bound.some(value => typeof value === 'boolean')) throw new TypeError('A boolean cannot be stored as a value in the database');
+}
+
+/**
+ * Make every statement that is prepared on `db` from now on survive an error, also those that
+ * hzl-core keeps (T-552). After an error in `get` the driver answers each later use of the same
+ * statement with that error, whatever the values. So the next use gets a new one. The error
+ * itself is passed on. Modes such as `pluck` or `raw` are not carried over; nobody keeps such
+ * a statement.
+ */
+function keepStatementsUsable(db) {
+  const { prepare } = db;
+  const waysOf = statement => Object.fromEntries(['run', 'get', 'all', 'iterate'].map(way => [way, statement[way].bind(statement)]));
+  db.prepare = (sql) => {
+    const statement = prepare.call(db, sql);
+    let ways = waysOf(statement);
+    let failed = false;
+    for (const way of Object.keys(ways)) {
+      statement[way] = (...values) => {
+        assertBindable(sql, values);
+        if (failed) {
+          ways = waysOf(prepare.call(db, sql));
+          failed = false;
+        }
+        try {
+          return ways[way](...values);
+        } catch (error) {
+          failed = true;
+          throw error;
+        }
+      };
+    }
+    return statement;
+  };
+}
+
+module.exports = { keepStatementsUsable, lockBeforeWrites, writeLocked };

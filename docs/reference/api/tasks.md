@@ -116,6 +116,7 @@ Update a task. Property whitelist enforced server-side.
 
 **Body:** any whitelisted subset (`title`, `priority`, `status`, `workState`, `workStateDetails`, `design`, ...). `routedAgent` is set with `/route`.
 **Response 200:** `{"ok": true, "task": {<updated>}}`
+**400** a value cannot be used, for example a `completed` that is neither a date (`YYYY-MM-DD`, a time may follow) nor `null`. Nothing is changed.
 
 `workState` is additional state and does not replace the lifecycle.  Every task
 read returns all five `workStateDetails` keys (missing values are `null`) and
@@ -463,6 +464,7 @@ Review/admin action — accept a task that is in `review` and finalise it as `do
 
 **Body:** `{"actor"?: "<id>", "reason"?: "<text>"}`
 **Response 200:** `{"ok": true, "task": {<task in done>}}`
+**400** `actor` is not a string or `null`.
 **409** `NOT_IN_REVIEW` — task is not in `review`.
 **404** task not found.
 
@@ -487,7 +489,7 @@ Review/admin action — send a reviewed task back to actionable work with a requ
 - `target: "blocked"` lands the task in `in-progress` with `workState="blocked"` so the reviewer can request changes without leaving the task adrift in review.
 
 **Response 200:** `{"ok": true, "task": {<task back in actionable state>}}`
-**400** `REASON_REQUIRED` — `reason` was missing or whitespace-only.
+**400** `REASON_REQUIRED` — `reason` was missing or whitespace-only. Also without a code if `actor` is not a string or `null`.
 **409** `NOT_IN_REVIEW` — task is not in `review`.
 **404** task not found.
 
@@ -562,6 +564,7 @@ Add a comment. Author may differ from current claimant — comments are not leas
 
 **Body:** `{"author": "<id>", "message": "<text>"}`
 **Response 200:** `{"ok": true, "comment": {<entry>}}`
+**400** `message` missing, or `author` or `agent` is not a string or `null`.
 
 `kind: "question"` asks the user, `kind: "answer"` with `questionId` answers. An answer
 does not settle an open [deviation from a design topic](#design-result): it is saved as
@@ -778,6 +781,7 @@ Error codes are surfaced as HTTP status:
 | `NOT_IN_REVIEW`         | 409 | `/approve` or `/reject` called on a task not in `review` |
 | `REASON_REQUIRED`       | 400 | `/reject` body lacked a non-empty `reason` |
 | `SPEC_INDEX_UNREADABLE` | 409 | `specs/_index.json` cannot be parsed; it is left as it is until repaired, so linking or writing a spec, moving, re-parenting and emptying the trash are refused |
+| `EVENT_DATA_TOO_DEEP`   | 400 | A value is nested too deeply to be stored. `structuredDecisions` may have 100 levels |
 | `DUPLICATE_TASK_ID`     | 409 | The write would refer to a `.dup` id; see [Duplicate task ids](#duplicate-task-ids) |
 | `not found` (substring) | 404 | Task does not exist |
 
