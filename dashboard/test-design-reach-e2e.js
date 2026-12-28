@@ -415,6 +415,16 @@ async function panelAndProjects(d, view, { name, task, api }, other) {
           await d.frames();
           assert.equal(await board(), before);
           await d.panel(theirs);
+          if (refused && what === 'a new title') {
+            // What was typed waits at its own task (T-562), and Escape gives it up.
+            const typed = '[data-detail-panel] textarea';
+            assert.ok(!(await page.$$eval(typed, nodes => nodes.map(node => node.value))).includes('Another title'), 'it is not at the other task');
+            await d.go({ project: name, task });
+            await page.waitForFunction(selector => [...document.querySelectorAll(selector)].some(node => node.value === 'Another title'), WAIT, typed);
+            await page.evaluate(selector => [...document.querySelectorAll(selector)].find(node => node.value === 'Another title').focus(), typed);
+            await page.keyboard.press('Escape');
+            await d.panel(mine);
+          }
         } finally { // as it was, for the next step
           await api('PUT', `/projects/${name}/tasks/${task}?agentId=human`, { trashedAt: null });
           await api('PUT', `/projects/${name}/tasks/${task}?agentId=human`, { title: mine, status: 'backlog' });
@@ -463,9 +473,14 @@ async function panelAndProjects(d, view, { name, task, api }, other) {
     const request = await held;
     await d.closePanel();
     await page.evaluate(id => window.openTaskDetail(id), task);
-    await d.panel('Before.');
+    // Until the answer is there it is not saved, and waits in its field (T-562).
+    const editor = '[data-detail-panel] textarea[placeholder="Describe what this task is about"]';
+    await page.waitForFunction(selector => document.querySelector(selector)?.value.includes('After.'), WAIT, editor);
     request.continue();
     await page.waitForFunction(() => document.querySelector('[data-detail-panel] [title="Click to edit"].text-sm')?.textContent.includes('After.'), WAIT);
+    assert.equal(await page.$(editor), null);
+    assert.match((await api('GET', `/projects/${name}/tasks/${task}`)).body.task.description, /After\./);
+    assert.deepEqual(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith('flowboard:task-text'))), [], 'nothing is left waiting');
   });
   await step(`${view}: a task that was moved while the panel was closed is off the board at once, and nobody is taken to its new project`, async () => {
     const { id } = (await api('POST', `/projects/${name}/tasks`, { title: 'Move me' })).body.task;
