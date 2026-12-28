@@ -6,6 +6,10 @@
  */
 let writes = []; // { key, fields, open }, the oldest first; without those nobody can overtake any more
 const lastAnswer = new Map(); // key -> when the last write was confirmed
+let ended = 0;
+
+/** Another number once a write has ended. What is shown can be older than the server since then. */
+export const endedWrites = () => ended;
 
 const keyOf = (project, id) => `${project}/${id}`;
 // What the server changes on a parent because of a subtask.
@@ -31,6 +35,7 @@ export function startWrite(project, id, fields) {
   writes.push(own);
   const settle = () => {
     own.open = false;
+    ended += 1;
     const first = writes.findIndex(write => write.open);
     writes = first < 0 ? [] : writes.slice(first);
   };

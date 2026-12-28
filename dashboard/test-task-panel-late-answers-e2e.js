@@ -148,6 +148,7 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     await d.click(`${PANEL} button`, 'Save');
     await saved(id, 'description', 'And more. New text.');
   });
+  const put = async (id, body) => assert.equal((await api('PUT', `/projects/${project}/tasks/${id}`, body)).status, 200);
   const values = { title: ['Barn', 'Barn'], description: ['New text.', 'New text.'], status: ['In Progress', 'in-progress'], priority: ['high', 'high'], tags: ['roof', ['wood', 'roof']] };
   await step(`${view}: the same for every other pair of title, description, status, priority and tags`, async () => {
     const wrong = [];
@@ -298,12 +299,14 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     const id = await start();
     let held = d.holdChange(project, id);
     await change.status('In Progress');
-    const answer = await done(await held);
+    const first = await held;
     held = d.holdChange(project, id);
     await change.priority('high');
     d.reply(await held, 500, { error: 'Something broke' });
     await d.toast('Priority change failed');
-    await answer();
+    // Nothing that counts was sent after the first one: all of its answer is taken.
+    await put(id, { title: 'Theirs' });
+    await (await done(first))();
     await same(id);
   });
   await step(`${view}: a card moved on the board, then the description in the panel: the answer about the move takes nothing back`, async () => {
@@ -349,6 +352,104 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     await (await answered).text();
     await page.waitForFunction(wanted => window.appState.tasks.find(task => task.id !== wanted)?.order === 990, WAIT, id);
     await d.frames();
+    await same(id);
+  });
+  const statuses = async (...ids) => {
+    const found = [];
+    for (const id of ids) found.push([(await read(id)).status, (await board(id)).status]);
+    return found;
+  };
+  const family = async () => {
+    const parent = (await api('POST', `/projects/${project}/tasks`, { title: 'House', status: 'open' })).body.task.id;
+    const id = await start({ parentId: parent });
+    return { parent, id };
+  };
+  await step(`${view}: a subtask changed twice: the answer to the first change takes neither it nor its parent back`, async () => {
+    const { parent, id } = await family();
+    const held = d.holdChange(project, id);
+    await change.status('In Progress');
+    const answer = await done(await held);
+    await change.status('Backlog');
+    await saved(id, 'status', 'backlog');
+    await page.waitForFunction(wanted => window.appState.tasks.find(task => task.id === wanted).status === 'backlog', WAIT, id);
+    const before = (await board(parent)).status;
+    assert.equal(before, (await read(parent)).status);
+    await answer();
+    for (const [there, shown] of await statuses(id, parent)) assert.equal(shown, there);
+  });
+  await step(`${view}: a change of somebody else that a look had to leave out is there after the next one`, async () => {
+    const id = await start();
+    silent = false;
+    const goOn = d.hold('/api/dashboard/snapshot');
+    await page.evaluate(() => window.show(true));
+    const go = await goOn;
+    await change.tags('roof');
+    await saved(id, 'tags', ['wood', 'roof']);
+    await d.has(`${PANEL} button[aria-label^="Remove tag"]`);
+    await page.waitForFunction(wanted => window.appState.tasks.find(task => task.id === wanted).tags.length === 2, WAIT, id);
+    await d.frames();
+    await put(id, { title: 'Theirs' });
+    const answered = page.waitForResponse(response => d.isSnapshot(response.request()), WAIT);
+    go();
+    await (await answered).text().catch(() => {});
+    await d.frames();
+    await look();
+    await same(id);
+  });
+  await step(`${view}: an answer after a look that brought something newer: the next look puts it right, also for the parent`, async () => {
+    const { parent, id } = await family();
+    const held = d.holdChange(project, id);
+    await change.status('In Progress');
+    const answer = await done(await held);
+    await put(id, { status: 'review', title: 'Theirs' });
+    await look();
+    for (const [there, shown] of await statuses(id, parent)) assert.equal(shown, there);
+    await answer();
+    await look();
+    await same(id);
+    for (const [there, shown] of await statuses(id, parent)) assert.equal(shown, there);
+  });
+  await step(`${view}: two changes of one field, both refused: the next look brings what the server has`, async () => {
+    const id = await start();
+    let held = d.holdChange(project, id);
+    await change.priority('high');
+    const first = await held;
+    held = d.holdChange(project, id);
+    await change.priority('low');
+    const second = await held;
+    for (const request of [first, second]) d.reply(request, 500, { error: 'Something broke' });
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].filter(node => node.textContent.includes('Priority change failed')).length === 2, WAIT);
+    await look();
+    await same(id);
+  });
+  await step(`${view}: found while somebody types: it is there after that`, async () => {
+    const id = await start();
+    await page.focus(`${PANEL} textarea[placeholder^="Write a comment"]`);
+    await put(id, { title: 'Theirs' });
+    await look();
+    assert.equal((await board(id)).title, 'Shed');
+    await page.focus(PANEL);
+    await look();
+    await same(id);
+  });
+  await step(`${view}: a change nobody else interferes with costs nothing: one whole answer, no new board, then “unchanged” again`, async () => {
+    const id = await start();
+    const asks = [];
+    const note = request => { if (d.isSnapshot(request)) asks.push(/if-?none-?match/i.test(JSON.stringify(request.headers()) + (request.postData() || ''))); };
+    page.on('request', note);
+    await look();
+    await look();
+    await change.priority('high');
+    await saved(id, 'priority', 'high');
+    await page.waitForFunction(wanted => window.appState.tasks.find(task => task.id === wanted).priority === 'high', WAIT, id);
+    await d.frames();
+    await page.evaluate(() => { window.before = window.appState.tasks; });
+    await look();
+    await look();
+    await look();
+    page.off('request', note);
+    assert.deepEqual(asks.slice(-4), [true, false, true, true]);
+    assert.equal(await page.evaluate(() => window.before === window.appState.tasks), true, 'the board is the same');
     await same(id);
   });
   await page.close();

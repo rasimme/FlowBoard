@@ -106,6 +106,14 @@ function sameValue(a, b) {
   try { return JSON.stringify(a) === JSON.stringify(b) } catch { return false }
 }
 
+/** Are these the same tasks? `blocked` is only added here, see normalizeTaskWorkState. */
+export function sameTasks(a, b) {
+  return a === b || (a.length === b.length && a.every((task, i) => {
+    const fields = new Set([...Object.keys(task), ...Object.keys(b[i])])
+    return [...fields].every(field => field === 'blocked' || sameValue(task[field], b[i][field]))
+  }))
+}
+
 /**
  * Roll back only fields that still equal this mutation's optimistic value.
  * Polls/external agents may have published a newer value while the request
