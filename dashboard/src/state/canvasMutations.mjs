@@ -10,16 +10,21 @@ function toast(msg, type) {
   if (window.showToast) window.showToast(msg, type);
 }
 
-// T-543-33: the writes that are under way, and how many there were.
-const writing = new Set();
-let writes = 0;
+// T-543-33: for each project the writes that are under way, and how many began or ended (T-562).
+const writesOf = new Map();
 const WAIT_FOR_WRITES_MS = 10000;
 
+function writesIn(project) {
+  if (!writesOf.has(project)) writesOf.set(project, { open: new Set(), count: 0 });
+  return writesOf.get(project);
+}
+
 function api(path, opts = {}) {
+  const writes = writesIn(path.split('/')[2]);
   const request = send(path, opts);
-  writes += 1;
-  writing.add(request);
-  const done = () => writing.delete(request);
+  writes.count += 1;
+  writes.open.add(request);
+  const done = () => { writes.count += 1; writes.open.delete(request); };
   request.then(done, done);
   return request;
 }
@@ -28,21 +33,26 @@ function api(path, opts = {}) {
  * The notes and connections of a project. A list that was read while something was being
  * written may be without it, and would take away what is on the canvas already, such as a
  * new note. So it is read once more then, after the writes, as long as `wanted()`.
- * A write that gets no answer holds nothing up for good.
+ * A write that gets no answer holds nothing up for good: it is no longer waited for, but the
+ * list is read again, because others may have ended meanwhile (T-562).
  */
 export async function readCanvas(project, wanted = () => true) {
+  const writes = writesIn(project);
+  const givenUp = new Set();
+  const awaited = () => [...writes.open].filter(write => !givenUp.has(write));
   for (;;) {
-    const before = writes;
-    const clean = writing.size === 0;
+    const before = writes.count;
+    const clean = awaited().length === 0;
     const res = await apiFetch(`/api/projects/${project}/canvas`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    if (!wanted() || (clean && writes === before)) return data;
+    if (!wanted() || (clean && writes.count === before)) return data;
     let timer;
     const enough = new Promise((resolve) => { timer = setTimeout(resolve, WAIT_FOR_WRITES_MS, true); });
-    const gaveUp = await Promise.race([Promise.allSettled([...writing]), enough]) === true;
+    const gaveUp = await Promise.race([Promise.allSettled(awaited()), enough]) === true;
     clearTimeout(timer);
-    if (gaveUp || !wanted()) return data;
+    if (!wanted()) return data;
+    if (gaveUp) awaited().forEach(write => givenUp.add(write));
   }
 }
 

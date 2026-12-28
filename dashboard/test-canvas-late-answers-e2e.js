@@ -3,6 +3,7 @@
 /**
  * T-543-33: answers of the canvas that come late. A list of notes that was read before a new
  * note does not take it away, and nothing of one project gets onto the canvas of another.
+ * A write that gets no answer takes nothing away either, and holds no other project up (T-562).
  * `flowboard:canvas-reload` is what the end of a Specify session sends.
  *
  * The page part needs `npm run build:plugin` in the repository root.
@@ -58,6 +59,11 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     };
   });
   const holdList = project => holdNext(`/api/projects/${project}/canvas`);
+  const reads = []; // the projects whose list was asked for
+  page.on('request', (request) => {
+    const [, project] = /^\/api\/projects\/([^/]+)\/canvas$/.exec(d.pathOf(request)) || [];
+    if (project && !isWrite(request)) reads.push(project);
+  });
   const listOf = async project => (await api('GET', `/projects/${project}/canvas`)).body;
   const reply = async (request, status, body) => {
     const answered = page.waitForResponse(response => response.request() === request, WAIT);
@@ -132,6 +138,44 @@ async function walk(browser, view, { base, prefix, api, errors }) {
       await d.frames();
       assert.deepEqual(await notes(), saved);
     }
+  });
+  await step(`${view}: a write that gets no answer: what was added meanwhile stays when it is given up`, async () => {
+    await start();
+    const before = await listOf(first);
+    await shows(before.notes.length);
+    const hanging = holdNext(`/api/projects/${first}/canvas/notes`, { write: true });
+    await addNote();
+    const request = await hanging;
+    const held = holdList(first);
+    await reload();
+    const list = await held;
+    await addNote();
+    const saved = await savedAre(first, before.notes.length + 1);
+    await shows(before.notes.length + 1);
+    await page.evaluate(() => { window.hurry = 10000; }); // the time after which it is given up
+    reads.length = 0;
+    await reply(list, 200, before);
+    await d.frames();
+    assert.deepEqual(await notes(), saved);
+    assert.deepEqual(reads, [first], 'it is read once more');
+    // Removed again, for the steps after this one.
+    request.abort().catch(() => {});
+    const id = saved.find(one => !before.notes.some(note => note.id === one));
+    assert.ok((await api('DELETE', `/projects/${first}/canvas/notes/${id}`)).status < 300);
+  });
+  await step(`${view}: a write that gets no answer in one project holds the canvas of another not up`, async () => {
+    await start();
+    const hanging = holdNext(`/api/projects/${first}/canvas/notes`, { write: true });
+    await addNote();
+    const request = await hanging;
+    const waits = () => page.evaluate(() => [...window.timers].filter(([, ms]) => ms === 10000).map(([id]) => id));
+    const before = await waits();
+    await d.project(second);
+    // Its notes are there, or it waits for the write.
+    await page.waitForFunction((selector, wanted, known) => [...document.querySelectorAll(selector)].some(node => node.textContent.includes(wanted))
+      || [...window.timers].some(([id, ms]) => ms === 10000 && !known.includes(id)), WAIT, NOTE, `Idea of ${second}`, before);
+    assert.equal(await page.$$eval(NOTE, (nodes, wanted) => nodes.some(node => node.textContent.includes(wanted)), `Idea of ${second}`), true, 'it waits');
+    request.abort().catch(() => {});
   });
   await step(`${view}: a list read again for one project does not get onto the canvas of another`, async () => {
     await start();
