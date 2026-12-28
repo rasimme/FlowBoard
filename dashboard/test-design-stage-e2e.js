@@ -1120,7 +1120,7 @@ async function others(d, at, s, h) {
     assert.match(quick.states[0], /true$/);
     // Not for long: then the title is there without it.
     const slow = await load(() => page.waitForSelector(`${STAGE} .ds-card:not(.is-waiting) h3`, WAIT));
-    assert.ok(slow.shownAfter > 700 && slow.states.length > 1, JSON.stringify(slow));
+    assert.ok(slow.shownAfter > 700 && slow.shownAfter < 5000 && slow.states.length > 1, JSON.stringify(slow));
     assert.match(slow.states[0], /false$/);
     await h.press('Take a look');
     await d.title('Loans');
