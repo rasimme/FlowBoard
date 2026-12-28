@@ -119,7 +119,9 @@ button.ds-pager:hover { background: var(--bg-hover); }
     .ds-card > .ds-picture.is-high { --side: 20px; --top: 14px; padding-bottom: 0; }
     .ds-image, .ds-image.is-tall { width: 100%; margin: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-md); }
     .is-high .ds-image { align-self: flex-start; }
-    .ds-compare { --narrowest: .9; }
+    .ds-card:not(.has-note) > .ds-picture.is-half { flex-basis: min(50cqw, 100cqw - 210px); }
+    .ds-card > .ds-picture.is-half.is-high { flex-basis: max(33.3cqw, 180px); }
+    .ds-compare { --beside: 1; }
     .is-high > .ds-compare { align-items: flex-start; }
     .is-high .ds-tag { bottom: 12px; }
     .ds-main > h3 { font-size: 17px; }
@@ -148,8 +150,13 @@ button.ds-pager:hover { background: var(--bg-hover); }
 .ds-main.is-tight > .ds-text:not(:empty) { min-height: 19px; }
 .ds-main.is-tight > .ds-then { min-height: 32px; min-height: calc-size(max-content, min(size, 32px)); padding-top: 4px; }
 .ds-main.is-tight > .ds-actions { gap: 6px; padding-top: 6px; }
+@media (pointer: fine) { .ds-main.is-tight .ds-button.ds-button { min-height: 32px; padding: 5px 10px; } }
+@container widget (min-width: 640px) {
+  .ds-main.is-tight > h3 { font-size: 18px; }
+  .ds-main.is-tight > h3.is-long { font-size: 16px; }
+}
 /* What was unfolded takes its room from the text above it, not from the image. */
-.ds-main.is-open > .ds-text { min-height: 0; }
+.ds-main.is-open > .ds-text:not(:empty) { min-height: 19px; }
 /* A smaller title and one line of each are left before the title scrolls. */
 .ds-main.is-cramped > .ds-text:not(:empty) { min-height: 19px; }
 .ds-main.is-cramped > .ds-then { flex-shrink: 1000; min-height: 26px; }

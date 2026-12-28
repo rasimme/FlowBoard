@@ -12,7 +12,8 @@ import { shapeOf } from '../../utils/designStage.mjs';
  * them. What was seen here counts as in the comparison under Design, see designAnswers.mjs.
  */
 
-const NARROWEST = 0.56; // of the place, for images that are higher than wide. Beside the text the place is as wide as they need, see `--narrowest`
+const NARROWEST = 0.56; // of the place, for images that are higher than wide
+const NEARLY = 0.9; // of the place beside the text, which is as wide as they need: narrower only if that shows all of them
 const LOWEST = 110; // pixels: a flat image leaves room for the names below it
 const STEPS = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5, PageDown: -20, PageUp: 20, Home: -100, End: 100 };
 const UNCOVERED = 10; // percent of what was built that the design may still cover once somebody has looked at it
@@ -105,14 +106,15 @@ function Slider({ name, design, built, drawn, onDrawn, onWhole, onUncovered, sti
   const [space, setSpace] = useState(null);
   const [at, setAt] = useState(50);
   useEffect(() => {
-    const observer = new ResizeObserver(([{ contentRect: { width, height } }]) => setSpace({ width, height, narrowest: Number(getComputedStyle(frame.current).getPropertyValue('--narrowest')) || NARROWEST }));
+    const observer = new ResizeObserver(([{ contentRect: { width, height } }]) => setSpace({ width, height, beside: Boolean(getComputedStyle(frame.current).getPropertyValue('--beside')) }));
     observer.observe(frame.current);
     return () => observer.disconnect();
   }, []);
   const ratios = [drawn[design.file], drawn[built.file]];
   const ready = Boolean(space && ratios.every(Boolean));
   const highest = Math.max(...ratios);
-  const width = ready ? Math.min(space.width, Math.max(space.width * space.narrowest, space.height / highest)) : space?.width;
+  const least = space?.beside && space.height / highest < space.width * NEARLY ? 1 : NARROWEST;
+  const width = ready ? Math.min(space.width, Math.max(space.width * least, space.height / highest)) : space?.width;
   const whole = ready ? width * highest <= space.height + 1 : null;
   useEffect(() => { onWhole(whole); }, [whole]);
   useEffect(() => { if (ready && at <= UNCOVERED) onUncovered(true); }, [ready, at]);

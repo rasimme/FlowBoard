@@ -116,11 +116,11 @@ const Below = ({ measured, of }) => measured?.below && (
   <span className="ds-below"><button type="button" tabIndex={-1} aria-hidden="true" title="Show more" onClick={event => event.currentTarget.closest('.ds-main').querySelector(of).scrollBy({ top: Math.max(24, measured.high - 24) })}><ChevronDown size={14} /></button></span>
 );
 
-const STEPS = 4;
+const STEPS = 5;
 /**
- * How much has to give way so that the buttons are in the card: 1 the space around the words, 2 the
- * image, 3 the buttons of the single answers, 4 the title, which gets smaller and then scrolls.
- * `[ref, step]`, the ref is for the part that holds them. It is tried anew in another size, and with
+ * How much has to give way so that the buttons are in the card: 1 the space around the words, 2 what
+ * the image has beyond half of the card, 3 the image, 4 the buttons of the single answers, 5 the
+ * title, which gets smaller and then scrolls. `[ref, step]`, the ref is for the part that holds them. It is tried anew in another size, and with
  * another `id`. While it is null nothing is known yet.
  */
 function useRoom(id) {
@@ -191,8 +191,8 @@ function Card({ project, id = '', tone = 'quiet', kind, of = null, pager = null,
   const steady = useSteady(layout);
   const [mainRef, step] = useRoom(ready ? layout : null);
   const text = useScrolls(about);
-  const bare = step > 1;
-  const beside = { className: `ds-picture${shape?.high ? ' is-high' : ''}`, style: shape ? { '--shape': shape.shape } : undefined };
+  const bare = step > 2;
+  const beside = { className: `ds-picture${shape?.high ? ' is-high' : ''}${step > 1 ? ' is-half' : ''}`, style: shape ? { '--shape': shape.shape } : undefined };
   const hold = (event) => {
     if (steady) return;
     event.preventDefault();
@@ -233,7 +233,7 @@ function Card({ project, id = '', tone = 'quiet', kind, of = null, pager = null,
         {then && !editing && <Below measured={thenAt[1]} of=".ds-then" />}
         {fold && !editing && <button type="button" className="design-link is-quiet ds-fold" aria-expanded={fold.open} onClick={fold.onToggle}>{fold.words}<ChevronDown size={14} aria-hidden="true" /></button>}
         {trouble}
-        {actions && !editing && <div className="ds-actions" onClickCapture={hold}>{(step > 2 && fewer) || (typeof actions === 'function' ? actions(text[1]) : actions)}</div>}
+        {actions && !editing && <div className="ds-actions" onClickCapture={hold}>{(step > 3 && fewer) || (typeof actions === 'function' ? actions(text[1]) : actions)}</div>}
       </div>
     </div>
   );
