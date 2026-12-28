@@ -32,6 +32,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.error(`The page that openclaw.plugin.json names is not in ${BUILDS}. Nothing was removed.`);
     process.exit(1);
   }
+  if (fs.realpathSync(path.join(root, BUILDS)) !== path.join(fs.realpathSync(root), BUILDS)) {
+    console.log(`${BUILDS} is a link to another place. Nothing was removed there.`);
+    process.exit(0);
+  }
   for (const entry of stale) fs.rmSync(path.join(root, BUILDS, entry), { recursive: true, force: true });
   console.log(`Kept ${BUILDS}/${current}, removed ${stale.length} earlier.`);
 }
