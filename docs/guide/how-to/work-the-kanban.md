@@ -22,6 +22,10 @@ Break a task into subtasks (one level deep — a subtask can't have its own subt
 - If monitoring finds something you cannot see in the header anyway, such as an agent without a sign of life or a time to check again that has passed, the detail panel shows one **attention banner** in its header, including its detected time. That a task is waiting or blocked is no reason of its own: its chip says so. If a time for the next check is set for such a task, it stands in a quiet line. The banner is updated in place rather than added as a comment, and dismissing it ("x") clears the underlying signal server-side — it reappears on its own if the condition persists.
 - The **active agents** bar above the board shows who currently holds a claim, the task they're on, its progress, and a lease-health indicator; open a row's popover to see every claim that agent holds.
 
+## Text you have not saved
+
+A title or description you changed in the detail panel and have not saved keeps the panel open: closing it, `Esc`, another task, the spec, archiving, moving and deleting wait until you **Save** or **Cancel**, and a message says so. Leaving the title field saves the title.
+
 ## Trash, restore, archive
 
 - **Trash** a task to soft-delete it — an **Undo** toast appears immediately, and trashed tasks collect in the **Trash** panel where you can restore them or **Empty Trash** to clear them. Undo is about the project you are in: when you open another one it goes away, and the task stays in the trash of its own project.

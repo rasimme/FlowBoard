@@ -496,13 +496,14 @@ export default function DetailPanel() {
     let forDialog = false;
     const settle = () => { forDialog = Boolean(designDialogOpen.current || getPortalRoot().querySelector('.design-discuss')); };
     const handler = (e) => {
-      if (e.key !== 'Escape' || isEditingTitle || forDialog) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || isEditingTitle || forDialog) return; // a field has taken it
       if (headerPopover.type || routePopover.open) {
         if (headerPopover.type) closeHeaderPopover();
         if (routePopover.open) closeRoutePopover();
         return;
       }
-      close();
+      if (hasUnsaved()) showToast(staysOpen(taskId), 'warn');
+      else close();
     };
     document.addEventListener('keydown', settle, true);
     document.addEventListener('keydown', handler);
@@ -527,8 +528,9 @@ export default function DetailPanel() {
   // For what runs after an answer: `opened` and `project` are those of the click.
   const isStillOpen = () => openedRef.current === opened;
   const showsSameTask = () => openedRef.current?.project === project && openedRef.current.id === taskId;
+  const hasUnsaved = () => Boolean(getState().openTask?.unsaved); // as it is now, also after an answer
   function closeAfterAnswer() {
-    if (isStillOpen()) close();
+    if (isStillOpen() && !hasUnsaved()) close();
   }
 
   function addSyntheticItem(type, message) {
@@ -662,10 +664,10 @@ export default function DetailPanel() {
     return result;
   }
 
-  // The ways out of the design section. As with the back button, text that is not
+  // The ways out of the panel (T-553). As with the back button, text that is not
   // saved keeps the panel open; nothing opens behind it, where nobody would see it.
   const unlessUnsaved = go => (...where) => {
-    if (unsaved) showToast(staysOpen(taskId), 'warn');
+    if (hasUnsaved()) showToast(staysOpen(taskId), 'warn');
     else go(...where);
   };
 
@@ -857,7 +859,7 @@ export default function DetailPanel() {
       if (res?.ok && res.specFile) {
         changeTask(withPatch(t, { specFile: res.specFile, specExists: true }));
         showToast(`Spec created for ${t.id}`, 'success');
-        if (!isStillOpen()) return;
+        if (!isStillOpen() || hasUnsaved()) return;
         dispatch({ pendingSpecFromPanel: true });
         openSpec(res.specFile, t.id);
         close();
@@ -1142,7 +1144,7 @@ export default function DetailPanel() {
     <>
       {/* Overlay */}
       <div
-        onClick={close}
+        onClick={unlessUnsaved(close)}
         className="fixed inset-0 z-[1500] bg-black/50 backdrop-blur-[2px] transition-opacity duration-300"
       />
 
@@ -1153,7 +1155,8 @@ export default function DetailPanel() {
           <div className="flex justify-between items-start mb-3">
             <span className="font-mono text-xs text-muted">{taskId}</span>
             <button
-              onClick={close}
+              onClick={unlessUnsaved(close)}
+              aria-label="Close"
               className="w-8 h-8 flex items-center justify-center rounded-lg text-muted hover:text-text hover:bg-bg-hover transition-colors border-0 bg-transparent cursor-pointer"
             >
               <X size={16} />
@@ -1451,7 +1454,7 @@ export default function DetailPanel() {
               <Tooltip content={task.specFile && task.specExists !== false ? 'Open spec' : 'Create spec'}>
                 <button
                   type="button"
-                  onClick={task.specFile && task.specExists !== false ? handleOpenSpec : handleCreateSpec}
+                  onClick={unlessUnsaved(task.specFile && task.specExists !== false ? handleOpenSpec : handleCreateSpec)}
                   className={[
                     ICON_BTN_BASE,
                     task.specFile && task.specExists !== false
@@ -1471,7 +1474,7 @@ export default function DetailPanel() {
                 <Tooltip content="Restore from archive">
                   <button
                     type="button"
-                    onClick={handleRestoreArchive}
+                    onClick={unlessUnsaved(handleRestoreArchive)}
                     className={`${ICON_BTN_BASE} border-transparent bg-transparent text-muted hover:text-ok hover:bg-ok-subtle`}
                     aria-label="Restore from archive"
                   >
@@ -1482,7 +1485,7 @@ export default function DetailPanel() {
                 <Tooltip content="Archive task">
                   <button
                     type="button"
-                    onClick={() => setArchiveConfirmOpen(true)}
+                    onClick={unlessUnsaved(() => setArchiveConfirmOpen(true))}
                     className={`${ICON_BTN_BASE} border-transparent bg-transparent text-muted hover:text-warn hover:bg-warn-subtle`}
                     aria-label="Archive task"
                   >
@@ -1494,7 +1497,7 @@ export default function DetailPanel() {
               <Tooltip content="Move / change parent">
                 <button
                   type="button"
-                  onClick={() => setMoveModalOpen(true)}
+                  onClick={unlessUnsaved(() => setMoveModalOpen(true))}
                   className={`${ICON_BTN_BASE} border-transparent bg-transparent text-muted hover:text-text hover:bg-bg-hover`}
                   aria-label="Move task or change parent"
                 >
@@ -1505,7 +1508,7 @@ export default function DetailPanel() {
               <Tooltip content="Move to Trash">
                 <button
                   type="button"
-                  onClick={handleTrashTask}
+                  onClick={unlessUnsaved(handleTrashTask)}
                   className={`${ICON_BTN_BASE} border-transparent bg-transparent text-muted hover:text-danger hover:bg-danger-subtle`}
                   aria-label="Delete task"
                 >
@@ -1595,7 +1598,7 @@ export default function DetailPanel() {
             </div>
             <div className="flex gap-2 justify-end">
               <Button size="xs" variant="ghost" onClick={() => setArchiveConfirmOpen(false)}>Cancel</Button>
-              <Button size="xs" variant="accent" onClick={confirmArchive}>Archive</Button>
+              <Button size="xs" variant="accent" onClick={unlessUnsaved(confirmArchive)}>Archive</Button>
             </div>
           </div>
         )}
@@ -1608,7 +1611,7 @@ export default function DetailPanel() {
             <div className="px-4 pt-3">
               <button
                 type="button"
-                onClick={() => navigateToTask(task.parentId)}
+                onClick={unlessUnsaved(() => navigateToTask(task.parentId))}
                 className="inline-flex items-center gap-1 text-xs text-muted hover:text-text transition-colors bg-transparent border-0 cursor-pointer p-0"
                 title={`Open parent ${task.parentId}`}
               >
@@ -1653,7 +1656,11 @@ export default function DetailPanel() {
                     value={editDescription}
                     onChange={(e) => setEditDescription(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Escape') { e.preventDefault(); cancelEditingDescription(); }
+                      if (e.key === 'Escape') {
+                        e.preventDefault();
+                        if (hasUnsaved()) showToast(staysOpen(taskId), 'warn'); // Cancel gives it up
+                        else cancelEditingDescription();
+                      }
                       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveDescription(); }
                     }}
                     autoFocus
@@ -1753,7 +1760,7 @@ export default function DetailPanel() {
                   .map((sub) => (
                     <div
                       key={sub.id}
-                      onClick={() => navigateToTask(sub.id)}
+                      onClick={unlessUnsaved(() => navigateToTask(sub.id))}
                       className="flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-bg-hover cursor-pointer"
                     >
                       <span className={`inline-block w-2 h-2 rounded-full status-dot-${sub.status}`} />
@@ -1777,7 +1784,7 @@ export default function DetailPanel() {
                 <div className="text-xs text-text mb-1">
                   <span className="text-muted">Blocked by:</span>{' '}
                   {task.blockedBy.map((id) => (
-                    <button key={id} type="button" onClick={() => navigateToTask(id)} className="font-mono text-accent hover:underline bg-transparent border-0 p-0 mr-2 cursor-pointer">{id}</button>
+                    <button key={id} type="button" onClick={unlessUnsaved(() => navigateToTask(id))} className="font-mono text-accent hover:underline bg-transparent border-0 p-0 mr-2 cursor-pointer">{id}</button>
                   ))}
                 </div>
               )}
@@ -1785,7 +1792,7 @@ export default function DetailPanel() {
                 <div className="text-xs text-text">
                   <span className="text-muted">Blocking:</span>{' '}
                   {task.blocking.map((id) => (
-                    <button key={id} type="button" onClick={() => navigateToTask(id)} className="font-mono text-accent hover:underline bg-transparent border-0 p-0 mr-2 cursor-pointer">{id}</button>
+                    <button key={id} type="button" onClick={unlessUnsaved(() => navigateToTask(id))} className="font-mono text-accent hover:underline bg-transparent border-0 p-0 mr-2 cursor-pointer">{id}</button>
                   ))}
                 </div>
               )}

@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 
 import {
   fileExists,
+  flattenFiles,
   getDefaultFileSelectionAction,
   getFileReconciliationAction,
   pickDefaultFile,
+  withFiles,
 } from './src/utils/fileRuntime.mjs';
 import { createFileTargetRuntime } from './src/utils/fileTargetRuntime.mjs';
 
@@ -162,5 +164,59 @@ targetRuntime.setTarget('new-project\u0000visible');
 await lateWrite;
 assert.equal(currentWrite.controller.signal.aborted, true, 'visibility switch aborts the stale Files write');
 assert.equal(writePublished, false, 'late Files write cannot publish after includeHidden switch');
+
+// T-553: files with a text that is not saved are in the tree also if it does not list them.
+{
+  const listed = [{ type: 'directory', path: 'context', name: 'context', children: [{ type: 'file', path: 'context/a.md', name: 'a.md' }] }]
+  assert.equal(withFiles(listed, ['context/a.md']), listed)
+  const more = withFiles(listed, ['context/b.md', 'context/old/c.md', 'specs/d.md'])
+  assert.deepEqual(flattenFiles(more).map(({ path, name }) => [path, name]), [
+    ['context/a.md', 'a.md'], ['context/b.md', 'b.md'], ['context/old/c.md', 'old/c.md'], ['specs/d.md', 'd.md'],
+  ])
+  assert.equal(listed[0].children.length, 1, 'the tree that was given is left alone')
+}
+
+// T-553: the texts themselves, with a storage, with a full one and without any.
+{
+  const inStorage = new Map()
+  let full = false
+  const storage = {
+    get length() { return inStorage.size },
+    key: i => [...inStorage.keys()][i],
+    getItem: key => inStorage.get(key) ?? null,
+    setItem: (key, value) => { if (full) throw new Error('QuotaExceededError'); inStorage.set(key, value) },
+    removeItem: key => { inStorage.delete(key) },
+  }
+  let leave
+  const before = { window: globalThis.window, storage: Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage') }
+  globalThis.window = { addEventListener: (type, listener) => { if (type === 'beforeunload') leave = listener } }
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, get: () => { if (!storage.there) throw new Error('SecurityError'); return storage } })
+  const { fileText, fileTextSaved, fileTextsVersion, filesWithText, keepFileText } = await import('./src/state/fileTexts.mjs')
+  const asks = () => { let asked = false; leave({ preventDefault: () => { asked = true } }); return asked }
+  const own = text => ({ text, base: { path: 'context/a.md', content: 'A', version: '1' } })
+  for (const there of [true, false]) {
+    storage.there = there
+    for (const isFull of [false, true]) {
+      full = isFull
+      assert.equal(asks(), false)
+      keepFileText('one', 'context/a.md', own('mine'))
+      keepFileText('one-more', 'context/a.md', own('yours'))
+      assert.deepEqual([fileText('one', 'context/a.md').text, fileText('one-more', 'context/a.md').text], ['mine', 'yours'])
+      assert.deepEqual([filesWithText('one'), fileText('one', 'context/b.md')], [['context/a.md'], null])
+      const version = fileTextsVersion()
+      keepFileText('one', 'context/a.md', own('mine, longer'))
+      assert.equal(fileTextsVersion(), version, 'the same files have a text')
+      assert.equal(asks(), true)
+      fileTextSaved('one', 'context/a.md', 'mine')
+      assert.equal(fileText('one', 'context/a.md').text, 'mine, longer', 'what was typed since then stays')
+      fileTextSaved('one', 'context/a.md', 'mine, longer')
+      keepFileText('one-more', 'context/a.md', null)
+      assert.deepEqual([filesWithText('one'), filesWithText('one-more'), inStorage.size, asks()], [[], [], 0, false])
+    }
+  }
+  globalThis.window = before.window
+  if (before.storage) Object.defineProperty(globalThis, 'sessionStorage', before.storage)
+  else delete globalThis.sessionStorage
+}
 
 console.log('✅ file runtime tests passed');
