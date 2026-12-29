@@ -3942,6 +3942,8 @@ function getProjectActivity(project, opts = {}) {
   if (ulids.length === 0) return [];
   const placeholders = ulids.map(() => '?').join(',');
   const out = [];
+  const before = _eventsDb.prepare('SELECT * FROM events WHERE task_id = ? AND id < ? ORDER BY id DESC LIMIT 1');
+  const after = _eventsDb.prepare('SELECT * FROM events WHERE task_id = ? AND id > ? ORDER BY id LIMIT 2');
   const BATCH = 500;
   let beforeId = Number.MAX_SAFE_INTEGER;
   while (out.length < cap) {
@@ -3969,6 +3971,8 @@ function getProjectActivity(project, opts = {}) {
         // checkpoints store their message as the event name (data.name)
         const body = data.name || data.message || '';
         message = 'checkpoint' + (body ? `: ${String(body).slice(0, 90)}` : '');
+      } else if (ev.type === 'status_changed') {
+        message = _statusChangeMessage(ev, before.all(ev.task_id, ev.id)[0], ...after.all(ev.task_id, ev.id));
       } else {
         message = renderStatusEventMessage(ev.type, data);
       }
@@ -4169,13 +4173,14 @@ function getStatusEvents(project, flowboardId) {
 
   const raw = getAllTaskEvents(ulid);
   const out = [];
-  for (const ev of raw) {
+  for (const [i, ev] of raw.entries()) {
     // Skip the two event types that already surface via their own
     // endpoints — we don't want them duplicated in the Activity Feed.
     if (ev.type === 'comment_added' || ev.type === 'checkpoint_recorded') continue;
 
-    const data = (typeof ev.data === 'string') ? safeJson(ev.data) : (ev.data || {});
-    const message = renderStatusEventMessage(ev.type, data);
+    const message = ev.type === 'status_changed'
+      ? _statusChangeMessage(ev, raw[i - 1], raw[i + 1], raw[i + 2])
+      : renderStatusEventMessage(ev.type, _eventData(ev));
     if (!message) continue; // skip events with no user-visible meaning
 
     out.push({
@@ -4200,15 +4205,36 @@ function hzlStatusLabel(s) {
   return s;
 }
 
+// Rows of the database and events of the store alike.
+const _eventData = event => (typeof event?.data === 'string' ? safeJson(event.data) : event?.data || {});
+const _eventId = event => event?.rowid ?? event?.id;
+
+/**
+ * A change of status in the words of FlowBoard (T-570). For HZL a task is done when its
+ * agent is, for FlowBoard it waits for the user then. The status of FlowBoard is in the
+ * metadata, whose event comes right behind. `previous` to `afterNext` are the events of the
+ * task around this one. Null: a step on the way to the change that the next event names.
+ */
+function _statusChangeMessage(event, previous, next, afterNext) {
+  const nameOf = (item) => {
+    const { field, old_value: before, new_value: after } = item?.type === 'task_updated' ? _eventData(item) : {};
+    const [from, to] = [before?.flowboard?.status, after?.flowboard?.status];
+    return field === 'metadata' && from && to && from !== to ? `Status: ${from} -> ${to}` : null;
+  };
+  const data = _eventData(event);
+  const from = hzlStatusLabel(data.from) || '?';
+  // A new task gets its status in an event of its own, behind its metadata.
+  const created = previous?.type === 'task_created' ? _eventData(previous).metadata?.flowboard?.status : null;
+  if (created && data.from === 'backlog' && FB_TO_HZL[created] === data.to) return `Status: ${from} -> ${created}`;
+  // Moving a task to review can take HZL two steps.
+  if (next?.type === 'status_changed' && _eventId(next) === _eventId(event) + 1 && nameOf(afterNext)) return null;
+  return nameOf(next) || `Status: ${from} -> ${hzlStatusLabel(data.to) || '?'}`;
+}
+
 function renderStatusEventMessage(type, data) {
   switch (type) {
     case 'task_created':
       return 'Created';
-    case 'status_changed': {
-      const from = hzlStatusLabel(data.from) || '?';
-      const to = hzlStatusLabel(data.to) || '?';
-      return `Status: ${from} -> ${to}`;
-    }
     case 'task_archived':
       return 'Archived';
     case 'dependency_added':

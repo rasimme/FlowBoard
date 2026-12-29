@@ -83,6 +83,7 @@
 - **Upgrading (task requests, T-550):** refused with `400` instead of accepted: `DELETE …/tasks/:id` with a `mode` other than `all` and `keep-children`, also for a task without subtasks, which was deleted before; a title of spaces only in `PUT`.
 - **An archived task keeps the day it was completed (T-560).** Archiving a finished task removed `completed`, and restoring it set the day of the restore; its subtasks kept theirs. The numbers in the overview left such tasks out for that reason. What an earlier version archived stays without a date.
 - **A subtask of a deleted or archived task cannot be opened on its own (T-560).** After a restart, `PUT …/tasks/:id` with a `status` put it back to work and agents could claim it, but no board showed it. It answers `409` now; restoring the parent brings its subtasks back.
+- **Timeline and activity name the status a task really has (T-570).** A completed task was shown as `in-progress -> done` while it waited for approval, one that was sent back as `done -> in-progress`, and one moved to review in the panel as `in-progress -> open`. They say `review` now, also for what happened before the update.
 
 ### v5.4.3 (2026-12-19) — DNS rebinding protection and audit fixes
 

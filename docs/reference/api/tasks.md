@@ -595,7 +595,7 @@ question is settled with a [decision](design.md#post-apiprojectsnamedesigntopici
 
 ### `GET /api/projects/:name/tasks/:id/events`
 
-Status-change event stream sourced from the HZL event store. Includes block/unblock/route/status-change events visible to all agents, not just the actor.
+Status-change event stream sourced from the HZL event store. Includes block/unblock/route/status-change events visible to all agents, not just the actor. The status names are those of FlowBoard: a completed task went `in-progress -> review` (T-570).
 
 **Response 200:** `{"ok": true, "events": [{<event>}, ...]}`
 
