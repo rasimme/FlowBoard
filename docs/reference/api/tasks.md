@@ -526,8 +526,11 @@ Add a progress checkpoint. Resets the lease timer.
 
 **Body:** `{"agent": "<id>", "message": "<text>", "progress"?: <0-100>, "sessionKey"?: "<key>"}`
 **Response 200:** `{"ok": true, "checkpoint": {<entry>}}`
-**400** `message` missing or longer than 256 characters; put longer text in a
-comment. **409** `NOT_CLAIMED` — the caller holds no claim on the task; the
+**400** nothing was saved: `CHECKPOINT_TOO_LONG` if `message` has more than 256 characters, with
+`field`, the `limit` and the `length` it had (put longer text in a comment), or `CHECKPOINT_INVALID` with the
+`field` that is missing or wrong. FlowBoard notes the last such attempt of the agent that works on the task, without
+its text, and [the stuck reminder](#get-apitasksstuck) names it, until a checkpoint succeeds or the task is
+completed (T-437). **409** `NOT_CLAIMED` — the caller holds no claim on the task; the
 refused text comes back in `rejected`. **403** `NOT_OWNER` (another agent holds
 a live claim). **404** task not found.
 
@@ -671,6 +674,10 @@ sent (or `null`); `lastMessage` is the latest refused checkpoint text,
 shortened to 200 characters. An entry is resolved, and drops out, once the same
 agent claims the task (`claim` or `workflows/start`). It is a compliance signal
 only: it is not part of `combined` and never triggers a stuck notification.
+
+An entry has `rejectedCheckpoint` if the last checkpoint sent for the task was refused with **400** and none
+succeeded since: `{ at, code, reason, field, limit?, length? }` (T-437), never the text. The `message` of the
+indicator and the stuck reminder say so in words.
 
 Each task may additionally expose one transient `stuckIndicator` object.  The
 monitor updates this object in place and clears it on checkpoint, recovery,

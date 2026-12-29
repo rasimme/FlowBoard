@@ -92,6 +92,7 @@ const rulesApi = require('./rules-api.js');
 const snippetsDoctor = require('./snippets-doctor.js');
 const agentIdentity = require('./agent-identity.js');
 const claimGate = require('./claim-gate.js');
+const { checkpointProblem, invalid: invalidCheckpoint } = require('./rejected-checkpoint.js');
 const { buildTelegramAuthConfig, validateTelegramInitData } = require('./telegram-auth.js');
 const {
   RateLimiter,
@@ -5809,21 +5810,28 @@ app.post('/api/projects/:name/tasks/:id/reject', (req, res) => {
 
 // POST /api/projects/:name/tasks/:id/checkpoint
 app.post('/api/projects/:name/tasks/:id/checkpoint', (req, res) => {
+  const { name, id } = req.params;
+  let holder = false; // whose refused checkpoints are noted: whoever may write one
   try {
     const { message, agent, progress } = req.body;
     const identity = agentIdentity.validateAgentId(agent, 'agent');
     if (!identity.ok) return res.status(400).json({ error: identity.error });
+    const task = hzlService.getTask(name, id, { includeArchived: true });
+    holder = claimGate.isClaimedFor(task, identity.id) && (!task?.agent || task.agent === identity.id);
     const session = readOptionalSessionKey(req.body);
-    if (!session.ok) return res.status(400).json({ error: session.error });
-    if (!message) return res.status(400).json({ error: 'Checkpoint message is required' });
-    const refusal = notClaimedRefusal(req.params.name, req.params.id, identity.id, 'checkpoint', { sessionKey: session.key, message, progress });
+    if (!session.ok) throw invalidCheckpoint('CHECKPOINT_INVALID', session.error, 'invalid sessionKey', { field: 'sessionKey' });
+    if (!message) throw checkpointProblem({ message });
+    const refusal = notClaimedRefusal(name, id, identity.id, 'checkpoint', { sessionKey: session.key, message, progress });
     if (refusal) return res.status(409).json(refusal);
-    const checkpoint = hzlService.addCheckpoint(req.params.name, req.params.id, { message, agent: identity.id, progress });
-    refreshSessionBinding(identity.id, session.key, req.params.name);
+    const checkpoint = hzlService.addCheckpoint(name, id, { message, agent: identity.id, progress });
+    refreshSessionBinding(identity.id, session.key, name);
     res.json({ ok: true, checkpoint, agentIdentity: agentIdentity.responseMeta(identity) });
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message, ...(typeof err.code === 'string' ? { code: err.code } : {}) });
+    // T-437: the next stuck reminder says that the agent did try, and why it failed.
+    const refused = /^CHECKPOINT_/.test(err.code);
+    if (holder && refused) hzlService.rememberRejectedCheckpoint(name, id, err);
+    res.status(status).json({ error: err.message, ...(typeof err.code === 'string' ? { code: err.code } : {}), ...(refused ? err.details : {}) });
   }
 });
 

@@ -14,6 +14,8 @@ In a multi-agent board, work can stall silently: an agent claims a task and stop
 - **Two views, one source:** the API endpoint `GET /api/tasks/stuck` returns *all* currently-stuck tasks (for dashboards). The scheduler calls `getNotifiableStuckTasks()` every ~5 minutes — the same set passed through **notification guards** so a task isn't re-notified every cycle — exposed as `GET /api/tasks/notifiable-stuck`.
 - **Delivery** goes out through the OpenClaw gateway. Notification routing distinguishes **waking the actively-claiming agent** (so it can resume its own task) from **notifying a human operator** — the two are deliberately separable, so an agent can be re-prodded even when no operator channel is configured. The historical `agent` soft chip is never an owner; routing requires `claimedAt`.
 
+- **A refused checkpoint is named (T-437).** An agent can take a checkpoint for done that was refused with `400`, for example because it was too long. The server keeps one note per task (time, reason, length, never the text) beside the events, in `hzl_local_meta` of the cache database. The reminder, the indicator and `GET /api/tasks/stuck` carry it, until a checkpoint succeeds or the task is completed. Attempts of agents that do not work on the task are not noted here.
+
 ## Consequences
 
 - Stalls surface as a notification and in the overview `stall-detection` ("Momentum") widget instead of going unnoticed.
@@ -23,7 +25,8 @@ In a multi-agent board, work can stall silently: an agent claims a task and stop
 
 - `dashboard/hzl-service.js` — `getStuckTasks()` and `getNotifiableStuckTasks()` (guard-filtered).
 - `dashboard/server.js` — `GET /api/tasks/stuck`, `GET /api/tasks/notifiable-stuck`.
-- Tests: `dashboard/test-compliance-detection.js`, `dashboard/test-stuck-notifications.js`.
+- `dashboard/rejected-checkpoint.js` — what makes a checkpoint invalid, and the note about it.
+- Tests: `dashboard/test-compliance-detection.js`, `dashboard/test-stuck-notifications.js`, `dashboard/test-rejected-checkpoint.js`.
 
 ## Canonical work state and transient indicators (T-443)
 

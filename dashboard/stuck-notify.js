@@ -40,6 +40,8 @@
  * @returns {Array<{endpoint:'wake'|'agent', body:object}>} gateway requests
  */
 
+const { attemptText } = require('./rejected-checkpoint.js');
+
 // Live interactive session keys — never a valid notification target.
 const LIVE_MAIN_SESSION_KEY_RE = /^agent:[^:]+:main$/;
 
@@ -62,10 +64,12 @@ function buildStuckNotifications(lists = {}, opts = {}) {
   const unowned = [];           // no responsible agent → operator escalation
   const seen = new Set();       // one delivery per task per evaluation
 
-  const route = (agent, entry) => {
+  const route = (task, agent, entry) => {
     const key = `${entry.project}:${entry.id}`;
     if (seen.has(key)) return;
     seen.add(key);
+    // T-437: the agent did try, and may not know that it failed.
+    if (task.rejectedCheckpoint) entry.rejectedCheckpoint = task.rejectedCheckpoint;
     if (!agent) unowned.push(entry);
     else if (agent === wakeAgent) defaultAgentTasks.push(entry);
     // other owners: no push — the transient indicator + status attention
@@ -77,16 +81,16 @@ function buildStuckNotifications(lists = {}, opts = {}) {
   const activeClaimOwner = task => task?.agent && task.claimedAt ? task.agent : null;
 
   for (const t of stale) {
-    route(activeClaimOwner(t), { type: 'stale', id: t.id, project: t.project, title: t.title, staleSinceMinutes: t.staleSinceMinutes });
+    route(t, activeClaimOwner(t), { type: 'stale', id: t.id, project: t.project, title: t.title, staleSinceMinutes: t.staleSinceMinutes });
   }
   for (const t of expired) {
-    route(activeClaimOwner(t), { type: 'lease_expired', id: t.id, project: t.project, title: t.title });
+    route(t, activeClaimOwner(t), { type: 'lease_expired', id: t.id, project: t.project, title: t.title });
   }
   for (const t of routedUnclaimed) {
-    route(t.routedAgent, { type: 'routed_unclaimed', id: t.id, project: t.project, title: t.title });
+    route(t, t.routedAgent, { type: 'routed_unclaimed', id: t.id, project: t.project, title: t.title });
   }
   for (const t of workState) {
-    route(activeClaimOwner(t), {
+    route(t, activeClaimOwner(t), {
       type: t.reason || t.workState || 'work_state',
       id: t.id,
       project: t.project,
@@ -96,11 +100,12 @@ function buildStuckNotifications(lists = {}, opts = {}) {
     });
   }
 
-  const fmt = (t) =>
+  const state = (t) =>
     t.type === 'stale' ? `⚠️ ${t.project}/${t.id} "${t.title}" — ${t.staleSinceMinutes}min without checkpoint`
     : t.type === 'lease_expired' ? `🔴 ${t.project}/${t.id} "${t.title}" — lease expired`
     : t.type === 'routed_unclaimed' ? `📨 ${t.project}/${t.id} "${t.title}" — routed, never claimed`
     : `⏳ ${t.project}/${t.id} "${t.title}" — work state ${t.workState || t.type}`;
+  const fmt = (t) => [state(t), attemptText(t.rejectedCheckpoint, opts.now)].filter(Boolean).join('; ');
 
   const payloads = [];
 
