@@ -91,7 +91,31 @@ sys.stdout.write(json.dumps(value))
   for (const command of ['npm', 'launchctl']) {
     const body = command === 'npm'
       ? `if (process.argv[2] === '--version') console.log('10.0.0');`
-      : `if (process.argv[2] === 'print') {
+      // Like launchd: after `bootout` the old service is still there for a while, and until
+      // then a new one cannot be started (T-541).
+      : `const { existsSync, readFileSync, writeFileSync } = require('node:fs');
+const stateFile = process.env.FAKE_COMMAND_LOG + '.state';
+const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8'))
+  : { loaded: true, ending: 0, failures: Number(process.env.FAKE_LAUNCHCTL_START_FAILURES || 0) };
+const end = (status) => { writeFileSync(stateFile, JSON.stringify(state)); process.exit(status); };
+if (process.argv[2] === 'bootout') {
+  state.loaded = false;
+  state.ending = Number(process.env.FAKE_LAUNCHCTL_ENDING || 0);
+  end(0);
+}
+if (process.argv[2] === 'bootstrap') {
+  if (state.ending > 0 || state.failures > 0) {
+    if (state.failures > 0) state.failures -= 1;
+    state.loaded = Boolean(process.env.FAKE_LAUNCHCTL_LOADS_ANYWAY);
+    process.stderr.write('Bootstrap failed: 5: Input/output error\\n');
+    end(5);
+  }
+  state.loaded = true;
+  end(0);
+}
+if (process.argv[2] === 'print') {
+  if (state.ending > 0) { state.ending -= 1; end(0); }
+  if (!state.loaded) end(113);
   if (process.env.FAKE_LAUNCHCTL_PRINT_STDOUT) process.stdout.write(process.env.FAKE_LAUNCHCTL_PRINT_STDOUT);
   if (process.env.FAKE_LAUNCHCTL_PRINT_STDERR) process.stderr.write(process.env.FAKE_LAUNCHCTL_PRINT_STDERR);
   if (process.env.FAKE_LAUNCHCTL_PRINT_STATUS) process.exit(Number(process.env.FAKE_LAUNCHCTL_PRINT_STATUS));
@@ -257,10 +281,11 @@ let generatedLaunchdPlist = '';
   assert.deepEqual(result.commands.map(line => line.replace(/gui\/\d+/g, 'gui/UID')), [
     'npm --version',
     'npm --version',
-    'npm install --no-audit --no-fund',
+    'npm install --ignore-scripts --no-audit --no-fund',
     'npm run build',
     `launchctl bootout gui/UID/${LABEL}`,
-    `launchctl bootstrap gui/UID ${result.commands[5]?.split(' ').slice(-1)[0]}`,
+    `launchctl print gui/UID/${LABEL}`,
+    `launchctl bootstrap gui/UID ${result.commands[6]?.split(' ').slice(-1)[0]}`,
     `launchctl print gui/UID/${LABEL}`,
   ]);
   for (const expected of [
@@ -369,6 +394,23 @@ let generatedLaunchdPlist = '';
   ok(result.code === 1, 'launchctl print failure aborts setup');
   ok(!result.stdout.includes(leakedStdout) && !result.stderr.includes(leakedStdout), 'failed launchctl print stdout remains suppressed');
   ok(!result.stdout.includes(leakedStderr) && !result.stderr.includes(leakedStderr), 'failed launchctl print stderr remains suppressed');
+}
+
+// T-541: an update used to leave the dashboard stopped, when launchd had not ended the old
+// service yet and refused to start the new one.
+{
+  const starts = result => result.commands.filter(line => line.startsWith('launchctl bootstrap')).length;
+  const slow = await runSetup(['--update'], existingPlist, { FAKE_LAUNCHCTL_ENDING: '4' });
+  ok(slow.code === 0 && starts(slow) === 1, `an old service that takes its time: the new one is started once it is gone (exit ${slow.code}, ${starts(slow)} attempts)`);
+  const again = await runSetup(['--update'], existingPlist, { FAKE_LAUNCHCTL_START_FAILURES: '3' });
+  ok(again.code === 0 && starts(again) === 4, `a start that fails is tried again (exit ${again.code}, ${starts(again)} attempts)`);
+  const loaded = await runSetup(['--update'], existingPlist, { FAKE_LAUNCHCTL_START_FAILURES: '9', FAKE_LAUNCHCTL_LOADS_ANYWAY: '1' });
+  ok(loaded.code === 0 && starts(loaded) === 1, `one that says it failed, but is loaded, is enough (exit ${loaded.code}, ${starts(loaded)} attempts)`);
+  const never = await runSetup(['--update'], existingPlist, { FAKE_LAUNCHCTL_START_FAILURES: '99' });
+  ok(never.code === 1 && starts(never) === 6, `not for ever (exit ${never.code}, ${starts(never)} attempts)`);
+  ok(/could not be started and is stopped now \(Bootstrap failed: 5: Input\/output error\)\. Start it with: launchctl bootstrap gui\/\d+ \S+\.plist/.test(never.stdout), 'then it says that the dashboard is stopped, why, and how to start it');
+  const stays = await runSetup(['--update'], existingPlist, { FAKE_LAUNCHCTL_ENDING: '999' });
+  ok(stays.code === 1 && /has not ended yet/.test(stays.stdout), `an old service that never ends is not taken for the new one (exit ${stays.code})`);
 }
 
 // T-495: a plist that never set FLOWBOARD_PORT ran on the previous default;

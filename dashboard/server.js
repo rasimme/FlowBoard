@@ -30,9 +30,9 @@ const PROJECTS_DIR = fs.existsSync(SHARED_PROJECTS_DIR) ? SHARED_PROJECTS_DIR : 
 // T-417-16: append-only destructive-action audit trail (ClawHub Excessive
 // Agency). Lives in a dot-dir under PROJECTS_DIR — outside any project dir,
 // skipped by the file tree/drift, and unreachable via the file read route.
-const { auditDestructive, resolveActor } = require('./audit-log.js');
+const { auditCaller, auditDestructive } = require('./audit-log.js');
 const AUDIT_DIR = path.join(PROJECTS_DIR, '.audit');
-const audit = (entry, req) => auditDestructive({ ...entry, actor: resolveActor(req) }, { dir: AUDIT_DIR });
+const audit = (entry, req) => auditDestructive({ ...entry, ...auditCaller(req) }, { dir: AUDIT_DIR });
 // T-417-23: typed-confirmation guard for the highest-blast-radius destructive
 // endpoints (ClawHub #7b + the accident class that hard-deleted a live project).
 // Returns true when the caller supplied the exact token; otherwise writes a 400
@@ -92,7 +92,10 @@ const rulesApi = require('./rules-api.js');
 const snippetsDoctor = require('./snippets-doctor.js');
 const agentIdentity = require('./agent-identity.js');
 const claimGate = require('./claim-gate.js');
-const { buildTelegramAuthConfig, validateTelegramInitData } = require('./telegram-auth.js');
+const { projectFile } = require('./project-file.js');
+const { publicMessage } = require('./public-error.js');
+const { checkpointProblem, invalid: invalidCheckpoint } = require('./rejected-checkpoint.js');
+const { AUTH_FAILURES, buildTelegramAuthConfig, validateTelegramInitData } = require('./telegram-auth.js');
 const {
   RateLimiter,
   LaneTokenBucketLimiter,
@@ -121,7 +124,7 @@ const { isHtml } = require('./design-prototypes.js');
 const { hasOwnParser: isDesignWrite, registerDesignRoutes } = require('./design-routes.js');
 const { isDirectLoopbackRequest, isLoopbackHost } = require('./host-utils.js');
 const { createCrossSiteReadGuard, createHostGuard } = require('./host-allowlist.js');
-const { buildStuckNotifications } = require('./stuck-notify.js');
+const { buildStuckNotifications, completionMessage } = require('./stuck-notify.js');
 const {
   ProjectBundleExportError,
   SENSITIVE_EXPORT_CONFIRMATION,
@@ -430,6 +433,18 @@ const SESSION_COOKIE_OPTS = { httpOnly: true, secure: true, sameSite: 'none', pa
 const SESSION_CLEAR_COOKIE_OPTS = { httpOnly: true, secure: true, sameSite: 'none', path: '/' };
 // Pin HS256 so a token cannot be presented under a different (or "none") alg.
 function verifySession(token) { return jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }); }
+/**
+ * The session of a request: `user`, or null. `revoked` if its user has been taken off
+ * ALLOWED_USER_IDS since: the cookie lives for eight hours, the permission need not (T-541).
+ */
+function readSession(req) {
+  const token = req.cookies?.flowboard_session;
+  if (!token) return { user: null, revoked: false };
+  let user = null;
+  try { user = verifySession(token); } catch { /* expired/invalid */ }
+  const revoked = user !== null && !ALLOWED_USER_IDS.includes(user.id);
+  return { user: revoked ? null : user, revoked };
+}
 function issueSession(res, user) {
   const sessionToken = jwt.sign(
     {
@@ -477,10 +492,7 @@ function rejectTelegramAuth(req, res, failure, { clearExistingSession = false } 
 // credential exchange so reopening a Mini App cannot inherit another bot.
 function authenticateOrChallenge(req, res, next) {
   const token = req.cookies?.flowboard_session;
-  let sessionUser = null;
-  if (token) {
-    try { sessionUser = verifySession(token); } catch { /* expired/invalid */ }
-  }
+  const { user: sessionUser, revoked } = readSession(req);
 
   const initData = req.headers['x-telegram-init-data'];
   const hasInitData = typeof initData === 'string' && initData.length > 0;
@@ -516,6 +528,7 @@ function authenticateOrChallenge(req, res, next) {
     return next();
   }
 
+  if (revoked) return rejectTelegramAuth(req, res, AUTH_FAILURES.USER_NOT_ALLOWED, { clearExistingSession: true });
   return rejectTelegramAuth(req, res, validateTelegramWebApp(null));
 }
 
@@ -582,6 +595,12 @@ function telegramAuthMiddleware(req, res, next) {
       // caller. This is what lets an authenticated Dashboard on localhost
       // establish a verified human principal without making loopback itself
       // evidence of one.
+      // A local browser that still has the cookie of a removed user is what it was without
+      // one, the local operator, and not locked out (T-541).
+      if (typeof req.headers['x-telegram-init-data'] !== 'string' && readSession(req).revoked) {
+        clearSession(res);
+        return next();
+      }
       const hasCredential = typeof req.headers['x-telegram-init-data'] === 'string'
         || typeof req.cookies?.flowboard_session === 'string';
       if (hasCredential) return authenticateOrChallenge(req, res, next);
@@ -958,9 +977,11 @@ app.param('name', (req, res, next, name) => {
 // Health-Endpoint (kein Auth)
 // --- Canvas Helpers ---
 
+const canvasFile = projectName => projectFile(path.join(PROJECTS_DIR, projectName), 'canvas.json');
+
 function readCanvasFile(projectName) {
-  const file = path.join(PROJECTS_DIR, projectName, 'canvas.json');
   try {
+    const file = canvasFile(projectName);
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
     // Garbage-collect orphaned connections on every load
     const noteIds = new Set((data.notes || []).map(n => n.id));
@@ -974,7 +995,7 @@ function readCanvasFile(projectName) {
 }
 
 function writeCanvasFile(projectName, data) {
-  const file = path.join(PROJECTS_DIR, projectName, 'canvas.json');
+  const file = canvasFile(projectName);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(data, null, 2));
 }
@@ -1315,7 +1336,7 @@ function scanPendingCanvasMigrations() {
     if (!fs.existsSync(file)) continue;
     if (hzlService.canvasIsMigrated(name)) continue;
     let bytes = 0;
-    try { bytes = fs.statSync(file).size; } catch {}
+    try { bytes = fs.statSync(canvasFile(name)).size; } catch {}
     // Tolerant read for display counts: corrupt files show 0/0 here and fail
     // loudly in the run step (which parses strictly).
     const cleaned = cleanCanvasData(readCanvasFile(name));
@@ -1408,6 +1429,7 @@ function migrateCanvasProject(name) {
 
   // Strict read + validation — corrupt JSON fails here, file untouched.
   let data;
+  try { canvasFile(name); } catch (e) { return { project: name, ok: false, error: e.message }; }
   try {
     data = JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch (e) {
@@ -1459,9 +1481,17 @@ function migrateCanvasProject(name) {
   return result;
 }
 
+/** T-541: a file of the project that is a link to somewhere else says so, see project-file.js. */
+function sendProjectFileError(res, err) {
+  if (err.code === 'LINK_LEAVES_PROJECT') return res.status(err.status).json({ error: err.message, code: err.code });
+  console.error('[project-file]', err);
+  return res.status(500).json({ error: 'Internal server error' });
+}
+
 /** Map store errors (`.status` = 400/404/413) to the legacy JSON responses. */
 function sendCanvasError(res, err) {
-  if (err && err.status) return res.status(err.status).json({ error: err.message });
+  if (err?.code === 'LINK_LEAVES_PROJECT') return sendProjectFileError(res, err);
+  if (err && err.status) return res.status(err.status).json({ error: publicMessage(err) });
   console.error('[api]', err);
   return res.status(500).json({ error: 'Internal server error' });
 }
@@ -2311,7 +2341,7 @@ app.put('/api/projects/:name', (req, res) => {
   } catch (e) {
     if (e.code === 'VALIDATION_ERROR') return res.status(400).json({ error: e.message });
     if (e.code === 'NOT_FOUND')        return res.status(404).json({ error: e.message });
-    if (e.code === 'METADATA_ERROR')   return res.status(500).json({ error: e.message });
+    if (e.code === 'METADATA_ERROR')   return res.status(500).json({ error: publicMessage(e) });
     console.error('[projects] updateProject failed:', e.message);
     return res.status(500).json({ error: 'Internal server error' });
   }
@@ -2392,7 +2422,7 @@ app.delete('/api/projects/:name', (req, res) => {
     return res.json(response);
   } catch (e) {
     if (e.code === 'NOT_FOUND')      return res.status(404).json({ error: e.message });
-    if (e.code === 'METADATA_ERROR') return res.status(500).json({ error: e.message });
+    if (e.code === 'METADATA_ERROR') return res.status(500).json({ error: publicMessage(e) });
     console.error('[projects] deleteProject failed:', e.message);
     return res.status(500).json({ error: 'Internal server error' });
   }
@@ -2422,7 +2452,7 @@ app.post('/api/projects/:name/restore', (req, res) => {
   } catch (e) {
     if (e.code === 'NOT_FOUND') return res.status(404).json({ error: e.message });
     console.error('[projects] restoreProject failed:', e.message);
-    if (e.code === 'TASKS_NOT_RESTORED') return res.status(503).json({ error: e.message, code: e.code });
+    if (e.code === 'TASKS_NOT_RESTORED') return res.status(503).json({ error: publicMessage(e), code: e.code });
     return res.status(500).json({ error: 'Internal server error' });
   }
 });
@@ -2679,6 +2709,7 @@ app.post('/api/projects/import/preview', (req, res, next) => {
     deletedProjects,
     directoryExists: canCheckDirectory && fs.existsSync(path.join(PROJECTS_DIR, effectiveTarget)),
     importProjectMd: String(req.query.importProjectMd || '').toLowerCase() === 'true',
+    sensitiveMode: req.query.sensitiveMode,
     design,
   });
   if (!result.ok) {
@@ -3072,7 +3103,7 @@ app.post('/api/update/run', (req, res) => {
     res.status(202).json({ ok: true, started: true, command });
   } catch (err) {
     console.error('[update/run]', err);
-    res.status(500).json({ error: 'Failed to start update', detail: err.message });
+    res.status(500).json({ error: 'Failed to start update', detail: publicMessage(err, 'update/run') });
   }
 });
 
@@ -3133,7 +3164,7 @@ app.get('/api/projects/:name/bootstrap', (req, res) => {
         bootstrapOptions.taskStateBlocker = `Could not fetch live task state for project \`${req.params.name}\`: project not found.`;
       }
     } catch (taskErr) {
-      bootstrapOptions.taskStateBlocker = `Could not fetch live task state for project \`${req.params.name}\` (${taskErr?.message || 'task read failed'}).`;
+      bootstrapOptions.taskStateBlocker = `Could not fetch live task state for project \`${req.params.name}\` (${publicMessage(taskErr)}).`;
     }
 
     const content = rulesApi.buildBootstrapDocument(req.params.name, bootstrapOptions);
@@ -3345,7 +3376,7 @@ app.post('/api/projects/:name/tasks', taskDesign(), (req, res) => {
       });
       return res.json({ ok: true, batch: true, parent: taskWithSpecStatus(req.params.name, parent), subtasks: subtasks.map(t => taskWithSpecStatus(req.params.name, t)), ...req.taskDesign.answer() });
     } catch (err) {
-      return res.status(err.status || 400).json({ error: err.message, code: err.code || 'BATCH_CREATE_FAILED', leftoverTaskIds: err.leftoverTaskIds });
+      return res.status(err.status || 400).json({ error: publicMessage(err), code: err.code || 'BATCH_CREATE_FAILED', leftoverTaskIds: err.leftoverTaskIds });
     }
   }
   const { title, priority, parentId } = req.body;
@@ -3404,7 +3435,7 @@ app.post('/api/projects/:name/tasks', taskDesign(), (req, res) => {
     resolveWorkStatePayload(req.body, null);
   } catch (err) {
     return res.status(err.status || 400).json({
-      error: err.message,
+      error: publicMessage(err),
       code: err.code || 'WORK_STATE_INVALID',
       ...(err.field ? { field: err.field } : {}),
       ...(err.fields ? { fields: err.fields } : {}),
@@ -3455,7 +3486,7 @@ app.post('/api/projects/:name/tasks', taskDesign(), (req, res) => {
     return res.json(response);
   } catch (err) {
     if (err?.status || err?.leftoverTaskIds) {
-      return res.status(err.status || 500).json({ error: err.message, code: err.code, leftoverTaskIds: err.leftoverTaskIds });
+      return res.status(err.status || 500).json({ error: publicMessage(err), code: err.code, leftoverTaskIds: err.leftoverTaskIds });
     }
     console.error('[api]', err); return res.status(500).json({ error: 'Internal server error' });
   }
@@ -3489,6 +3520,10 @@ app.put('/api/projects/:name/tasks/:id', taskDesign(req => hzlService.getTask(re
     const invalid = updates[field] !== undefined && errorOf(updates[field]);
     if (invalid) return res.status(400).json({ error: invalid });
   }
+  // It becomes the author of the comment about an admin override.
+  const named = agentIdentity.attributedName(governance.resolvePrincipal(req), 'actor', updates.actor);
+  if (!named.ok) return res.status(400).json({ error: named.error, code: named.code });
+  if (updates.actor !== undefined) updates.actor = named.name;
 
   if (updates.priority !== undefined) {
     const normalized = normalizePriority(updates.priority);
@@ -3503,7 +3538,7 @@ app.put('/api/projects/:name/tasks/:id', taskDesign(req => hzlService.getTask(re
     try {
       hzlService.assertSpecsIndexReadable(req.params.name);
       if (updates.specFile !== null) hzlService.assertOwnId(req.params.name, req.params.id);
-    } catch (err) { return res.status(err.status).json({ error: err.message, code: err.code }); }
+    } catch (err) { return res.status(err.status).json({ error: publicMessage(err), code: err.code }); }
     const nextSpec = updates.specFile;
     if (nextSpec !== null) {
       if (typeof nextSpec !== 'string' || !nextSpec.trim()) {
@@ -3556,7 +3591,7 @@ app.put('/api/projects/:name/tasks/:id', taskDesign(req => hzlService.getTask(re
       resolveWorkStatePayload(updates, task);
     } catch (err) {
       return res.status(err.status || 400).json({
-        error: err.message,
+        error: publicMessage(err),
         code: err.code || 'WORK_STATE_INVALID',
         ...(err.field ? { field: err.field } : {}),
         ...(err.fields ? { fields: err.fields } : {}),
@@ -3724,7 +3759,7 @@ app.put('/api/projects/:name/tasks/:id', taskDesign(req => hzlService.getTask(re
   } catch (err) {
     // T-419: surface tagged validation errors (e.g. archive rules) as the real
     // client error instead of masking every throw as a generic 500.
-    if (err.status) return res.status(err.status).json({ error: err.message });
+    if (err.status) return res.status(err.status).json({ error: publicMessage(err) });
     console.error('[api]', err); return res.status(500).json({ error: 'Internal server error' });
   }
 });
@@ -3741,7 +3776,7 @@ app.delete('/api/projects/:name/tasks/trash', (req, res) => {
     audit({ action: 'trash.empty', project: req.params.name, target: `removed:${result.removed}` }, req);
     return res.json({ ok: true, removed: result.removed, failed: result.failed, ...(result.keptSpecs?.length ? { keptSpecs: result.keptSpecs } : {}) });
   } catch (err) {
-    if (err.code === 'SPEC_INDEX_UNREADABLE') return res.status(err.status).json({ error: err.message, code: err.code });
+    if (err.code === 'SPEC_INDEX_UNREADABLE') return res.status(err.status).json({ error: publicMessage(err), code: err.code });
     console.error('[api]', err);
     return res.status(500).json({ error: 'Internal server error' });
   }
@@ -3780,7 +3815,7 @@ app.delete('/api/projects/:name/tasks/:id', (req, res) => {
   try {
     hzlService.deleteTask(req.params.name, req.params.id, req.query.mode);
   } catch (err) {
-    if (err.subtaskCount) return res.status(400).json({ error: err.message, subtaskCount: err.subtaskCount });
+    if (err.subtaskCount) return res.status(400).json({ error: publicMessage(err), subtaskCount: err.subtaskCount });
     console.error('[api]', err); return res.status(500).json({ error: 'Internal server error' });
   }
 
@@ -4401,7 +4436,7 @@ app.post('/api/projects/:name/specs/:taskId', (req, res) => {
     specFileRelPath = writeSpecFileForTask(req.params.name, task, template);
   } catch (err) {
     if (!String(err.code).startsWith('SPEC_INDEX_') && err.code !== 'DUPLICATE_TASK_ID') throw err;
-    return res.status(err.status).json({ error: err.message, code: err.code });
+    return res.status(err.status).json({ error: publicMessage(err), code: err.code });
   }
   // T-458: the task was flagged for having no spec and now has one — that
   // The flag is retired inside writeSpecFileForTask above — every path that
@@ -4430,7 +4465,7 @@ app.put('/api/projects/:name/specs/:taskId', parseSpecUpdate, (req, res) => {
     // With an unreadable index a linked task looks like one without a spec.
     hzlService.assertSpecsIndexReadable(name);
   } catch (err) {
-    return res.status(err.status).json({ error: err.message, code: err.code });
+    return res.status(err.status).json({ error: publicMessage(err), code: err.code });
   }
   const noSpec = () => res.status(404).json({
     error: `Task ${taskId} has no spec file — create one with POST /api/projects/${name}/specs/${taskId}`,
@@ -4511,7 +4546,9 @@ app.post('/api/projects/:name/sessions', (req, res) => {
   }
 
   const date = new Date().toISOString().slice(0, 10);
-  const file = path.join(PROJECTS_DIR, req.params.name, 'SESSIONS.md');
+  let file;
+  try { file = projectFile(path.join(PROJECTS_DIR, req.params.name), 'SESSIONS.md'); }
+  catch (err) { return sendProjectFileError(res, err); }
   let content;
   try { content = fs.readFileSync(file, 'utf8'); }
   catch { content = `# Session Log — ${req.params.name}\n\n## Session Log\n`; }
@@ -4975,7 +5012,7 @@ app.post('/api/projects/:name/canvas/promote', async (req, res) => {
         : null,
     });
   } catch (err) {
-    return res.status(409).json({ error: err.message });
+    return res.status(err.status || 409).json({ error: publicMessage(err), ...(err.status ? { code: err.code } : {}) });
   }
 
   const message = `[SPECIFY_SESSION]
@@ -5116,7 +5153,7 @@ app.post('/api/specify/sessions', (req, res) => {
     res.status(201).json({ session });
   } catch (err) {
     console.error('[api]', err);
-    res.status(400).json({ error: err.message });
+    res.status(err.status || 400).json({ error: publicMessage(err), ...(err.status ? { code: err.code } : {}) });
   }
 });
 
@@ -5242,7 +5279,7 @@ async function handleSpecifyStep(req, res, mode) {
     });
   } catch (err) {
     console.error('[api]', err);
-    res.status(500).json({ error: err.message || 'Internal server error' });
+    res.status(500).json({ error: publicMessage(err) });
   }
 }
 
@@ -5415,7 +5452,7 @@ app.post('/api/specify/sessions/:id/answer', async (req, res) => {
     });
   } catch (err) {
     console.error('[api]', err);
-    res.status(500).json({ error: err.message || 'Internal server error' });
+    res.status(500).json({ error: publicMessage(err) });
   }
 });
 
@@ -5505,13 +5542,13 @@ app.post('/api/specify/sessions/:id/confirm', async (req, res) => {
       // stepper offers retry/close there.
       if (!specifySession.isTerminal(session.status)) {
         try {
-          session = specifySession.recordFailure(req.params.id, 'persist', err) || session;
+          session = specifySession.recordFailure(req.params.id, 'persist', { message: publicMessage(err) }) || session;
         } catch (transitionErr) {
           console.error('[specify] failed to record persist failure:', transitionErr.message);
         }
       }
       res.status(err.message.includes('Session not found') ? 404 : 400).json({
-        error: err.message,
+        error: publicMessage(err),
         session,
       });
     } else {
@@ -5598,7 +5635,7 @@ app.post('/api/projects/:name/tasks/:id/claim', async (req, res) => {
     res.json(withSpecStatus(req.params.name, response));
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message });
+    res.status(status).json({ error: publicMessage(err) });
   }
 });
 
@@ -5639,7 +5676,7 @@ app.post('/api/projects/:name/tasks/:id/release', (req, res) => {
     res.json(result);
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message });
+    res.status(status).json({ error: publicMessage(err) });
   }
 });
 
@@ -5670,7 +5707,7 @@ app.post('/api/projects/:name/tasks/:id/complete', express.json({ limit: COMPLET
     res.json({ ...withSpecStatus(req.params.name, response), ...designFeedback.record(req.params.name, task.id, feedback) });
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message, ...(typeof err.code === 'string' ? { code: err.code } : {}) });
+    res.status(status).json({ error: publicMessage(err), ...(typeof err.code === 'string' ? { code: err.code } : {}) });
   }
 });
 
@@ -5684,8 +5721,8 @@ app.post('/api/projects/:name/tasks/:id/deviation/screenshots', async (req, res)
     if (!hzlService.getTask(name, id, { includeArchived: true })) return res.status(404).json({ error: 'Task not found' });
     res.json({ ok: true, ...await designFeedback.addScreenshots(name, id, req.body.screenshots, identity.id) });
   } catch (err) {
-    if (err.details) return res.status(err.status).json({ error: err.message, code: err.code, ...err.details });
-    res.status(httpStatusForError(err)).json({ error: err.message });
+    if (err.details) return res.status(err.status).json({ error: publicMessage(err), code: err.code, ...err.details });
+    res.status(httpStatusForError(err)).json({ error: publicMessage(err) });
   }
 });
 
@@ -5712,7 +5749,7 @@ function handleStuckIndicatorAction(req, res, action) {
     return res.json({ ok: true, task: taskWithSpecStatus(project, task), indicator });
   } catch (err) {
     const status = httpStatusForError(err);
-    return res.status(status).json({ error: err.message });
+    return res.status(status).json({ error: publicMessage(err) });
   }
 }
 
@@ -5734,7 +5771,9 @@ app.post('/api/projects/:name/tasks/:id/approve', (req, res) => {
     const { actor, reason } = req.body || {};
     const invalid = taskRequest.nameError('actor', actor);
     if (invalid) return res.status(400).json({ error: invalid });
-    const task = hzlService.approveTask(req.params.name, req.params.id, { actor, reason });
+    const named = agentIdentity.attributedName(governance.resolvePrincipal(req), 'actor', actor);
+    if (!named.ok) return res.status(400).json({ error: named.error, code: named.code });
+    const task = hzlService.approveTask(req.params.name, req.params.id, { actor: named.name, reason });
     const response = { ok: true, task };
     const parentUpdated = recalcParentForResponse(req.params.name, task.parentId);
     if (parentUpdated) response.parentUpdated = parentUpdated;
@@ -5743,7 +5782,7 @@ app.post('/api/projects/:name/tasks/:id/approve', (req, res) => {
     const status = httpStatusForError(err);
     // The service code (NOT_IN_REVIEW, …) lets API clients — the Gateway
     // feature adapter among them — branch on the refusal, not its wording.
-    res.status(status).json({ error: err.message, ...(typeof err.code === 'string' ? { code: err.code } : {}) });
+    res.status(status).json({ error: publicMessage(err), ...(typeof err.code === 'string' ? { code: err.code } : {}) });
   }
 });
 
@@ -5759,7 +5798,7 @@ app.post('/api/projects/:name/tasks/:id/exception-review', (req, res) => {
     res.json({ ok: true, task: taskWithSpecStatus(req.params.name, task) });
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+    res.status(status).json({ error: publicMessage(err), ...(err.code ? { code: err.code } : {}) });
   }
 });
 
@@ -5768,7 +5807,7 @@ app.post('/api/projects/:name/tasks/:id/structure-review', (req, res) => {
     const task = hzlService.reviewStructure(req.params.name, req.params.id, { principal: governance.resolvePrincipal(req) });
     return res.json({ ok: true, task: taskWithSpecStatus(req.params.name, task) });
   } catch (err) {
-    return res.status(httpStatusForError(err)).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+    return res.status(httpStatusForError(err)).json({ error: publicMessage(err), ...(err.code ? { code: err.code } : {}) });
   }
 });
 
@@ -5780,10 +5819,12 @@ app.post('/api/projects/:name/tasks/:id/reject', (req, res) => {
     const { actor, reason, target } = req.body || {};
     const invalid = taskRequest.nameError('actor', actor);
     if (invalid) return res.status(400).json({ error: invalid });
+    const named = agentIdentity.attributedName(governance.resolvePrincipal(req), 'actor', actor);
+    if (!named.ok) return res.status(400).json({ error: named.error, code: named.code });
     if (target !== undefined && target !== null && target !== 'in-progress' && target !== 'blocked') {
       return res.status(400).json({ error: `Invalid target: "${target}". Must be "in-progress" or "blocked".` });
     }
-    const task = hzlService.rejectTask(req.params.name, req.params.id, { actor, reason, target });
+    const task = hzlService.rejectTask(req.params.name, req.params.id, { actor: named.name, reason, target });
     // T-366: rejecting a subtask back to in-progress/blocked may pull a parent
     // that had reached review back into in-progress.
     const response = { ok: true, task };
@@ -5794,27 +5835,34 @@ app.post('/api/projects/:name/tasks/:id/reject', (req, res) => {
     const status = httpStatusForError(err);
     // The service code (NOT_IN_REVIEW, …) lets API clients — the Gateway
     // feature adapter among them — branch on the refusal, not its wording.
-    res.status(status).json({ error: err.message, ...(typeof err.code === 'string' ? { code: err.code } : {}) });
+    res.status(status).json({ error: publicMessage(err), ...(typeof err.code === 'string' ? { code: err.code } : {}) });
   }
 });
 
 // POST /api/projects/:name/tasks/:id/checkpoint
 app.post('/api/projects/:name/tasks/:id/checkpoint', (req, res) => {
+  const { name, id } = req.params;
+  let holder = false; // whose refused checkpoints are noted: whoever may write one
   try {
     const { message, agent, progress } = req.body;
     const identity = agentIdentity.validateAgentId(agent, 'agent');
     if (!identity.ok) return res.status(400).json({ error: identity.error });
+    const task = hzlService.getTask(name, id, { includeArchived: true });
+    holder = claimGate.isClaimedFor(task, identity.id) && (!task?.agent || task.agent === identity.id);
     const session = readOptionalSessionKey(req.body);
-    if (!session.ok) return res.status(400).json({ error: session.error });
-    if (!message) return res.status(400).json({ error: 'Checkpoint message is required' });
-    const refusal = notClaimedRefusal(req.params.name, req.params.id, identity.id, 'checkpoint', { sessionKey: session.key, message, progress });
+    if (!session.ok) throw invalidCheckpoint('CHECKPOINT_INVALID', session.error, 'invalid sessionKey', { field: 'sessionKey' });
+    if (!message) throw checkpointProblem({ message });
+    const refusal = notClaimedRefusal(name, id, identity.id, 'checkpoint', { sessionKey: session.key, message, progress });
     if (refusal) return res.status(409).json(refusal);
-    const checkpoint = hzlService.addCheckpoint(req.params.name, req.params.id, { message, agent: identity.id, progress });
-    refreshSessionBinding(identity.id, session.key, req.params.name);
+    const checkpoint = hzlService.addCheckpoint(name, id, { message, agent: identity.id, progress });
+    refreshSessionBinding(identity.id, session.key, name);
     res.json({ ok: true, checkpoint, agentIdentity: agentIdentity.responseMeta(identity) });
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message, ...(typeof err.code === 'string' ? { code: err.code } : {}) });
+    // T-437: the next stuck reminder says that the agent did try, and why it failed.
+    const refused = /^CHECKPOINT_/.test(err.code);
+    if (holder && refused) hzlService.rememberRejectedCheckpoint(name, id, err);
+    res.status(status).json({ error: publicMessage(err), ...(typeof err.code === 'string' ? { code: err.code } : {}), ...(refused ? err.details : {}) });
   }
 });
 
@@ -5825,7 +5873,7 @@ app.get('/api/projects/:name/tasks/:id/checkpoints', (req, res) => {
     res.json({ ok: true, checkpoints });
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message });
+    res.status(status).json({ error: publicMessage(err) });
   }
 });
 
@@ -5837,6 +5885,9 @@ app.post('/api/projects/:name/tasks/:id/comment', (req, res) => {
     // author source; fall back to the free-form `author` the UI sends for humans.
     const resolved = agentIdentity.resolveActivityAuthor(req.body);
     if (!resolved.ok) return res.status(400).json({ error: resolved.error });
+    const named = agentIdentity.attributedName(governance.resolvePrincipal(req), 'author', resolved.author);
+    if (!named.ok) return res.status(400).json({ error: named.error, code: named.code });
+    const author = named.name;
     // T-307: typed comments — questions from agents, answers that resolve them
     const kind = req.body.kind ?? null;
     if (kind !== null && !['question', 'answer'].includes(kind)) {
@@ -5850,15 +5901,15 @@ app.post('/api/projects/:name/tasks/:id/comment', (req, res) => {
     // would take it off the list, and neither the topic nor the next agent would know.
     const deviation = kind === 'answer' ? hzlService.designDeviations.find(req.params.name, Number(questionId)) : null;
     if (deviation) {
-      const comment = hzlService.addComment(req.params.name, req.params.id, { message, author: resolved.author });
+      const comment = hzlService.addComment(req.params.name, req.params.id, { message, author });
       const { id, topic } = deviation;
       return res.json({ ok: true, comment, warnings: [`The question stays open, and this was saved as a comment: it is about a deviation from the design topic ${topic}, which the user settles with a decision, under Design in the dashboard or with POST /api/projects/${encodeURIComponent(req.params.name)}/design/${topic}/answers and target ${id}.`] });
     }
-    const comment = hzlService.addComment(req.params.name, req.params.id, { message, author: resolved.author, kind, questionId });
+    const comment = hzlService.addComment(req.params.name, req.params.id, { message, author, kind, questionId });
     res.json({ ok: true, comment });
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message });
+    res.status(status).json({ error: publicMessage(err) });
   }
 });
 
@@ -5868,7 +5919,7 @@ app.get('/api/projects/:name/tasks/:id/comments', (req, res) => {
     const comments = hzlService.getComments(req.params.name, req.params.id);
     res.json({ ok: true, comments });
   } catch (err) {
-    res.status(httpStatusForError(err)).json({ error: err.message });
+    res.status(httpStatusForError(err)).json({ error: publicMessage(err) });
   }
 });
 
@@ -5882,7 +5933,7 @@ app.get('/api/projects/:name/tasks/:id/events', (req, res) => {
     res.json({ ok: true, events });
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message });
+    res.status(status).json({ error: publicMessage(err) });
   }
 });
 
@@ -5897,7 +5948,7 @@ app.post('/api/projects/:name/tasks/:id/move', (req, res) => {
     res.json(withSpecStatus(toProject, { ok: true, task }));
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message, ...(typeof err.code === 'string' ? { code: err.code } : {}) });
+    res.status(status).json({ error: publicMessage(err), ...(typeof err.code === 'string' ? { code: err.code } : {}) });
   }
 });
 
@@ -5912,7 +5963,7 @@ app.post('/api/projects/:name/tasks/:id/parent', (req, res) => {
     res.json(withSpecStatus(req.params.name, { ok: true, task }));
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message, ...(typeof err.code === 'string' ? { code: err.code } : {}) });
+    res.status(status).json({ error: publicMessage(err), ...(typeof err.code === 'string' ? { code: err.code } : {}) });
   }
 });
 
@@ -6074,8 +6125,7 @@ app.put('/api/projects/:name/overview', (req, res) => {
     overview.writeOverview(PROJECTS_DIR, req.params.name, config);
     res.json({ ok: true, overview: { source: 'file', ...config } });
   } catch (err) {
-    console.error('[overview]', err);
-    res.status(500).json({ error: 'Internal server error' });
+    sendProjectFileError(res, err);
   }
 });
 
@@ -6107,8 +6157,7 @@ app.post('/api/projects/:name/overview/ops', (req, res) => {
     overview.writeOverview(PROJECTS_DIR, req.params.name, result.config);
     res.json({ ok: true, overview: { source: 'file', ...result.config } });
   } catch (err) {
-    console.error('[overview]', err);
-    res.status(500).json({ error: 'Internal server error' });
+    sendProjectFileError(res, err);
   }
 });
 
@@ -6268,7 +6317,7 @@ app.post('/api/workflows/start', async (req, res) => {
     res.json({ ok: true, ...withSpecStatus(project, result), ...(assignment ? { assignment } : {}), ...(sessionBinding ? { sessionBinding } : {}), agentIdentity: agentIdentity.responseMeta(identity) });
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message });
+    res.status(status).json({ error: publicMessage(err) });
   }
 });
 
@@ -6296,7 +6345,7 @@ app.post('/api/workflows/handoff', (req, res) => {
     res.json({ ok: true, ...withSpecStatus(project, result) });
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message });
+    res.status(status).json({ error: publicMessage(err) });
   }
 });
 
@@ -6326,7 +6375,7 @@ app.post('/api/workflows/delegate', (req, res) => {
   } catch (err) {
     const status = httpStatusForError(err);
     res.status(status).json({
-      error: err.message,
+      error: publicMessage(err),
       ...(err.code ? { code: err.code } : {}),
     });
   }
@@ -6354,7 +6403,7 @@ app.get('/api/projects/:name/tasks/:id/handoff', async (req, res) => {
     });
     res.type('text/markdown; charset=utf-8').send(markdown);
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    res.status(400).json({ error: publicMessage(err) });
   }
 });
 
@@ -6371,7 +6420,7 @@ app.post('/api/projects/:name/tasks/:id/route', (req, res) => {
     const task = hzlService.routeTask(req.params.name, req.params.id, identity.id);
     res.json(withSpecStatus(req.params.name, { ok: true, task }));
   } catch (err) {
-    res.status(httpStatusForError(err)).json({ error: err.message });
+    res.status(httpStatusForError(err)).json({ error: publicMessage(err) });
   }
 });
 
@@ -6573,7 +6622,7 @@ async function startServer() {
       hzlService.setOnComplete(({ project, taskId, title, agent }) => {
         const gatewayUrl = GATEWAY_URL;
         const token = HOOKS_TOKEN;
-        const msg = `✅ Task ${taskId} "${title}" completed by ${agent || 'unknown'} (${project})`;
+        const msg = completionMessage({ project, taskId, title, agent });
         // T-434: informational only → /hooks/wake system event. The old
         // /hooks/agent call with sessionKey agent:<x>:main force-rolled the
         // target agent's live main session (same defect as the stuck-check).

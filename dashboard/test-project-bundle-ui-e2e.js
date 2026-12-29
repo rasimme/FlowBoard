@@ -22,7 +22,7 @@ function jsonFile(name, value) {
 
 function securityFixture() {
   return createBundle({
-    project: { slug: 'unsafe-source', displayName: 'Unsafe source', description: 'token=AAAAAAAAAAAAAAAAAAAA', group: null, taskDiscipline: 'list', github: null, createdAt: '2026-08-01T00:00:00.000Z' },
+    project: { slug: 'unsafe-source', displayName: 'Unsafe source', description: 'token=AAAAAAAAAAAAAAAAAAAA', group: '', taskDiscipline: 'list', github: null, createdAt: '2026-08-01T00:00:00.000Z' },
     tasks: [], specs: [], canvas: { version: 1, notes: [], connections: [] },
     overview: { version: 1, layout: 'grid', widgets: [] },
     files: [{ path: 'PROJECT.md', content: '# Unsafe source\n' }],
@@ -285,6 +285,26 @@ async function dragBundle(page, body, filename) {
       disabled: document.querySelector('[data-testid="import-submit"]')?.disabled,
     }));
     r.ok(!unchangedState.disabled, `typed confirmation enables unchanged import (${JSON.stringify(unchangedState)})`);
+    // T-503: a preview asked for again knows the choice as it is now, not as it was at first.
+    const askedAgain = async (name) => {
+      await page.click('#import-target', { clickCount: 3 });
+      await page.type('#import-target', name);
+      const asked = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/projects/import/preview', { timeout: 10000 });
+      await page.evaluate(() => document.activeElement.blur());
+      const request = await asked;
+      await page.waitForFunction(() => !document.querySelector('[data-testid="import-submit"]').textContent.includes('Checking'), { timeout: 10000 });
+      return [new URL(request.url()).searchParams.get('sensitiveMode'), request.headers()['x-flowboard-sensitive-confirmation'] || null];
+    };
+    const asChosen = await askedAgain('unsafe-again');
+    r.ok(JSON.stringify(asChosen) === JSON.stringify(['allow', 'I UNDERSTAND AND WANT TO IMPORT UNCHANGED']), `a preview after "import unchanged" was confirmed asks for just that (${JSON.stringify(asChosen)})`);
+    await page.click('input[aria-label="Unchanged import confirmation"]', { clickCount: 3 });
+    await page.type('input[aria-label="Unchanged import confirmation"]', 'Ich möchte …');
+    const halfTyped = await askedAgain('unsafe-half');
+    const previewError = await page.evaluate(() => document.querySelector('[data-testid="import-preview-error"]')?.textContent || null);
+    r.ok(JSON.stringify(halfTyped) === JSON.stringify(['allow', null]) && previewError === null, `text that is not the confirmation is not sent and breaks no preview (${JSON.stringify([halfTyped, previewError])})`);
+    await page.evaluate(() => document.querySelector('input[name="sensitive-mode"]').click());
+    const backToSafe = await askedAgain('unsafe-safe');
+    r.ok(JSON.stringify(backToSafe) === JSON.stringify([null, null]), `back to the redacted copy, so does the preview (${JSON.stringify(backToSafe)})`);
     await page.click('button[aria-label="Close"]');
 
     // Recoverable failure exposes an import ID and the retry returns to the

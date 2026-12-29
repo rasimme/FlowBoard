@@ -716,16 +716,21 @@ export function ImportProjectModal({ open, onClose, onImported, onOpenProject })
     pendingPreview.current = run;
     run.finally(() => { if (pendingPreview.current === run) pendingPreview.current = null; });
     return run;
-  }, []);
+  }, [sensitiveMode, confirmation]); // runPreview reads the choice about sensitive content (T-503)
 
   const runPreview = async (body, target, requestId) => {
     setPreviewing(true);
     setFileError(null);
     try {
-      const query = target ? `?targetName=${encodeURIComponent(target)}` : '';
-      const response = await apiFetch(`/api/projects/import/preview${query}`, {
+      const query = new URLSearchParams({
+        ...(target ? { targetName: target } : {}),
+        ...(sensitiveMode === 'allow' ? { sensitiveMode } : {}),
+      }).toString();
+      // Half-typed text is no confirmation, and a header cannot carry every character.
+      const confirmed = sensitiveMode === 'allow' && confirmation === UNCHANGED_IMPORT_CONFIRMATION;
+      const response = await apiFetch(`/api/projects/import/preview${query ? `?${query}` : ''}`, {
         method: 'POST',
-        headers: { 'Content-Type': BUNDLE_MEDIA_TYPE, ...(sensitiveMode === 'allow' ? { 'X-FlowBoard-Sensitive-Confirmation': confirmation } : {}) },
+        headers: { 'Content-Type': BUNDLE_MEDIA_TYPE, ...(confirmed ? { 'X-FlowBoard-Sensitive-Confirmation': confirmation } : {}) },
         body,
       });
       const data = await response.json().catch(() => ({}));

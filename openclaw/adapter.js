@@ -30,6 +30,7 @@ import {
 const require = createRequire(import.meta.url);
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const { joinApiPath, resolveDashboardBaseUrl } = require(join(PACKAGE_ROOT, 'dashboard', 'flowboard-url.cjs'));
+const { isLoopbackHost } = require(join(PACKAGE_ROOT, 'dashboard', 'host-utils.js'));
 
 /** Read timeout for a single dashboard call. Loopback: fast, never unbounded. */
 export const DEFAULT_TIMEOUT_MS = 3000;
@@ -547,6 +548,15 @@ export function readServiceToken(pluginConfig) {
 }
 
 /**
+ * Whether the service credential may go to this address (T-541): on this machine, or
+ * encrypted. Whoever reads it on the way can act as any Gateway profile.
+ */
+export function mayCarryServiceToken(baseUrl) {
+  const { protocol, hostname } = new URL(baseUrl);
+  return protocol === 'https:' || isLoopbackHost(hostname.replace(/^\[|\]$/g, ''));
+}
+
+/**
  * Create an adapter bound to one plugin configuration.
  *
  * `pluginConfig` is the same object the project-context hook reads, so one
@@ -556,6 +566,10 @@ export function readServiceToken(pluginConfig) {
 export function createFlowBoardAdapter(pluginConfig = {}, options = {}) {
   const baseUrl = () => resolveDashboardBaseUrl(pluginConfig || {});
   const { token: serviceToken, unresolved: serviceTokenUnresolved } = readServiceToken(pluginConfig);
+  const mayCarryToken = () => Boolean(serviceToken) && mayCarryServiceToken(baseUrl());
+  // With the credential, and then never on to where a redirect points.
+  const credentials = () => (mayCarryToken() ? { headers: { Authorization: `Bearer ${serviceToken}` }, init: { redirect: 'manual' } } : { headers: {}, init: {} });
+  const isRedirect = response => response.status >= 300 && response.status < 400 && response.status !== 304;
   const fetchImpl = options.fetch || globalThis.fetch;
   // The trash timestamp is made here, in the Gateway process, never taken
   // from the caller. Injectable only so a test can pin it.
@@ -564,13 +578,14 @@ export function createFlowBoardAdapter(pluginConfig = {}, options = {}) {
 
   async function call(method, apiPath, { principal, body, timeoutMs } = {}) {
     const url = joinApiPath(baseUrl(), apiPath);
-    const headers = { Accept: 'application/json', ...buildPrincipalHeaders(principal) };
-    if (serviceToken) headers.Authorization = `Bearer ${serviceToken}`;
+    const credential = credentials();
+    const headers = { Accept: 'application/json', ...buildPrincipalHeaders(principal), ...credential.headers };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
 
     let response;
     try {
       response = await fetchImpl(url, {
+        ...credential.init,
         method,
         headers,
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -589,6 +604,9 @@ export function createFlowBoardAdapter(pluginConfig = {}, options = {}) {
       payload = null;
     }
 
+    if (isRedirect(response)) {
+      throw new FlowBoardAdapterError(`FlowBoard dashboard at ${baseUrl()} redirects elsewhere. Set dashboardBaseUrl to its final address`);
+    }
     if (!response.ok) {
       if (response.status >= 400 && response.status < 500) {
         throw new FlowBoardAdapterError(
@@ -619,8 +637,8 @@ export function createFlowBoardAdapter(pluginConfig = {}, options = {}) {
   async function passthrough(principal, request, { allowWrite = false } = {}) {
     const checked = checkApiRequest(request, { allowWrite });
     if (!checked.ok) return refusalResponse(checked);
-    const headers = { Accept: 'application/json', 'X-FlowBoard-Client': 'dashboard', ...buildPrincipalHeaders(principal) };
-    if (serviceToken) headers.Authorization = `Bearer ${serviceToken}`;
+    const credential = credentials();
+    const headers = { Accept: 'application/json', 'X-FlowBoard-Client': 'dashboard', ...buildPrincipalHeaders(principal), ...credential.headers };
     if (request.body !== undefined) headers['Content-Type'] = request.contentType || 'application/json';
     const confirmation = boundedHeaderValue(request.sensitiveConfirmation);
     if (confirmation) headers['X-FlowBoard-Sensitive-Confirmation'] = confirmation;
@@ -631,6 +649,7 @@ export function createFlowBoardAdapter(pluginConfig = {}, options = {}) {
     let body;
     try {
       response = await fetchImpl(joinApiPath(baseUrl(), checked.path), {
+        ...credential.init,
         method: checked.method,
         headers,
         ...(request.body === undefined ? {} : { body: request.body }),
@@ -641,6 +660,9 @@ export function createFlowBoardAdapter(pluginConfig = {}, options = {}) {
       // Never surface the cause chain: it can contain the request headers.
       const reason = err?.name === 'TimeoutError' ? 'timed out' : 'is unreachable';
       return refusalResponse({ status: 502, code: 'GATEWAY_UPSTREAM_UNAVAILABLE', error: `FlowBoard dashboard ${reason} at ${baseUrl()}` });
+    }
+    if (isRedirect(response)) {
+      return refusalResponse({ status: 502, code: 'GATEWAY_UPSTREAM_REDIRECT', error: `FlowBoard dashboard at ${baseUrl()} redirects elsewhere. Set dashboardBaseUrl to its final address` });
     }
     if (body.length > MAX_RESPONSE_BODY) {
       return refusalResponse({ status: 502, code: 'GATEWAY_RESPONSE_TOO_LARGE', error: 'The FlowBoard response is too large for the Gateway transport' });
@@ -658,6 +680,8 @@ export function createFlowBoardAdapter(pluginConfig = {}, options = {}) {
     dashboardUrl: baseUrl,
     hasServiceToken: () => Boolean(serviceToken),
     serviceTokenUnresolved: () => serviceTokenUnresolved,
+    /** There is a token, but not for this address, see mayCarryServiceToken. */
+    serviceTokenWithheld: () => Boolean(serviceToken) && !mayCarryToken(),
 
     // T-521: the reads and the one write the task-discipline hooks need. They
     // run without a Gateway connection, so FlowBoard sees the local operator.

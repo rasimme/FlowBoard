@@ -95,7 +95,8 @@ recoverable `error` state with a retry control — never a silent shallow
 proposal (the static fallback exists only behind `SPECIFY_ALLOW_FALLBACK` /
 `NODE_ENV=test`).
 
-**Sessions live in RAM only** (`dashboard/specify-sessions.js`, ADR-0015) —
+**Sessions live in RAM only**, at most 200 of them, of which the oldest finished ones make room
+(`dashboard/specify-sessions.js`, ADR-0015) —
 a `Map<id, session>`, no persistence across restarts. Sessions exist for
 minutes; a restart aborts everything in flight implicitly, which is the
 correct semantics for a transactional bridge.

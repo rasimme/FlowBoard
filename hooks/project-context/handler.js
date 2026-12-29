@@ -48,6 +48,7 @@ const FETCH_BACKOFF_MS = [150, 400, 800];
 // minimal manifest if the repo module can't be resolved.
 const require = createRequire(import.meta.url);
 const { joinApiPath, resolveDashboardBaseUrl } = require(join(PACKAGE_ROOT, "dashboard", "flowboard-url.cjs"));
+const { projectFile } = require(join(PACKAGE_ROOT, "dashboard", "project-file.js"));
 const { PROJECT_MD_SOURCE_MAX_CHARS, prepareUntrustedProjectMd } = require(join(PACKAGE_ROOT, "dashboard", "project-knowledge.cjs"));
 let rulesApi = null;
 try {
@@ -217,6 +218,9 @@ export async function fetchWithRetry(url, { fetchImpl = fetch, sleep = (ms) => n
 // session binding first and falls back to the agent binding, and reports which
 // one answered in `binding`. A FlowBoard older than T-487-2 simply omits
 // `binding` — then no binding line is rendered.
+// T-541: the name becomes a header and a path, so only one FlowBoard could have given.
+const PROJECT_NAME = /^[a-zA-Z0-9_-]+$/;
+
 async function resolveActiveProjectFromApi(agentId, dashboardBaseUrl, sessionKey = null) {
   try {
     let path = `/api/status?agentId=${encodeURIComponent(agentId)}`;
@@ -225,6 +229,9 @@ async function resolveActiveProjectFromApi(agentId, dashboardBaseUrl, sessionKey
     const res = await fetchWithRetry(url);
     if (!res.ok) return { ok: false, reason: `HTTP ${res.status}` };
     const data = await res.json();
+    if (data.activeProject && !(typeof data.activeProject === "string" && PROJECT_NAME.test(data.activeProject))) {
+      return { ok: false, reason: "the answer has no valid project name" };
+    }
     return { ok: true, project: data.activeProject || null, binding: data.binding || null };
   } catch (err) {
     return { ok: false, reason: err?.message || "fetch failed" };
@@ -244,7 +251,7 @@ function resolveActiveProjectFromFile(workspaceDir) {
     const content = readFileSync(activeProjectPath, "utf8");
     const match = content.match(/^project:\s*(.+)$/m);
     const name = match?.[1]?.trim();
-    return (name && name !== "none") ? name : null;
+    return (name && name !== "none" && PROJECT_NAME.test(name)) ? name : null;
   } catch {
     return null;
   }
@@ -445,17 +452,19 @@ async function buildBootstrapContent(workspaceDir, agentId, pluginConfig = {}, s
   const rulesManifest = buildRulesManifest();
   const projectRoot = resolveProjectsDir(workspaceDir, pluginConfig);
 
-  const projectMdPath = join(projectRoot, projectName, "PROJECT.md");
   let projectContent = "";
   let oversized = false;
   try {
+    const projectMdPath = projectFile(join(projectRoot, projectName), "PROJECT.md");
     const stat = statSync(projectMdPath);
     // A regular file only: reading a pipe would block the run.
     if (stat.isFile()) {
       if (stat.size > PROJECT_MD_MAX_BYTES) oversized = true;
       else projectContent = readFileSync(projectMdPath, "utf8");
     }
-  } catch {}
+  } catch (err) {
+    if (err.code === "LINK_LEAVES_PROJECT") warnOnce(`link:${projectName}`, `[project-context] ${projectName}: ${err.message}`);
+  }
 
   // T-487-2: the binding line sits directly under the header so the agent sees
   // in one place *which* project is active and where to ask *how far* that

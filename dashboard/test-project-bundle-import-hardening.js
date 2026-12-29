@@ -16,6 +16,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createBundle } = require('./project-bundle-schema.js');
+const { validateBundle } = require('./project-bundle-validator.js');
 const { previewBundle, parseJsonBody } = require('./project-bundle-import-preview.js');
 const { withIsolatedDashboard } = require('./test-support/server-harness.js');
 
@@ -65,6 +66,19 @@ async function main() {
     const specIndex = bundleWith({ specs: [{ path: 'specs/_index.json', taskId: 'T-001', content: '{}' }], files: [] });
     ok(!previewBundle(specIndex).ok, 'specs: _index.json is rejected');
 
+    // T-541: names a volume may take for the same.
+    const pathsOf = (...paths) => previewBundle(bundleWith({ files: paths.map((name) => ({ path: name, content: '# x\n' })) }));
+    const imported = (name) => pathsOf(name).preview?.fileList.map(({ path: shown, importAs }) => [shown, importAs]);
+    assert.deepEqual([imported('Context/a.md'), imported('SPECS/Notes/B.md'), imported('context/Sub/C.md')],
+      [[['context/a.md', 'context/a.md']], [['specs/Notes/B.md', 'specs/Notes/B.md']], [['context/Sub/C.md', 'context/Sub/C.md']]]);
+    ok(true, 'Context/ and SPECS/ are the folders FlowBoard has, names below them stay');
+    ok(codes(pathsOf('Design/D-001-loans.md')).includes('IMPORT_PATH_FORBIDDEN'), 'design/ is only known in lower case');
+    ok(codes(pathsOf('Context/a.md', 'context/A.md')).includes('PATH_CASE_COLLISION'), 'two names that end up as one are refused');
+    ok(codes(pathsOf('context/caf\u00e9.md', 'context/cafe\u0301.md')).includes('PATH_CASE_COLLISION'), 'also if only the accent is written in another way');
+    assert.deepEqual(imported('context/cafe\u0301.md'), [['context/cafe\u0301.md', 'context/cafe\u0301.md']]);
+    ok(true, 'a single one keeps its spelling, so that links in the text still fit');
+    ok(['context/AGENTS\u200b.md', 'context/\uff21GENTS.md'].every((name) => codes(pathsOf(name)).includes('IMPORT_PATH_FORBIDDEN')), 'invisible or wide letters do not hide a reserved name');
+
     const history = {
       comments: [
         { id: 'c-answer', taskId: 'T-001', body: 'Answer first', kind: 'answer', questionId: 'c-question', createdAt: '2026-08-01T10:00:00.000Z', sequence: 0 },
@@ -89,6 +103,24 @@ async function main() {
     let deepCode = null;
     try { parseJsonBody(Buffer.from(`{"manifest":${deep}}`)); } catch (error) { deepCode = error.code; }
     ok(deepCode === 'BUNDLE_TOO_DEEP', 'deeply nested JSON is refused before any recursive scan');
+
+    // T-541: small files that kept the server busy for seconds, or ended in a stack overflow.
+    const codeOf = (text) => { try { parseJsonBody(Buffer.from(text)); return null; } catch (error) { return error.code; } };
+    ok(codeOf(`{"tasks":[${'0,'.repeat(2_000_000)}0]}`) === 'BUNDLE_TOO_MANY_VALUES', 'more than two million values are refused before any scan');
+    ok(codeOf(`{"tasks":[${'0,'.repeat(1_900_000)}0]}`) === null, 'fewer are looked at');
+    const crowded = { ...bundleWith(), tasks: Array.from({ length: 200_000 }, () => ({})) };
+    const refused = validateBundle(crowded);
+    ok(!refused.ok && refused.errors.some(({ code, path: at }) => code === 'LIMIT_EXCEEDED' && at === 'tasks'), 'a list that is too long is an error');
+    ok(!refused.errors.some(({ path: at }) => at.startsWith('tasks[')), `and its entries are not checked one by one (${refused.errors.length} errors)`);
+    const many = validateBundle({ ...bundleWith(), tasks: Array.from({ length: 9_000 }, () => ({})) });
+    ok(!many.ok && many.errors.length === 1000, `not more than 1000 errors are kept (${many.errors.length})`);
+    const chain = (length, last) => Array.from({ length }, (_, index) => ({
+      ...bundleWith().tasks[0], id: `T-${index + 1}`, specFile: null, dependsOn: index + 1 < length ? [`T-${index + 2}`] : last,
+    }));
+    const dependencyCodes = (tasks) => codes(previewBundle(bundleWith({ tasks, specs: [], history: undefined })));
+    ok(!dependencyCodes(chain(10_000, [])).length, 'ten thousand tasks that wait for one another are a valid bundle');
+    ok(dependencyCodes(chain(10_000, ['T-1'])).join() === 'DEPENDENCY_CYCLE', 'a circle through all of them is found');
+    ok(dependencyCodes(chain(3, ['T-2'])).join() === 'DEPENDENCY_CYCLE' && !dependencyCodes(chain(3, [])).length, 'so is a small one, and only that');
   }
 
   console.log('\n— Unit: preview lists files and flags agent context (A2)');
@@ -125,6 +157,10 @@ async function main() {
       const replaced = fs.readFileSync(path.join(ctx.projectsDir, 'with-optin', 'PROJECT.md'), 'utf8');
       ok(replaced.includes('# Imported'), 'explicit opt-in publishes PROJECT.md at the root');
       ok(!fs.existsSync(path.join(ctx.projectsDir, 'with-optin', 'context', 'imported-PROJECT.md')), 'opt-in does not also write the context copy');
+
+      const upper = await post(ctx, '/api/projects/import?targetName=upper-case', bundleWith({ bundleId: 'upper-case', files: [{ path: 'Context/NOTES.md', content: '# Notes\n' }] }));
+      ok(upper.status === 201 && fs.readdirSync(path.join(ctx.projectsDir, 'upper-case')).filter((name) => /^context$/i.test(name)).join() === 'context', `Context/ of a bundle lands in context/ (${upper.status} ${upper.body?.code})`);
+      ok(fs.readFileSync(path.join(ctx.projectsDir, 'upper-case', 'context', 'NOTES.md'), 'utf8') === '# Notes\n', 'with its content');
 
       const preview = await post(ctx, '/api/projects/import/preview?targetName=preview-only', bundleWith());
       ok(preview.status === 200 && Array.isArray(preview.body.fileList), 'HTTP preview returns the file list');

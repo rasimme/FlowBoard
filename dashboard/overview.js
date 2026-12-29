@@ -12,6 +12,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { projectFile } = require('./project-file.js');
 
 // --- Trusted widget catalog (server-side mirror of the frontend registry) ---
 // `defaultSize` guides agents and the add-widget picker; `props` documents
@@ -302,7 +303,7 @@ const FLOW_SIZE_WIDTH = { s: 3, m: 6, l: 8, full: GRID_COLUMNS };
 const FLOW_FALLBACK_SIZE = { w: 4, h: 2 };
 
 function overviewPath(projectsDir, projectName) {
-  return path.join(projectsDir, projectName, 'overview.json');
+  return projectFile(path.join(projectsDir, projectName), 'overview.json');
 }
 
 function presetConfig(name) {
@@ -603,8 +604,8 @@ function validateOverview(input) {
 }
 
 function readOverview(projectsDir, projectName) {
-  const file = overviewPath(projectsDir, projectName);
   try {
+    const file = overviewPath(projectsDir, projectName);
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
     const result = validateOverview(raw);
     // A stored file that no longer validates (e.g. widget removed from the
@@ -615,7 +616,7 @@ function readOverview(projectsDir, projectName) {
     return { source: 'default', invalid: result.errors, ...presetConfig(DEFAULT_PRESET) };
   } catch (error) {
     // Somebody made this file, also if it cannot be read now.
-    const invalid = error.code === 'ENOENT' ? null : ['overview.json cannot be read'];
+    const invalid = error.code === 'ENOENT' ? null : [error.code === 'LINK_LEAVES_PROJECT' ? error.message : 'overview.json cannot be read'];
     return { source: 'default', ...(invalid && { invalid }), ...presetConfig(DEFAULT_PRESET) };
   }
 }

@@ -487,7 +487,7 @@ Review/admin action — accept a task that is in `review` and finalise it as `do
 
 **Body:** `{"actor"?: "<id>", "reason"?: "<text>"}`
 **Response 200:** `{"ok": true, "task": {<task in done>}}`
-**400** `actor` is not a string or `null`.
+**400** `actor` is not a string or `null`. `GATEWAY_NAME_RESERVED`: a [reserved name](#reserved-names).
 **409** `NOT_IN_REVIEW` — task is not in `review`.
 **404** task not found.
 
@@ -512,7 +512,7 @@ Review/admin action — send a reviewed task back to actionable work with a requ
 - `target: "blocked"` lands the task in `in-progress` with `workState="blocked"` so the reviewer can request changes without leaving the task adrift in review.
 
 **Response 200:** `{"ok": true, "task": {<task back in actionable state>}}`
-**400** `REASON_REQUIRED` — `reason` was missing or whitespace-only. Also without a code if `actor` is not a string or `null`.
+**400** `REASON_REQUIRED` — `reason` was missing or whitespace-only. Also without a code if `actor` is not a string or `null`. `GATEWAY_NAME_RESERVED`: a [reserved name](#reserved-names).
 **409** `NOT_IN_REVIEW` — task is not in `review`.
 **404** task not found.
 
@@ -526,8 +526,11 @@ Add a progress checkpoint. Resets the lease timer.
 
 **Body:** `{"agent": "<id>", "message": "<text>", "progress"?: <0-100>, "sessionKey"?: "<key>"}`
 **Response 200:** `{"ok": true, "checkpoint": {<entry>}}`
-**400** `message` missing or longer than 256 characters; put longer text in a
-comment. **409** `NOT_CLAIMED` — the caller holds no claim on the task; the
+**400** nothing was saved: `CHECKPOINT_TOO_LONG` if `message` has more than 256 characters, with
+`field`, the `limit` and the `length` it had (put longer text in a comment), or `CHECKPOINT_INVALID` with the
+`field` that is missing or wrong. FlowBoard notes the last such attempt of the agent that works on the task, without
+its text, and [the stuck reminder](#get-apitasksstuck) names it, until a checkpoint succeeds or the task is
+completed (T-437). **409** `NOT_CLAIMED` — the caller holds no claim on the task; the
 refused text comes back in `rejected`. **403** `NOT_OWNER` (another agent holds
 a live claim). **404** task not found.
 
@@ -587,7 +590,13 @@ Add a comment. Author may differ from current claimant — comments are not leas
 
 **Body:** `{"author": "<id>", "message": "<text>"}`
 **Response 200:** `{"ok": true, "comment": {<entry>}}`
-**400** `message` missing, or `author` or `agent` is not a string or `null`.
+**400** `message` missing, or `author` or `agent` is not a string or `null`. `GATEWAY_NAME_RESERVED`: see below.
+
+<a id="reserved-names"></a>A name of the form `name (gateway:<id>)` stands for somebody the OpenClaw Gateway has
+signed in. FlowBoard writes it itself, with the name and id of the caller whose service token it has checked
+([ADR-0040](../../adr/0040-gateway-verified-principal-via-service-credential.md)). From anybody else it is refused
+as `author` here and as `actor` of `/approve`, `/reject` and `PUT` (**400** `GATEWAY_NAME_RESERVED`), and an import
+takes the form out of the names in the history. All other names are stored as given and prove nothing.
 
 `kind: "question"` asks the user, `kind: "answer"` with `questionId` answers. An answer
 does not settle an open [deviation from a design topic](#design-result): it is saved as
@@ -665,6 +674,10 @@ sent (or `null`); `lastMessage` is the latest refused checkpoint text,
 shortened to 200 characters. An entry is resolved, and drops out, once the same
 agent claims the task (`claim` or `workflows/start`). It is a compliance signal
 only: it is not part of `combined` and never triggers a stuck notification.
+
+An entry has `rejectedCheckpoint` if the last checkpoint sent for the task was refused with **400** and none
+succeeded since: `{ at, code, reason, field, limit?, length? }` (T-437), never the text. The `message` of the
+indicator and the stuck reminder say so in words.
 
 Each task may additionally expose one transient `stuckIndicator` object.  The
 monitor updates this object in place and clears it on checkpoint, recovery,

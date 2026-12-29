@@ -128,6 +128,57 @@ async function requestShapeTests() {
     });
   }
 
+  section('serviceToken — only to this machine or over https, and never on (T-541)');
+  {
+    const read = adapter => adapter.passthrough({ profileId: 'p' }, { method: 'GET', path: '/api/projects' });
+    const sent = async (dashboardBaseUrl) => {
+      const recorder = recordingFetch({ 'GET /api/projects': { ok: true, projects: [] } });
+      const adapter = createFlowBoardAdapter({ dashboardBaseUrl, serviceToken: SERVICE_TOKEN }, { fetch: async (...args) => ({ ...await recorder.fetch(...args), text: async () => '{}' }) });
+      await adapter.listProjects(null);
+      await read(adapter);
+      assert.equal(recorder.calls.length, 2, 'the dashboard is asked either way');
+      return [...recorder.calls.map(({ headers }) => 'Authorization' in headers), adapter.serviceTokenWithheld()];
+    };
+    for (const url of ['http://127.0.0.1:18700', 'http://localhost:18700', 'http://[::1]:18700', 'http://127.0.0.2:18700', 'https://flowboard.example', 'https://192.0.2.7:8443/board']) {
+      await check(`${url}: with the token`, async () => assert.deepEqual(await sent(url), [true, true, false]));
+    }
+    for (const url of ['http://192.0.2.7:18700', 'http://flowboard.example', 'http://localhost.example:18700', 'http://127.0.0.1.example:18700', 'http://[2001:db8::1]:18700']) {
+      await check(`${url}: without it, and the plugin knows`, async () => assert.deepEqual(await sent(url), [false, false, true]));
+    }
+
+    const listen = handler => new Promise((resolve) => {
+      const server = require('node:http').createServer(handler);
+      server.listen(0, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${server.address().port}`, close: () => new Promise(done => server.close(done)) }));
+    });
+    const seen = [];
+    const elsewhere = await listen((req, res) => { seen.push(req.headers); res.end('{"ok":true,"projects":[]}'); });
+    // The same origin as well: fetch would keep the header there.
+    const redirecting = await listen((req, res) => {
+      if (req.url.startsWith('/next')) { seen.push(req.headers); return res.end('{"ok":true,"projects":[]}'); }
+      res.writeHead(req.url.includes('files') ? 304 : 307, { Location: req.method === 'GET' ? `${elsewhere.url}/api/projects` : '/next' });
+      return res.end();
+    });
+    await check('a redirect is not followed, and says what to do', async () => {
+      const adapter = createFlowBoardAdapter({ dashboardBaseUrl: redirecting.url, serviceToken: SERVICE_TOKEN });
+      await assert.rejects(adapter.listProjects(null), /redirects elsewhere\. Set dashboardBaseUrl/);
+      const answer = await read(adapter);
+      assert.deepEqual([answer.status, JSON.parse(answer.body).code], [502, 'GATEWAY_UPSTREAM_REDIRECT']);
+      const written = await adapter.passthrough(null, { method: 'POST', path: '/api/projects', body: '{}' }, { allowWrite: true });
+      assert.equal(written.status, 502);
+      assert.deepEqual(seen, []);
+    });
+    await check('"not modified" is no redirect', async () => {
+      const adapter = createFlowBoardAdapter({ dashboardBaseUrl: redirecting.url, serviceToken: SERVICE_TOKEN });
+      assert.equal((await adapter.passthrough(null, { method: 'GET', path: '/api/projects/demo/files', ifNoneMatch: '"x"' })).status, 304);
+    });
+    await check('without a token a redirect is followed as before', async () => {
+      await createFlowBoardAdapter({ dashboardBaseUrl: redirecting.url }).listProjects(null);
+      assert.equal(seen.length, 1);
+    });
+    await elsewhere.close();
+    await redirecting.close();
+  }
+
   section('tasks.needing-me — bounded merge');
   {
     const projects = [projectRow('alpha', 2, 1), projectRow('beta', 0, 0), projectRow('gamma', 1, 0)];

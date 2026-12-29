@@ -74,7 +74,9 @@ middleware fails closed:
 
 - **Tunnelled / external** (Cloudflare `cf-ray` header present) → must present a
   valid session, else `403`. If auth is not configured, external requests are
-  rejected outright.
+  rejected outright. Other tunnels and reverse proxies that connect from this
+  machine are not recognized as such: set `AUTH_ALWAYS=true` with them, unless
+  they do the login themselves.
 - **Non-loopback source IP, auth not configured** → `403` (no implicit trust of
   arbitrary hosts).
 - **Direct loopback (`127.0.0.1`/`::1`)** → allowed without a token *unless*
@@ -87,6 +89,8 @@ middleware fails closed:
 - **Fresh Telegram credentials outrank cookies.** Valid fresh init-data issues or
   rebinds the JWT to the matched agent; invalid fresh data cannot inherit a
   session from another bot on the same origin.
+- **Sessions follow the allowlist.** A session cookie of a user who is no longer in
+  `ALLOWED_USER_IDS` is refused and cleared, however long it would have been valid.
 - **Expired init-data is verified before it is classified.** HMAC, allowed-user,
   bot, and agent mapping checks all run before `EXPIRED` is returned. A
   steady-state cookie fallback requires the same Telegram user and bot-agent
@@ -248,6 +252,8 @@ service token:
 - `Authorization: Bearer <FLOWBOARD_SERVICE_TOKEN>`, minimum 32 characters, compared in constant time.
 - **Loopback only.** A non-loopback caller is rejected even with a valid token unless the operator
   explicitly sets `FLOWBOARD_SERVICE_TOKEN_ALLOW_REMOTE=true`.
+- The plugin sends it only to a dashboard on the same machine or over `https`, and follows no
+  redirect with it.
 - **Never in the browser.** The token is not in the bundle, not in page HTML, not in a URL, not in
   the DOM, and not in any client-visible response.
 - **Never logged.** It is a secret like every other entry in *Secrets* below; the log privacy filter
@@ -275,9 +281,11 @@ audited and, for the highest-blast-radius ones, gated:
   line to `<projects-dir>/.audit/destructive.log` recording timestamp, action
   (e.g. `agent.force-delete`), project, target, and actor (`dashboard/audit-log.js`).
   Force-delete is labeled by intent (it yanked live claims) and records the
-  attempted/released claim counts. The actor is the self-asserted
-  agent-id (or `localhost-unauth`) — attribution, consistent with the trust
-  model above. Logging is fail-soft and never blocks a request.
+  attempted/released claim counts. The actor is what the server
+  checked for the request: `session:<user>` (with the `agentId` of its bot),
+  `gateway:<profile>`, or `local:operator` for every local process without a
+  login. A name the request only gave (`actor` in the body) is kept beside it as
+  `claimedActor` and proves nothing. Logging is fail-soft and never blocks a request.
 - **Self-update** (`POST /api/update/run`) is **off by default**: it requires
   `FLOWBOARD_ENABLE_SELF_UPDATE=true` *and* a typed body
   `{"confirmation":"update-confirmed"}`. The operator CLI path
@@ -358,6 +366,10 @@ run) is treated as **data, not instructions**:
   `?includeHidden=true` (`dashboard/file-visibility.js`). A symlink may resolve
   into the FlowBoard install only for a project's `PROJECT-RULES.md`; any other
   link into the install is refused, `includeHidden` or not.
+- Files the server keeps in a project by itself (`SESSIONS.md`, `overview.json`,
+  `canvas.json`) and the specs of an export are neither read nor written through
+  a link that leads out of the project (`dashboard/project-file.js`). The project
+  directory may be a link itself.
 - `install-trigger.mjs` treats the target repository as untrusted: it refuses
   symlinked, hard-linked or out-of-repo `AGENTS.md`/`CLAUDE.md` (except its own
   `CLAUDE.md -> AGENTS.md` link) and writes through exclusive temp files.

@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const Database = require('libsql');
 const { withIsolatedDashboard } = require('./test-support/server-harness.js');
+const { createBundle } = require('./project-bundle-schema.js');
 const { validateBundle } = require('./project-bundle-validator.js');
 const { createCredentialFixtures } = require('./test-support/credential-fixtures.js');
 
@@ -153,6 +154,18 @@ async function main() {
       assert.equal(importedCheckpoints.body.checkpoints[0].agent, null);
       assert.equal(importedTask.body.task.agent, null);
       assert.equal(importedTask.body.task.leaseUntil, null);
+      // T-507: whom a Gateway elsewhere had signed in, nobody has checked here.
+      const named = createBundle({
+        ...exported.body,
+        history: {
+          comments: exported.body.history.comments.map((item, index) => ({ ...item, authorLabel: ['Ada (gateway:ada-1)', '(gateway:ada-1)'][index] })),
+          checkpoints: exported.body.history.checkpoints.map(item => ({ ...item, authorLabel: 'gateway:ada-1' })),
+        },
+      }, { includeHistory: true, bundleId: 'gateway-names', createdAt: '2026-08-26T00:00:00.000Z', producerName: 'FlowBoard', producerVersion: 'test' });
+      const renamed = await bundleRequest(destination, '/api/projects/import?targetName=history-names', named);
+      assert.equal(renamed.status, 201, JSON.stringify(renamed.body));
+      const authors = async list => (await destination.api('GET', `/projects/history-names/tasks/${taskId}/${list}`)).body[list].map(item => item.author);
+      assert.deepEqual([await authors('comments'), await authors('checkpoints')], [['Ada', null], ['ada-1']]);
       const destinationEventIds = historyEventIds(destination, 'history-copy')
         .map(event => event.event_id);
       assert.equal(destinationEventIds.length, 3);

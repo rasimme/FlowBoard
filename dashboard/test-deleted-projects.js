@@ -174,7 +174,7 @@ async function run() {
       db.exec("CREATE TRIGGER stop BEFORE INSERT ON events WHEN NEW.type = 'task_archived' BEGIN SELECT RAISE(ABORT, 'stopped'); END");
       let warnings;
       try { ({ warnings } = await remove()); } finally { db.exec('DROP TRIGGER stop'); db.close(); }
-      assert.match(warnings.join(), /^archive tasks: .*stopped.*search.*restore the project and delete it again/i);
+      assert.match(warnings.join(), /^archive tasks: .*see the log.*search.*restore the project and delete it again/i);
       assert.equal((await server.api('POST', `${T}/${id}/checkpoint`, { agent: 'finder', message: 'Half' })).status, 404);
       assert.equal((await server.api('POST', '/workflows/start', { agent: 'finder', project: 'demo' })).status, 404);
       assert.deepEqual(await found(), [id], 'or the warning is not needed');

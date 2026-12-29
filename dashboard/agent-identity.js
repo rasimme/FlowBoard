@@ -140,7 +140,46 @@ function resolveActivityAuthor({ agent, author } = {}) {
   return { ok: true, author: author || null };
 }
 
+/**
+ * T-507: "alice (gateway:<profile id>)" names somebody whom an OpenClaw Gateway has signed in.
+ * Only the server writes it, from a caller whose service token it has checked. Compared
+ * without invisible characters, which would look the same on the board.
+ */
+const GATEWAY_FORM = /(^|\()\s*gateway\s*:/i;
+const GATEWAY_PART = /\(\s*gateway\s*:[^)]*\)?/gi;
+
+const plainName = value => value.normalize('NFKC').replace(/[\p{Cf}\p{Cc}]/gu, '');
+
+function hasGatewayForm(value) {
+  return typeof value === 'string' && GATEWAY_FORM.test(plainName(value));
+}
+
+/** The same name without the form, for texts from elsewhere that cannot be refused. */
+function withoutGatewayForm(value) {
+  if (!hasGatewayForm(value)) return value;
+  return plainName(value).replace(GATEWAY_PART, ' ').replace(/^\s*(gateway\s*:\s*)+/i, '').replace(/\s+/g, ' ').trim() || null;
+}
+
+/**
+ * A name a request gives as `author` or `actor`: as it is, unless it has the reserved form.
+ * `principal` is that of governance.resolvePrincipal(). Returns { ok, name } or { ok: false, error, code }.
+ */
+function attributedName(principal, field, value) {
+  if (!hasGatewayForm(value)) return { ok: true, name: value };
+  if (principal?.source === 'openclaw-gateway' && principal.verified === true) {
+    const displayName = withoutGatewayForm(principal.displayName);
+    return { ok: true, name: displayName ? `${displayName} (${principal.actor})` : principal.actor };
+  }
+  return {
+    ok: false,
+    code: 'GATEWAY_NAME_RESERVED',
+    error: `${field} must not have the form "name (gateway:<id>)": FlowBoard writes it itself, for a caller the OpenClaw Gateway has signed in`,
+  };
+}
+
 module.exports = {
+  attributedName,
+  withoutGatewayForm,
   DEFAULT_KNOWN_AGENT_IDS,
   classifyAgentId,
   validateAgentId,

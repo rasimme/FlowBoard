@@ -28,6 +28,7 @@ const designReferences = require('./design-references.js');
 const { inOneStep } = require('./design-assignment.js');
 const { formerProjectsDir, workspaceDir } = require('./workspace-dir.js');
 const { assertCacheNotLost } = require('./lost-cache.js');
+const { attemptText, checkpointProblem, noteOf } = require('./rejected-checkpoint.js');
 
 // =============================================================================
 // T-248: Stuck-Task Notification Contract
@@ -2275,6 +2276,7 @@ function updateTask(project, flowboardId, updates) {
     }
   }
 
+  if (updates.status === 'review' || updates.status === 'done' || updates.status === 'archived') _forgetRejectedCheckpoint(ulid);
   if (workStateResolved) {
     cached.workState = workStateResolved.workState;
     cached.workStateDetails = workStateResolved.workStateDetails;
@@ -3570,6 +3572,7 @@ function completeTask(project, flowboardId, opts = {}) {
   cached.claimedAt = null;
   cached.leaseUntil = null;
   cached.stuckIndicator = null;
+  _forgetRejectedCheckpoint(ulid);
 
   // Fire completion callback (for notifications)
   if (_onCompleteCallback) {
@@ -3692,7 +3695,6 @@ function rejectTask(project, flowboardId, opts = {}) {
  */
 function addCheckpoint(project, flowboardId, opts) {
   const { message, agent, progress } = opts;
-  if (!message) throw new Error('Checkpoint message is required');
 
   const ulid = _fbToUlid.get(`${project}:${flowboardId}`);
   if (!ulid) throw new Error(`Task not found: ${flowboardId}`);
@@ -3704,6 +3706,8 @@ function addCheckpoint(project, flowboardId, opts) {
   if (cached.agent && agent && cached.agent !== agent) {
     throw Object.assign(new Error(`Only the owning agent "${cached.agent}" can checkpoint`), { code: 'NOT_OWNER' });
   }
+  const problem = checkpointProblem({ message, progress });
+  if (problem) throw problem;
 
   // Use hzl-core native addCheckpoint (name=message, data={})
   const result = _taskService.addCheckpoint(ulid, message, {}, {
@@ -3742,6 +3746,7 @@ function addCheckpoint(project, flowboardId, opts) {
   cached.checkpointCount = meta.flowboard.checkpointCount;
   cached.leaseUntil = leaseUntil;
   cached.stuckIndicator = null;
+  _forgetRejectedCheckpoint(ulid);
 
   return {
     id: result.event_rowid,
@@ -3750,6 +3755,40 @@ function addCheckpoint(project, flowboardId, opts) {
     agent: agent || null,
     timestamp: result.timestamp,
   };
+}
+
+// T-437: the last checkpoint a task was refused, see rejected-checkpoint.js. Beside the
+// events, because it is no part of the task's history, and only one per task.
+const rejectedCheckpointKey = ulid => `flowboard.rejected-checkpoint.${ulid}`;
+
+function _rejectedCheckpoint(ulid) {
+  try {
+    const [row] = _cacheDb.prepare('SELECT value FROM hzl_local_meta WHERE key = ?').all(rejectedCheckpointKey(ulid));
+    return row ? JSON.parse(row.value) : null;
+  } catch (error) {
+    console.warn('[hzl-service] refused checkpoint not read:', error.message);
+    return null;
+  }
+}
+
+/** Never throws: the caller is answering the refusal. */
+function rememberRejectedCheckpoint(project, flowboardId, error) {
+  const ulid = _fbToUlid.get(`${project}:${flowboardId}`);
+  if (!ulid) return;
+  try {
+    _cacheDb.prepare('INSERT OR REPLACE INTO hzl_local_meta (key, value) VALUES (?, ?)').run(rejectedCheckpointKey(ulid), JSON.stringify(noteOf(error)));
+  } catch (err) {
+    console.warn('[hzl-service] refused checkpoint not noted:', err.message);
+  }
+}
+
+function _forgetRejectedCheckpoint(ulid) {
+  if (!_rejectedCheckpoint(ulid)) return;
+  try {
+    _cacheDb.prepare('DELETE FROM hzl_local_meta WHERE key = ?').run(rejectedCheckpointKey(ulid));
+  } catch (error) {
+    console.warn('[hzl-service] refused checkpoint not cleared:', error.message);
+  }
 }
 
 const HISTORY_IMPORT_VERSION = 1;
@@ -4501,7 +4540,11 @@ function _activeClaimOwner(task) {
   return task.agent;
 }
 
-function _stuckEntryMessage(entry) {
+function _stuckEntryMessage(entry, now) {
+  return [_stuckEntryState(entry), attemptText(entry.rejectedCheckpoint, Date.parse(now))].filter(Boolean).join('; ');
+}
+
+function _stuckEntryState(entry) {
   if (entry.reason === 'stale') return `no checkpoint for ${entry.staleSinceMinutes ?? entry.staleMinutes}min`;
   if (entry.reason === 'expired') return 'lease expired';
   if (entry.reason === 'routed-unclaimed') return `routed to ${entry.routedAgent || 'unknown'}, never claimed`;
@@ -4544,7 +4587,7 @@ function _indicatorForEntry(task, entry, now = new Date().toISOString(), opts = 
   return {
     active: true,
     reason: entry.reason,
-    message: _stuckEntryMessage(entry),
+    message: _stuckEntryMessage(entry, now),
     detectedAt: sameIncident ? (previous.detectedAt || now) : now,
     updatedAt: now,
     since: sameIncident
@@ -4859,6 +4902,10 @@ function getStuckTasks(opts = {}) {
     }
   }
 
+  for (const entry of combined) {
+    const rejectedCheckpoint = _rejectedCheckpoint(_fbToUlid.get(_stuckEntryKey(entry)));
+    if (rejectedCheckpoint) entry.rejectedCheckpoint = rejectedCheckpoint;
+  }
   return { stale, expired, routedUnclaimed, workState, combined };
 }
 
@@ -6246,6 +6293,7 @@ module.exports = {
   addImportedComment,
   getComments,
   getStuckTasks,
+  rememberRejectedCheckpoint,
   getSchedulerStaleThreshold,
   evaluateStuckIndicators,   // T-443: update-in-place transient monitor state
   reevaluateStuckIndicator,  // T-443: task-scoped immediate retry action

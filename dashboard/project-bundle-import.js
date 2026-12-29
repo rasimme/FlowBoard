@@ -25,6 +25,7 @@ const {
   payloadForChecksum,
 } = require('./project-bundle-schema.js');
 const { validateBundle } = require('./project-bundle-validator.js');
+const { withoutGatewayForm } = require('./agent-identity.js');
 const { stateOf } = require('./design-files.js');
 const { settledTasks } = require('./project-bundle-design.js');
 const { previewBundle, TARGET_NAME_RE } = require('./project-bundle-import-preview.js');
@@ -526,7 +527,7 @@ class ProjectBundleImporter {
       this.fs.mkdirSync(path.dirname(destination), { recursive: true, mode: 0o700 });
       const content = String(entry.content);
       const expectedChecksum = entry.section === 'files'
-        ? bundle.manifest.checksums.files[relative]
+        ? entry.sha256 // the same as in the manifest, which knows it under the name in the bundle
         : sha256(content, { canonical: false });
       const actualChecksum = sha256(content, { canonical: false });
       if (actualChecksum !== expectedChecksum) {
@@ -934,6 +935,11 @@ class ProjectBundleImporter {
     }
     const admission = this._canonicalAdmission(importBundle, targetName, { importProjectMd: importProjectMd === true, design });
     admission.images = design.imagesFor(sensitiveMode);
+    // Whom a Gateway elsewhere had signed in, nobody has checked here (T-507).
+    for (const item of [...(admission.bundle.history?.comments || []), ...(admission.bundle.history?.checkpoints || [])]) {
+      item.authorLabel = withoutGatewayForm(item.authorLabel);
+      if (!item.authorLabel) delete item.authorLabel;
+    }
     const provenance = safeImportProvenance(admission.bundle);
     if (findings.length > 0) provenance.sensitive = { mode: sensitiveMode, findings: findings.length };
     const lock = importLockKey(admission.target);

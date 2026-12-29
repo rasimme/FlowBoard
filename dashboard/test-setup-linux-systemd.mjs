@@ -6,6 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import {
+  copyFileSync,
   existsSync,
   mkdtempSync,
   mkdirSync,
@@ -17,6 +18,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { expandSupportedSystemdSpecifiers, splitSystemdWords, systemdCommand, systemdDirectory, unescapeSystemdString } from '../scripts/systemd-config.mjs';
 
 const DASH = dirname(fileURLToPath(import.meta.url));
 const ROOT = dirname(DASH);
@@ -112,6 +114,7 @@ function makeHarness({
   globalPrefixDropIns = {},
   globalTypeDropIns = {},
   globalUnit = '',
+  shellPath = [],
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'fb-setup-systemd-'));
   const bin = join(dir, 'bin');
@@ -214,7 +217,7 @@ process.exit(Number(process.env.FAKE_SYSTEMD_ANALYZE_STATUS || 0));
       NODE_ENV: 'test',
       FLOWBOARD_SETUP_TEST_PLATFORM: 'linux',
       FAKE_COMMAND_LOG: commandLog,
-      PATH: [bin, process.env.PATH].filter(Boolean).join(delimiter),
+      PATH: [bin, ...shellPath, process.env.PATH].join(delimiter),
     },
     artifact() {
       return {
@@ -248,11 +251,11 @@ async function withHealthServer(fn, statusCode = 200) {
   }
 }
 
-async function spawnSetup(harness, port, args, extraEnv = {}, { injectPort = true } = {}) {
+async function spawnSetup(harness, port, args, extraEnv = {}, { injectPort = true, root = ROOT } = {}) {
   const before = readLines(harness.commandLog).length;
   return await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [join(ROOT, 'scripts', 'setup.mjs'), ...args], {
-      cwd: ROOT,
+    const child = spawn(process.execPath, [join(root, 'scripts', 'setup.mjs'), ...args], {
+      cwd: root,
       env: {
         ...harness.env,
         ...(injectPort ? { FLOWBOARD_PORT: String(port) } : {}),
@@ -289,7 +292,7 @@ async function runSetup(args, options = {}, extraEnv = {}) {
     };
     const harness = makeHarness(resolvedOptions);
     try {
-      return await spawnSetup(harness, port, args, extraEnv, { injectPort: options.injectPort !== false });
+      return await spawnSetup(harness, port, args, extraEnv, { injectPort: options.injectPort !== false, root: options.root });
     } finally {
       harness.cleanup();
     }
@@ -311,7 +314,7 @@ let generatedFreshUnit = '';
   assert.deepEqual(result.commands, [
     'npm --version',
     'npm --version',
-    'npm install --no-audit --no-fund',
+    'npm install --ignore-scripts --no-audit --no-fund',
     'npm run build',
     'systemctl --user daemon-reload',
     'systemctl --user enable --now flowboard-dashboard',
@@ -321,6 +324,38 @@ let generatedFreshUnit = '';
   ok(result.unit.includes('Restart=on-failure'), 'first install keeps the service restartable');
   ok(result.mode === 0o600, 'generated service unit is owner-only');
   ok(!/[a-f0-9]{64}/i.test(result.stdout), 'generated secret is not printed');
+}
+
+// T-541: what of the shell and of the place of the installation gets into the service.
+{
+  const pathOf = unit => unescapeSystemdString(splitSystemdWords(unit.match(/^Environment=("PATH=.*)$/m)[1])[0]).slice('PATH='.length).split(delimiter);
+  const { code, unit } = await runSetup(['--force'], { shellPath: ['.', '', 'node_modules/.bin', '../tools', '/opt/some tool/bin'] });
+  const entries = pathOf(unit);
+  ok(code === 0 && entries.every(entry => entry.startsWith('/')), `a first install takes only absolute directories from PATH (${entries.filter(entry => !entry.startsWith('/')).join(', ')})`);
+  ok(entries.includes('/opt/some tool/bin') && entries[0] === dirname(process.execPath), 'and keeps the others, that of Node first');
+}
+{
+  const directive = (unit, name) => unit.match(new RegExp(`^${name}=(.*)$`, 'm'))[1];
+  const words = value => splitSystemdWords(value).map(word => expandSupportedSystemdSpecifiers(unescapeSystemdString(word)));
+  ok(directive(generatedFreshUnit, 'ExecStart') === `${process.execPath} ${join(DASH, 'server.js')}`, 'an ordinary place stands in the unit as before');
+
+  const place = mkdtempSync(join(tmpdir(), 'fb-setup-place-'));
+  const root = join(place, 'My 100% "Flow" Board');
+  for (const file of ['scripts/setup.mjs', 'scripts/systemd-config.mjs', 'dashboard/flowboard-url.cjs', 'dashboard/port-collision.js', 'dashboard/service-principal.js']) {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    copyFileSync(join(ROOT, file), join(root, file));
+  }
+  const { code, unit } = await runSetup(['--force'], { root });
+  const [program, server, ...rest] = words(directive(unit, 'ExecStart'));
+  ok(code === 0 && program === process.execPath && server.endsWith('/My 100% "Flow" Board/dashboard/server.js') && !rest.length, `a place with blanks, % and quotes is one argument (${directive(unit, 'ExecStart')})`);
+  ok(expandSupportedSystemdSpecifiers(directive(unit, 'WorkingDirectory')) === dirname(server), 'and the working directory is the same');
+  rmSync(place, { recursive: true, force: true });
+
+  ok(systemdCommand('/bin/node', '/a $HOME/x') === '/bin/node "/a $$HOME/x"', 'a $ in the path names no variable');
+  for (const bad of ['/a\nExecStartPre=/bin/evil', '/a\\']) {
+    const refused = [systemdDirectory, path => systemdCommand('/bin/node', path)].every((make) => { try { make(bad); return false; } catch { return true; } });
+    ok(refused, `${JSON.stringify(bad)} is refused, it would change other lines`);
+  }
 }
 
 const preservedUnit = port => existingUnit([
@@ -340,7 +375,7 @@ const preservedUnit = port => existingUnit([
   assert.deepEqual(result.commands, [
     'npm --version',
     'npm --version',
-    'npm install --no-audit --no-fund',
+    'npm install --ignore-scripts --no-audit --no-fund',
     'npm run build',
     'systemctl --user daemon-reload',
     'systemctl --user enable flowboard-dashboard',

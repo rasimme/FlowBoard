@@ -862,6 +862,18 @@ async function hostile() {
       assert.ok(!JSON.stringify(answer).includes(TOKEN));
       assert.ok(answer.design.omitted.some(({ path: name, reason }) => name === list && reason === 'SENSITIVE'));
     });
+    await check('the preview of an unchanged import counts the image it brings along (T-503)', async () => {
+      const only = craft({ images: [image(list, secret)] });
+      const images = async mode => {
+        const { design, canImport } = await ok(preview(ctx, only, `look${mode}`));
+        return [design.images, design.omitted.some(({ path: name }) => name === list), canImport];
+      };
+      assert.deepEqual(await images(''), [0, true, true]);
+      assert.deepEqual(await images('&sensitiveMode=redact'), [0, true, true]);
+      assert.deepEqual(await images('&sensitiveMode=allow'), [1, false, true]);
+      const loud = await ok(preview(ctx, leaking, 'leak&sensitiveMode=allow'));
+      assert.ok(!JSON.stringify(loud).includes(TOKEN));
+    });
     await check('imported as recommended: the text is redacted, such images are left out and named', async () => {
       const answer = await ok(importAs(ctx, leaking, 'leak'), 201);
       assert.ok(!JSON.stringify(answer).includes(TOKEN));
