@@ -434,13 +434,13 @@ transition the task to `in-progress`; no additional `PUT` is required.
 With `sessionKey`, a successful claim binds that session to the project (ADR-0039) and the response adds `sessionBinding: {sessionKey, activeProject, binding: "session", changed}`. An invalid key is a **400** and nothing is claimed.
 
 **Response 200:** `{"ok": true, "task": {<task with claim fields populated>}, "assignment": {<see Assignment>}}`. The task holds on to the version of its design topic from then on, see [Design reference](#design-reference). A refused claim changes nothing.
-**409** `ALREADY_CLAIMED` — another agent holds an unexpired lease.
+**409** `ALREADY_CLAIMED` — another agent holds an unexpired lease, also if the task was moved back to `open` or `backlog` meanwhile (T-547).
 **409** `PARENT_NOT_CLAIMABLE` — the task has subtasks and the caller does not hold it: claim a subtask instead. A parent is never newly claimed. The agent that holds one (its claim is still set and the task is `in-progress`, `open` or `backlog`) may claim it again and gets **200** with `task` and `assignment`: owner, status and `claimedAt` stay, the lease is renewed.
 **403** `ROUTING_MISMATCH` — task is routed to a different agent.
 
 ### `POST /api/projects/:name/tasks/:id/release`
 
-Release a claim. The task returns to the status it had before the first claim (`open` or `backlog`), however often it was claimed or started again in between, also after another agent took it over on an expired lease. A release never leaves it `in-progress` without an owner: without a remembered resting status it goes to `open`.
+Release a claim. The task returns to the status it had before the first claim (`open` or `backlog`), however often it was claimed or started again in between, also after another agent took it over on an expired lease. A release never leaves it `in-progress` without an owner: without a remembered resting status it goes to `open`. A task that is `open` or `backlog` while its claim still stands, such as a parent its subtasks moved back, keeps its status and only loses the claim (T-547).
 
 **Body:** `{"agent": "<id>", "force"?: boolean}`
 **Response 200:** `{"ok": true, ...}`
@@ -695,7 +695,7 @@ Start picks, in this order:
 3. otherwise: the next eligible task (`claim_next`);
 4. with nothing eligible: such a parent, also a paused one or one moved back to `open` or `backlog` (`resume`); else `none`.
 
-A returned parent is not claimed anew: owner and status stay, and a claim that is still set gets a fresh lease. `alternates` then names the other eligible tasks too. An agent with nothing to do on a parent sets `workState: paused` on it, and start moves on; it does not complete a parent while subtasks are open. A subtask of a held parent that another agent still holds is not handed out.
+A returned parent is not claimed anew: owner and status stay, and a claim that is still set gets a fresh lease. `alternates` then names the other eligible tasks too. An agent with nothing to do on a parent sets `workState: paused` on it, and start moves on; it does not complete a parent while subtasks are open. A task that another agent holds with an unexpired lease is neither handed out nor named, whatever its status (T-547); below a held parent that goes for an expired one, too.
 
 ### Assignment
 
@@ -860,7 +860,9 @@ Body: `{ toProject }`.
 Re-parent a task within its project (T-302): make it a subtask (`parentId`)
 or promote it to top-level (`parentId: null`). Max nesting depth stays 1;
 the task receives a fresh id matching its new position, old and new parent
-statuses are recalculated (ADR-0022). The spec link follows the new id; the file
+statuses are recalculated (ADR-0022). An old parent without subtasks is an ordinary
+task again right away; if it was `in-progress` only because of the one that left and
+nobody holds it, it goes to `open` (T-547). The spec link follows the new id; the file
 stays where it is. An inherited [design reference](#design-reference) becomes the
 task's own.
 

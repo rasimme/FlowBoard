@@ -1406,7 +1406,8 @@ function workflowStart(project, opts = {}) {
     .filter(t => t.workState !== 'blocked')
     .filter(t => !isParent(t))
     .filter(t => !t.routedAgent || t.routedAgent === agent)
-    // A subtask another agent still holds stays with that agent.
+    .filter(t => !_heldByOther(t, agent))
+    // A subtask another agent still holds stays with that agent, also after its lease.
     .filter(t => !(heldIds.has(t.parentId) && t.claimedAt && t.agent !== agent))
     .sort(_taskSortPriority);
 
@@ -2961,6 +2962,14 @@ function moveTaskToProject(project, flowboardId, toProject) {
   return _publicTask(_cache.get(`${toProject}:${newId}`));
 }
 
+// T-547: a parent that nobody holds can be in progress only because of its last
+// subtask. One that was sent back from review stays with its worker: there the
+// subtask was finished.
+function _leftIdleBy(subtask, parent) {
+  return !_hasSubtasks(parent) && parent.status === 'in-progress' && !parent.claimedAt
+    && !(parent.agent && designFeedback.FINISHED.has(subtask.status));
+}
+
 /**
  * T-302: re-parent a task within its project (task <-> subtask, max depth 1).
  * The task receives a fresh id matching its new position; old and new parent
@@ -3034,10 +3043,16 @@ function setTaskParent(project, flowboardId, newParentId) {
     delete settled[flowboardId];
     try { _saveSpecsIndex(project, settled); } catch (e) { console.warn('[reparent] old spec link left behind:', e.message); }
   }
-  _resyncCachedTask(ulid);
+  const moved = _resyncCachedTask(ulid);
 
   for (const pid of [oldParentId, target]) {
-    if (pid) { try { recalcParentStatus(project, pid); } catch (e) { console.warn('[reparent] recalc:', e.message); } }
+    if (!pid) continue;
+    // Whether it is a parent follows from this list, also if its status stays (T-547).
+    const parent = _resyncCachedTask(_fbToUlid.get(`${project}:${pid}`));
+    try {
+      if (pid === oldParentId && parent && _leftIdleBy(moved, parent)) updateTask(project, pid, { status: 'open' });
+      else recalcParentStatus(project, pid);
+    } catch (e) { console.warn('[reparent] recalc:', e.message); }
   }
   try {
     const note = keptLink ? _keptLinkNote(project, flowboardId, keptLink) : '';
@@ -3213,6 +3228,12 @@ function _hasSubtasks(cached) {
   return Boolean(cached?.subtaskIds?.length);
 }
 
+// Another agent's claim that is still valid, also on a task that was moved back to
+// open or backlog meanwhile (T-547). `agent` alone is history: it stays after a release.
+function _heldByOther({ agent, claimedAt, leaseUntil }, who) {
+  return Boolean(agent && claimedAt && agent !== who && !(leaseUntil && new Date(leaseUntil).getTime() < Date.now()));
+}
+
 // Minutes, 1min..24h.
 function _clampLease(lease) {
   if (typeof lease !== 'number' || !Number.isFinite(lease) || lease <= 0) {
@@ -3275,20 +3296,10 @@ function claimTask(project, flowboardId, opts) {
   const clampedLease = _clampLease(lease);
 
   // Validation: Already actively claimed by another agent — allow re-claim
-  // only if lease expired or there's no active claim. With T-161's soft-chip
-  // semantic, `agent` may be set as historical attribution while
-  // `claimed_at` is null (released task, owner preserved for "Last worked
-  // by X"). A null claimed_at means the claim is no longer active and a
-  // fresh agent can pick the task up.
+  // only if lease expired or there's no active claim (steal).
   const hzlTask = _taskService.getTaskById(ulid);
-  if (hzlTask && hzlTask.agent && hzlTask.agent !== agent && hzlTask.status === 'in_progress') {
-    const hasActiveClaim = !!hzlTask.claimed_at;
-    const leaseExpired = hzlTask.lease_until && new Date(hzlTask.lease_until).getTime() < Date.now();
-    if (hasActiveClaim && !leaseExpired) {
-      throw Object.assign(new Error(`Task already claimed by "${hzlTask.agent}"`), { code: 'ALREADY_CLAIMED' });
-    }
-    // Either no active claim (claimed_at=null, just historical attribution)
-    // or lease expired — allow re-claim (steal).
+  if (hzlTask && _heldByOther({ agent: hzlTask.agent, claimedAt: hzlTask.claimed_at, leaseUntil: hzlTask.lease_until }, agent)) {
+    throw Object.assign(new Error(`Task already claimed by "${hzlTask.agent}"`), { code: 'ALREADY_CLAIMED' });
   }
 
   // Calculate lease_until ISO timestamp
@@ -3368,6 +3379,16 @@ function releaseTask(project, flowboardId, opts = {}) {
       const fb = hzlTask.metadata?.flowboard || {};
       _updateMetadata(ulid, { flowboard: { ..._clearStuckStateMetadata(fb), status: 'open' } });
     }
+    return { ok: true };
+  }
+
+  // T-547: the claim outlives a move back to open or backlog, by hand or by the
+  // subtasks. HZL releases only what is in progress, and the status is right already.
+  if (cached.claimedAt && ['open', 'backlog'].includes(cached.status)) {
+    const flowboard = _taskService.getTaskById(ulid)?.metadata?.flowboard || {};
+    _updateMetadata(ulid, { flowboard: { ..._clearStuckStateMetadata(flowboard), previousStatus: null } });
+    _alignProjectionToCache(ulid, { ...cached, claimedAt: null, leaseUntil: null });
+    _resyncCachedTask(ulid);
     return { ok: true };
   }
 

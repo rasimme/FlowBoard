@@ -78,7 +78,7 @@ For request bodies and status codes see `api-access` § Coordination.
 - **Checkpoint**: only the claiming agent. `progress` (integer 0–100) is stored with the checkpoint. A checkpoint on your own claim renews the lease to 20 minutes from now, also after it expired. After `complete` you can still add a closing checkpoint.
 - **Checkpoint on commit (OpenClaw)**: a successful `git commit` whose subject contains the id of a task you hold (e.g. `(T-123)`) records a checkpoint automatically when the plugin option `commitCheckpoints` is on. Put the task id in commit subjects. This does not replace a closing checkpoint or `complete`.
 - **Complete**: only the claiming agent. The task goes to `review`, never to `done`. If it has a design topic, send the result of your comparison with it (`design` § Check).
-- **Release**: clears claim and lease and returns the task to `open` or `backlog`. Use it when you give the task up; for a blocked task set `workState` instead.
+- **Release**: clears claim and lease and returns the task to `open` or `backlog`, also a held parent. Use it when you give the task up; for a blocked task set `workState` instead.
 - **Route**: soft-assigns to an agent. The target still has to claim.
 - **Approval**: `review` waits for the user. Call `/approve` or `/reject` only when the user, or a reviewer they named, decided so; never approve your own work, and do not set it to `done` with `PUT` either. Use `adminOverride` only when the user asks for it.
 - **Work state**: set `workState: working` again when you continue. Claim, complete and release do not reset it, and `start` never hands out a `blocked` task that is `open` or `backlog`.
