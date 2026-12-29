@@ -6,7 +6,9 @@
  */
 let writes = []; // { key, fields, open }, the oldest first; without those nobody can overtake any more
 const lastAnswer = new Map(); // key -> when the last write was confirmed
+const parentFrom = new Map(); // key of a parent -> number of the latest sent write that changed it (T-561)
 let ended = 0;
+let sent = 0;
 
 /** Another number once a write has ended. What is shown can be older than the server since then. */
 export const endedWrites = () => ended;
@@ -31,7 +33,7 @@ function current(task, key, own, fields) {
  * what counts of it, for `applyTaskResponse`; `failed()` if there is none.
  */
 export function startWrite(project, id, fields) {
-  const own = { key: keyOf(project, id), fields, open: true };
+  const own = { key: keyOf(project, id), fields, open: true, number: ++sent };
   writes.push(own);
   const settle = () => {
     own.open = false;
@@ -49,7 +51,13 @@ export function startWrite(project, id, fields) {
         Object.assign(counts, part ? { task: part, partly: true } : { task });
       }
       const overtaken = writes.slice(writes.indexOf(own) + 1).some(write => write.key === own.key && write.fields.includes('status'));
-      if (parent && !overtaken) counts.parentUpdated = current(parent, keyOf(project, parent.id), own, OF_PARENT) || parent;
+      if (parent) {
+        // T-561: a write sent later that changed the parent too knows it better, also one of another subtask.
+        const of = keyOf(project, parent.id);
+        const older = parentFrom.get(of) > own.number;
+        if (!older) parentFrom.set(of, own.number);
+        if (!older && !overtaken) counts.parentUpdated = current(parent, of, own, OF_PARENT) || parent;
+      }
       settle();
       return counts;
     },

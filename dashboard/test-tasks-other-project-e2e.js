@@ -187,7 +187,8 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     const before = await tasksOf(second);
     const held = d.holdChange(first, 'T-003');
     await move('T-003');
-    await late(await held, 'PUT', `/projects/${first}/tasks/T-003`, { status: 'in-progress' }, () => board(second));
+    // T-561: the look for changes after the switch is over, or it can put the board right before anybody sees it.
+    await late(await held, 'PUT', `/projects/${first}/tasks/T-003`, { status: 'in-progress' }, async () => { await board(second); await d.look(); });
     await untouched(before, 'moved');
     await api('PUT', `/projects/${first}/tasks/T-003`, { status: 'open' });
   });

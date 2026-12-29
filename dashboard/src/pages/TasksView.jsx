@@ -1551,8 +1551,10 @@ function TasksBoard() {
         rollbackOptimisticFields(next, snapshotTask(tasksBefore, taskId), patch)), tasks));
       if (window.showToast) window.showToast(`Failed to move ${elsewhere(viewedProject) ? `${id}${elsewhere(viewedProject)}` : 'task'}`, 'error');
       window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred('error');
+      // T-561: a second move made before this answer was taken back to the result of the first.
+      refreshTasks(viewedProject).catch(() => { /* the next look for changes */ });
     });
-  }, [viewedProject, sortMode, withoutTopic]);
+  }, [viewedProject, sortMode, withoutTopic, refreshTasks]);
 
   // T-367-4: Pointer-Events drag (mouse + touch) initiated from a card's drag
   // handle. Reuses the exact same drop pipeline as the desktop HTML5 drag
