@@ -628,6 +628,39 @@ async function walk(browser, view, { base, prefix, api, errors }) {
       assert.deepEqual([(await read(id))[field], (await board(id))[field]], ['Theirs.', 'Theirs.']);
     }
   });
+  await step(`${view}: one save, written, but the answer was lost: it is read again and counts as saved`, async () => {
+    for (const field of ['title', 'description']) {
+      const id = await start();
+      const held = d.holdChange(project, id);
+      await change[field]('First.');
+      const first = await held;
+      await done(first);
+      d.reply(first, 500, { error: 'Something broke' });
+      if (field === 'title') await d.toast('Task title updated');
+      await noDraft();
+      await d.frames();
+      assert.equal(await said('Something broke'), false, field);
+      assert.equal(await page.$(edits[field].selector), null);
+      await same(id);
+    }
+  });
+  await step(`${view}: a save that is refused while a newer text is on its way says nothing and leaves that shown`, async () => {
+    for (const field of ['title', 'description']) {
+      const { id, first } = await twice(field);
+      const held = d.holdChange(project, id);
+      d.reply(first, 500, { error: 'Something broke' });
+      const second = await held; // sent once the first one has ended
+      await d.frames();
+      assert.equal(await said('Something broke'), false, field);
+      assert.equal(await page.$(edits[field].selector), null);
+      assert.equal((await onScreen())[field], 'Second.');
+      assert.equal((await board(id))[field], 'Second.');
+      second.continue();
+      await saved(id, field, 'Second.');
+      await noDraft();
+      await same(id);
+    }
+  });
   await page.close();
 }
 

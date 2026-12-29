@@ -462,6 +462,28 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     assert.equal((await read(child)).title, 'Roof');
     assert.equal(await kept(), null);
   });
+  await step(`${view}: “Cancel” while a save is under way keeps the text until the server has it`, async () => {
+    for (const [field, save, reopen, cancel, selector, mine] of [
+      ['description', async () => { await type(); await d.click(`${PANEL} button`, 'Save'); }, () => d.click(`${PANEL} [title="Click to edit"]`), () => d.click(`${PANEL} button`, 'Cancel'), FIELD, MINE],
+      ['title', async () => { await typeTitle('Slate roof'); await page.keyboard.press('Enter'); }, () => d.click(`${PANEL} h2`), () => page.keyboard.press('Escape'), TITLE, 'Slate roof'],
+    ]) {
+      await reset();
+      await task(child, 'Roof');
+      const held = d.holdChange(project, child);
+      await save();
+      await held; // and it stays without an answer
+      await reopen();
+      await page.waitForFunction(target => document.activeElement?.matches(target), WAIT, selector);
+      await cancel();
+      await noField();
+      assert.notEqual(await kept(), null, field);
+      asked = 0;
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      assert.equal(asked, 1, `the browser asks, ${field}`);
+      await isValue(selector, mine);
+      assert.equal((await read(child))[field], field === 'title' ? 'Roof' : 'What to do.');
+    }
+  });
   await step(`${view}: an unchanged text, or one changed back, is not kept and asks nothing`, async () => {
     await reset();
     await task(child, 'Roof');
