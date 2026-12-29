@@ -28,6 +28,7 @@ import { staysOpen } from '../state/pageHistory.mjs';
 import { applyTaskResponse, patchTask, rollbackOptimisticFields, snapshotTask } from '../state/taskState.mjs';
 import { keepTaskText, madeFrom, moveTaskTexts, tasksWithTexts, taskText } from '../state/taskTexts.mjs';
 import { startWrite, withoutOlder } from '../state/taskWrites.mjs';
+import { currentAgent as claimingAgent } from '../state/taskMutations.mjs';
 import { apiJson as apiFetch } from '../utils/apiFetch.js';
 import { fetchTasksForProject } from '../utils/dashboardApi.js';
 import { isAuthHalted, subscribeAuthState } from '../state/authState.mjs';
@@ -687,7 +688,7 @@ export default function DetailPanel() {
   async function handleClaim() {
     const t = taskRef.current;
     if (!t) return;
-    const agent = currentAgent();
+    const agent = claimingAgent();
     try {
       await syncActionResult(await taskActions.claimTask(t.id));
       addSyntheticItem('status', `Task claimed by ${agent}`);
@@ -720,7 +721,7 @@ export default function DetailPanel() {
   async function handleSteal() {
     const t = taskRef.current;
     if (!t) return;
-    const agent = currentAgent();
+    const agent = claimingAgent();
     const oldAgent = t.agent;
     try {
       await syncActionResult(await taskActions.claimTask(t.id));
@@ -1370,7 +1371,7 @@ export default function DetailPanel() {
                   <div className="flex items-center pl-[3px] pr-2 py-[3px]">
                     <ClaimStateLine
                       task={task}
-                      currentAgent={currentAgent()}
+                      currentAgent={claimingAgent()}
                       onClaim={handleClaim}
                       onRelease={handleRelease}
                       onSteal={handleSteal}

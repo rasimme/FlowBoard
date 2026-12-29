@@ -20,7 +20,8 @@ import {
 // Helpers
 // ---------------------------------------------------------------------------
 
-function currentAgent() {
+// The name the page claims, releases and completes under: its agent id, if it has one.
+export function currentAgent() {
   return bridge.getAppState()?.agentId || 'human'
 }
 

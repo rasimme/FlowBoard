@@ -56,7 +56,7 @@ import { isActivelyClaimed } from '../utils/formatting.js';
  *
  * Props:
  *   task       — the task object with agent/claimedAt/leaseUntil/routedAgent/lastCheckpointAt
- *   currentAgent — who "you" are (pass `'human'` from the dashboard)
+ *   currentAgent — the name Claim takes the task under; `human` is "you" as well
  *   onClaim    — fires when user hits Claim
  *   onRelease  — fires when user hits Release
  *   onSteal    — fires when user hits Steal (lease expired by another)
@@ -67,7 +67,8 @@ export default function ClaimStateLine({ task, currentAgent, onClaim, onRelease,
   // "Currently claimed" requires both agent + claimedAt (HZL-core preserves
   // agent past release as historical attribution, so agent alone is misleading).
   const isClaimed = isActivelyClaimed(task);
-  const isSelf = isClaimed && task.agent === currentAgent;
+  // T-565: under the agent id of the page, if it has one, or as the user.
+  const isSelf = isClaimed && (task.agent === currentAgent || task.agent === 'human');
   const health = computeHealth(task, Date.now(), { staleThresholdMinutes }); // 'stale' | 'expired' | null
   const routed = !isClaimed && task.routedAgent;
 

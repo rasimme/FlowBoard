@@ -159,6 +159,36 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     await d.toast('Task released');
     assert.equal((await claim('other')).status, 200);
   });
+  await step(`${view}: with an agent id, what is claimed here can be released here, and nothing of others`, async () => {
+    silent = false;
+    const id = await create({ title: 'Mine' });
+    const buttons = () => page.$$eval(`${PANEL} button`, nodes => nodes.map(node => node.textContent));
+    const opened = async (title, holder) => {
+      await d.open({ project, task: id });
+      await d.panel(title);
+      await page.waitForSelector(`${PANEL} [title^="Claimed by ${holder}"]`, WAIT);
+    };
+    await d.open({ project, task: id });
+    await d.panel('Mine');
+    await d.click(`${PANEL} button`, 'Claim');
+    await board(id, { agent: 'e2e', status: 'in-progress' }); // the agent id of the page
+    await d.toast('Task claimed');
+    await d.frames();
+    assert.ok((await buttons()).includes('Release'), 'Release after claiming');
+    await d.has(PANEL, 'Task claimed by e2e'); // the feed names who holds it
+    await opened('Mine', 'you');
+    await d.click(`${PANEL} button`, 'Release');
+    await d.toast('Task released');
+    await board(id, { claimedAt: null });
+    // Claimed as the user, as without an agent id.
+    assert.equal((await api('POST', `/projects/${project}/tasks/${id}/claim`, { agent: 'human', lease: 600 })).status, 200);
+    await opened('Mine', 'you');
+    assert.ok((await buttons()).includes('Release'), 'Release for what the user holds');
+    assert.equal((await api('POST', `/projects/${project}/tasks/${id}/release`, { agent: 'human', force: true })).status, 200);
+    assert.equal((await api('POST', `/projects/${project}/tasks/${id}/claim`, { agent: 'helper', lease: 600 })).status, 200);
+    await opened('Mine', 'helper');
+    assert.ok(!(await buttons()).includes('Release'), 'no Release for what another agent works on');
+  });
   await page.close();
 }
 

@@ -14,7 +14,7 @@ Break a task into subtasks (one level deep — a subtask can't have its own subt
 
 ## Claim, checkpoint, review
 
-- **Claim** a task to take ownership (this adds a lease and moves it to *in-progress*).
+- **Claim** a task to take ownership (this adds a lease and moves it to *in-progress*). The panel claims under the agent id of the page, or as `human` without one, and offers **Release** for both.
 - Write **checkpoints** as you progress — short notes, optionally with a progress percentage.
 - **Complete** sends the task to **review**. A human (or another reviewer) then **approves** it to *done* or **rejects** it back. Owners don't approve their own work.
 - Set the task's **work state** separately from its lifecycle status: *Active* (the default — no chip shown), *Waiting*, *Blocked*, or *Paused*. Waiting/blocked/paused states can include a reason, who/what is next, a responsible person, and a check-again time. The server owns the `setAt` timestamp; client-supplied values are ignored. The detail panel shows the claiming agent and the work state together as one combined chip — click either half to open claim actions or the state picker. A blocked subtask also shows a small lock-icon pill on its card.
