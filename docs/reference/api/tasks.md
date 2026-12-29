@@ -145,8 +145,9 @@ rewrite `workStateDetails`.
 |---|---|
 | `review` → `done` | **409** with `Use POST /api/projects/:project/tasks/:id/approve for review -> done`. Use `/approve`. |
 | `done` → `open` / `in-progress` / `review` / `backlog` | **409**. Pass `adminOverride: true` together with a `reason` (and optional `actor`) to bypass; the override is recorded as an audit comment. |
-| `done` → `archived` | Allowed (terminal cleanup). |
-| `archived` → `done` | Allowed (restore from archive). |
+| `done` → `archived` | Allowed (terminal cleanup). `completed` stays (T-560). |
+| `archived` → `done` | Allowed (restore from archive), with the `completed` it had. |
+| a subtask from `archived` to anything else | **409** while its parent is archived or deleted: restore the parent, its subtasks come back with it (T-560). |
 | Other transitions | Allowed. |
 
 ### `DELETE /api/projects/:name/tasks/:id`

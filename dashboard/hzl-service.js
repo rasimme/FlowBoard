@@ -2072,10 +2072,10 @@ function updateTask(project, flowboardId, updates) {
 
     metaUpdates.flowboard.status = updates.status;
     if (updates.status === 'done') {
-      const completedDate = updates.completed || new Date().toISOString().slice(0, 10);
+      const completedDate = updates.completed || (cached.status === 'archived' && cached.completed) || new Date().toISOString().slice(0, 10);
       metaUpdates.flowboard.completed = completedDate;
       effectiveCompleted = completedDate;
-    } else if (updates.status !== 'done' && cached.status === 'done') {
+    } else if (updates.status !== 'archived' && ['done', 'archived'].includes(cached.status)) {
       metaUpdates.flowboard.completed = null;
       effectiveCompleted = null;
     }
@@ -2181,10 +2181,7 @@ function updateTask(project, flowboardId, updates) {
   // truth — including any null-clears applied by the auto-release block
   // above (when transitioning to review/done).
   const cacheUpdates = { ...updates };
-  if (updates.status === 'done' && !Object.prototype.hasOwnProperty.call(cacheUpdates, 'completed')) {
-    cacheUpdates.completed = effectiveCompleted ?? metaUpdates.flowboard.completed;
-  } else if (updates.status !== undefined && updates.status !== 'done'
-      && cached.status === 'done' && !Object.prototype.hasOwnProperty.call(cacheUpdates, 'completed')) {
+  if (effectiveCompleted !== undefined && !Object.prototype.hasOwnProperty.call(cacheUpdates, 'completed')) {
     cacheUpdates.completed = effectiveCompleted;
   }
   const ALLOWED = ['title', 'status', 'priority', 'specFile', 'completed', 'workState', 'workStateDetails', 'stuckIndicator', 'trashedAt', 'agent', 'staleAfterMinutes', 'tags', 'order', 'description'];

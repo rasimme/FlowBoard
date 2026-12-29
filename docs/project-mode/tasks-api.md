@@ -128,7 +128,7 @@ Status rules: `review → done` is `409`, use `/approve`. Leaving `done` for `op
 
 ### Delete, trash, archive
 
-- **Archive** (`status: archived`): top-level tasks only, once all subtasks are `done` or `archived`; they are archived with it.
+- **Archive** (`status: archived`): top-level tasks only, once all subtasks are `done` or `archived`; they are archived with it, and restored with it only.
 - **Trash** (`trashedAt`): restorable. Trashing a parent leaves its subtasks where they are.
 - **Delete** (`DELETE`): permanent, no undo — only when the user explicitly asks. A parent needs `?mode=keep-children`, or `?mode=all` with body `{ "confirmation": "delete-task-cascade" }`. The task's own spec goes with it; shared specs and `context/` files stay.
 - **Empty trash:** permanently deletes every trashed task of the project, also ones you did not trash. No undo — only when the user explicitly asks. `DELETE /projects/:name/tasks/trash` with `{ "confirmation": "empty-trash" }`.

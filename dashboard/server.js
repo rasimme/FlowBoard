@@ -3519,10 +3519,12 @@ app.put('/api/projects/:name/tasks/:id', taskDesign(req => hzlService.getTask(re
     ? (hzlService.getTask(req.params.name, task.parentId)?.status ?? null)
     : null;
 
+  // The date outlives the archive, there and back (T-560).
+  const finished = status => status === 'done' || status === 'archived';
   if (updates.status === 'done' && task.status !== 'done') {
-    updates.completed = new Date().toISOString().slice(0, 10);
+    updates.completed = (task.status === 'archived' && task.completed) || new Date().toISOString().slice(0, 10);
   }
-  if (updates.status && updates.status !== 'done' && task.status === 'done') {
+  if (updates.status && !finished(updates.status) && finished(task.status)) {
     updates.completed = null;
   }
 
@@ -3641,6 +3643,11 @@ app.put('/api/projects/:name/tasks/:id', taskDesign(req => hzlService.getTask(re
     hzlUpdates.trashedAt = raw || null;
   }
   const parent = task.parentId && hzlService.getTask(req.params.name, task.parentId, { includeArchived: true });
+  // A subtask is archived or deleted with its parent, and comes back with it. On its own
+  // it would be at work where no board shows it (T-560).
+  if (task.parentId && task.status === 'archived' && updates.status && updates.status !== 'archived' && (!parent || parent.status === 'archived')) {
+    return res.status(409).json({ error: `Cannot restore a subtask while its parent task ${task.parentId} is archived or deleted. Restore the parent task instead.` });
+  }
   Object.assign(hzlUpdates, req.taskDesign.fields(updates, task.design, parent?.design));
 
   try {
