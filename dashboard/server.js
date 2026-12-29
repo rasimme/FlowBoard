@@ -6591,7 +6591,8 @@ async function startServer() {
 
     // Auto-migrate: if any tasks.json files exist, migrate them (idempotent per-task)
     const projectsDir = path.join(WORKSPACE, 'projects');
-    const hasTasksJson = fs.readdirSync(projectsDir).some(name =>
+    // T-556: with a FLOWBOARD_PROJECTS_DIR of its own, nothing creates this directory.
+    const hasTasksJson = fs.existsSync(projectsDir) && fs.readdirSync(projectsDir).some(name =>
       fs.existsSync(path.join(projectsDir, name, 'tasks.json'))
     );
     if (hasTasksJson) {
