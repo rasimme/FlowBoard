@@ -521,6 +521,35 @@ export function escapeSystemdUnitString(value) {
     .replace(/\r/g, '\\r');
 }
 
+/**
+ * T-541: a path in a unit file. systemd reads `%` as a specifier everywhere, and splits
+ * ExecStart= at spaces, where it also knows quotes, `\` and, in arguments, `$`.
+ */
+function assertUnitPath(path) {
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(path) || path.endsWith('\\')) {
+    throw new Error('the path of the installation has a control character or a backslash at its end, which a systemd unit cannot name');
+  }
+  validateUnicodeScalars(path, 'path in a systemd unit');
+}
+
+/** WorkingDirectory= takes the rest of the line as the path. */
+export function systemdDirectory(path) {
+  assertUnitPath(path);
+  return path.replace(/%/g, '%%');
+}
+
+/** ExecStart= from a program and its arguments, unchanged where nothing has to be quoted. */
+export function systemdCommand(program, ...args) {
+  const word = (value, isArgument) => {
+    assertUnitPath(value);
+    if (/^[\w@+=:,./-]+$/.test(value)) return value;
+    const escaped = escapeSystemdUnitString(value);
+    return `"${isArgument ? escaped.replace(/\$/g, '$$$$') : escaped}"`;
+  };
+  return [word(program, false), ...args.map(value => word(value, true))].join(' ');
+}
+
 export function quoteSystemdEnvironment(key, value) {
   return `Environment="${escapeSystemdUnitString(`${key}=${String(value)}`)}"`;
 }

@@ -50,6 +50,8 @@ import {
   parseSystemdEnvironmentFile,
   parseSystemdEnvironmentFilePath,
   quoteSystemdEnvironment,
+  systemdCommand,
+  systemdDirectory,
   VALID_ENV_KEY,
   validateUnicodeScalars,
 } from './systemd-config.mjs';
@@ -77,6 +79,9 @@ const FORCE = process.argv.includes('--force') || UPDATE || ROTATE_SECRET;
 const HEALTH_ATTEMPTS = process.env.NODE_ENV === 'test' && /^\d+$/.test(process.env.FLOWBOARD_SETUP_TEST_HEALTH_ATTEMPTS || '')
   ? Math.max(1, Number(process.env.FLOWBOARD_SETUP_TEST_HEALTH_ATTEMPTS))
   : 20;
+const LAUNCHD_PAUSE_MS = process.env.NODE_ENV === 'test' && process.env.FLOWBOARD_SETUP_TEST_PLATFORM ? 20 : 500;
+const LAUNCHD_GONE_CHECKS = 60; // half a minute
+const LAUNCHD_START_ATTEMPTS = 6;
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
   console.log('Usage: node scripts/setup.mjs [--dry-run] [--force] [--update] [--rotate-secret] [--override-env KEY[,KEY...]]');
   console.log('  (no flag)       first-time bring-up: deps, build, service, health check');
@@ -550,7 +555,9 @@ function readExistingServiceConfig() {
 }
 
 function mergePath(...values) {
-  const parts = values.flatMap(value => String(value || '').split(delimiter)).filter(Boolean);
+  // T-541: `.` or `node_modules/.bin` in the PATH of a shell would mean another directory
+  // for the service, whose files it would then run.
+  const parts = values.flatMap(value => String(value || '').split(delimiter)).filter(part => isAbsolute(part));
   return [...new Set(parts)].join(delimiter);
 }
 
@@ -904,6 +911,39 @@ function healthy() {
   });
 }
 
+// T-541: never without a time limit. Quiet, because `print` shows the whole environment.
+const LAUNCHCTL_LIMIT_MS = 15000;
+function launchctl(...args) {
+  return spawnSync('launchctl', args, { stdio: 'ignore', timeout: LAUNCHCTL_LIMIT_MS }).status === 0;
+}
+
+/**
+ * `launchctl bootout` returns before the old service is gone, and a bootstrap meanwhile
+ * fails (“5: Input/output error”), which left the dashboard stopped after an update. So wait
+ * for its end, launchd gives it 20 seconds, and try a few times to start the new one.
+ */
+async function startLaunchdService(uid) {
+  const pause = () => new Promise(resolve => setTimeout(resolve, LAUNCHD_PAUSE_MS));
+  const service = `gui/${uid}/${SERVICE_LABEL}`;
+  const start = ['bootstrap', `gui/${uid}`, launchdPlistPath];
+  let gone = !launchctl('print', service);
+  for (let left = LAUNCHD_GONE_CHECKS; left > 0 && !gone; left -= 1) {
+    await pause();
+    gone = !launchctl('print', service);
+  }
+  if (!gone) log(`${c.warn} the old service has not ended yet, trying to start the new one`);
+  let said = '';
+  for (let left = LAUNCHD_START_ATTEMPTS; left > 0; left -= 1) {
+    log(c.dim(`  $ launchctl ${start.join(' ')}`));
+    const result = spawnSync('launchctl', start, { encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'], timeout: LAUNCHCTL_LIMIT_MS });
+    // Loaded although the command failed: only the new one can be, once the old one was gone.
+    if (result.status === 0 || (gone && launchctl('print', service))) return;
+    said = (result.stderr || result.error?.message || '').trim().split('\n')[0];
+    if (left > 1) await pause();
+  }
+  die(`the dashboard service could not be started and is stopped now${said ? ` (${said})` : ''}. Start it with: launchctl ${start.join(' ')}`);
+}
+
 function verifySystemdUnit(unit) {
   if (DRY || PLATFORM !== 'linux') return;
   const verifyPath = `${systemdUnitPath}.verify-${process.pid}.service`;
@@ -960,7 +1000,10 @@ if (alreadyUp && FORCE) {
 
 // ── 3. Dependencies + UI build ──────────────────────────────────────────────
 step('2. Install dependencies & build the dashboard');
-run('npm', ['install', '--no-audit', '--no-fund'], { cwd: DASH });
+// Without the install scripts of packages: none of ours needs one, the native modules come
+// prebuilt (T-541). Not `npm ci`: it empties node_modules first, so that without a network
+// the installed dashboard would be gone. `npm install` takes the versions of the lock file, too.
+run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: DASH });
 run('npm', ['run', 'build'], { cwd: DASH });
 log(`${c.ok} dashboard built`);
 
@@ -1057,14 +1100,14 @@ ${envXml}
     } catch (error) {
       die(`could not prepare owner-only launchd logging safely: ${error.message}`);
     }
-    spawnSync('launchctl', ['bootout', `gui/${uid}/${SERVICE_LABEL}`], { stdio: 'ignore' }); // ignore if not loaded
+    launchctl('bootout', `gui/${uid}/${SERVICE_LABEL}`); // ignore if not loaded
     writeOwnerOnly(launchdPlistPath, plist);
     try {
       ensureOwnerOnlyRegularFile(launchdPlistPath);
     } catch (error) {
       die(`could not secure generated launchd plist safely: ${error.message}`);
     }
-    run('launchctl', ['bootstrap', `gui/${uid}`, launchdPlistPath]);
+    await startLaunchdService(uid);
     runQuiet('launchctl', ['print', `gui/${uid}/${SERVICE_LABEL}`]);
   }
   log(`${c.ok} launchd service ${SERVICE_LABEL} registered with RunAtLoad + KeepAlive`);
@@ -1073,14 +1116,20 @@ ${envXml}
   const unsetEnvironmentLine = formatSystemdUnsetEnvironment(existingConfig.baseUnsetEnvironment);
   const envLines = Object.entries(serviceEnv).sort(([a], [b]) => a.localeCompare(b))
     .map(([k, v]) => quoteSystemdEnvironment(k, v)).join('\n');
+  let paths;
+  try {
+    paths = { directory: systemdDirectory(DASH), command: systemdCommand(node, join(DASH, 'server.js')) };
+  } catch (error) {
+    die(error.message);
+  }
   const unit = `[Unit]
 Description=FlowBoard Project Dashboard
 After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=${DASH}
-ExecStart=${node} ${join(DASH, 'server.js')}
+WorkingDirectory=${paths.directory}
+ExecStart=${paths.command}
 ${environmentFileLines}
 ${envLines}
 ${unsetEnvironmentLine}
