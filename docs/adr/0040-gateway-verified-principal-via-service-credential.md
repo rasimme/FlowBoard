@@ -53,6 +53,9 @@ and keeps deciding who is acting.
 - **Peer.** A service call is accepted only from a loopback peer and without a
   tunnel marker (`cf-ray`). `FLOWBOARD_SERVICE_TOKEN_ALLOW_REMOTE=true` lifts
   that for a trusted TLS front-end and logs a loud warning.
+- **Direction (T-541).** The plugin sends the credential only to a loopback address or over
+  `https`, and follows no redirect with it. For any other `dashboardBaseUrl` it warns once and
+  calls without it.
 - **Principal headers.** `X-FlowBoard-Gateway-Profile-Id`,
   `-Profile-Name`, `-Scopes`, `-Agent-Id`, `-Session-Key`. They are read **only**
   after the token matched and the peer was accepted; on any other request they

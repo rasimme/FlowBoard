@@ -248,6 +248,8 @@ service token:
 - `Authorization: Bearer <FLOWBOARD_SERVICE_TOKEN>`, minimum 32 characters, compared in constant time.
 - **Loopback only.** A non-loopback caller is rejected even with a valid token unless the operator
   explicitly sets `FLOWBOARD_SERVICE_TOKEN_ALLOW_REMOTE=true`.
+- The plugin sends it only to a dashboard on the same machine or over `https`, and follows no
+  redirect with it.
 - **Never in the browser.** The token is not in the bundle, not in page HTML, not in a URL, not in
   the DOM, and not in any client-visible response.
 - **Never logged.** It is a secret like every other entry in *Secrets* below; the log privacy filter
