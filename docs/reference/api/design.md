@@ -67,10 +67,10 @@ With a time such as `2026-03-14T09:26:53.000Z`, every topic has `news` in additi
 "news": { "isNew": false, "from": 3, "to": 5, "at": "2026-03-14T09:26:53.000Z", "earlier": false }
 ```
 
-- `isNew` is `true` if FlowBoard has no version of the topic from before; `from` is `null` then. Otherwise ask for [`changes`](#get-apiprojectsnamedesigntopicidchanges) with `from` and `to` to see what is different. `at` is the `versionAt` of `to`.
+- `isNew` is `true` if FlowBoard has no version of the topic from before; `from` is `null` then. Otherwise ask for [`changes`](#get-apiprojectsnamedesigntopicidchanges) with `from` and `to` to see what is different. `at` is the `versionAt` of `to`, or, if a later edit of the file went into that version, the time of that edit.
 - **What the user settled in FlowBoard is no news.** Versions made by [`accept`, `decide` and `answer`](#post-apiprojectsnamedesigntopicidanswers) are left out, and `from` and `to` never have one between them: if there is one, they are the changes after the last such answer, and `earlier: true` says that there were others before it.
 - Nobody knows who made any other version. A decision an agent entered after a conversation, a topic the user created, and an edit the user made in the file count as new.
-- A version counts from the moment FlowBoard recorded it, so an edit of a file is new once it was read. What makes no version is no news: white space, `editorial: true`, a confirmed assumption, and an edit that went into [the version of an edit](../design-topics.md#versions) from before that time. Neither is a text that was changed and changed back.
+- A version counts from the moment FlowBoard recorded it, so an edit of a file is new once it was read. What makes no version is no news: white space, `editorial: true`, and a confirmed assumption. An edit that went into [the version of an edit](../design-topics.md#versions) from before that time is new (T-570); the comparison is with the version before it, so it also shows what that first edit changed. A text that was changed and changed back is no news either.
 - `null` also if the version of the topic is not known at the moment.
 
 ### Deviations

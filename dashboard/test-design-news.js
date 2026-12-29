@@ -56,6 +56,13 @@ async function pure() {
     assert.equal(said(rows(1, 20), [answer(null, 20, 'r2')]), null);
     assert.deepEqual(said(rows(1, 20), [answer(null, 20, 'never written')]), [1, 2, false]);
   });
+  await check('a version that took in another edit counts from that one on (T-570)', () => {
+    const edited = (minute, ...minutes) => { const all = rows(...minutes); all.at(-1).editedAt = at(minute); return all; };
+    assert.deepEqual(newsIn(edited(11, 1, 9), [], VISIT), { isNew: false, from: 1, to: 2, at: at(11), earlier: false });
+    assert.equal(said(edited(10, 1, 9), []), null, 'both before the visit');
+    assert.deepEqual(newsIn(edited(21, 1, 20), [], VISIT), { isNew: false, from: 1, to: 2, at: at(21), earlier: false });
+    assert.deepEqual(said(edited(11, 1, 8, 9), [answer(2, 8)]), [2, 3, false]);
+  });
   await check('a text that was changed and changed back is no news, but what came before it is', () => {
     const back = rows(1, 20, 30);
     back[2].revision = 'r1';
@@ -147,6 +154,22 @@ async function endpoints() {
       visit = await now();
       app.write('D-001-loans.md', (await topic()).content.replace('nine', 'eight'));
       assert.deepEqual([(await newsSince(visit)).from, (await newsSince(visit)).to], [5, 6]);
+    });
+    await check('one more edit right after the visit is news too, although it goes into the same version (T-570)', async () => {
+      visit = await now();
+      assert.equal(await newsSince(visit), null);
+      app.write('D-001-loans.md', (await topic()).content.replace('eight', 'seven'));
+      const news = await newsSince(visit);
+      assert.deepEqual([news?.from, news?.to], [5, 6]);
+      assert.ok(news.at > visit);
+      assert.equal(await newsSince(await now()), null, 'once');
+      assert.equal((await topic()).versionAt < visit, true, 'the version keeps its time');
+    });
+    await check('versions from before that was kept are read as before', async () => {
+      app.db.exec('ALTER TABLE design_versions DROP COLUMN edited_at');
+      assert.equal(await newsSince(visit), null);
+      app.write('D-001-loans.md', (await topic()).content.replace('seven', 'eight'));
+      assert.equal((await newsSince(visit)).to, 6);
     });
     await check('a wording corrected as editorial is none', async () => {
       visit = await now();

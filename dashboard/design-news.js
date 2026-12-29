@@ -22,22 +22,25 @@ const madeBy = (row, { version, after, at }) => Date.parse(row.at) >= Date.parse
  *   isNew     the topic itself is: FlowBoard has no version from before
  *   from, to  the versions to compare, `from` is null for a new topic. In between are no answers
  *             of the user: if there are, these are the changes after the last of them
- *   at        when `to` was recorded
+ *   at        when `to` was recorded, or when the last edit of the file went into it
  *   earlier   there were more changes since, before an answer of the user
  *
- * @param {{ version: number, revision: string, at: string }[]} rows of one topic, the oldest first
+ * @param {{ version: number, revision: string, at: string, editedAt?: string|null }[]} rows of one
+ *   topic, the oldest first; see `history` of design-versions.js
  * @param {{ version: number|null, after: string, at: string }[]} answers of the user on it
  * @param {number} since in milliseconds
  */
 function newsIn(rows, answers, since) {
-  const start = rows.findIndex(row => Date.parse(row.at) > since);
+  const changedAt = row => row.editedAt || row.at;
+  const start = rows.findIndex(row => Date.parse(changedAt(row)) > since);
   if (start === -1) return null;
   const isOwn = rows.map(row => answers.some(answer => madeBy(row, answer)));
   let last = rows.length - 1;
   while (last >= start) {
     while (last >= start && isOwn[last]) last -= 1;
     if (last < start) return null;
-    const { version: to, at } = rows[last];
+    const { version: to } = rows[last];
+    const at = changedAt(rows[last]);
     if (start === 0) return { isNew: true, from: null, to, at, earlier: false };
     let first = last;
     while (first > start && !isOwn[first - 1]) first -= 1;
@@ -59,7 +62,7 @@ function createDesignNews({ versions }) {
     since(project, topicIds, since) {
       try {
         return withDb(false, db => new Map(topicIds.map(topic => [topic, newsIn(
-          rows(db, 'SELECT version, revision, created_at AS at FROM design_versions WHERE project = ? AND topic = ? ORDER BY version', project, topic),
+          versions.history(db, project, topic),
           rows(db, 'SELECT version, after, created_at AS at FROM design_answers WHERE project = ? AND topic = ?', project, topic),
           since,
         )])));
