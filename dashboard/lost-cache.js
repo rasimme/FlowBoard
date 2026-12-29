@@ -38,8 +38,8 @@ function isNew(cachePath, eventsPath) {
 }
 
 /**
- * Throws CACHE_DATABASE_LOST if the cache lacks what the events are about. Creates and
- * changes nothing. A normal start costs one lookup of one row, however many events there are.
+ * Throws CACHE_DATABASE_LOST if the cache lacks what the events are about. Changes no data;
+ * reading can leave an empty -wal and a -shm file. A normal start costs one lookup of one row, however many events there are.
  */
 function assertCacheNotLost(eventsPath, cachePath) {
   if (eventsPath === cachePath || !fs.existsSync(eventsPath)) return;
@@ -51,21 +51,23 @@ function assertCacheNotLost(eventsPath, cachePath) {
   const state = exists ? 'has no tasks' : 'is missing';
   throw Object.assign(new Error(
     `FlowBoard is locked: its database file ${cache} ${state}, but ${events} has the history of a board. `
-    + `Nothing was changed. Stop FlowBoard, restore ${events} and ${cache} together from the same backup, and start it again. `
+    + `No data was changed. Stop FlowBoard, move all files ${events}* and ${cache}* that are there now to another folder (a -wal file left behind gets mixed into the restored data), restore ${events} and ${cache} together from the same backup, and start it again. `
     + 'Agents: tell the user, and create nothing. See docs/project-mode/hzl.md.'
   ), {
     code: 'CACHE_DATABASE_LOST',
     status: 503,
     details: [
       `[startup] FlowBoard is LOCKED: ${cachePath} ${state}, but ${eventsPath} has the history of a board.`,
-      '  Nothing was changed, and every request is refused until this is solved.',
+      '  No data was changed, and every request is refused until this is solved.',
       `  Only in ${cache}: projects and their settings, agent and session bindings, a stored GitHub token,`,
       '  queued hook deliveries, and the present state of the tasks. It cannot be rebuilt from the events without loss.',
       '  To get the board back:',
-      '    1. Stop FlowBoard and keep a copy of the files that are there now.',
-      `    2. Restore ${events} and ${cache} together, from the same backup, each with its -wal and -shm file if there is one.`,
+      `    1. Stop FlowBoard and move all files ${events}* and ${cache}* that are there now to another folder.`,
+      '       None may stay: a -wal file left behind gets mixed into the restored data, and task ids are given twice.',
+      `    2. Restore ${events} and ${cache} together, from the same backup, each with its -wal file if the backup has one.`,
       '    3. Start FlowBoard again.',
-      `  Without a backup: keep ${events}, it has the whole history of the tasks. To begin an empty board, move both files away.`,
+      `  Without a backup: keep ${events} with its -wal file, together they have the whole history of the tasks.`,
+      `  To begin an empty board, move all files ${events}* and ${cache}* to another folder.`,
     ].join('\n'),
   });
 }

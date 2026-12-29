@@ -150,6 +150,7 @@ function buildProjectUnavailableSection(reason) {
     "project is active. Retry shortly in the same scope:",
     "`GET /api/status?agentId=<agentId>&sessionKey=<this run's OpenClaw session key>`",
     "(omit `sessionKey` only when this run has none; never invent one).",
+    "If it answers `503 CACHE_DATABASE_LOST`, FlowBoard is locked: do not retry, tell the user what the answer says.",
     "",
     "Treat the active project as **unknown** until the API answers. Do **not**",
     "assume there is no active project, and do **not** infer one from",

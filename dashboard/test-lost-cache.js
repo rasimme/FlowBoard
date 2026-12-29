@@ -48,7 +48,7 @@ async function assertLocked({ api, base, tempRoot, readLogs }, state) {
   ]) {
     const answer = await api(method, url, body);
     assert.deepEqual([answer.status, answer.body.code], [503, 'CACHE_DATABASE_LOST'], `${method} ${url}`);
-    assert.match(answer.body.error, new RegExp(`flowboard-cache\\.db ${state}.*restore flowboard\\.db and flowboard-cache\\.db together`, 's'));
+    assert.match(answer.body.error, new RegExp(`flowboard-cache\\.db ${state}.*move all files flowboard\\.db\\* and flowboard-cache\\.db\\*.*to another folder.*restore flowboard\\.db and flowboard-cache\\.db together`, 's'));
     assert.ok(!answer.body.error.includes(tempRoot), 'no paths of the server');
   }
   const page = await fetch(`${base}/`);
@@ -107,6 +107,30 @@ async function run() {
   await check('with both files from the backup everything is back', () => start(board, async ({ api }) => {
     assert.deepEqual((await api('GET', tasks)).body.tasks, before);
   }));
+
+  await check('the way back that is described leaves nothing of the lost board in the restored one', async () => {
+    const backup = copy(board, path.join(root, 'backup'));
+    for (const name of ['flowboard.db', 'flowboard-cache.db']) { // as hzl-maintenance.mjs makes it: without a -wal
+      const db = new DatabaseSync(path.join(backup, name));
+      db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+      db.close();
+    }
+    assert.deepEqual(databases(backup).filter(name => !name.endsWith('-shm')), ['flowboard-cache.db', 'flowboard.db']);
+    await start(backup, async ({ api }) => { for (const title of ['Later', 'Last']) await api('POST', tasks, { title }); }, { keep: 'later' });
+    const place = copy(path.join(root, 'later'), path.join(root, 'place'), isEvents);
+    assert.ok(fs.statSync(path.join(place, 'flowboard.db-wal')).size > 0, 'the lost board left a -wal');
+    await start(place, app => assertLocked(app, 'is missing'));
+    for (const name of databases(place)) fs.renameSync(path.join(place, name), path.join(root, `aside-${name}`));
+    copy(backup, place);
+    await start(place, async ({ api }) => {
+      assert.deepEqual((await api('GET', tasks)).body.tasks, before);
+      assert.equal((await api('POST', tasks, { title: 'New' })).body.task.id, 'T-002');
+    }, { keep: 'restored' });
+    const db = new DatabaseSync(path.join(root, 'restored', 'flowboard.db'));
+    const titles = db.prepare("SELECT json_extract(data, '$.title') AS title FROM events WHERE type = 'task_created' ORDER BY id").all().map(({ title }) => title);
+    db.close();
+    assert.deepEqual(titles, ['Parent', 'Child', 'New']);
+  });
 
   console.log('# Nothing is lost');
   await check('the first start works, and the one after it', async () => {

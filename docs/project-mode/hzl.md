@@ -31,9 +31,9 @@ Search, backup, pruning, dependency validation, and hook observability are integ
 | `~/.openclaw/workspace/.hzl/flowboard.db` | HZL event store (canonical record), plus the canvas tables |
 | `~/.openclaw/workspace/.hzl/flowboard-cache.db` | What FlowBoard reads from: task projections, project registry, agent and session bindings, settings, queued hook deliveries |
 
-**Do not delete `flowboard-cache.db*`.** FlowBoard does not rebuild it from the events. If it is missing or was made anew, FlowBoard is locked: every request answers `503 CACHE_DATABASE_LOST`, and nothing is changed.
+**Do not delete `flowboard-cache.db*`.** FlowBoard does not rebuild it from the events. If it is missing or was made anew, FlowBoard is locked: every request answers `503 CACHE_DATABASE_LOST`, and no data is changed.
 
-Then stop the dashboard, tell the user and create nothing: restoring is their decision. Keep a copy of the current files, then restore `flowboard.db` and `flowboard-cache.db` (each with `-wal`/`-shm`) only as a pair from the same backup; later changes are not in it. An older cache next to a newer `flowboard.db` silently misses changes and hands out task ids twice.
+Then stop the dashboard, tell the user and create nothing: restoring is their decision. All current `flowboard.db*` and `flowboard-cache.db*` files go to another folder first (a `-wal` left behind gets mixed in). Then restore both only as a pair from the same backup; later changes are not in it. An older cache next to a newer `flowboard.db` silently misses changes and hands out task ids twice.
 
 ## Lease semantics
 
