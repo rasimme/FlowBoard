@@ -404,6 +404,13 @@ function _priorityToInt(s) {
   return map[s] ?? 1;
 }
 
+// T-551: after a restart, a deleted subtask is in the cache as an archived one. A
+// subtask is only archived together with its parent, so below a parent that is
+// not archived it is a deleted one, and must not make that task a parent.
+function _countsBelow(subtask, parent) {
+  return subtask.status !== 'archived' || parent.status === 'archived';
+}
+
 // Populate subtaskIds on all tasks based on parentId cross-references
 function _populateSubtaskIds(tasks) {
   // Reset all subtaskIds
@@ -412,7 +419,7 @@ function _populateSubtaskIds(tasks) {
   for (const t of tasks) {
     if (t.parentId) {
       const parent = tasks.find(p => p.id === t.parentId);
-      if (parent) parent.subtaskIds.push(t.id);
+      if (parent && _countsBelow(t, parent)) parent.subtaskIds.push(t.id);
     }
   }
   // Sort subtaskIds numerically (T-042-1 < T-042-2)
@@ -496,7 +503,7 @@ function _resyncCachedTask(ulid) {
   // subtaskIds on the client (flicker), the priority cascade never runs, and
   // recalcParentStatus reads an empty list and bails.
   fbTask.subtaskIds = [..._cache.values()]
-    .filter(t => t._project === project && t.parentId === fbId)
+    .filter(t => t._project === project && t.parentId === fbId && _countsBelow(t, fbTask))
     .map(t => t.id)
     .sort((a, b) => {
       const na = parseInt(a.split('-').pop(), 10);
