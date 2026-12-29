@@ -205,8 +205,13 @@ function useEditedText(field) {
 const textSaves = new Map(); // "field project/id" -> the last save under way: { ended, text, base }
 // T-566: texts that were sent and may be on the server or still get there, as no answer
 // said no. They are the own ones, not those of somebody else. Until a save succeeds.
-const unclear = new Map(); // "field project/id" -> [text]
-const isOwn = (key, text) => Boolean(unclear.get(key)?.includes(text));
+const unclear = new Map(); // "field project/id" -> [{ text, over: the text it was to replace }]
+// `base` is what the text goes on from that is edited now. If that is somebody else's, an own
+// text that is there again was put back by somebody.
+const isOwn = (key, text, base) => {
+  const sent = unclear.get(key) || [];
+  return sent.some(own => own.text === text) && sent.some(own => own.over === base || own.text === base);
+};
 
 // --- Main Component ---
 
@@ -350,7 +355,7 @@ export default function DetailPanel() {
   const isUnsaved = editor => editor.edit && editor.edit.text !== editor.edit.base && editor.edit.text !== shownText(editor);
   const saveKey = editor => `${editor.field} ${project}/${taskId}`;
   // T-562: somebody else changed it since it was opened here.
-  const isOutdated = editor => Boolean(isUnsaved(editor)) && editor.edit.base !== shownText(editor) && !isOwn(saveKey(editor), shownText(editor));
+  const isOutdated = editor => Boolean(isUnsaved(editor)) && editor.edit.base !== shownText(editor) && !isOwn(saveKey(editor), shownText(editor), editor.edit.base);
   const unsaved = Boolean(task) && editors.some(isUnsaved);
   useEffect(() => {
     const { openTask: shown } = getState();
@@ -1008,7 +1013,7 @@ export default function DetailPanel() {
       let found = now[field] || '';
       if (found === text) return { task: now }; // an earlier attempt whose answer was lost
       for (;;) {
-        if (found !== known && found !== base && !isOwn(key, found)) throw Object.assign(new Error('it was changed meanwhile'), { found });
+        if (found !== known && found !== base && !isOwn(key, found, base)) throw Object.assign(new Error('it was changed meanwhile'), { found });
         try {
           // T-566: refused if it is another text by then, also when this arrives much later.
           const res = await apiFetch(path, { method: 'PUT', body: { ...patch, expected: { [field]: found } } });
@@ -1016,13 +1021,13 @@ export default function DetailPanel() {
           return res;
         } catch (err) {
           const refused = err.status >= 400 && err.status < 500;
-          if (!refused) unclear.set(key, [...unclear.get(key) || [], text]);
+          if (!refused) unclear.set(key, [...unclear.get(key) || [], { text, over: found }]);
           const after = await read().catch(() => null); // it can have been written all the same
           const there = after && (after[field] || '');
           if (there === text) return { task: after };
           if (err.code === 'TASK_TEXT_CHANGED') {
             // An own text that was late got there since it was read: over that one.
-            if (after && there !== found && isOwn(key, there)) { found = there; continue; }
+            if (after && there !== found && isOwn(key, there, base)) { found = there; continue; }
             err.message = 'it was changed meanwhile';
           }
           throw after ? Object.assign(err, { found: there }) : err;
@@ -1074,9 +1079,6 @@ export default function DetailPanel() {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       saveText(titleEditor);
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      stopEditing(titleEditor);
     }
   }
 
@@ -1207,12 +1209,15 @@ export default function DetailPanel() {
           {loading ? (
             <h2 className="m-0 text-lg leading-tight text-text-strong font-semibold">Loading...</h2>
           ) : isEditingTitle ? (
-            <div>
+            // Leaving the field and its buttons saves, Escape gives the title up in all of them.
+            <div
+              onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) saveText(titleEditor); }}
+              onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); stopEditing(titleEditor); } }}
+            >
               <textarea
                 ref={titleTextareaRef}
                 value={editTitle}
                 onChange={(e) => type(titleEditor, e.target.value)}
-                onBlur={(e) => { if (!e.relatedTarget?.closest('[data-title-actions]')) saveText(titleEditor); }}
                 onKeyDown={handleTitleKeyDown}
                 maxLength={128}
                 rows={1}
@@ -1231,7 +1236,7 @@ export default function DetailPanel() {
               )}
               {(isOutdated(titleEditor) || titleEditor.edit.restored) && (
                 // The field keeps the focus: leaving it saves, and closes the keyboard of a phone below the finger.
-                <div data-title-actions className="flex flex-wrap justify-end gap-2 mt-2" onMouseDown={e => e.preventDefault()}>
+                <div className="flex flex-wrap justify-end gap-2 mt-2" onMouseDown={e => e.preventDefault()}>
                   <Button size="xs" variant="ghost" className="min-h-[44px]" onClick={() => stopEditing(titleEditor)}>Cancel</Button>
                   {isOutdated(titleEditor) && <Button size="xs" variant="accent" className="min-h-[44px]" disabled={!editTitle.trim()} onClick={() => saveText(titleEditor, { over: true })}>Overwrite with my title</Button>}
                 </div>

@@ -541,7 +541,8 @@ async function walk(browser, view, { base, prefix, api, errors }) {
       };
     });
     d.reply(first, 500, { error: 'Something broke' });
-    await looked;
+    // Without that look the test must not wait for ever.
+    assert.ok(await Promise.race([looked.then(() => true), new Promise(resolve => setTimeout(resolve, WAIT.timeout, false))]), 'it looks what became of it');
     await d.toast('Something broke');
     await inField(field, 'First.');
     await d.toastsGone();
@@ -586,6 +587,22 @@ async function walk(browser, view, { base, prefix, api, errors }) {
       await d.toast('it was changed meanwhile');
       await d.has(`${PANEL} [role="alert"]`, 'Theirs.');
       assert.equal((await read(id))[field], 'Theirs.');
+    }
+  });
+  await step(`${view}: nor is an own text that somebody put back over theirs replaced without a word`, async () => {
+    for (const field of ['title', 'description']) {
+      const id = await unknown(field);
+      await put(id, { [field]: 'Theirs.' });
+      await look(); // the panel shows it once nothing is edited there
+      await d.click(`${PANEL} button`, 'Cancel');
+      await d.has(field === 'title' ? `${PANEL} h2` : TEXT, 'Theirs.');
+      await noDraft();
+      assert.equal(await opened(field), 'Theirs.');
+      await put(id, { [field]: 'First.' }); // written here before, and chosen by them now
+      await again(field, 'Next.');
+      await d.toast('it was changed meanwhile');
+      await d.has(`${PANEL} [role="alert"]`, 'First.');
+      assert.equal((await read(id))[field], 'First.', field);
     }
   });
   await step(`${view}: nor is a text theirs no longer once a save succeeded, or own although it was refused`, async () => {

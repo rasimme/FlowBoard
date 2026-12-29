@@ -462,6 +462,28 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     assert.equal((await read(child)).title, 'Roof');
     assert.equal(await kept(), null);
   });
+  await step(`${view}: leaving that “Cancel” by keyboard or mouse saves the title, and Escape there gives it up`, async () => {
+    const leaves = [['Tab', 'Slate roof'], ['mouse', 'Slate roof'], ['Escape', 'Roof']];
+    for (const [how, title] of leaves) {
+      await reset();
+      await task(child, 'Roof');
+      await typeTitle('Slate roof');
+      await page.evaluate(() => { document.activeElement.blur = () => {}; });
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await isValue(TITLE, 'Slate roof');
+      await d.has(`${PANEL} button`, 'Cancel');
+      await settledPanel();
+      await page.focus(TITLE);
+      await page.keyboard.press('Tab');
+      await page.waitForFunction(() => document.activeElement.textContent === 'Cancel', WAIT);
+      if (how === 'mouse') await page.evaluate(() => document.activeElement.blur());
+      else await page.keyboard.press(how);
+      await noField();
+      await d.has(`${PANEL} h2`, title);
+      await page.waitForFunction(() => !Object.keys(sessionStorage).some(key => key.startsWith('flowboard:task-text:')), WAIT);
+      assert.equal((await read(child)).title, title, how);
+    }
+  });
   await step(`${view}: “Cancel” while a save is under way keeps the text until the server has it`, async () => {
     for (const [field, save, reopen, cancel, selector, mine] of [
       ['description', async () => { await type(); await d.click(`${PANEL} button`, 'Save'); }, () => d.click(`${PANEL} [title="Click to edit"]`), () => d.click(`${PANEL} button`, 'Cancel'), FIELD, MINE],

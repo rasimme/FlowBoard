@@ -106,6 +106,7 @@ PUT /projects/:name/tasks/:id
 | Field | Notes |
 |-------|-------|
 | `title`, `description`, `priority` | A parent's new priority applies to its subtasks |
+| `expected` | Optional `{ title, description }` you read: `409 TASK_TEXT_CHANGED` if the text is another one by now. Send it when you replace a text |
 | `status` | Rules below |
 | `workState`, `workStateDetails` | `workStateDetails` replaces the whole object |
 | `tags` | Replaces the whole list |
