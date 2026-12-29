@@ -44,9 +44,8 @@ dashboard/test-workspace-endpoint/
 dashboard/test-workspace-*/
 # Test-run artifacts — created when e2e suites run with a repo-local projects dir
 dashboard/projects/
-# T-460: same test-run leak, one level up — hzl-service.js/policy-ledger.js
-# fall back to the repo root when OPENCLAW_WORKSPACE isn't set. Tests are
-# fixed to set it, but this is the safety net for a shared multi-agent worktree.
+# Earlier versions kept spec links and the policy ledger here when they were
+# started without OPENCLAW_WORKSPACE (T-460, T-567).
 /projects/
 hzl-spike/
 specs/

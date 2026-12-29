@@ -1,26 +1,22 @@
 'use strict';
 
 /**
- * T-460 — test runs must never write an unversioned projects/ directory into
- * the repo root.
+ * T-460 — test runs must never write files outside their own directory.
  *
  * Root cause: hzl-service.js resolves its own WORKSPACE/PROJECTS_DIR (used
  * for project scaffolding, specs/_index.json, etc.) from OPENCLAW_WORKSPACE
- * at require-time, falling back to path.resolve(__dirname, '..') — the repo
- * root — when it's unset. policy-ledger.js's defaultAuditDir() has the same
- * fallback shape for the policy-ledger audit dir. Any test that calls into
- * hzl-service.js's task/project-creation paths without first setting
- * OPENCLAW_WORKSPACE (or an equivalent override) leaks real files into the
- * shared, git-tracked repo tree — dangerous in a multi-agent shared worktree
- * where a later `git add -A` could sweep up another agent's in-flight test
- * artifacts.
+ * at require-time. When it's unset, that was the repo root, where a later
+ * `git add -A` could sweep up another agent's in-flight test artifacts. Since
+ * T-567 it is the default of the server, the real workspace of whoever runs
+ * the tests (workspace-dir.js), and policy-ledger.js uses the same one. So any
+ * test that calls into hzl-service.js's task/project-creation paths has to set
+ * OPENCLAW_WORKSPACE first.
  *
  * This pins two things:
  *  1. (static) every dashboard/test-*.{js,mjs} file that requires
  *     ./hzl-service.js directly (in-process, not via a spawned server.js
  *     subprocess) and performs at least one task/project-creation call also
- *     sets OPENCLAW_WORKSPACE/FLOWBOARD_POLICY_LEDGER_DIR/
- *     FLOWBOARD_PROJECTS_DIR before that require — a guard against a future
+ *     sets OPENCLAW_WORKSPACE before that require — a guard against a future
  *     test reintroducing the leak. This is exactly the audit that found the
  *     12 test files fixed by this task (test-compliance-detection.js,
  *     test-compliance-endpoints.js, test-handoff-package.js,
@@ -30,19 +26,16 @@
  *     test-t447-2-policy-boundary.js, test-work-state-backend.js,
  *     test-workflows.js).
  *  2. (dynamic) actually running one of those previously-leaking tests does
- *     not create <repo>/projects/ — a check of the real behavior, not just
- *     the source text.
+ *     not create <repo>/projects/ and not touch the default workspace — a
+ *     check of the real behavior, not just the source text.
  *
- * Deliberately out of scope: changing hzl-service.js's/policy-ledger.js's
- * fallback itself. Production always runs with OPENCLAW_WORKSPACE set (see
- * server.js); the fix here is making tests hermetic, matching the existing
- * convention used by every e2e test that already spawns server.js with an
- * explicit workspace. /projects/ is also gitignored at the repo root now, as
- * a second line of defense for a test that forgets.
+ * /projects/ is also gitignored at the repo root: earlier versions kept files
+ * there when they were started by hand.
  */
 
 const assert = require('assert');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
@@ -53,7 +46,7 @@ const REPO_ROOT = path.resolve(DASHBOARD_DIR, '..');
 // the entry points that end up under PROJECTS_DIR (specs/_index.json) or
 // append to the policy ledger (.audit/policy-ledger.jsonl).
 const TASK_CREATION_CALL_RE = /\.createTask\(|\.createTaskWithPolicy\(|\.createTaskForMigration\(|\.createProject\(|workflowDelegate\(|workflowHandoff\(/;
-const ENV_OVERRIDE_RE = /OPENCLAW_WORKSPACE|FLOWBOARD_POLICY_LEDGER_DIR|FLOWBOARD_PROJECTS_DIR/;
+const ENV_OVERRIDE_RE = /OPENCLAW_WORKSPACE/;
 const HZL_REQUIRE_RE = /require\(\s*['"]\.\/hzl-service(?:\.js)?['"]\s*\)/;
 
 // This test file itself, and its T-462 sibling, are expected to set the
@@ -83,8 +76,7 @@ function main() {
     const beforeRequire = source.slice(0, requireMatch.index);
     assert.ok(ENV_OVERRIDE_RE.test(beforeRequire),
       `${name}: requires ./hzl-service.js and creates tasks/projects but does not set ` +
-      'OPENCLAW_WORKSPACE (or FLOWBOARD_POLICY_LEDGER_DIR/FLOWBOARD_PROJECTS_DIR) before the ' +
-      'require — this leaks into <repo>/projects/ whenever OPENCLAW_WORKSPACE is unset in the shell');
+      'OPENCLAW_WORKSPACE before the require — this writes into the real workspace whenever it is unset in the shell');
   }
   assert.ok(checked >= 10,
     `expected to check at least 10 task-creating, hzl-service-requiring test files, checked ${checked}`);
@@ -96,11 +88,19 @@ function main() {
   //        sure <repo>/projects/ is untouched. -----------------------------
   const repoProjectsDir = path.join(REPO_ROOT, 'projects');
   const before = snapshotIfExists(repoProjectsDir);
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'flowboard-t460-home-'));
+  const { OPENCLAW_WORKSPACE: _unset, ...env } = process.env;
 
-  execFileSync(process.execPath, ['test-hzl-integration.js'], {
-    cwd: DASHBOARD_DIR,
-    stdio: 'pipe',
-  });
+  try {
+    execFileSync(process.execPath, ['test-hzl-integration.js'], {
+      cwd: DASHBOARD_DIR,
+      stdio: 'pipe',
+      env: { ...env, HOME: home },
+    });
+    assert.equal(fs.existsSync(path.join(home, '.openclaw')), false, 'the default workspace must stay untouched');
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 
   const after = snapshotIfExists(repoProjectsDir);
   assert.deepEqual(after, before,

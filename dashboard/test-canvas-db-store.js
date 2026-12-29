@@ -14,6 +14,8 @@
  */
 
 const fs = require('fs');
+// Before the service is loaded: it takes its workspace from here (T-567).
+process.env.OPENCLAW_WORKSPACE = '/tmp/flowboard-canvas-db-store-test-workspace';
 const hzl = require('./hzl-service.js');
 const migrations = require('./migrations.js');
 const fbMeta = require('./flowboard-metadata.js');

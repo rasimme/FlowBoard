@@ -72,6 +72,7 @@ async function runTests() {
       FLOWBOARD_PORT: PORT,
       // Isolate from host/CI env (see m004 migration)
       FLOWBOARD_PROJECTS_DIR: PROJECTS_DIR,
+      OPENCLAW_WORKSPACE: WORKDIR,
       NODE_ENV: 'test',
     },
     stdio: 'pipe',

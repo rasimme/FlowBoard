@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -25,6 +26,7 @@ const { stageSpecTransfer, syncDirectory, writeNewFileSynced } = require('./spec
 const { keepStatementsUsable, lockBeforeWrites } = require('./sqlite-write.js');
 const designReferences = require('./design-references.js');
 const { inOneStep } = require('./design-assignment.js');
+const { formerProjectsDir, workspaceDir } = require('./workspace-dir.js');
 
 // =============================================================================
 // T-248: Stuck-Task Notification Contract
@@ -104,7 +106,7 @@ const _unreadableSpecsIndexes = new Set();
 // server (setSpecFileAccess), which owns both.
 let _specFiles = null; // { projectDir(project), resolve(projectDir, relPath, opts) }
 
-const WORKSPACE = process.env.OPENCLAW_WORKSPACE || path.resolve(__dirname, '..');
+const WORKSPACE = workspaceDir();
 const PROJECTS_DIR = path.join(WORKSPACE, 'projects');
 
 // Where the files an agent is handed (PROJECT.md, specs) are read from. The
@@ -875,8 +877,52 @@ async function init(dbPath) {
   canvasEnsureSchema();
 
   await rebuildCache();
+  _takeOverFormerFiles();
 
   console.log('[hzl-service] Initialized. Tasks in cache:', _cache.size);
+}
+
+/**
+ * T-567: without OPENCLAW_WORKSPACE, earlier versions kept the spec links and the policy
+ * ledger in the program folder. Take over what is missing in the workspace. Each file is
+ * taken once, or a link that is removed later would come back at the next start; if an
+ * earlier version has changed it since, once more. The files stay where they are.
+ */
+function _takeOverFormerFiles() {
+  const takeOnce = (file, what, take) => {
+    try {
+      let content;
+      try { content = fs.readFileSync(file, 'utf8'); } catch (e) {
+        if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return;
+        throw e;
+      }
+      const key = `taken_over:${file}`;
+      const digest = crypto.createHash('sha256').update(content).digest('hex');
+      if (_cacheDb.prepare('SELECT value FROM hzl_local_meta WHERE key = ?').all(key)[0]?.value === digest) return;
+      const count = take(content);
+      _cacheDb.prepare('INSERT OR REPLACE INTO hzl_local_meta (key, value) VALUES (?, ?)').run(key, digest);
+      if (count > 0) console.log(`[hzl-service] ${what}: ${count} taken over from ${file}`);
+    } catch (e) {
+      console.warn(`[hzl-service] ${what}: not taken over from ${file} (${e.message}); tried again at the next start`);
+    }
+  };
+
+  const formerProjects = formerProjectsDir();
+  for (const project of formerProjects ? new Set([..._cache.values()].map(task => task._project)) : []) {
+    takeOnce(path.join(formerProjects, project, 'specs', '_index.json'), `spec links of project "${project}"`, (content) => {
+      const index = _readSpecsIndex(project);
+      const former = content.trim() ? JSON.parse(content) : {};
+      // A task made after the last link was written only has the id of the one meant.
+      const written = fs.statSync(path.join(formerProjects, project, 'specs', '_index.json')).mtime.toISOString();
+      const isMeant = id => _cacheDb.prepare('SELECT 1 FROM tasks_current WHERE task_id = ? AND created_at <= ?')
+        .all(_cache.get(`${project}:${id}`)?._ulid ?? null, written).length > 0;
+      const missing = Object.entries(former).filter(([id, link]) => typeof link === 'string' && !Object.hasOwn(index, id) && isMeant(id));
+      if (missing.length > 0) _saveSpecsIndex(project, { ...Object.fromEntries(missing), ...index });
+      return missing.length;
+    });
+  }
+  const formerLedger = policyLedger.formerLedgerPath();
+  if (formerLedger) takeOnce(formerLedger, 'policy ledger', content => policyLedger.takeOverRecords(content));
 }
 
 // --- Cache rebuild ---

@@ -19,10 +19,10 @@
 
 const path = require('path');
 const fs   = require('fs');
+const { workspaceDir } = require('./workspace-dir.js');
 
 // --- Config ---
-// Match server.js: OPENCLAW_WORKSPACE env or parent of dashboard dir
-const WORKSPACE    = process.env.OPENCLAW_WORKSPACE || path.resolve(__dirname, '..');
+const WORKSPACE    = workspaceDir(); // the same as in server.js
 const PROJECTS_DIR = path.join(WORKSPACE, 'projects');
 const HZL_DB_PATH  = process.env.HZL_DB_PATH || path.join(WORKSPACE, '.hzl', 'flowboard.db');
 
@@ -326,10 +326,7 @@ async function main() {
  */
 async function autoMigrate(hzlSvc, dbPath) {
   await initCore(dbPath);
-  const projectsDir = path.join(
-    process.env.OPENCLAW_WORKSPACE || path.resolve(__dirname, '..'),
-    'projects'
-  );
+  const projectsDir = path.join(workspaceDir(), 'projects');
   const projects = fs.readdirSync(projectsDir)
     .filter(name => {
       const p = path.join(projectsDir, name);

@@ -13,6 +13,8 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { syncDirectory, writeNewFileSynced } = require('./spec-links.js');
+const { formerProjectsDir, workspaceDir } = require('./workspace-dir.js');
 
 const DECISIONS = Object.freeze(['allowed', 'blocked']);
 
@@ -21,8 +23,15 @@ function defaultAuditDir() {
     return path.resolve(process.env.FLOWBOARD_POLICY_LEDGER_DIR);
   }
   const projectsDir = process.env.FLOWBOARD_PROJECTS_DIR
-    || path.join(process.env.OPENCLAW_WORKSPACE || path.resolve(__dirname, '..'), 'projects');
+    || path.join(workspaceDir(), 'projects');
   return path.join(path.resolve(projectsDir), '.audit');
+}
+
+/** The ledger that earlier versions wrote into the program folder, or null (T-567). */
+function formerLedgerPath() {
+  if (process.env.FLOWBOARD_POLICY_LEDGER_DIR || process.env.FLOWBOARD_PROJECTS_DIR) return null;
+  const former = formerProjectsDir();
+  return former && ledgerPath({ dir: path.join(former, '.audit') });
 }
 
 function ledgerPath(options = {}) {
@@ -119,4 +128,36 @@ function readPolicyLedger(options = {}) {
   return lines.map(line => JSON.parse(line));
 }
 
-module.exports = { DECISIONS, ledgerPath, appendPolicyRecord, readPolicyLedger };
+/**
+ * Add the records of `former`, the content of another ledger, that this one does not
+ * have. What is here stays as it is and in front. Returns how many were added.
+ */
+function takeOverRecords(former, options = {}) {
+  const file = ledgerPath(options);
+  const present = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  const known = new Set(readPolicyLedger(options).map(record => record.id));
+  const missing = former.split('\n').filter((line) => {
+    try {
+      const { id } = JSON.parse(line);
+      return Boolean(id) && !known.has(id) && known.add(id);
+    } catch { return false; } // an empty line, or one that was never written to its end
+  });
+  if (missing.length === 0) return 0;
+  // In one step: half a line would make the whole ledger unreadable.
+  const dir = path.dirname(file);
+  const draft = path.join(dir, `.policy-ledger.${process.pid}.tmp`);
+  fs.mkdirSync(dir, { recursive: true });
+  try {
+    fs.rmSync(draft, { force: true });
+    writeNewFileSynced(draft, `${present}${present && !present.endsWith('\n') ? '\n' : ''}${missing.join('\n')}\n`);
+    fs.chmodSync(draft, 0o600);
+    fs.renameSync(draft, file);
+  } catch (error) {
+    fs.rmSync(draft, { force: true });
+    throw error;
+  }
+  syncDirectory(dir);
+  return missing.length;
+}
+
+module.exports = { DECISIONS, formerLedgerPath, ledgerPath, appendPolicyRecord, readPolicyLedger, takeOverRecords };

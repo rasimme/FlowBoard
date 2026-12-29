@@ -29,6 +29,7 @@ const TOOL_PATHS     = [
   path.join(REPO_ROOT, 'dashboard', 'flowboard-url.cjs'),
   path.join(REPO_ROOT, 'dashboard', 'migrate-tasks.js'),
   path.join(REPO_ROOT, 'dashboard', 'hzl-service.js'),
+  path.join(REPO_ROOT, 'dashboard', 'workspace-dir.js'),
   path.join(REPO_ROOT, 'dashboard', 'flowboard-metadata.js'),
   path.join(REPO_ROOT, 'dashboard', 'agent-identity.js'),
   path.join(REPO_ROOT, 'dashboard', 'rate-limiter.js'),

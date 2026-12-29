@@ -20,7 +20,7 @@ All environment variables read by the FlowBoard server (`dashboard/server.js`), 
 
 | Variable | Default | Component | Purpose |
 |---|---|---|---|
-| `OPENCLAW_WORKSPACE` | repo root (`..` from `dashboard/`) | server | Workspace root used to locate the HZL DB and legacy `ACTIVE-PROJECT.md`. |
+| `OPENCLAW_WORKSPACE` | `~/.openclaw/workspace` | server, hzl-service, migrate-tasks | Workspace root used to locate the HZL DB, the task–spec links (`projects/<name>/specs/_index.json`) and legacy `ACTIVE-PROJECT.md`. Up to 5.4.3 the links and the policy ledger were in `projects/` of the program folder when this was unset; the first start without the variable takes over what is missing in the workspace and leaves the old files where they are (T-567). |
 | `OPENCLAW_HOME` | `~/.openclaw` | snippets-doctor | Base directory for OpenClaw workspaces (used by the doctor to scan). |
 | `FLOWBOARD_PROJECTS_DIR` | `~/.openclaw/projects` | server, hook | Where per-project files (`PROJECT.md`, `tasks.json`, `specs/`) live. |
 | `FLOWBOARD_REPO` | `~/repos/FlowBoard` | hook | Path to the FlowBoard repo, used by the hook to load `dashboard/rules-api.js`. |

@@ -40,6 +40,7 @@ const require = createRequire(import.meta.url);
 const Database = require('libsql');
 const compaction = require(path.join(__dirname, '..', 'hzl-compaction.js'));
 const integrity = require(path.join(__dirname, '..', 'hzl-integrity.js'));
+const { workspaceDir } = require(path.join(__dirname, '..', 'workspace-dir.js'));
 
 const COMPACTION_MARKER_KEY = 'integrity.last_compaction';
 
@@ -109,8 +110,7 @@ function parseArgs(argv) {
     }
   }
   if (!opts.db) {
-    const workspace = process.env.OPENCLAW_WORKSPACE || path.join(os.homedir(), '.openclaw', 'workspace');
-    opts.db = process.env.HZL_DB_PATH || path.join(workspace, '.hzl', 'flowboard.db');
+    opts.db = process.env.HZL_DB_PATH || path.join(workspaceDir(), '.hzl', 'flowboard.db');
   }
   opts.db = path.resolve(opts.db);
   if (opts.cacheDb) opts.cacheDb = path.resolve(opts.cacheDb);

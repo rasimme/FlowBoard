@@ -10,6 +10,7 @@ const rateLimit = require('express-rate-limit');
 const cors = require('cors');
 const { DEFAULT_DASHBOARD_PORT, renderSnippetBaseUrl, resolveDashboardBaseUrl } = require('./flowboard-url.cjs');
 const { describeListenError, describeSandboxOverlap } = require('./port-collision.js');
+const { workspaceDir } = require('./workspace-dir.js');
 
 const app = express();
 // Benign service config (not a security finding): the loopback listen port,
@@ -22,7 +23,7 @@ const HOST = process.env.FLOWBOARD_HOST || '127.0.0.1';
 // falls back to the pre-snapshot request lane when explicitly disabled.
 const DASHBOARD_SNAPSHOT_ENABLED = process.env.FLOWBOARD_ENABLE_DASHBOARD_SNAPSHOT !== 'false';
 
-const WORKSPACE = process.env.OPENCLAW_WORKSPACE || path.join(process.env.HOME, '.openclaw', 'workspace');
+const WORKSPACE = workspaceDir();
 const OPENCLAW_HOME = path.resolve(WORKSPACE, '..');
 const SHARED_PROJECTS_DIR = process.env.FLOWBOARD_PROJECTS_DIR || path.join(OPENCLAW_HOME, 'projects');
 const PROJECTS_DIR = fs.existsSync(SHARED_PROJECTS_DIR) ? SHARED_PROJECTS_DIR : path.join(WORKSPACE, 'projects');
