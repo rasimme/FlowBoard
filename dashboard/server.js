@@ -122,7 +122,7 @@ const { isHtml } = require('./design-prototypes.js');
 const { hasOwnParser: isDesignWrite, registerDesignRoutes } = require('./design-routes.js');
 const { isDirectLoopbackRequest, isLoopbackHost } = require('./host-utils.js');
 const { createCrossSiteReadGuard, createHostGuard } = require('./host-allowlist.js');
-const { buildStuckNotifications } = require('./stuck-notify.js');
+const { buildStuckNotifications, completionMessage } = require('./stuck-notify.js');
 const {
   ProjectBundleExportError,
   SENSITIVE_EXPORT_CONFIRMATION,
@@ -6593,7 +6593,7 @@ async function startServer() {
       hzlService.setOnComplete(({ project, taskId, title, agent }) => {
         const gatewayUrl = GATEWAY_URL;
         const token = HOOKS_TOKEN;
-        const msg = `✅ Task ${taskId} "${title}" completed by ${agent || 'unknown'} (${project})`;
+        const msg = completionMessage({ project, taskId, title, agent });
         // T-434: informational only → /hooks/wake system event. The old
         // /hooks/agent call with sessionKey agent:<x>:main force-rolled the
         // target agent's live main session (same defect as the stuck-check).
