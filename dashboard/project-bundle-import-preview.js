@@ -633,7 +633,7 @@ function makeDigest(bundle) {
  * as read-only data so this function cannot reach persistence accidentally.
  * `design` is what project-bundle-design.js found out about its topics.
  */
-function previewBundle(bundle, { targetName: requestedTarget, existingProjects, deletedProjects, directoryExists = false, importProjectMd = false, design = null } = {}) {
+function previewBundle(bundle, { targetName: requestedTarget, existingProjects, deletedProjects, directoryExists = false, importProjectMd = false, sensitiveMode = 'redact', design = null } = {}) {
   if (exceedsDepth(bundle)) {
     return {
       ok: false,
@@ -708,8 +708,8 @@ function previewBundle(bundle, { targetName: requestedTarget, existingProjects, 
       sensitiveContent: securityWarnings.length > 0 ? { count: securityWarnings.length, modes: ['redact', 'allow'] } : null,
       target: availability,
       // Topics, images, everything that is missing by name, and references that
-      // lead nowhere. As imported with the recommended mode.
-      design: design ? design.summaryFor('redact') : null,
+      // lead nowhere. As imported with the chosen mode, without a choice the recommended one.
+      design: design ? design.summaryFor(sensitiveMode === 'allow' ? 'allow' : 'redact') : null,
       // Every content path the importer would write, with agent-context
       // flags. PROJECT.md is injected into agent bootstraps, so it is only
       // published at the root with the explicit importProjectMd opt-in.

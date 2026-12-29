@@ -2679,6 +2679,7 @@ app.post('/api/projects/import/preview', (req, res, next) => {
     deletedProjects,
     directoryExists: canCheckDirectory && fs.existsSync(path.join(PROJECTS_DIR, effectiveTarget)),
     importProjectMd: String(req.query.importProjectMd || '').toLowerCase() === 'true',
+    sensitiveMode: req.query.sensitiveMode,
     design,
   });
   if (!result.ok) {

@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **A new check of a bundle knows what you chose about sensitive content (T-503).** After **Import unchanged** the preview, asked for again with another project name, still answered for the redacted copy and named sensitive images as left out. The import itself always did what was chosen. **API:** `POST /api/projects/import/preview` takes the optional `sensitiveMode=allow`; without it the answer is as before.
 - **Development dependencies (T-569):** `hono` 4.13.26 and `domutils` 4.1.0, set by `overrides`, for the advisories GHSA-fchq-xxfc-3c5m and GHSA-qx47-vpjg-465w. Both come with the OpenClaw CLI that builds the plugin; the published package has neither.
 - **Release is there for what you claimed in the task panel (T-565).** With an agent id, such as `?agentId=…` or one from Telegram, **Claim** takes the task under that name, but the panel offered **Release** only for tasks of `human`. It does for both now, and the activity names who claimed it. A page with the id of an agent shows that agent's claims as its own, as it claims under the same name.
 - **Archiving in the task panel leaves no half result (T-564).** A main task with a subtask that is not done was set to done, then refused to be archived, and counted as completed from then on; now nothing changes, and the message names the subtasks. A panel that did not know yet that a task was finished archived it without the day of completion.

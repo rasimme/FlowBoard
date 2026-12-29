@@ -333,7 +333,8 @@ placement.
 their versions, how many images and prototypes are imported, everything that is missing by name
 (see [above](#design-topics-in-a-bundle)), references of tasks to a topic, version
 or element that is not there, and what never travels. Sensitive images are listed
-as left out, which is what the recommended mode does. A bundle made before
+as left out, which is what the recommended mode does; with the optional query parameter
+`sensitiveMode=allow` they count as imported, as an unchanged import would do. A bundle made before
 FlowBoard had topics is looked at the same way. One that names the version of a topic
 (`designTopics`) without its file in `design/` is refused with **422**
 `DESIGN_TOPIC_FILE_MISSING`, because the topic would be lost, and so is one with an
