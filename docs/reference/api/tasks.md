@@ -676,7 +676,8 @@ agent claims the task (`claim` or `workflows/start`). It is a compliance signal
 only: it is not part of `combined` and never triggers a stuck notification.
 
 An entry has `rejectedCheckpoint` if the last checkpoint sent for the task was refused with **400** and none
-succeeded since: `{ at, code, reason, field, limit?, length? }` (T-437), never the text. The `message` of the
+succeeded since: `{ at, agent, code, reason, field, limit?, length? }` (T-437), never the text. `agent` is who sent it, which
+need not be who holds the task now. The `message` of the
 indicator and the stuck reminder say so in words.
 
 Each task may additionally expose one transient `stuckIndicator` object.  The

@@ -67,6 +67,7 @@ async function overHttp() {
     });
     for (const [name, body, field, says] of [
       ['no message', {}, 'message', /message is required/],
+      ['a message of spaces only', { message: '  \n ' }, 'message', /message is required/],
       ['a message that is no text', { message: { a: 1 } }, 'message', /must be a string/],
       ['progress 101', { message: 'x', progress: 101 }, 'progress', /0 to 100/],
       ['progress null', { message: 'x', progress: null }, 'progress', /0 to 100/],
@@ -85,7 +86,7 @@ async function overHttp() {
     await check('GET /tasks/stuck and the attention of the agent have time, reason and length, not the text', async () => {
       const { at, ...note } = await noteOf(id);
       assert.ok(Math.abs(Date.now() - Date.parse(at)) < MINUTE, at);
-      assert.deepEqual(note, { code: 'CHECKPOINT_TOO_LONG', reason: 'message too long, 300 of at most 256 characters', field: 'message', limit: 256, length: 300 });
+      assert.deepEqual(note, { agent: 'worker', code: 'CHECKPOINT_TOO_LONG', reason: 'message too long, 300 of at most 256 characters', field: 'message', limit: 256, length: 300 });
       const db = new Database(cacheDbPath, { readonly: true });
       const kept = db.prepare('SELECT value FROM hzl_local_meta').all().map(row => row.value).join('\n');
       db.close();
@@ -98,6 +99,15 @@ async function overHttp() {
       assert.deepEqual([status, body.code], [403, 'NOT_OWNER']);
       assert.equal((await api('POST', `${T}/${other}/checkpoint`, { agent: 'stranger' })).status, 400);
       assert.equal(await noteOf(other), undefined);
+    });
+    await check('whoever takes the task over learns whose attempt it was', async () => {
+      const other = await claimed();
+      await send(other, { message: LONG });
+      assert.equal((await api('POST', `${T}/${other}/release`, { agent: 'worker' })).status, 200);
+      assert.equal((await api('POST', `${T}/${other}/claim`, { agent: 'second' })).status, 200);
+      let entry; // listed once a millisecond has passed since the claim
+      for (const end = Date.now() + 5000; !(entry = await entryOf(other));) assert.ok(Date.now() < end, 'the task is reported as stuck');
+      assert.deepEqual([entry.agent, entry.rejectedCheckpoint.agent], ['second', 'worker']);
     });
     await check('a checkpoint that succeeds clears it', async () => {
       assert.equal((await send(id, { message: 'done' })).status, 200);
@@ -131,7 +141,7 @@ async function reminder() {
   };
   const refuse = (id, agent) => {
     try { hzlService.addCheckpoint('demo', id, { agent, message: LONG }); assert.fail('saved'); } catch (error) {
-      hzlService.rememberRejectedCheckpoint('demo', id, error);
+      hzlService.rememberRejectedCheckpoint('demo', id, error, agent);
     }
   };
   const main = add('main');
@@ -147,11 +157,11 @@ async function reminder() {
   refuse(other, 'worker');
   const first = round(45);
   await check('the message to the agent names the refused attempt', () => {
-    assert.match(text(first), new RegExp(`${main} .*45min without checkpoint; last checkpoint attempt 45min ago was refused: message too long, 300 of at most 256 characters`));
+    assert.match(text(first), new RegExp(`${main} .*45min without checkpoint; last checkpoint attempt of main 45min ago was refused: message too long, 300 of at most 256 characters`));
     assert.ok(!text(first).includes(SECRET.trim()));
   });
   await check('so does the indicator, which agents without a message read', () => {
-    assert.match(hzlService.getTask('demo', other).stuckIndicator.message, /^no checkpoint for 45min; last checkpoint attempt 45min ago was refused: message too long/);
+    assert.match(hzlService.getTask('demo', other).stuckIndicator.message, /^no checkpoint for 45min; last checkpoint attempt of worker 45min ago was refused: message too long/);
   });
   await check('the same reminder comes after 1, 2, 4 … hours, at most once a day (since T-443)', () => {
     const sent = [];

@@ -148,7 +148,7 @@ function resolveActivityAuthor({ agent, author } = {}) {
 const GATEWAY_FORM = /(^|\()\s*gateway\s*:/i;
 const GATEWAY_PART = /\(\s*gateway\s*:[^)]*\)?/gi;
 
-const plainName = value => value.normalize('NFKC').replace(/[\p{Cf}\p{Cc}]/gu, '');
+const plainName = value => value.normalize('NFKC').replace(/[\p{Cf}\p{Cc}\p{Default_Ignorable_Code_Point}]/gu, '');
 
 function hasGatewayForm(value) {
   return typeof value === 'string' && GATEWAY_FORM.test(plainName(value));

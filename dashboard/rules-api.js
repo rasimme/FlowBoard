@@ -17,6 +17,7 @@ const {
   renderUntrustedProjectMd,
   renderUntrustedProjectMdSections,
 } = require('./project-knowledge.cjs');
+const { projectFile } = require('./project-file.js');
 
 const OPENCLAW_HOME = process.env.OPENCLAW_HOME || path.join(os.homedir(), '.openclaw');
 const SHARED_PROJECTS_DIR = process.env.FLOWBOARD_PROJECTS_DIR || path.join(OPENCLAW_HOME, 'projects');
@@ -129,12 +130,12 @@ function resolveProjectRoot(projectName) {
 function readProjectDocument(projectName) {
   const projectRoot = resolveProjectRoot(projectName);
   if (!projectRoot) return null;
-  const projectMd = path.join(projectRoot, 'PROJECT.md');
   try {
-    const content = fs.readFileSync(projectMd, 'utf8');
+    const content = fs.readFileSync(projectFile(projectRoot, 'PROJECT.md'), 'utf8');
     return content.trim().length > 0 ? content : null;
-  } catch {
-    return null;
+  } catch (error) {
+    // Said in its place: without any text the project would count as not ready (T-541).
+    return error.code === 'LINK_LEAVES_PROJECT' ? `${error.message}.\n` : null;
   }
 }
 

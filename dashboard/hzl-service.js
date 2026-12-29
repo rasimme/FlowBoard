@@ -3772,11 +3772,11 @@ function _rejectedCheckpoint(ulid) {
 }
 
 /** Never throws: the caller is answering the refusal. */
-function rememberRejectedCheckpoint(project, flowboardId, error) {
+function rememberRejectedCheckpoint(project, flowboardId, error, agent) {
   const ulid = _fbToUlid.get(`${project}:${flowboardId}`);
   if (!ulid) return;
   try {
-    _cacheDb.prepare('INSERT OR REPLACE INTO hzl_local_meta (key, value) VALUES (?, ?)').run(rejectedCheckpointKey(ulid), JSON.stringify(noteOf(error)));
+    _cacheDb.prepare('INSERT OR REPLACE INTO hzl_local_meta (key, value) VALUES (?, ?)').run(rejectedCheckpointKey(ulid), JSON.stringify(noteOf(error, agent)));
   } catch (err) {
     console.warn('[hzl-service] refused checkpoint not noted:', err.message);
   }

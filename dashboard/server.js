@@ -5842,13 +5842,13 @@ app.post('/api/projects/:name/tasks/:id/reject', (req, res) => {
 // POST /api/projects/:name/tasks/:id/checkpoint
 app.post('/api/projects/:name/tasks/:id/checkpoint', (req, res) => {
   const { name, id } = req.params;
-  let holder = false; // whose refused checkpoints are noted: whoever may write one
+  let holder = null; // whose refused checkpoints are noted: whoever may write one
   try {
     const { message, agent, progress } = req.body;
     const identity = agentIdentity.validateAgentId(agent, 'agent');
     if (!identity.ok) return res.status(400).json({ error: identity.error });
     const task = hzlService.getTask(name, id, { includeArchived: true });
-    holder = claimGate.isClaimedFor(task, identity.id) && (!task?.agent || task.agent === identity.id);
+    if (claimGate.isClaimedFor(task, identity.id) && (!task?.agent || task.agent === identity.id)) holder = identity.id;
     const session = readOptionalSessionKey(req.body);
     if (!session.ok) throw invalidCheckpoint('CHECKPOINT_INVALID', session.error, 'invalid sessionKey', { field: 'sessionKey' });
     if (!message) throw checkpointProblem({ message });
@@ -5861,7 +5861,7 @@ app.post('/api/projects/:name/tasks/:id/checkpoint', (req, res) => {
     const status = httpStatusForError(err);
     // T-437: the next stuck reminder says that the agent did try, and why it failed.
     const refused = /^CHECKPOINT_/.test(err.code);
-    if (holder && refused) hzlService.rememberRejectedCheckpoint(name, id, err);
+    if (holder && refused) hzlService.rememberRejectedCheckpoint(name, id, err, holder);
     res.status(status).json({ error: publicMessage(err), ...(typeof err.code === 'string' ? { code: err.code } : {}), ...(refused ? err.details : {}) });
   }
 });

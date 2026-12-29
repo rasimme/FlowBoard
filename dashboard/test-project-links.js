@@ -25,7 +25,7 @@ const PRIVATE = 'private text from elsewhere';
 const CANVAS = JSON.stringify({ notes: [{ id: 'N-001', text: PRIVATE, x: 0, y: 0 }], connections: [] });
 const OVERVIEW = JSON.stringify({ version: 1, layout: 'grid', widgets: [{ id: 'w1', type: 'task-stats', title: PRIVATE, grid: { x: 0, y: 0, w: 7, h: 2 } }] });
 
-async function walk({ api, projectsDir, tempRoot, readLogs }, how) {
+async function walk({ api, base, projectsDir, tempRoot, readLogs }, how) {
   const outside = fs.mkdtempSync(path.join(tempRoot, 'outside-'));
   const project = async (name) => {
     assert.equal((await api('POST', '/projects', { name })).status, 201);
@@ -64,6 +64,14 @@ async function walk({ api, projectsDir, tempRoot, readLogs }, how) {
       unchanged();
     });
   }
+  await check('PROJECT.md: /bootstrap says so in its place, and the project still counts as ready', async () => {
+    await linkedOut('knowledge-out', 'PROJECT.md', `# Out\n${PRIVATE}\n`);
+    const response = await fetch(`${base}/api/projects/knowledge-out/bootstrap`);
+    const text = await response.text();
+    assert.equal(response.status, 200, text.slice(0, 200));
+    assert.match(text, /PROJECT\.md is a link that leads out of the project/);
+    assert.ok(!text.includes(PRIVATE) && !text.includes(outside));
+  });
   await check('canvas.json: its notes are not shown, not imported and not written', async () => {
     const { unchanged } = await linkedOut('canvas-out', 'canvas.json', CANVAS);
     unmigrate('canvas-out');

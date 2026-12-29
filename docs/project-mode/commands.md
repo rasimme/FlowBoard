@@ -99,7 +99,7 @@ FlowBoard checks for stuck tasks every 5 minutes. You learn of yours from `atten
 
 Act only on tasks you actively claim; a historical `agent` value is not ownership.
 
-- Stale: review progress, then write a checkpoint or complete the task. If it says your last attempt was refused, send that again as the reason demands.
+- Stale: review progress, then write a checkpoint or complete the task. If it says an attempt of yours was refused, send that again as the reason demands.
 - Legitimately paused: set `workState: paused` (`PUT` on the task).
 - Truly stuck: release it, or set `workState: blocked` and ask on the task. Set `working` again when you continue.
 

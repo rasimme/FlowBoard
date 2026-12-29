@@ -314,10 +314,10 @@ async function httpTests() {
         assert.deepEqual(after, before);
       });
     };
-    for (const author of [FORGED, `gateway:${PROFILE_ID}`, ` Gateway : x`, `a ( GATEWAY:x)`, `a (gate\u200bway\uff1ax)`]) {
+    for (const author of [FORGED, `gateway:${PROFILE_ID}`, ` Gateway : x`, `a ( GATEWAY:x)`, `a (gate\u200bway\uff1ax)`, 'a (gate\ufe0fway:x)', 'a (gate\u034fway:x)', 'a (gate\u3164way:x)']) {
       await refused(`without a checked profile no comment has the author ${JSON.stringify(author)}`, (options) => call(base, 'POST', `${at}/comment`, { ...options, body: { message: 'forged', author } }));
     }
-    for (const author of ['alice', 'human', 'Ada (Gateway team)', 'api-gateway:eu', 'gateway']) {
+    for (const author of ['alice', 'human', 'Ada (Gateway team)', 'Zoë 👩‍💻 (Büro)', 'api-gateway:eu', 'gateway']) {
       const answer = await call(base, 'POST', `${at}/comment`, { body: { message: 'as ever', author } });
       check(`the ordinary name ${JSON.stringify(author)} stays as it is`, () => assert.deepEqual([answer.status, answer.body?.comment?.author], [200, author]));
     }
