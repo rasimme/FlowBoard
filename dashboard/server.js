@@ -3438,6 +3438,17 @@ app.put('/api/projects/:name/tasks/:id', taskDesign(req => hzlService.getTask(re
   if (!task) return res.status(404).json({ error: 'Task not found' });
   const updates = req.body;
 
+  // T-566: a write that names the title or description it was made from is done only while
+  // the task still has that. No `await` from here to the write, so nothing gets in between.
+  if (updates.expected !== undefined) {
+    const invalid = taskRequest.expectedError(updates.expected);
+    if (invalid) return res.status(400).json({ error: invalid, code: 'EXPECTED_INVALID' });
+    const fields = Object.keys(updates.expected).filter(field => (task[field] || '') !== updates.expected[field]);
+    if (fields.length) {
+      return res.status(409).json({ error: `The ${fields.join(' and ')} changed since it was read, nothing was written; read the task again`, code: 'TASK_TEXT_CHANGED', fields });
+    }
+  }
+
   // Before the server sets it itself on the way to or from done.
   const invalidCompleted = Object.prototype.hasOwnProperty.call(updates, 'completed') && taskRequest.completedError(updates.completed);
   if (invalidCompleted) return res.status(400).json({ error: invalidCompleted });

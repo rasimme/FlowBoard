@@ -36,4 +36,11 @@ function nestingError(field, value) {
   return null;
 }
 
-module.exports = { completedError, nameError, nestingError };
+/** `expected` of a task update (T-566): the texts the caller read, by field. */
+function expectedError(value) {
+  const valid = value !== null && typeof value === 'object' && !Array.isArray(value)
+    && Object.entries(value).every(([field, text]) => (field === 'title' || field === 'description') && typeof text === 'string');
+  return valid ? null : 'expected must be an object with the text of title and/or description';
+}
+
+module.exports = { completedError, expectedError, nameError, nestingError };
