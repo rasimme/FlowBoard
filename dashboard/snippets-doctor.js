@@ -21,6 +21,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const childProcess = require('child_process');
+const { projectFile } = require('./project-file.js');
 const { DEFAULT_DASHBOARD_PORT, renderSnippetBaseUrl, resolveDashboardBaseUrl } = require('./flowboard-url.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -291,7 +292,8 @@ function collectBootstrapDocAdvisories(openclawHome) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
     const projectMd = path.join(projectsDir, entry.name, 'PROJECT.md');
     let content;
-    try { content = fs.readFileSync(projectMd, 'utf8'); }
+    // An advisory quotes the file, so only one that belongs to the project (T-541).
+    try { content = fs.readFileSync(projectFile(path.join(projectsDir, entry.name), 'PROJECT.md'), 'utf8'); }
     catch { continue; }
 
     const findings = scanProjectDocumentForTaskLeakage(projectMd, content);

@@ -23,6 +23,7 @@ const {
 } = require('./project-bundle-schema.js');
 const { validateBundle } = require('./project-bundle-validator.js');
 const { scanSensitiveContent } = require('./project-bundle-secrets.js');
+const { projectFile } = require('./project-file.js');
 const { DESIGN_DIR, TOPIC_FILE, namesIn } = require('./design-files.js');
 
 const DEFAULT_FILE_POLICY = Object.freeze({
@@ -388,7 +389,10 @@ function readLinkedSpecs({ projectDir, tasks, fsModule = fs, allowSensitiveCanon
     }
     if (seen.has(target.normalized)) continue;
     seen.add(target.normalized);
-    if (isSymlink(fsModule, target.resolved)) {
+    // Neither the file itself, nor a directory on the way to it that leads out of the project.
+    let leavesProject = false;
+    try { projectFile(projectDir, target.normalized, fsModule); } catch (error) { leavesProject = error.code === 'LINK_LEAVES_PROJECT'; }
+    if (leavesProject || isSymlink(fsModule, target.resolved)) {
       throw linkedSpecError(task, 'SPEC_SYMLINK_UNSUPPORTED');
     }
     let stat;

@@ -92,6 +92,7 @@ const rulesApi = require('./rules-api.js');
 const snippetsDoctor = require('./snippets-doctor.js');
 const agentIdentity = require('./agent-identity.js');
 const claimGate = require('./claim-gate.js');
+const { projectFile } = require('./project-file.js');
 const { checkpointProblem, invalid: invalidCheckpoint } = require('./rejected-checkpoint.js');
 const { buildTelegramAuthConfig, validateTelegramInitData } = require('./telegram-auth.js');
 const {
@@ -959,9 +960,11 @@ app.param('name', (req, res, next, name) => {
 // Health-Endpoint (kein Auth)
 // --- Canvas Helpers ---
 
+const canvasFile = projectName => projectFile(path.join(PROJECTS_DIR, projectName), 'canvas.json');
+
 function readCanvasFile(projectName) {
-  const file = path.join(PROJECTS_DIR, projectName, 'canvas.json');
   try {
+    const file = canvasFile(projectName);
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
     // Garbage-collect orphaned connections on every load
     const noteIds = new Set((data.notes || []).map(n => n.id));
@@ -975,7 +978,7 @@ function readCanvasFile(projectName) {
 }
 
 function writeCanvasFile(projectName, data) {
-  const file = path.join(PROJECTS_DIR, projectName, 'canvas.json');
+  const file = canvasFile(projectName);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(data, null, 2));
 }
@@ -1316,7 +1319,7 @@ function scanPendingCanvasMigrations() {
     if (!fs.existsSync(file)) continue;
     if (hzlService.canvasIsMigrated(name)) continue;
     let bytes = 0;
-    try { bytes = fs.statSync(file).size; } catch {}
+    try { bytes = fs.statSync(canvasFile(name)).size; } catch {}
     // Tolerant read for display counts: corrupt files show 0/0 here and fail
     // loudly in the run step (which parses strictly).
     const cleaned = cleanCanvasData(readCanvasFile(name));
@@ -1409,6 +1412,7 @@ function migrateCanvasProject(name) {
 
   // Strict read + validation — corrupt JSON fails here, file untouched.
   let data;
+  try { canvasFile(name); } catch (e) { return { project: name, ok: false, error: e.message }; }
   try {
     data = JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch (e) {
@@ -1460,8 +1464,16 @@ function migrateCanvasProject(name) {
   return result;
 }
 
+/** T-541: a file of the project that is a link to somewhere else says so, see project-file.js. */
+function sendProjectFileError(res, err) {
+  if (err.code === 'LINK_LEAVES_PROJECT') return res.status(err.status).json({ error: err.message, code: err.code });
+  console.error('[project-file]', err);
+  return res.status(500).json({ error: 'Internal server error' });
+}
+
 /** Map store errors (`.status` = 400/404/413) to the legacy JSON responses. */
 function sendCanvasError(res, err) {
+  if (err?.code === 'LINK_LEAVES_PROJECT') return sendProjectFileError(res, err);
   if (err && err.status) return res.status(err.status).json({ error: err.message });
   console.error('[api]', err);
   return res.status(500).json({ error: 'Internal server error' });
@@ -4517,7 +4529,9 @@ app.post('/api/projects/:name/sessions', (req, res) => {
   }
 
   const date = new Date().toISOString().slice(0, 10);
-  const file = path.join(PROJECTS_DIR, req.params.name, 'SESSIONS.md');
+  let file;
+  try { file = projectFile(path.join(PROJECTS_DIR, req.params.name), 'SESSIONS.md'); }
+  catch (err) { return sendProjectFileError(res, err); }
   let content;
   try { content = fs.readFileSync(file, 'utf8'); }
   catch { content = `# Session Log — ${req.params.name}\n\n## Session Log\n`; }
@@ -6094,8 +6108,7 @@ app.put('/api/projects/:name/overview', (req, res) => {
     overview.writeOverview(PROJECTS_DIR, req.params.name, config);
     res.json({ ok: true, overview: { source: 'file', ...config } });
   } catch (err) {
-    console.error('[overview]', err);
-    res.status(500).json({ error: 'Internal server error' });
+    sendProjectFileError(res, err);
   }
 });
 
@@ -6127,8 +6140,7 @@ app.post('/api/projects/:name/overview/ops', (req, res) => {
     overview.writeOverview(PROJECTS_DIR, req.params.name, result.config);
     res.json({ ok: true, overview: { source: 'file', ...result.config } });
   } catch (err) {
-    console.error('[overview]', err);
-    res.status(500).json({ error: 'Internal server error' });
+    sendProjectFileError(res, err);
   }
 });
 

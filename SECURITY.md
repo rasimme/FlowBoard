@@ -360,6 +360,10 @@ run) is treated as **data, not instructions**:
   `?includeHidden=true` (`dashboard/file-visibility.js`). A symlink may resolve
   into the FlowBoard install only for a project's `PROJECT-RULES.md`; any other
   link into the install is refused, `includeHidden` or not.
+- Files the server keeps in a project by itself (`SESSIONS.md`, `overview.json`,
+  `canvas.json`) and the specs of an export are neither read nor written through
+  a link that leads out of the project (`dashboard/project-file.js`). The project
+  directory may be a link itself.
 - `install-trigger.mjs` treats the target repository as untrusted: it refuses
   symlinked, hard-linked or out-of-repo `AGENTS.md`/`CLAUDE.md` (except its own
   `CLAUDE.md -> AGENTS.md` link) and writes through exclusive temp files.

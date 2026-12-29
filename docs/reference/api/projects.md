@@ -312,7 +312,8 @@ and value-blind sensitive-content warnings.
 The optional `targetName` query parameter is the lowercase destination slug.
 An existing, tombstoned, or already-present destination returns a successful
 preview with `target.availability: "conflict"` and `canImport: false`. A
-malformed body returns **400**, unsupported media **415**, and invalid or
+malformed body returns **400**, also one nested more than 64 levels deep (`BUNDLE_TOO_DEEP`) or
+with more than two million values (`BUNDLE_TOO_MANY_VALUES`), unsupported media **415**, and invalid or
 unsafe bundle content **422**. Sensitive-content warnings never contain a
 secret value or content snippet. A structurally valid bundle with findings
 remains importable: the preview exposes the safe default `redact` mode and the
@@ -462,6 +463,10 @@ into a clean grid, then run through the same trusted validator as a full write.
 (validation) — **404** project not found — **409** `{ error, code, errors[] }` with
 `OVERVIEW_INVALID` if the project has an `overview.json` that cannot be read or is
 not valid. It stays as it is: correct it, or replace it with `PUT`.
+
+Both answer **403** `LINK_LEAVES_PROJECT` if `overview.json` is a link that leads out of the
+project, as do `POST …/sessions` for `SESSIONS.md` and canvas writes for a `canvas.json` that is not
+migrated yet. Reads show the default overview or an empty canvas then.
 
 ### GET /api/github/repo-status
 Query: `repo=owner/name` (required). Feeds the `repo-status` overview
