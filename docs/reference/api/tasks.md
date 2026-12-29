@@ -120,6 +120,19 @@ Update a task. Property whitelist enforced server-side.
 **Response 200:** `{"ok": true, "task": {<updated>}}`
 **400** a value cannot be used, for example a `completed` that is neither a date (`YYYY-MM-DD`, a time may follow) nor `null`. Nothing is changed.
 
+**Expected text (optional).** Send the `title` or `description` you read as `expected`, and the task is written only while it still has that text. So a write that is late does not replace a newer text.
+
+```json
+{"description": "New text.", "expected": {"description": "The text I read."}}
+```
+
+- `expected` is an object with `title`, `description`, or both, each a string. A task without a description has `""`. The texts are compared exactly.
+- **409** `{"error": "...", "code": "TASK_TEXT_CHANGED", "fields": ["description"]}`: a field in `fields` has another text by now. Nothing in the request is written, also no other field. Read the task again.
+- **400** `EXPECTED_INVALID`: `expected` has another shape or names another field.
+- Without `expected` the text is written whatever it was before.
+
+It compares texts, not versions: if a text was changed and then changed back, it counts as unchanged.
+
 `workState` is additional state and does not replace the lifecycle.  Every task
 read returns all five `workStateDetails` keys (missing values are `null`) and
 returns the canonical `workState`; the retired top-level `blocked` Boolean is

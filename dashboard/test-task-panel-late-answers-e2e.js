@@ -4,6 +4,7 @@
  * T-562: two changes of one task, and the answer to the first comes last. It has the whole
  * task as it was before the second one, and must not take that away, in the panel or on the
  * board: whoever edits again would start from the older text and overwrite the newer one.
+ * T-566: a save that was given up can still arrive, and must not replace what was saved since.
  *
  * The page part needs `npm run build:plugin` in the repository root.
  *
@@ -51,6 +52,8 @@ async function walk(browser, view, { base, prefix, api, errors }) {
   const start = async (more = {}) => {
     silent = false;
     looks.length = 0;
+    // Nothing that a step before left behind.
+    await page.evaluate(() => { try { sessionStorage.clear(); } catch { /* not there yet */ } });
     const { body } = await api('POST', `/projects/${project}/tasks`, { title: 'Shed', description: 'Old text.', status: 'open', priority: 'medium', tags: ['wood'], ...more });
     await d.open({ project, task: body.task.id });
     await d.panel('Shed');
@@ -469,6 +472,194 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     assert.deepEqual(asks.slice(-4), [true, false, true, true]);
     assert.equal(await page.evaluate(() => window.before === window.appState.tasks), true, 'the board is the same');
     await same(id);
+  });
+  // What was asked, done by the server only now, after the page stopped waiting for it.
+  const arrives = (request) => {
+    const asked = prefix ? JSON.parse(request.postData()).params : { path: d.pathOf(request), method: request.method(), body: request.postData() };
+    return api(asked.method, asked.path.replace('/api', ''), JSON.parse(asked.body));
+  };
+  const NAMES = { title: 'Title update failed', description: 'Description save failed' };
+  // The text is in the field again after a save that failed; this changes and saves it.
+  const again = async (field, text, { replace = true } = {}) => {
+    await page.focus(edits[field].selector);
+    await page.$eval(edits[field].selector, (node, all) => (all ? node.select() : node.setSelectionRange(0, 0)), replace);
+    await page.keyboard.type(text);
+    await edits[field].save();
+  };
+  // A save that the page gives up, as after ten seconds without an answer.
+  const givenUp = async (field) => {
+    const id = await start();
+    const held = d.holdChange(project, id);
+    await change[field]('First.');
+    const first = await held;
+    await page.evaluate(() => window.expire());
+    await d.toast(NAMES[field]);
+    await inField(field, 'First.');
+    return { id, first };
+  };
+  await step(`${view}: a save that was given up and arrives late replaces nothing that was saved since`, async () => {
+    for (const field of ['title', 'description']) {
+      const { id, first } = await givenUp(field);
+      await again(field, 'Second.');
+      await saved(id, field, 'Second.');
+      await noDraft();
+      const late = await arrives(first);
+      assert.deepEqual([late.status, (await read(id))[field]], [409, 'Second.'], field);
+      await look();
+      await same(id);
+    }
+  });
+  await step(`${view}: it arrives between the read and the write of the next save: that one is saved all the same`, async () => {
+    for (const field of ['title', 'description']) {
+      const { id, first } = await givenUp(field);
+      await d.toastsGone();
+      const held = d.holdChange(project, id);
+      await again(field, 'Second.');
+      const second = await held;
+      assert.equal((await arrives(first)).status, 200);
+      second.continue();
+      await saved(id, field, 'Second.');
+      await noDraft();
+      assert.equal(await said('hanged') || await said('failed'), false);
+      await same(id);
+    }
+  });
+  // Written, the answer is lost, and the look at what became of it fails too.
+  const unknown = async (field) => {
+    const id = await start();
+    const held = d.holdChange(project, id);
+    await change[field]('First.');
+    const first = await held;
+    assert.equal((await arrives(first)).status, 200);
+    const looked = new Promise((resolve) => {
+      d.answer = (request, url) => {
+        if (url !== `/api/projects/${project}/tasks/${id}`) return false;
+        d.answer = null;
+        d.reply(request, 500, { error: 'No look' });
+        resolve();
+        return true;
+      };
+    });
+    d.reply(first, 500, { error: 'Something broke' });
+    await looked;
+    await d.toast('Something broke');
+    await inField(field, 'First.');
+    await d.toastsGone();
+    return id;
+  };
+  await step(`${view}: nobody knows whether a save was written: the next one does not take that text for somebody else's`, async () => {
+    for (const field of ['title', 'description']) {
+      const id = await unknown(field);
+      await again(field, 'More. ', { replace: false });
+      await saved(id, field, 'More. First.');
+      await noDraft();
+      assert.equal(await said('hanged') || await said('failed'), false);
+      await same(id);
+    }
+  });
+  await step(`${view}: nor after opening another task and coming back to it`, async () => {
+    for (const field of ['title', 'description']) {
+      const id = await unknown(field);
+      await page.focus(edits[field].selector);
+      await page.$eval(edits[field].selector, node => node.setSelectionRange(0, 0));
+      await page.keyboard.type('More. ');
+      const other = (await api('POST', `/projects/${project}/tasks`, { title: 'Another', status: 'open' })).body.task.id;
+      // The blur would save the title; here the panel goes without it.
+      await page.evaluate(() => { document.activeElement.blur = () => {}; });
+      await page.evaluate(wanted => window.openTaskDetail(wanted), other);
+      await d.panel('Another');
+      await page.evaluate(wanted => window.openTaskDetail(wanted), id);
+      await inField(field, 'More. First.');
+      assert.equal(await page.$(`${PANEL} [role="alert"]`), null, field);
+      await page.focus(edits[field].selector);
+      await edits[field].save();
+      await saved(id, field, 'More. First.');
+      await noDraft();
+      assert.equal(await said('hanged'), false);
+    }
+  });
+  await step(`${view}: but what somebody else wrote after it is still theirs`, async () => {
+    for (const field of ['title', 'description']) {
+      const id = await unknown(field);
+      await put(id, { [field]: 'Theirs.' });
+      await again(field, 'Second.');
+      await d.toast('it was changed meanwhile');
+      await d.has(`${PANEL} [role="alert"]`, 'Theirs.');
+      assert.equal((await read(id))[field], 'Theirs.');
+    }
+  });
+  await step(`${view}: nor is a text theirs no longer once a save succeeded, or own although it was refused`, async () => {
+    for (const field of ['title', 'description']) for (const refused of [false, true]) {
+      let id;
+      if (refused) {
+        id = await start();
+        const held = d.holdChange(project, id);
+        await change[field]('First.');
+        d.reply(await held, 400, { error: 'Something broke' });
+        await d.toast('Something broke');
+        await inField(field, 'First.');
+      } else {
+        id = await unknown(field);
+        await again(field, 'First.'); // found there: saved
+        await noDraft();
+        assert.equal((await read(id))[field], 'First.');
+        await put(id, { [field]: 'Another.' });
+        await look();
+        await opened(field);
+      }
+      // Somebody else writes just what was typed here before.
+      await put(id, { [field]: 'First.' });
+      await again(field, 'Second.');
+      await d.toast('it was changed meanwhile');
+      assert.equal((await read(id))[field], 'First.', `${field}, ${refused ? 'refused' : 'saved'}`);
+    }
+  });
+  await step(`${view}: changed by somebody else between the read and the write: nothing is replaced, and that is shown`, async () => {
+    for (const field of ['title', 'description']) {
+      const id = await start();
+      const held = d.holdChange(project, id);
+      await change[field]('Mine.');
+      const request = await held;
+      await put(id, { [field]: 'Theirs.' });
+      request.continue();
+      await d.toast(`${NAMES[field]}: it was changed meanwhile`);
+      await inField(field, 'Mine.');
+      await d.has(`${PANEL} [role="alert"]`, 'Theirs.');
+      assert.deepEqual([(await read(id))[field], (await board(id))[field]], ['Theirs.', 'Theirs.']);
+    }
+  });
+  await step(`${view}: one save, written, but the answer was lost: it is read again and counts as saved`, async () => {
+    for (const field of ['title', 'description']) {
+      const id = await start();
+      const held = d.holdChange(project, id);
+      await change[field]('First.');
+      const first = await held;
+      await done(first);
+      d.reply(first, 500, { error: 'Something broke' });
+      if (field === 'title') await d.toast('Task title updated');
+      await noDraft();
+      await d.frames();
+      assert.equal(await said('Something broke'), false, field);
+      assert.equal(await page.$(edits[field].selector), null);
+      await same(id);
+    }
+  });
+  await step(`${view}: a save that is refused while a newer text is on its way says nothing and leaves that shown`, async () => {
+    for (const field of ['title', 'description']) {
+      const { id, first } = await twice(field);
+      const held = d.holdChange(project, id);
+      d.reply(first, 500, { error: 'Something broke' });
+      const second = await held; // sent once the first one has ended
+      await d.frames();
+      assert.equal(await said('Something broke'), false, field);
+      assert.equal(await page.$(edits[field].selector), null);
+      assert.equal((await onScreen())[field], 'Second.');
+      assert.equal((await board(id))[field], 'Second.');
+      second.continue();
+      await saved(id, field, 'Second.');
+      await noDraft();
+      await same(id);
+    }
   });
   await page.close();
 }

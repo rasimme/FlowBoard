@@ -411,6 +411,79 @@ async function walk(browser, view, { base, prefix, api, errors }) {
       await page.setViewport(WIDE);
     }
   });
+  await step(`${view}: a title that is in the field again has “Cancel” also without a conflict, and on a phone that gives it up`, async () => {
+    await page.setViewport({ ...PHONE, hasTouch: true, isMobile: true });
+    try {
+      for (const how of ['refused', 'loaded anew']) {
+        await reset();
+        await task(child, 'Roof');
+        await typeTitle('Slate roof');
+        if (how === 'refused') {
+          const held = d.holdChange(project, child);
+          await page.keyboard.press('Enter');
+          d.reply(await held, 500, { error: 'Something broke' });
+          await d.toast('Title update failed');
+        } else {
+          await page.evaluate(() => { document.activeElement.blur = () => {}; });
+          await page.reload({ waitUntil: 'domcontentloaded' });
+        }
+        await isValue(TITLE, 'Slate roof');
+        await d.has(`${PANEL} button`, 'Cancel');
+        assert.equal(await page.$(`${PANEL} [role="alert"]`), null, how);
+        await settledPanel();
+        const button = await page.evaluateHandle(selector => [...document.querySelectorAll(`${selector} button`)].find(node => node.textContent === 'Cancel'), PANEL);
+        const box = await button.boundingBox();
+        assert.ok(box.height >= 44 && box.width >= 44 && box.x >= 0 && box.x + box.width <= PHONE.width, JSON.stringify(box));
+        await button.tap();
+        await noField();
+        await d.has(`${PANEL} h2`, 'Roof');
+        assert.equal((await read(child)).title, 'Roof', how);
+        assert.equal(await kept(), null);
+      }
+    } finally {
+      await page.setViewport(WIDE);
+    }
+  });
+  await step(`${view}: the keyboard reaches that “Cancel” without saving the title on the way`, async () => {
+    await reset();
+    await task(child, 'Roof');
+    await typeTitle('Slate roof');
+    await page.evaluate(() => { document.activeElement.blur = () => {}; });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await isValue(TITLE, 'Slate roof');
+    await d.has(`${PANEL} button`, 'Cancel');
+    await page.focus(TITLE);
+    await page.keyboard.press('Tab');
+    await page.waitForFunction(() => document.activeElement.textContent === 'Cancel', WAIT);
+    await d.frames();
+    assert.equal((await read(child)).title, 'Roof');
+    await page.keyboard.press('Enter');
+    await noField();
+    assert.equal((await read(child)).title, 'Roof');
+    assert.equal(await kept(), null);
+  });
+  await step(`${view}: “Cancel” while a save is under way keeps the text until the server has it`, async () => {
+    for (const [field, save, reopen, cancel, selector, mine] of [
+      ['description', async () => { await type(); await d.click(`${PANEL} button`, 'Save'); }, () => d.click(`${PANEL} [title="Click to edit"]`), () => d.click(`${PANEL} button`, 'Cancel'), FIELD, MINE],
+      ['title', async () => { await typeTitle('Slate roof'); await page.keyboard.press('Enter'); }, () => d.click(`${PANEL} h2`), () => page.keyboard.press('Escape'), TITLE, 'Slate roof'],
+    ]) {
+      await reset();
+      await task(child, 'Roof');
+      const held = d.holdChange(project, child);
+      await save();
+      await held; // and it stays without an answer
+      await reopen();
+      await page.waitForFunction(target => document.activeElement?.matches(target), WAIT, selector);
+      await cancel();
+      await noField();
+      assert.notEqual(await kept(), null, field);
+      asked = 0;
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      assert.equal(asked, 1, `the browser asks, ${field}`);
+      await isValue(selector, mine);
+      assert.equal((await read(child))[field], field === 'title' ? 'Roof' : 'What to do.');
+    }
+  });
   await step(`${view}: an unchanged text, or one changed back, is not kept and asks nothing`, async () => {
     await reset();
     await task(child, 'Roof');
