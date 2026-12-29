@@ -125,7 +125,7 @@ Lists tombstoned (hard-deleted) projects so the UI can offer restore.
 
 ## `POST /api/projects/:name/restore`
 
-Reverses a hard-delete: moves its folder back from `.trash/`, gives its tasks back the status, claim and dates they had, and untombstones the project. A task that was archived or deleted before the project stays that way; a lease went on running. The project itself is active again and has its name as display name. A deleted project stays restorable until the `.trash/` directory is cleared manually on disk.
+Reverses a hard-delete: moves its folder back from `.trash/`, gives its tasks back the status, claim and dates they had, and untombstones the project. A task that was archived or deleted before the project stays that way; a lease went on running. The project itself is active again, with its display name, group, order and settings (T-558); one that FlowBoard 5.4.3 or earlier deleted has its name as display name and no group. A deleted project stays restorable until the `.trash/` directory is cleared manually on disk.
 
 **Response 200:** `{"ok": true, "restoredFrom": "<trash path>", "restoredTaskCount": 12, "warnings"?: [...]}`
 **404** the project is not deleted. **503** `TASKS_NOT_RESTORED`: the tasks could not be written, for example because the database is locked. The project is still deleted; send the request again.

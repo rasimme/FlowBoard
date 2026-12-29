@@ -4,7 +4,8 @@
  * T-555: a project that was deleted and restored has its tasks as before, whatever their
  * status, and what was archived or deleted before stays that way. Over HTTP, with a server of
  * its own and a second project that is not touched; also after a restart, after a write that
- * failed in between, and for a project that an earlier version deleted.
+ * failed in between, and for a project that an earlier version deleted. Its name, group and
+ * place in the list are there again, too (T-558).
  *
  * Run: node test-project-restore.js
  */
@@ -162,6 +163,67 @@ async function currentVersion() {
   }, from);
 }
 
+/** T-558: what the project list and the settings say about the project itself. */
+async function theProjectItself() {
+  const kept = path.join(root, 'project');
+  let before;
+  const said = async ({ ok, api }) => {
+    const { projects } = await ok('GET', '/projects');
+    const { activity: _now, ...project } = projects.find(({ name }) => name === 'alpha');
+    return { project, github: (await api('GET', `${P}/github`)).body.github ?? null, discipline: (await ok('GET', `${P}/task-discipline`)).discipline };
+  };
+  const wanted = { displayName: 'Alpha & Söhne', group: 'Shop', order: 3, archived: false, status: 'active' };
+  const fits = ({ project }) => assert.deepEqual(Object.fromEntries(Object.keys(wanted).map(key => [key, project[key]])), wanted);
+  await withIsolatedDashboard(async (server) => {
+    const { ok, remove, restore } = client(server);
+    await ok('POST', '/projects', { name: 'alpha' });
+    await ok('PUT', P, { displayName: wanted.displayName, group: wanted.group, order: wanted.order });
+    await ok('PUT', `${P}/github`, { repo: 'owner/name' });
+    await ok('PUT', `${P}/task-discipline`, { discipline: 'development' });
+    before = await said({ ok, api: server.api });
+    fits(before);
+    await check('name, group, order and settings of the project are as before, and it is active', async () => {
+      for (let again = 0; again < 2; again += 1) {
+        await remove();
+        await restore();
+        assert.deepEqual(await said({ ok, api: server.api }), before);
+      }
+    });
+    await remove();
+    await check('until then it is no project: not in the list, not found, and nothing of it can be changed', async () => {
+      assert.deepEqual((await ok('GET', '/projects')).projects, []);
+      for (const [method, url, body] of [['GET', `${P}/github`], ['PUT', `${P}/github`, { repo: 'other/one' }], ['PUT', P, { displayName: 'Other' }], ['GET', `${P}/task-discipline`]]) {
+        assert.equal((await server.api(method, url, body)).status, 404, `${method} ${url}`);
+      }
+      assert.equal((await server.api('DELETE', `${P}?confirm=alpha&hardDelete=true`)).status, 409);
+      assert.equal((await server.api('PUT', '/status', { agentId: 'worker', project: wanted.displayName })).status, 400, 'nor known by its display name');
+    });
+    fs.cpSync(server.tempRoot, kept, { recursive: true });
+  });
+  await withIsolatedDashboard(async (server) => {
+    const { ok, restore } = client(server);
+    await check('the same after a restart in between', async () => {
+      await restore();
+      assert.deepEqual(await said({ ok, api: server.api }), before);
+    });
+  }, { prepare: ({ tempRoot }) => { fs.cpSync(kept, tempRoot, { recursive: true }); } });
+  await withIsolatedDashboard(async (server) => {
+    const { ok, restore } = client(server);
+    await check('one that an earlier version deleted has its name as display name', async () => {
+      await restore();
+      const { project } = await said({ ok, api: server.api });
+      assert.deepEqual([project.displayName, project.group, project.order, project.status], ['alpha', null, null, 'active']);
+    });
+  }, {
+    prepare: ({ tempRoot, cacheDbPath }) => {
+      fs.cpSync(kept, tempRoot, { recursive: true });
+      const db = new Database(cacheDbPath);
+      db.exec("DELETE FROM flowboard_projects WHERE name = 'alpha'"); // all there was to its deletion
+      db.close();
+    },
+  });
+}
+
 async function stoppedInBetween() {
   await withIsolatedDashboard(async (server) => {
     const { ok, remove, restore, state } = client(server);
@@ -307,6 +369,7 @@ async function earlierVersion() {
 
 async function main() {
   await currentVersion();
+  await theProjectItself();
   await stoppedInBetween();
   await noteFromBefore();
   await earlierVersion();
