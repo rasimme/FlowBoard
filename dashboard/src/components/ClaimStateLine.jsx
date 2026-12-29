@@ -39,6 +39,7 @@ import { isActivelyClaimed } from '../utils/formatting.js';
  *   | Claimed by other, healthy  | avatar+@name                   | —      |
  *   | Claimed by other, stale    | avatar+@name + amber icon (title "Stale") | — |
  *   | Claimed by other, expired  | avatar+@name + amber icon (title "Lease expired") | Steal |
+ *   | Same, but moved back to open or backlog | as above      | Release (Steal once expired) |
  *
  * T-452-6: expired no longer renders in danger/red. Red is reserved for
  * "something is being lost" — on the board it already means Done and the
@@ -101,6 +102,8 @@ export default function ClaimStateLine({ task, currentAgent, onClaim, onRelease,
     } else if (health === 'stale') {
       staleText = 'Stale';
     }
+    // Moved back by hand it stays with its agent until the lease is over; this frees it now (T-547).
+    if (!action && (task.status === 'open' || task.status === 'backlog')) action = { label: 'Release', onClick: onRelease, variant: 'secondary' };
   }
 
   return (

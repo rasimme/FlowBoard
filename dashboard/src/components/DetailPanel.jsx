@@ -921,7 +921,9 @@ export default function DetailPanel() {
           });
         } else await put(t.id, { status: 'done' }, OF_STATUS);
       }
-      await put(t.id, { status: 'archived' }, OF_STATUS);
+      // `done` is only the way there: a task that was given up was not completed (T-560).
+      const finished = t.status === 'done' || t.status === 'review';
+      await put(t.id, { status: 'archived', ...(finished ? {} : { completed: null }) }, OF_STATUS);
       showToast(`${t.id} archived`, 'success');
       closeAfterAnswer();
     } catch (err) {

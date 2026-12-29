@@ -47,7 +47,7 @@ function titleError(value) {
 
 function tagsError(value) {
   if (!Array.isArray(value) || value.some(tag => typeof tag !== 'string')) return 'tags must be an array of strings';
-  const tags = new Set(value.map(tag => tag.trim()));
+  const tags = new Set(value.map(tag => tag.trim()).filter(Boolean));
   if (tags.size > TAGS_MAX) return `too many tags (max ${TAGS_MAX})`;
   return [...tags].some(tag => tag.length > TAG_MAX) ? `a tag is too long (max ${TAG_MAX} characters)` : null;
 }

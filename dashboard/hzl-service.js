@@ -2304,7 +2304,18 @@ function emptyTrash(project) {
 
   const taskIds = victims.map(v => v.ulid);
   const leaving = new Set(taskIds);
-  for (const { id, ulid } of victims) _keepInheritedReferences(project, ulid, id, leaving);
+  for (const { id, ulid } of victims) {
+    _keepInheritedReferences(project, ulid, id, leaving);
+    // Subtasks that stay become tasks of their own: no board shows one whose parent is gone,
+    // and nothing brings an archived one back (T-560).
+    for (const childUlid of _childrenOf(project, ulid, id).keys()) {
+      if (leaving.has(childUlid)) continue;
+      _taskService.setParent(childUlid, null);
+      const metadata = _taskService.getTaskById(childUlid)?.metadata || {};
+      _updateMetadata(childUlid, { ...metadata, flowboard: { ...(metadata.flowboard || {}), parentId: null } });
+      _resyncCachedTask(childUlid);
+    }
+  }
   const cacheDb = _taskService.db;
   const eventsDb = _taskService.eventsDb;
 
@@ -2961,10 +2972,10 @@ function moveTaskToProject(project, flowboardId, toProject) {
 }
 
 // T-547: a parent that nobody holds can be in progress only because of its last
-// subtask. One that was sent back from review stays with its worker: there the
-// subtask was finished.
+// subtask, if that was begun. One that was sent back from review stays with its worker:
+// there the subtask was finished.
 function _leftIdleBy(subtask, parent) {
-  return !_hasSubtasks(parent) && parent.status === 'in-progress' && !parent.claimedAt
+  return !_hasSubtasks(parent) && parent.status === 'in-progress' && !parent.claimedAt && !['open', 'backlog'].includes(subtask.status)
     && !(parent.agent && designFeedback.FINISHED.has(subtask.status));
 }
 

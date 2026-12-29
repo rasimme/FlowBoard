@@ -3646,6 +3646,7 @@ app.put('/api/projects/:name/tasks/:id', taskDesign(req => hzlService.getTask(re
   // A subtask is archived or deleted with its parent, and comes back with it. On its own
   // it would be at work where no board shows it (T-560).
   if (task.parentId && task.status === 'archived' && updates.status && updates.status !== 'archived' && (!parent || parent.status === 'archived')) {
+    if (!parent) return res.status(409).json({ error: `The parent task ${task.parentId} is gone. Make this one a task of its own first: POST /api/projects/${req.params.name}/tasks/${task.id}/parent with { "parentId": null }.` });
     return res.status(409).json({ error: `Cannot restore a subtask while its parent task ${task.parentId} is archived or deleted. Restore the parent task instead.` });
   }
   Object.assign(hzlUpdates, req.taskDesign.fields(updates, task.design, parent?.design));

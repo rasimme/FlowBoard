@@ -57,7 +57,7 @@ async function run({ api }) {
     await refuses('PUT', `${tasks}/${parent}`, { status: 'archived', title: 'x'.repeat(129) }, /title too long/i);
   });
   await check('what is at the limits is saved', async () => {
-    const { task } = await accepts('PUT', `${tasks}/${id}`, { title: 'x'.repeat(128), tags: [...tags(99), 'y'.repeat(64)], staleAfterMinutes: 1 });
+    const { task } = await accepts('PUT', `${tasks}/${id}`, { title: 'x'.repeat(128), tags: [...tags(99), 'y'.repeat(64), ' '], staleAfterMinutes: 1 });
     assert.deepEqual([task.title.length, task.tags.length, task.staleAfterMinutes], [128, 100, 1]);
     assert.equal((await accepts('PUT', `${tasks}/${id}`, { staleAfterMinutes: null, tags: [] })).task.staleAfterMinutes, null);
   });

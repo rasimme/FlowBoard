@@ -118,7 +118,7 @@ Update a task. Property whitelist enforced server-side.
 
 **Body:** any whitelisted subset (`title`, `priority`, `status`, `workState`, `workStateDetails`, `design`, ...). `routedAgent` is set with `/route`.
 **Response 200:** `{"ok": true, "task": {<updated>}}`
-**400** a value cannot be used, for example a `completed` that is neither a date (`YYYY-MM-DD`, a time may follow) nor `null`, an empty `title` or one over 128 characters, more than 100 `tags` or one over 64 characters, a `staleAfterMinutes` that is neither a positive whole number nor `null`, or an unknown `status`. Nothing is changed. Creating a task refuses the same.
+**400** a value cannot be used, for example a `completed` that is neither a date (`YYYY-MM-DD`, a time may follow) nor `null`, an empty `title` or one over 128 characters, more than 100 `tags` or one over 64 characters, a `staleAfterMinutes` that is neither a positive whole number nor `null`, or an unknown `status`. Nothing is changed. Creating a task refuses the same, but ignores `completed`.
 
 **Expected text (optional).** Send the `title` or `description` you read as `expected`, and the task is written only while it still has that text. So a write that is late does not replace a newer text.
 

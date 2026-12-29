@@ -117,6 +117,23 @@ async function run() {
       ...inTests,
       prepare: ({ tempRoot }) => { for (const name of databases(dir)) fs.copyFileSync(path.join(dir, name), path.join(tempRoot, name)); },
     });
+
+    await withIsolatedDashboard(async ({ api }) => {
+      const { ok, add, put, read } = board(api);
+      await api('POST', '/projects', { name: 'demo' });
+      const [parent, old] = [await add('Parent'), await add('Old parent')];
+      const [open, archived] = [await add('Open', { parentId: parent }), await add('Archived', { parentId: old })];
+      await put(archived, { status: 'done' });
+      await ok('POST', `${tasks}/${old}/approve`, { actor: 'human' }); // it waits for that once its subtask is done
+      await put(old, { status: 'archived' });
+      for (const id of [parent, old]) await put(id, { trashedAt: new Date().toISOString() });
+      assert.deepEqual((await ok('DELETE', `${tasks}/trash`, { confirmation: 'empty-trash' })).removed.sort(), [parent, old].sort());
+      await check('emptying the trash makes subtasks that stay tasks of their own', async () => {
+        assert.deepEqual([(await read(open)).parentId, (await read(archived)).parentId], [null, null]);
+        assert.ok((await ok('GET', tasks)).tasks.some(task => task.id === open && !task.parentId));
+        assert.equal((await put(archived, { status: 'done' })).status, 'done');
+      });
+    }, inTests);
   } finally {
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
   }

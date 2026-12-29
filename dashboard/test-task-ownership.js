@@ -68,6 +68,15 @@ async function run() {
     assert.equal(board.read(parent).status, 'open');
     assert.equal(board.start('two').claimed?.id, parent);
   });
+  await check('one that was begun by hand stays in progress if the subtask was not begun', (board) => {
+    const parent = board.add('Parent');
+    board.put(parent, { status: 'in-progress' });
+    const child = board.add('Child', { parentId: parent });
+    board.put(parent, { status: 'in-progress' });
+    assert.equal(board.read(parent).status, 'in-progress');
+    board.under(child, null);
+    assert.equal(board.read(parent).status, 'in-progress');
+  });
   await check('one that was released goes to anybody, not back to its former holder', (board) => {
     const parent = board.add('Parent');
     board.claim(parent, 'former');
