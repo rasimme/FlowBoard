@@ -348,9 +348,9 @@ const migrations = [
       //
       // Why: the events file is the canonical, watermark-protected one
       // (ADR-0018), and canvas data is NOT derivable from events. The cache DB
-      // is for what FlowBoard reads and for operational state. Deleting it does
-      // not rebuild it: the board comes up empty (docs/project-mode/hzl.md,
-      // "Storage layout"). Canonical data belongs in flowboard.db, never only
+      // is for what FlowBoard reads and for operational state. It is not rebuilt:
+      // without it FlowBoard is locked (docs/project-mode/hzl.md, "Storage
+      // layout"). Canonical data belongs in flowboard.db, never only
       // in the cache. The append-only triggers
       // only guard the `events` table; plain tables alongside it (like
       // hzl_global_meta) are fine. Single-writer (ADR-0008) holds: all canvas

@@ -8,6 +8,8 @@ Liveness probe. Returns `{"ok": true}` and nothing else — no version, no uptim
 
 **Response 200:** `{"ok": true}`
 
+**Response 503:** `{"ok": false, "error": "…", "code": "CACHE_DATABASE_LOST"}` while FlowBoard is locked because `flowboard-cache.db` is lost ([Troubleshooting](../../guide/how-to/troubleshooting.md#flowboard-is-locked)). Every other endpoint except `/api/info` answers the same then.
+
 ## `GET /api/health/integrity`
 
 Boot-time integrity watermark plus the current state of the `events` table. Built for external monitoring tools that want to detect filesystem-level rollbacks of `flowboard.db` (see [ADR-0018](../../adr/0018-hzl-filesystem-rollback-detection.md) for the architecture rationale). No auth.

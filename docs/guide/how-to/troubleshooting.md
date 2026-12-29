@@ -17,6 +17,28 @@ If it's missing, re-run the install step in the [install guide](../install.md#2-
 
 An agent should wait for `contextReady === true` before fetching context, polling briefly (a few attempts, ~500 ms apart) and then reporting a blocker rather than guessing. A persistent failure usually means the server can't read the project's files or the HZL store — check the dashboard health and the server logs.
 
+## “FlowBoard is locked”
+
+`flowboard-cache.db` is missing or was made anew, although `flowboard.db` has the
+history of your board. Earlier versions showed an empty board then. FlowBoard now
+refuses every request with `503 CACHE_DATABASE_LOST`, also `/api/health`, and
+changes nothing. The log names both files.
+
+The file is not rebuilt, because the events do not have everything: projects and
+their settings, agent and session bindings, a stored GitHub token, queued hook
+deliveries, and a part of the state of the tasks are only in it. To get the board
+back:
+
+1. Stop FlowBoard and keep a copy of the files that are there now.
+2. Restore `flowboard.db` and `flowboard-cache.db` together, from the same backup,
+   each with its `-wal` and `-shm` file if there is one. Changes made after that
+   backup are not in it.
+3. Start FlowBoard again.
+
+Without a backup, keep `flowboard.db`: it has the whole history of the tasks. To
+begin an empty board, move both files away. If you moved the database yourself,
+check that `HZL_DB_PATH` and `OPENCLAW_WORKSPACE` point to the place of both files.
+
 ## The dashboard still shows the old version after updating
 
 The running service serves the last build. Apply the update (rebuild + restart) — see [Update FlowBoard](update-flowboard.md).

@@ -780,16 +780,16 @@ async function interrupted() {
     } finally { other.close(); }
   });
 
-  // A database that was deleted, against one that has only just been made.
+  // A flowboard-cache.db from before there were plans, against one that has only just been made.
+  // One that was deleted keeps FlowBoard from starting its work: test-lost-cache.js.
   const whole = path.join(root, 'whole');
   await withPlans(async (app) => { assert.equal((await app.confirm(await app.plan())).status, 200); }, { keep: whole });
-  for (const end of ['', '-wal', '-shm']) fs.rmSync(path.join(whole, `flowboard-cache.db${end}`), { force: true });
+  const former = new Database(path.join(whole, 'flowboard-cache.db'));
+  assert.equal(former.prepare("DELETE FROM hzl_local_meta WHERE key LIKE '%plan%'").run().changes, 1);
+  former.close();
   await withPlans(async (app) => {
-    await check('flowboard-cache.db was deleted: the board is empty as documented, and the log says so', async () => {
-      const db = new Database(app.cacheDbPath);
-      assert.equal(db.prepare('SELECT count(*) AS n FROM tasks_current').all()[0].n, 0);
-      db.close();
-      assert.match(app.readLogs(), /not completed: flowboard-cache\.db is new/);
+    await check('flowboard-cache.db is from before there were plans: nothing is completed, and the log says so', () => {
+      assert.match(app.readLogs(), /not completed: flowboard-cache\.db is/);
       assert.doesNotMatch(app.readLogs(), /was completed from its events/);
     });
   }, { restartFrom: whole });

@@ -37,7 +37,8 @@ async function waitForServer(base, child, readLogs, timeoutMs = 120000) {
       const response = await fetch(`${base}/api/health`, {
         signal: AbortSignal.timeout(10000),
       });
-      if (response.ok) return;
+      // Or locked because its cache database is lost, which is an answer as well (T-548).
+      if (response.ok || response.status === 503) return;
     } catch {}
     await new Promise((resolve) => setTimeout(resolve, 100));
   }

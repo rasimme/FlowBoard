@@ -270,13 +270,14 @@ async function behaviour() {
     }, { prefix: 'flowboard-rule-texts-', keepTemp: true });
 
     await withIsolatedDashboard(async ({ api, dbPath }) => {
-      const projects = (await api('GET', '/projects')).body.projects;
       const answer = await api('GET', tasks);
+      const refused = await api('POST', tasks, { title: 'Beside the history' });
       const db = new DatabaseSync(dbPath, { readOnly: true });
       const events = db.prepare('SELECT COUNT(*) AS n FROM events').get().n;
       db.close();
-      ok(projects.length === 0 && answer.status === 404 && events > 0,
-        'without the cache database the board is empty although the events are there');
+      ok([answer, refused].every(({ status, body }) => status === 503 && body.code === 'CACHE_DATABASE_LOST') && events > 0
+        && says('hzl', /missing/i, /locked/i, /CACHE_DATABASE_LOST/),
+      'without the cache database FlowBoard refuses every request, and the rules say so');
     }, { prepare: paths => copy(dir, paths.tempRoot, n => /^flowboard\.db/.test(n)) });
 
     await withIsolatedDashboard(async ({ api }) => {

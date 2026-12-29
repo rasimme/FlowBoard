@@ -72,8 +72,8 @@ prevents. Tasks lie in two databases, the events and what is read from them.
     if it is only put in another order: it then shows the new version of its main
     task, and nobody is told. A new subtask whose main task was deleted in this time
     appears below the deleted one.
-  - If `flowboard-cache.db` is missing or was never used by a FlowBoard that knows
-    plans, nothing is completed: these tasks would be a small part of what it lacks.
+  - If `flowboard-cache.db` is missing, FlowBoard is locked (T-548). If it was never
+    used by a FlowBoard that knows plans, nothing is completed: these tasks would be a small part of what it lacks.
     The log says so. An old one that such a FlowBoard has started with before the
     first plan cannot be told from one that only missed the plans: these are
     completed, and the rest of what it lacks stays missing without a word. So the

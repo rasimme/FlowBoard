@@ -88,7 +88,7 @@ function createPlanStore({ database: { withDb, rows }, databases, applyEvents, r
     const lastPlanned = () => Number(withDb(true, db => rows(db, 'SELECT MAX(last_event) AS id FROM design_plans')[0]?.id) || 0);
     if (markOf(tasks) === undefined) {
       const last = lastPlanned();
-      if (last) console.warn('[design] the tasks of confirmed plans are not completed: flowboard-cache.db is new or from before them, see docs/project-mode/hzl.md');
+      if (last) console.warn('[design] the tasks of confirmed plans are not completed: flowboard-cache.db is from before them, see docs/project-mode/hzl.md');
       inOneStep([tasks], WRITE_WAIT_MS, () => setMark(tasks, last));
       return;
     }

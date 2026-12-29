@@ -5,8 +5,8 @@ Accepted
 
 > **Correction (2026-12-24, T-542-3):** the text below calls the cache DB
 > disposable because deleting it would force a rebuild from the event store.
-> That does not happen: without `flowboard-cache.db` the board comes up empty,
-> although the events are intact. The decision stands, canvas data belongs in
+> That does not happen: without `flowboard-cache.db` FlowBoard is locked until
+> the file is restored (T-548), although the events are intact. The decision stands, canvas data belongs in
 > `flowboard.db`.
 
 ## Date

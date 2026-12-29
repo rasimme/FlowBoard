@@ -27,6 +27,7 @@ const { keepStatementsUsable, lockBeforeWrites } = require('./sqlite-write.js');
 const designReferences = require('./design-references.js');
 const { inOneStep } = require('./design-assignment.js');
 const { formerProjectsDir, workspaceDir } = require('./workspace-dir.js');
+const { assertCacheNotLost } = require('./lost-cache.js');
 
 // =============================================================================
 // T-248: Stuck-Task Notification Contract
@@ -780,6 +781,11 @@ function _refuseUnreadableEvents(store) {
 const WAL_JOURNAL_SIZE_LIMIT_BYTES = 64 * 1024 * 1024;
 
 async function init(dbPath) {
+  const eventsDbPath = dbPath;
+  const cacheDbPath  = dbPath.replace(/\.db$/, '-cache.db');
+  // First of all: opening the datastore creates a file that is missing (T-548).
+  assertCacheNotLost(eventsDbPath, cacheDbPath);
+
   const { createDatastore } = await import('hzl-core/db/datastore.js');
   const { EventStore }       = await import('hzl-core/events/store.js');
   const { EventType }        = await import('hzl-core/events/types.js');
@@ -798,9 +804,6 @@ async function init(dbPath) {
   // Ensure DB directory exists
   const dbDir = path.dirname(dbPath);
   if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir, { recursive: true });
-
-  const eventsDbPath = dbPath;
-  const cacheDbPath  = dbPath.replace(/\.db$/, '-cache.db');
 
   const datastore = createDatastore({
     events: { path: eventsDbPath },

@@ -304,7 +304,7 @@ async function runCompaction(opts) {
 
     log(`APPLY — ${opts.db}`);
     if (!cacheDb) {
-      log(`  note: no cache DB at ${cachePath} — watermark pre-check and update are skipped; the server stores a fresh baseline on first boot`);
+      log(`  note: no cache DB at ${cachePath} — watermark pre-check and update are skipped; FlowBoard is locked without this file, see docs/project-mode/hzl.md`);
     }
     log('[1/4] backup');
     const backup = backupDatabase(opts.db, cachePath, opts.backupDir, opts);
@@ -437,7 +437,7 @@ async function runRepairWatermark(opts) {
     throw new Error(`manifest belongs to ${manifest.events_db}, not ${path.basename(opts.db)}`);
   }
   const cachePath = cachePathFor(opts);
-  if (!fs.existsSync(cachePath)) throw new Error(`cache DB not found: ${cachePath} — nothing to repair (the server stores a fresh baseline on first boot)`);
+  if (!fs.existsSync(cachePath)) throw new Error(`cache DB not found: ${cachePath} — nothing to repair (FlowBoard is locked without this file, see docs/project-mode/hzl.md)`);
 
   log(`REPAIR WATERMARK ${opts.apply ? '(apply)' : '(check only)'} — ${opts.db}`);
   const sha = await compaction.sha256File(archivePath);

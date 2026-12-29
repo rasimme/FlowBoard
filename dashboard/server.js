@@ -64,6 +64,8 @@ const hzlIntegrity = require('./hzl-integrity.js');
 // Boot-time integrity snapshot — set by startServer(), exposed via
 // GET /api/health/integrity. Null until the check has run at least once.
 let _bootIntegrity = null;
+// T-548: why FlowBoard is locked, if its cache database is lost — set by startServer().
+let _lostCache = null;
 // AGENT_ID was a service-default-identity that defaulted to OPENCLAW_AGENT_ID
 // or "main". It silently routed agent-less callers into a foreign agent's row
 // (T-177 trace 2026-04-29). Removed in favour of explicit agentId on every
@@ -816,6 +818,20 @@ app.use((req, res, next) => {
     `frame-ancestors ${FRAME_ANCESTORS}`
   ].join('; '));
   next();
+});
+
+// T-548: without its cache database FlowBoard would show an empty board and write beside the
+// history. It says so instead, to people and agents, and runs nothing. What needs no data stays.
+app.use((req, res, next) => {
+  if (!_lostCache || req.path === '/api/info') return next();
+  const { message, code, status } = _lostCache;
+  if (req.path.startsWith('/api/')) return res.status(status).json({ ok: false, error: message, code });
+  res.status(status).type('html').send(
+    '<!doctype html><meta name="viewport" content="width=device-width"><title>FlowBoard — database file missing</title>' +
+    '<body style="font-family:system-ui;background:#12141a;color:#e4e4e7;display:grid;place-items:center;min-height:100vh;margin:0">' +
+    `<div style="max-width:40rem;padding:1.5rem"><h1>FlowBoard is locked</h1><p>${message.replace('FlowBoard is locked: its', 'Its')}</p>` +
+    '<p style="color:#a1a1aa">The log of the dashboard names the files and every step.</p></div></body>'
+  );
 });
 
 // T-543-24 (ADR-0052): the page prototypes of design topics run in. It has no content,
@@ -6379,7 +6395,15 @@ app.use(jsonErrorHandler);
 
 async function startServer() {
   console.log('[hzl-service] Initializing...');
-  await hzlService.init(HZL_DB_PATH);
+  try {
+    await hzlService.init(HZL_DB_PATH);
+  } catch (error) {
+    if (error.code !== 'CACHE_DATABASE_LOST') throw error;
+    // Not an exit: a service manager would start it again and again, and nobody would see why.
+    _lostCache = error;
+    console.error(error.details);
+    return;
+  }
   console.log('[hzl-service] Ready.');
   try { designTopics.plans.finish(); } catch (e) { console.warn('[design] confirmed plans not checked:', e.message); }
 
@@ -6653,4 +6677,4 @@ startServer().catch(err => {
   process.exit(1);
 // Tasks are loaded and the port is ours, whichever comes first: with a port that is
 // taken, another server is at work on them (T-543-7).
-}).then(() => listening).then(() => designFeedback.askMissing());
+}).then(() => listening).then(() => { if (!_lostCache) designFeedback.askMissing(); });
