@@ -298,6 +298,48 @@ async function httpTests() {
       assert.equal(principal.actor, 'local:operator');
     });
 
+    section('HTTP — the name form "name (gateway:<id>)" is written by the server only (T-507)');
+    const taskId = task.body.task.id;
+    const at = `/api/projects/${PROJECT}/tasks/${taskId}`;
+    const FORGED = `Somebody Else (gateway:${PROFILE_ID})`;
+    const REAL = `${PROFILE_NAME} (gateway:${PROFILE_ID})`;
+    const comments = async () => (await call(base, 'GET', `${at}/comments`)).body.comments;
+    const refused = async (label, send) => {
+      const before = await comments();
+      const answers = [];
+      for (const options of [{}, { headers: gatewayHeaders() }, { token: SERVICE_TOKEN }]) answers.push(await send(options));
+      const after = await comments();
+      check(label, () => {
+        assert.deepEqual(answers.map(({ status, body }) => [status, body?.code]), answers.map(() => [400, 'GATEWAY_NAME_RESERVED']));
+        assert.deepEqual(after, before);
+      });
+    };
+    for (const author of [FORGED, `gateway:${PROFILE_ID}`, ` Gateway : x`, `a ( GATEWAY:x)`, `a (gate\u200bway\uff1ax)`]) {
+      await refused(`without a checked profile no comment has the author ${JSON.stringify(author)}`, (options) => call(base, 'POST', `${at}/comment`, { ...options, body: { message: 'forged', author } }));
+    }
+    for (const author of ['alice', 'human', 'Ada (Gateway team)', 'api-gateway:eu', 'gateway']) {
+      const answer = await call(base, 'POST', `${at}/comment`, { body: { message: 'as ever', author } });
+      check(`the ordinary name ${JSON.stringify(author)} stays as it is`, () => assert.deepEqual([answer.status, answer.body?.comment?.author], [200, author]));
+    }
+    const signed = await call(base, 'POST', `${at}/comment`, { token: SERVICE_TOKEN, headers: gatewayHeaders(), body: { message: 'mine', author: FORGED } });
+    check('for a checked profile the server writes its own name and id, whatever the request says', () => assert.deepEqual([signed.status, signed.body?.comment?.author], [200, REAL]));
+    const doubled = await call(base, 'POST', `${at}/comment`, {
+      token: SERVICE_TOKEN,
+      headers: gatewayHeaders({ 'X-FlowBoard-Gateway-Profile-Name': 'Boss (gateway:boss)' }),
+      body: { message: 'mine', author: FORGED },
+    });
+    check('a display name cannot bring a second id along', () => assert.equal(doubled.body?.comment?.author, `Boss (gateway:${PROFILE_ID})`));
+    const plain = await call(base, 'POST', `${at}/comment`, { token: SERVICE_TOKEN, headers: gatewayHeaders(), body: { message: 'mine', author: 'human' } });
+    check('the page in OpenClaw comments as "human", as before', () => assert.equal(plain.body?.comment?.author, 'human'));
+
+    await call(base, 'PUT', at, { body: { status: 'review' } });
+    await refused('nobody approves under such a name', (options) => call(base, 'POST', `${at}/approve`, { ...options, body: { actor: FORGED } }));
+    await refused('nor rejects', (options) => call(base, 'POST', `${at}/reject`, { ...options, body: { actor: FORGED, reason: 'x' } }));
+    await refused('nor overrides a status', (options) => call(base, 'PUT', at, { ...options, body: { status: 'done', adminOverride: true, reason: 'x', actor: FORGED } }));
+    const approved = await call(base, 'POST', `${at}/approve`, { token: SERVICE_TOKEN, headers: gatewayHeaders(), body: { actor: FORGED } });
+    const last = (await comments()).at(-1);
+    check('a checked profile approves under its own', () => assert.deepEqual([approved.status, last.author, last.message], [200, REAL, `Approved by ${REAL} (review -> done)`]));
+
     check('a rejected service call is logged without the credential', () => {
       const logs = readLogs();
       assert.match(logs, /\[service-auth\] rejected Gateway service call \(token_mismatch\)/);

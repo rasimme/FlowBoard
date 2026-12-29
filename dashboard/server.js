@@ -3490,6 +3490,10 @@ app.put('/api/projects/:name/tasks/:id', taskDesign(req => hzlService.getTask(re
     const invalid = updates[field] !== undefined && errorOf(updates[field]);
     if (invalid) return res.status(400).json({ error: invalid });
   }
+  // It becomes the author of the comment about an admin override.
+  const named = agentIdentity.attributedName(governance.resolvePrincipal(req), 'actor', updates.actor);
+  if (!named.ok) return res.status(400).json({ error: named.error, code: named.code });
+  if (updates.actor !== undefined) updates.actor = named.name;
 
   if (updates.priority !== undefined) {
     const normalized = normalizePriority(updates.priority);
@@ -5735,7 +5739,9 @@ app.post('/api/projects/:name/tasks/:id/approve', (req, res) => {
     const { actor, reason } = req.body || {};
     const invalid = taskRequest.nameError('actor', actor);
     if (invalid) return res.status(400).json({ error: invalid });
-    const task = hzlService.approveTask(req.params.name, req.params.id, { actor, reason });
+    const named = agentIdentity.attributedName(governance.resolvePrincipal(req), 'actor', actor);
+    if (!named.ok) return res.status(400).json({ error: named.error, code: named.code });
+    const task = hzlService.approveTask(req.params.name, req.params.id, { actor: named.name, reason });
     const response = { ok: true, task };
     const parentUpdated = recalcParentForResponse(req.params.name, task.parentId);
     if (parentUpdated) response.parentUpdated = parentUpdated;
@@ -5781,10 +5787,12 @@ app.post('/api/projects/:name/tasks/:id/reject', (req, res) => {
     const { actor, reason, target } = req.body || {};
     const invalid = taskRequest.nameError('actor', actor);
     if (invalid) return res.status(400).json({ error: invalid });
+    const named = agentIdentity.attributedName(governance.resolvePrincipal(req), 'actor', actor);
+    if (!named.ok) return res.status(400).json({ error: named.error, code: named.code });
     if (target !== undefined && target !== null && target !== 'in-progress' && target !== 'blocked') {
       return res.status(400).json({ error: `Invalid target: "${target}". Must be "in-progress" or "blocked".` });
     }
-    const task = hzlService.rejectTask(req.params.name, req.params.id, { actor, reason, target });
+    const task = hzlService.rejectTask(req.params.name, req.params.id, { actor: named.name, reason, target });
     // T-366: rejecting a subtask back to in-progress/blocked may pull a parent
     // that had reached review back into in-progress.
     const response = { ok: true, task };
@@ -5838,6 +5846,9 @@ app.post('/api/projects/:name/tasks/:id/comment', (req, res) => {
     // author source; fall back to the free-form `author` the UI sends for humans.
     const resolved = agentIdentity.resolveActivityAuthor(req.body);
     if (!resolved.ok) return res.status(400).json({ error: resolved.error });
+    const named = agentIdentity.attributedName(governance.resolvePrincipal(req), 'author', resolved.author);
+    if (!named.ok) return res.status(400).json({ error: named.error, code: named.code });
+    const author = named.name;
     // T-307: typed comments — questions from agents, answers that resolve them
     const kind = req.body.kind ?? null;
     if (kind !== null && !['question', 'answer'].includes(kind)) {
@@ -5851,11 +5862,11 @@ app.post('/api/projects/:name/tasks/:id/comment', (req, res) => {
     // would take it off the list, and neither the topic nor the next agent would know.
     const deviation = kind === 'answer' ? hzlService.designDeviations.find(req.params.name, Number(questionId)) : null;
     if (deviation) {
-      const comment = hzlService.addComment(req.params.name, req.params.id, { message, author: resolved.author });
+      const comment = hzlService.addComment(req.params.name, req.params.id, { message, author });
       const { id, topic } = deviation;
       return res.json({ ok: true, comment, warnings: [`The question stays open, and this was saved as a comment: it is about a deviation from the design topic ${topic}, which the user settles with a decision, under Design in the dashboard or with POST /api/projects/${encodeURIComponent(req.params.name)}/design/${topic}/answers and target ${id}.`] });
     }
-    const comment = hzlService.addComment(req.params.name, req.params.id, { message, author: resolved.author, kind, questionId });
+    const comment = hzlService.addComment(req.params.name, req.params.id, { message, author, kind, questionId });
     res.json({ ok: true, comment });
   } catch (err) {
     const status = httpStatusForError(err);

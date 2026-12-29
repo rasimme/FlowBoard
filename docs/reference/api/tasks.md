@@ -487,7 +487,7 @@ Review/admin action — accept a task that is in `review` and finalise it as `do
 
 **Body:** `{"actor"?: "<id>", "reason"?: "<text>"}`
 **Response 200:** `{"ok": true, "task": {<task in done>}}`
-**400** `actor` is not a string or `null`.
+**400** `actor` is not a string or `null`. `GATEWAY_NAME_RESERVED`: a [reserved name](#reserved-names).
 **409** `NOT_IN_REVIEW` — task is not in `review`.
 **404** task not found.
 
@@ -512,7 +512,7 @@ Review/admin action — send a reviewed task back to actionable work with a requ
 - `target: "blocked"` lands the task in `in-progress` with `workState="blocked"` so the reviewer can request changes without leaving the task adrift in review.
 
 **Response 200:** `{"ok": true, "task": {<task back in actionable state>}}`
-**400** `REASON_REQUIRED` — `reason` was missing or whitespace-only. Also without a code if `actor` is not a string or `null`.
+**400** `REASON_REQUIRED` — `reason` was missing or whitespace-only. Also without a code if `actor` is not a string or `null`. `GATEWAY_NAME_RESERVED`: a [reserved name](#reserved-names).
 **409** `NOT_IN_REVIEW` — task is not in `review`.
 **404** task not found.
 
@@ -587,7 +587,13 @@ Add a comment. Author may differ from current claimant — comments are not leas
 
 **Body:** `{"author": "<id>", "message": "<text>"}`
 **Response 200:** `{"ok": true, "comment": {<entry>}}`
-**400** `message` missing, or `author` or `agent` is not a string or `null`.
+**400** `message` missing, or `author` or `agent` is not a string or `null`. `GATEWAY_NAME_RESERVED`: see below.
+
+<a id="reserved-names"></a>A name of the form `name (gateway:<id>)` stands for somebody the OpenClaw Gateway has
+signed in. FlowBoard writes it itself, with the name and id of the caller whose service token it has checked
+([ADR-0040](../../adr/0040-gateway-verified-principal-via-service-credential.md)). From anybody else it is refused
+as `author` here and as `actor` of `/approve`, `/reject` and `PUT` (**400** `GATEWAY_NAME_RESERVED`), and an import
+takes the form out of the names in the history. All other names are stored as given and prove nothing.
 
 `kind: "question"` asks the user, `kind: "answer"` with `questionId` answers. An answer
 does not settle an open [deviation from a design topic](#design-result): it is saved as
