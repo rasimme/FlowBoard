@@ -1361,6 +1361,7 @@ function workflowStart(project, opts = {}) {
   if (!agent) throw new Error('Agent name is required');
   if (!project) throw new Error('Project is required');
   if (!['priority', 'first', 'latest'].includes(resumePolicy)) throw new Error('Invalid resumePolicy');
+  _clampLease(lease); // or each claim below fails, as if there were no work (T-550)
 
   const tasks = listTasks(project, { includeArchived: false }).filter(t => !t.trashedAt);
   // A task that got subtasks stays with its holder, but the work is now in the
@@ -1526,7 +1527,7 @@ function workflowDelegate(project, opts = {}) {
     opId,
     sourceTask: getTask(project, fromTaskId),
     delegatedTask: getTask(project, delegated.id),
-    dependencyAdded: !noDepends,
+    dependencyAdded: false, // a subtask is no dependency; the field stays for its readers (T-550)
     checkpointAdded: !!checkpoint,
     parentPaused: !!pauseParent,
   });
@@ -3273,6 +3274,10 @@ function claimTask(project, flowboardId, opts) {
   if (!cached) throw new Error(`Task not found in cache: ${flowboardId}`);
 
   const CLAIMABLE_STATUSES = new Set(['open', 'in-progress', 'backlog']);
+
+  if (cached.trashedAt) {
+    throw Object.assign(new Error('Cannot claim a task that is in the trash; restore it first'), { code: 'NOT_CLAIMABLE' });
+  }
 
   // Validation: a parent task (with subtasks) is never newly claimed. The agent
   // that already holds it takes nothing new and gets it again (T-546).

@@ -118,7 +118,7 @@ Update a task. Property whitelist enforced server-side.
 
 **Body:** any whitelisted subset (`title`, `priority`, `status`, `workState`, `workStateDetails`, `design`, ...). `routedAgent` is set with `/route`.
 **Response 200:** `{"ok": true, "task": {<updated>}}`
-**400** a value cannot be used, for example a `completed` that is neither a date (`YYYY-MM-DD`, a time may follow) nor `null`. Nothing is changed.
+**400** a value cannot be used, for example a `completed` that is neither a date (`YYYY-MM-DD`, a time may follow) nor `null`, an empty `title` or one over 128 characters, more than 100 `tags` or one over 64 characters, a `staleAfterMinutes` that is neither a positive whole number nor `null`, or an unknown `status`. Nothing is changed. Creating a task refuses the same.
 
 **Expected text (optional).** Send the `title` or `description` you read as `expected`, and the task is written only while it still has that text. So a write that is late does not replace a newer text.
 
@@ -151,7 +151,7 @@ rewrite `workStateDetails`.
 
 ### `DELETE /api/projects/:name/tasks/:id`
 
-Delete the task, with no way back through the API (the trash is `PUT` with `trashedAt`). A task with subtasks needs `?mode=keep-children`, or `?mode=all` with `{"confirmation": "delete-task-cascade"}`.
+Delete the task, with no way back through the API (the trash is `PUT` with `trashedAt`). A task with subtasks needs `?mode=keep-children`, or `?mode=all` with `{"confirmation": "delete-task-cascade"}`. Any other `mode` is a **400** and deletes nothing, also for a task without subtasks (T-550).
 
 The linked spec file is removed only when it is a file in `specs/` that no other
 task links. Shared specs and `context/` documents stay; only the link goes.
@@ -438,6 +438,8 @@ With `sessionKey`, a successful claim binds that session to the project (ADR-003
 **409** `PARENT_NOT_CLAIMABLE` — the task has subtasks and the caller does not hold it: claim a subtask instead. A parent is never newly claimed. The agent that holds one (its claim is still set and the task is `in-progress`, `open` or `backlog`) may claim it again and gets **200** with `task` and `assignment`: owner, status and `claimedAt` stay, the lease is renewed.
 **403** `ROUTING_MISMATCH` — task is routed to a different agent.
 
+**400** the task is in the trash (restore it first), in `review`, `done` or `archived`, or `lease` is not a positive number.
+
 ### `POST /api/projects/:name/tasks/:id/release`
 
 Release a claim. The task returns to the status it had before the first claim (`open` or `backlog`), however often it was claimed or started again in between, also after another agent took it over on an expired lease. A release never leaves it `in-progress` without an owner: without a remembered resting status it goes to `open`. A task that is `open` or `backlog` while its claim still stands, such as a parent its subtasks moved back, keeps its status and only loses the claim (T-547).
@@ -684,6 +686,8 @@ With `sessionKey`, mode `resume` or `claim_next` binds that session to the proje
 
 `assignment` is present in the modes that hold a task. `alternates` entries are brief: `{id, title, status, priority}`; fetch `GET /api/projects/:name/tasks/:id` for the rest.
 
+**400** `lease` is not a positive number of minutes, or `resumePolicy` is unknown. Mode `none` always means that there is no work (T-550). Tasks in the trash are never handed out.
+
 A task the agent held when it got subtasks stays with that agent while its claim stands, and never makes start fail (`409`). `heldParents` lists the parents with such a claim, also ones their subtasks have moved back to `open` or `backlog` (same brief entries, only when there are any).
 
 A parent without a claim no longer holds its former worker: after a release, start neither returns nor lists it. The exception is a parent sent back from review (`in-progress`, every subtask in `review` or `done`): it goes to its previous worker (`resume`, not claimed anew), though `heldParents` does not name it.
@@ -762,7 +766,9 @@ Carried checkpoints longer than `carryMaxChars` (default 4000) are shortened; th
 Create delegated child work from a source task, optionally route it, checkpoint the parent, and pause the parent.
 
 **Body:** `{"project":"<name>","fromTaskId":"T-001","title":"Sub-work","agent":"<optional-routed-agent>","pauseParent":true}`
-**Response 200:** `{"ok": true, "workflow":"delegate", "sourceTask": {...}, "delegatedTask": {...}}`
+**Response 200:** `{"ok": true, "workflow":"delegate", "sourceTask": {...}, "delegatedTask": {...}, "dependencyAdded": false, "checkpointAdded": false, "parentPaused": true}`
+
+The new task is a subtask, not a dependency, so `dependencyAdded` is always `false` (T-550).
 
 ### `GET /api/projects/:name/tasks/:id/handoff`
 

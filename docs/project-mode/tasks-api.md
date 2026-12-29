@@ -147,7 +147,7 @@ Paths below start with `/projects/:name/tasks/:id`.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `…/claim` | `{ agent, lease?, sessionKey? }` (`lease` in minutes, default 30). Sets `in-progress`, returns `task` and `assignment`. `409` another agent's lease runs, `403` routed elsewhere, `400` not claimable (`review`, `done`) |
+| `POST` | `…/claim` | `{ agent, lease?, sessionKey? }` (`lease` in minutes, default 30). Sets `in-progress`, returns `task` and `assignment`. `409` another agent's lease runs, `403` routed elsewhere, `400` not claimable (`review`, `done`, in the trash) |
 | `GET` | `…/handoff` | Markdown package for spawning; `?format=json` returns `assignment` and context |
 | `POST` | `…/checkpoint` | `{ agent, message, progress?, sessionKey? }`. `message` holds at most 256 characters (`400`); longer text goes in a comment |
 | `POST` | `…/complete` | `{ agent, sessionKey?, design? }` — to `review`. `design`: `{ result, version, scope?, note? }`, for a task with a design topic (`design` § Check) |

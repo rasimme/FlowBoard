@@ -5,6 +5,9 @@
  * written. Each function returns what is wrong, naming the field, or null.
  */
 
+const TITLE_MAX = 128; // as in hzl-core, like the two for tags
+const TAGS_MAX = 100;
+const TAG_MAX = 64;
 const NESTING_MAX = 100; // SQLite reads JSON up to 1000 levels, and the event adds some
 
 function isCalendarDate(value) {
@@ -36,6 +39,23 @@ function nestingError(field, value) {
   return null;
 }
 
+/** A title that is there already keeps its spaces, so they count (T-550). */
+function titleError(value) {
+  if (typeof value !== 'string' || !value.trim()) return 'Title required';
+  return value.length > TITLE_MAX ? `Title too long (max ${TITLE_MAX} characters)` : null;
+}
+
+function tagsError(value) {
+  if (!Array.isArray(value) || value.some(tag => typeof tag !== 'string')) return 'tags must be an array of strings';
+  const tags = new Set(value.map(tag => tag.trim()));
+  if (tags.size > TAGS_MAX) return `too many tags (max ${TAGS_MAX})`;
+  return [...tags].some(tag => tag.length > TAG_MAX) ? `a tag is too long (max ${TAG_MAX} characters)` : null;
+}
+
+function staleAfterMinutesError(value) {
+  return value === null || (Number.isInteger(value) && value > 0) ? null : 'staleAfterMinutes must be a positive integer or null';
+}
+
 /** `expected` of a task update (T-566): the texts the caller read, by field. */
 function expectedError(value) {
   const valid = value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -43,4 +63,4 @@ function expectedError(value) {
   return valid ? null : 'expected must be an object with the text of title and/or description';
 }
 
-module.exports = { completedError, expectedError, nameError, nestingError };
+module.exports = { completedError, expectedError, nameError, nestingError, staleAfterMinutesError, tagsError, titleError };

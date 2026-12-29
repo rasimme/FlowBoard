@@ -3313,7 +3313,8 @@ app.post('/api/projects/:name/tasks', taskDesign(), (req, res) => {
       if (item.description !== undefined && (typeof item.description !== 'string' || item.description.length > 16384)) return res.status(400).json({ error: 'description must be a string of at most 16KB' });
       if (item.priority !== undefined && !normalizePriority(item.priority)) return res.status(400).json({ error: `Invalid priority "${item.priority}" — use low, medium or high` });
       if (item.status !== undefined && !['backlog', 'open', 'in-progress', 'review', 'done', 'archived'].includes(item.status)) return res.status(400).json({ error: `Invalid status "${item.status}"` });
-      if (item.tags !== undefined && (!Array.isArray(item.tags) || item.tags.some(tag => typeof tag !== 'string'))) return res.status(400).json({ error: 'tags must be an array of strings' });
+      const invalidTags = item.tags !== undefined && taskRequest.tagsError(item.tags);
+      if (invalidTags) return res.status(400).json({ error: invalidTags });
       if (inlineSpecError(item.spec)) return res.status(400).json({ error: inlineSpecError(item.spec) });
       if (item.parentId !== undefined || item.forceId !== undefined) return res.status(400).json({ error: 'batch items cannot set parentId or forceId' });
     }
@@ -3353,6 +3354,11 @@ app.post('/api/projects/:name/tasks', taskDesign(), (req, res) => {
     return res.status(400).json({ error: `Invalid priority "${priority}" — use low, medium or high` });
   }
 
+  // An empty one takes the default, as before.
+  if (req.body.status && !hzlService.VALID_STATUSES.has(req.body.status)) {
+    return res.status(400).json({ error: `Invalid status: "${req.body.status}"` });
+  }
+
   if (parentId) {
     const parent = hzlService.getTask(req.params.name, parentId);
     if (!parent) return res.status(400).json({ error: 'Parent task not found' });
@@ -3367,13 +3373,8 @@ app.post('/api/projects/:name/tasks', taskDesign(), (req, res) => {
 
   // T-300: optional per-task stale threshold (minutes)
   const staleAfterMinutes = req.body.staleAfterMinutes ?? null;
-  if (staleAfterMinutes !== null && (!Number.isInteger(staleAfterMinutes) || staleAfterMinutes <= 0)) {
-    return res.status(400).json({ error: 'staleAfterMinutes must be a positive integer or null' });
-  }
-
-  if (req.body.tags !== undefined && (!Array.isArray(req.body.tags) || req.body.tags.some(t => typeof t !== 'string'))) {
-    return res.status(400).json({ error: 'tags must be an array of strings' });
-  }
+  const invalid = taskRequest.staleAfterMinutesError(staleAfterMinutes) || (req.body.tags !== undefined && taskRequest.tagsError(req.body.tags));
+  if (invalid) return res.status(400).json({ error: invalid });
 
   // T-396: optional inline description (short context). Max 16KB.
   if (req.body.description !== undefined && (typeof req.body.description !== 'string' || req.body.description.length > 16384)) {
@@ -3466,9 +3467,17 @@ app.put('/api/projects/:name/tasks/:id', taskDesign(req => hzlService.getTask(re
     }
   }
 
-  // Before the server sets it itself on the way to or from done.
-  const invalidCompleted = Object.prototype.hasOwnProperty.call(updates, 'completed') && taskRequest.completedError(updates.completed);
-  if (invalidCompleted) return res.status(400).json({ error: invalidCompleted });
+  // Before anything is written, and before the server sets `completed` itself on the way
+  // to or from done.
+  for (const [field, errorOf] of Object.entries({
+    title: taskRequest.titleError,
+    completed: taskRequest.completedError,
+    tags: taskRequest.tagsError,
+    staleAfterMinutes: taskRequest.staleAfterMinutesError,
+  })) {
+    const invalid = updates[field] !== undefined && errorOf(updates[field]);
+    if (invalid) return res.status(400).json({ error: invalid });
+  }
 
   if (updates.priority !== undefined) {
     const normalized = normalizePriority(updates.priority);
@@ -3550,9 +3559,6 @@ app.put('/api/projects/:name/tasks/:id', taskDesign(req => hzlService.getTask(re
     }
   }
 
-  if (hzlUpdates.tags !== undefined && (!Array.isArray(hzlUpdates.tags) || hzlUpdates.tags.some(t => typeof t !== 'string'))) {
-    return res.status(400).json({ error: 'tags must be an array of strings' });
-  }
   // T-130: manual per-column ordering rank — a finite number, or null to clear it.
   if (hzlUpdates.order !== undefined && hzlUpdates.order !== null && !Number.isFinite(hzlUpdates.order)) {
     return res.status(400).json({ error: 'order must be a finite number or null' });
@@ -3729,6 +3735,11 @@ app.delete('/api/projects/:name/tasks/:id', (req, res) => {
   if (req.query.mode === 'all' && !requireConfirmation(req, res, 'delete-task-cascade')) return;
   const task = hzlService.getTask(req.params.name, req.params.id);
   if (!task) return res.status(404).json({ error: 'Task not found' });
+
+  // Also without subtasks: there is no way back from a delete (T-550).
+  if (req.query.mode && !['all', 'keep-children'].includes(req.query.mode)) {
+    return res.status(400).json({ error: 'mode must be "all" or "keep-children"' });
+  }
 
   if (task.subtaskIds && task.subtaskIds.length > 0 && !req.query.mode) {
     return res.status(400).json({

@@ -129,7 +129,7 @@ Never send this without `sessionKey`: it would drop the agent-wide project that 
 Both calls do not check who calls them: use them only for a task you hold. An `opId` makes a retry safe until the server restarts.
 
 - `POST /api/workflows/handoff` `{ project, fromTaskId, title, agent? }`: the in-progress source goes to review and a follow-on task is created in `open`, routed to `agent`. Recent checkpoints of the source become a comment on it.
-- `POST /api/workflows/delegate` `{ project, fromTaskId, title, agent?, pauseParent?, checkpoint?, noDepends? }`: creates a subtask of `fromTaskId`, so you then hold a parent (above). `noDepends: true` creates a top-level task instead. `dependencyAdded` in the answer does not mean that anything enforces an order. **When every subtask is in review or done, the parent goes to review by itself and your claim ends**, also if paused: finish your own work on it before that, or give it its own subtask.
+- `POST /api/workflows/delegate` `{ project, fromTaskId, title, agent?, pauseParent?, checkpoint?, noDepends? }`: creates a subtask of `fromTaskId`, so you then hold a parent (above). `noDepends: true` creates a top-level task instead. No dependency is added (`dependencyAdded` is `false`), and nothing enforces an order. **When every subtask is in review or done, the parent goes to review by itself and your claim ends**, also if paused: finish your own work on it before that, or give it its own subtask.
 
 The new task has only a title. Add `description` or a spec before its agent claims it (`api-access`).
 
