@@ -14,6 +14,10 @@ let sent = 0;
 export const endedWrites = () => ended;
 
 const keyOf = (project, id) => `${project}/${id}`;
+
+/** Whether a write to this task has no answer yet. */
+export const isWriting = (project, id) => writes.some(write => write.open && write.key === keyOf(project, id));
+
 // What the server changes on a parent because of a subtask.
 const OF_PARENT = ['status', 'completed', 'enteredStatusAt', 'progress'];
 

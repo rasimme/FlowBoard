@@ -143,6 +143,8 @@ async function run() {
     r = await api('GET', `/projects/src/tasks/${goner}`);
     ok(r.status === 404 && r.body.movedTo?.id === under && r.body.movedTo.project === 'src', `the old id of a new subtask says where it is (got ${JSON.stringify(r.body)})`);
     const top = (await api('POST', `/projects/src/tasks/${under}/parent`, { parentId: null })).body.task.id;
+    const fresh = [(await api('POST', '/projects/src/tasks', { title: 'New' })).body.task.id, (await api('POST', '/projects/src/tasks', { title: 'New below', parentId: newParent })).body.task.id];
+    ok(!fresh.includes(goner) && !fresh.includes(under), `a new task gets no id that another one had since the start (got ${fresh})`);
     const there = (await api('POST', `/projects/src/tasks/${top}/move`, { toProject: 'dst' })).body.task.id;
     for (const old of [goner, under]) {
       r = await api('GET', `/projects/src/tasks/${old}`);

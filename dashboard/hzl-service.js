@@ -2728,9 +2728,10 @@ function _nextTaskId(project) {
     const m = id.match(TOP_LEVEL_ID);
     if (m) max = Math.max(max, parseInt(m[1], 10));
   }
-  // Also scan _fbToUlid for IDs in this project not yet in cache
+  // Also scan _fbToUlid for IDs in this project not yet in cache, and the ids tasks had before:
+  // unsaved text for such an id would be saved in the new task (T-564).
   const prefix = `${project}:`;
-  for (const key of _fbToUlid.keys()) {
+  for (const key of [..._fbToUlid.keys(), ..._formerIds.keys()]) {
     if (!key.startsWith(prefix)) continue;
     const fbId = key.slice(prefix.length);
     if (_cache.has(key)) continue; // already counted above
@@ -2744,7 +2745,8 @@ function _nextTaskId(project) {
  * Generate next subtask ID (T-042-1, T-042-2, etc.)
  */
 function _nextSubtaskId(project, parentId) {
-  // Scan both cache (live) and _fbToUlid (includes archived/deleted) to prevent ID reuse
+  // Scan both cache (live) and _fbToUlid (includes archived/deleted) to prevent ID reuse,
+  // and the ids subtasks had before (T-564)
   const prefix = `${project}:${parentId}-`;
   let maxNum = 0;
   for (const key of _cache.keys()) {
@@ -2753,7 +2755,7 @@ function _nextSubtaskId(project, parentId) {
     const n = parseInt(suffix, 10);
     if (!isNaN(n) && n > maxNum) maxNum = n;
   }
-  for (const key of _fbToUlid.keys()) {
+  for (const key of [..._fbToUlid.keys(), ..._formerIds.keys()]) {
     if (!key.startsWith(prefix)) continue;
     const suffix = key.slice(prefix.length);
     const n = parseInt(suffix, 10);

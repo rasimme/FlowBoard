@@ -40,7 +40,7 @@ async function walk(browser, view, { base, prefix, api, errors }) {
   // No look for changes gets an answer: what is shown comes from the answers to the actions.
   let silent = false;
   await page.setRequestInterception(true);
-  page.on('request', (request) => { if (!silent || !d.isSnapshot(request)) request.continue().catch(() => {}); });
+  page.on('request', (request) => { if (d.answer?.(request, d.pathOf(request))) return; if (!silent || !d.isSnapshot(request)) request.continue().catch(() => {}); });
   const board = (id, wanted) => page.waitForFunction((task, fields) => {
     const found = window.appState.tasks.find(entry => entry.id === task);
     return Object.entries(fields).every(([field, value]) => (found[field] ?? null) === value);
@@ -141,6 +141,39 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     await archive(id, `${id} archived`);
     const task = await read(id);
     assert.deepEqual([task.status, task.completed], ['archived', completed]);
+  });
+  await step(`${view}: also if it is in the archive by now`, async () => {
+    silent = false;
+    const id = await create({ title: 'Far behind', status: 'in-progress' });
+    await d.open({ project, task: id });
+    await d.panel('Far behind');
+    silent = true;
+    for (const status of ['done', 'archived']) await api('PUT', `/projects/${project}/tasks/${id}`, { status });
+    const { completed } = await read(id);
+    assert.ok(completed);
+    await archive(id, `${id} archived`);
+    const task = await read(id);
+    assert.deepEqual([task.status, task.completed], ['archived', completed]);
+  });
+  await step(`${view}: a task that could not be archived is not finished by that`, async () => {
+    silent = false;
+    const id = await create({ title: 'Refused' });
+    await d.open({ project, task: id });
+    await d.panel('Refused');
+    let refused = 0;
+    d.answer = (request, url) => {
+      if (url !== `/api/projects/${project}/tasks/${id}` || !request.postData()?.includes('archived')) return false;
+      d.answer = null;
+      refused += 1;
+      return d.reply(request, 500, { error: 'Something broke' });
+    };
+    await archive(id, 'Archive failed: Something broke');
+    assert.equal(refused, 1);
+    let task = await read(id);
+    assert.deepEqual([task.status, task.completed], ['open', null]);
+    await archive(id, `${id} archived`);
+    task = await read(id);
+    assert.deepEqual([task.status, task.completed], ['archived', null]);
   });
   await step(`${view}: a task an agent still holds after it went back to open can be released`, async () => {
     silent = false;

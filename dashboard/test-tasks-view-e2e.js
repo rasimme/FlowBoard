@@ -116,12 +116,14 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     await page.waitForSelector(`${PANEL} [aria-label="Restore T-001-3"]`, WAIT);
     await d.click(`${PANEL} [aria-label="Close trash panel"]`); // not with the mouse: the panel slides in
     await page.$eval(`${card('T-001')} .card-hover-btn-delete`, button => button.click());
+    await d.has('[role="dialog"]', 'Move T-001 to Trash?');
+    assert.match(await page.$eval('[role="dialog"]', node => node.textContent), /Also move 2 subtask\(s\)/);
     await d.click('[role="dialog"] button', 'Move to Trash');
     await d.has('[role="status"]', 'T-001 and 2 subtasks moved to Trash');
     await d.has('.trash-toolbar-count', '4');
     await page.click('.trash-toolbar-btn');
     await page.waitForSelector(`${PANEL} [aria-label="Restore T-001"]`, WAIT);
-    assert.deepEqual(await rows(), ['T-001·deleted·with 2 subtasksShed']);
+    assert.deepEqual(await rows(), ['T-001·deleted·with 2 subtasks·1 deleted earlierShed']);
     await d.click(`${PANEL} [aria-label="Restore T-001"]`);
     await d.toast('Restored T-001 and 2 subtasks');
     assert.deepEqual(await inTrash(project, ids), ['T-001-3'], 'in the trash after restoring the main task');
@@ -191,6 +193,33 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     await statusOf('T-001', 'open', SHORT).catch(async () => {
       assert.equal(await page.evaluate(() => window.appState.tasks[0].status), 'open', 'status on the board');
     });
+  });
+
+  await step(`${view}: a refused move does not take the card away from where the next move put it`, async () => {
+    const project = await projectWith({ title: 'Shed' });
+    await start(project);
+    silent = true;
+    const move = async (column) => {
+      await page.focus(card('T-001'));
+      for (const key of ['Space', 'ArrowRight', 'Space']) await page.keyboard.press(key);
+      await page.waitForSelector(`.column[data-status="${column}"] [data-task-id="T-001"]`, WAIT);
+    };
+    let held = d.holdChange(project, 'T-001');
+    await move('in-progress');
+    const first = await held;
+    held = d.holdChange(project, 'T-001');
+    await move('review');
+    const answer = await done(await held);
+    assert.equal((await api('PUT', `/projects/${project}/tasks/T-001`, { status: 'open' })).status, 200); // what a read would find before that
+    const list = new RegExp(`^/api/projects/${project}/tasks(\\?|$)`);
+    const read = page.waitForResponse(response => list.test(d.pathOf(response.request())), { timeout: 2000 }).catch(() => null);
+    d.reply(first, 500, { error: 'Something broke' });
+    await d.toast('Failed to move');
+    await (await read)?.text().catch(() => {});
+    await d.frames();
+    assert.equal(await page.evaluate(() => window.appState.tasks[0].status), 'review', 'status on the board');
+    await answer();
+    await statusOf('T-001', 'review');
   });
 
   await step(`${view}: a title started for a new task stays with its project`, async () => {

@@ -960,7 +960,9 @@ export default function DetailPanel() {
       if (!now) throw new Error('Task not found');
       const open = tasks.filter(task => now.subtaskIds?.includes(task.id) && !['done', 'archived'].includes(task.status));
       if (open.length) throw new Error(`Cannot archive: ${open.length} subtask(s) not done (${open.map(task => task.id).join(', ')})`);
-      if (now.status !== 'done') {
+      // `done` is only the way there: a task that was given up was not completed (T-560).
+      const finished = ['done', 'review', 'archived'].includes(now.status);
+      if (!['done', 'archived'].includes(now.status)) {
         // T-186: archive-from-review must approve first (review -> done is
         // sensitive). Other non-done sources still chain via PUT.
         if (now.status === 'review') {
@@ -970,9 +972,13 @@ export default function DetailPanel() {
           });
         } else await put(t.id, { status: 'done' }, OF_STATUS);
       }
-      // `done` is only the way there: a task that was given up was not completed (T-560).
-      const finished = now.status === 'done' || now.status === 'review';
-      await put(t.id, { status: 'archived', ...(finished ? {} : { completed: null }) }, OF_STATUS);
+      try {
+        await put(t.id, { status: 'archived', ...(finished ? {} : { completed: null }) }, OF_STATUS);
+      } catch (err) {
+        // Or it would count as completed. The message is about the archiving.
+        if (!finished) await put(t.id, { status: now.status, adminOverride: true, reason: 'It could not be archived' }, OF_STATUS).catch(() => {});
+        throw err;
+      }
       showToast(`${t.id} archived`, 'success');
       closeAfterAnswer();
     } catch (err) {

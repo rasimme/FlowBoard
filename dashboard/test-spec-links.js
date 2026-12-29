@@ -117,18 +117,6 @@ async function run(context) {
   ok(await carries('re', promoted, 'solo spec'), 'subtask -> top level: the spec follows');
   ok(await carries('re', second.id, 'second spec'), 'the main task keeps its spec while it loses a subtask');
 
-  // The freed id is reused: the newcomer gets neither the link nor the file.
-  await projects('reuse');
-  const first = await create('reuse', { title: 'Parent' });
-  const freed = await create('reuse', { title: 'Same title', spec: 'original' });
-  r = await reparent('reuse', freed.id, first.id);
-  const kept = r.body?.task?.id;
-  const newcomer = await create('reuse', { title: 'Same title' });
-  ok(newcomer.id === freed.id && !(await get('reuse', newcomer.id)).specFile, 'a task reusing the freed id has no spec');
-  r = await api('POST', `/projects/reuse/specs/${newcomer.id}`, {});
-  ok(r.status === 200 && r.body.specFile !== freed.specFile && await carries('reuse', kept, 'original'),
-    'scaffolding a spec for it does not overwrite the re-parented task\'s file');
-
   console.log('# (2) move takes link and file along');
   await projects('src', 'dst');
   await create('dst', { title: 'Epic', spec: 'foreign spec' });                     // dst T-001, same file name
@@ -428,7 +416,19 @@ async function withRestartableDashboard(fn) {
 
 async function runRestarts(context) {
   const { api, restart } = context;
-  const { file, indexPath, index, read, specFiles, write, projects, create, link, remove, carries } = helpers(context);
+  const { file, indexPath, index, read, specFiles, write, projects, create, get, link, reparent, remove, carries } = helpers(context);
+
+  console.log('# an id that another parent freed is used again after a restart only: the newcomer gets neither the link nor the file');
+  await projects('reuse');
+  const first = await create('reuse', { title: 'Parent' });
+  const freed = await create('reuse', { title: 'Same title', spec: 'original' });
+  const kept = (await reparent('reuse', freed.id, first.id)).body?.task?.id;
+  await restart();
+  const newcomer = await create('reuse', { title: 'Same title' });
+  ok(newcomer.id === freed.id && !(await get('reuse', newcomer.id)).specFile, 'a task reusing the freed id has no spec');
+  const scaffold = await api('POST', `/projects/reuse/specs/${newcomer.id}`, {});
+  ok(scaffold.status === 200 && scaffold.body.specFile !== freed.specFile && await carries('reuse', kept, 'original'),
+    'scaffolding a spec for it does not overwrite the re-parented task\'s file');
 
   console.log('# a new spec never overwrites a file (M1)');
   await projects('bin', 'cleared');

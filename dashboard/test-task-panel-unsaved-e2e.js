@@ -568,6 +568,26 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     for (const end = Date.now() + WAIT.timeout; (await read(now)).description !== MINE;) assert.ok(Date.now() < end, 'not saved');
     await page.waitForFunction(() => !Object.keys(sessionStorage).some(key => key.startsWith('flowboard:task-text:')), WAIT);
   });
+  await step(`${view}: the task got another parent and a new task came: the text does not go to that one`, async () => {
+    await reset();
+    const main = await create('Barn');
+    const id = await create('Hinge', ''); // the last number, and nothing there the text could differ from
+    await task(id, 'Hinge');
+    await d.click(`${PANEL} [title="Click to edit"]`);
+    await page.waitForFunction(selector => document.activeElement?.matches(selector), WAIT, FIELD);
+    await page.keyboard.type('Mine.');
+    const now = await moved(id, { parent: main });
+    const stranger = await create('Stranger', '');
+    await d.toastsGone();
+    await save();
+    const said = await toasts();
+    assert.equal((await read(stranger)).description || '', '', 'the description of the new task');
+    assert.match(said, new RegExp(`${id} is ${now} now\\. Your text is kept there`));
+    await isValue(FIELD, 'Mine.');
+    await save();
+    await noField();
+    for (const end = Date.now() + WAIT.timeout; (await read(now)).description !== 'Mine.';) assert.ok(Date.now() < end, 'not saved');
+  });
   await step(`${view}: the task went to another project and the panel went away: the text goes with the task`, async () => {
     await reset();
     const id = await create('Trough');

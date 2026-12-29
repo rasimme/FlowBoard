@@ -15,7 +15,7 @@ import { getOverlayRoot } from '../utils/portalRoot.js';
  * Props:
  *   open            — whether the panel is shown
  *   project         — current project name
- *   rows            — `{ task, together }`, see trashRows in utils/trash.mjs
+ *   rows            — `{ task, together, earlier }`, see trashRows in utils/trash.mjs
  *   count           — all tasks in the trash, which is what Empty Trash deletes
  *   onClose         — called when user closes the panel
  *   onRestore       — (row) → bring the task back, and what was deleted with it
@@ -96,14 +96,15 @@ export default function TrashPanel({ open, project, rows, count, onClose, onRest
               Trash is empty.
             </div>
           )}
-          {rows.map(({ task: t, together }) => (
+          {rows.map(({ task: t, together, earlier }) => (
             <div key={t.id} className="flex items-start gap-3 px-4 py-3 border-b border-border hover:bg-bg-hover transition-colors">
               <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 text-xs text-muted font-mono mb-0.5">
+                <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted font-mono mb-0.5">
                   <span>{t.id}</span>
                   <span>·</span>
                   <span>deleted {formatWhen(t.trashedAt)}</span>
                   {together.length > 0 && <><span>·</span><span>with {together.length} subtask{together.length === 1 ? '' : 's'}</span></>}
+                  {earlier > 0 && <><span>·</span><span>{earlier} deleted earlier</span></>}
                 </div>
                 <div className="text-sm text-text break-words">{t.title}</div>
               </div>

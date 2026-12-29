@@ -23,7 +23,7 @@ import { createBacklogTask } from '../utils/taskCreation.js';
 import { boardOf, getTasks, notify } from '../state/appStateBridge.mjs';
 import { draftOf, keepDraft } from '../state/drafts.mjs';
 import { patchTask, applyTaskResponse, rollbackOptimisticFields, snapshotTask } from '../state/taskState.mjs';
-import { startWrite } from '../state/taskWrites.mjs';
+import { isWriting, startWrite } from '../state/taskWrites.mjs';
 import { pendingReviewTasks, boardTopLevelTasks, describeStructureReasons } from '../utils/exceptionReview.mjs';
 import { openWithoutTopic } from '../utils/designTasks.mjs';
 import { getOverlayRoot } from '../utils/portalRoot.js';
@@ -880,7 +880,7 @@ function ArchivedTaskCard({ task, project, onTaskUpdated, onTaskTrashed }) {
 
 // --- Delete Task Modal (subtask-aware, uses shared Modal) ---
 function DeleteTaskModal({ task, project, onConfirm, onCancel }) {
-  const subtaskCount = task.subtaskIds?.length || 0;
+  const subtaskCount = getTasks().filter(t => task.subtaskIds?.includes(t.id) && !t.trashedAt).length; // those handleDeleteConfirm takes
   const hasSubtasks = subtaskCount > 0;
   const [deleteSubtasks, setDeleteSubtasks] = useState(true);
   const [deleteSpec, setDeleteSpec] = useState(true);
@@ -1552,7 +1552,8 @@ function TasksBoard() {
       if (window.showToast) window.showToast(`Failed to move ${elsewhere(viewedProject) ? `${id}${elsewhere(viewedProject)}` : 'task'}`, 'error');
       window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred('error');
       // T-561: a second move made before this answer was taken back to the result of the first.
-      refreshTasks(viewedProject).catch(() => { /* the next look for changes */ });
+      // While one is on its way the card stays where that puts it.
+      if (![...patches.keys()].some(taskId => isWriting(viewedProject, taskId))) refreshTasks(viewedProject).catch(() => { /* the next look for changes */ });
     });
   }, [viewedProject, sortMode, withoutTopic, refreshTasks]);
 
