@@ -6,6 +6,7 @@
 const path = require('path');
 const fs = require('fs');
 const taskDiscipline = require('./task-discipline.js');
+const { publicMessage } = require('./public-error.js');
 const { setAsideVersions } = require('./design-versions.js');
 
 // Slug validation: lowercase letters, digits, hyphens; must start with a letter or digit
@@ -115,13 +116,13 @@ function _scaffoldFilesystem(projectsDir, name, displayName, description) {
   try {
     fs.mkdirSync(path.join(projectDir, 'context'), { recursive: true });
   } catch (e) {
-    warnings.push(`Could not create context/: ${e.message}`);
+    warnings.push(`Could not create context/: ${publicMessage(e, 'projects')}`);
   }
 
   try {
     fs.mkdirSync(path.join(projectDir, 'specs'), { recursive: true });
   } catch (e) {
-    warnings.push(`Could not create specs/: ${e.message}`);
+    warnings.push(`Could not create specs/: ${publicMessage(e, 'projects')}`);
   }
 
   return { warnings };
@@ -193,7 +194,7 @@ function createProject(input, { hzlService, fbMeta, projectsDir }) {
     hzlService.createProject(name, description || null);
   } catch (e) {
     throw Object.assign(
-      new Error(`HZL project creation failed: ${e.message}`),
+      new Error(`HZL project creation failed: ${publicMessage(e, 'projects')}`),
       { code: 'HZL_ERROR' }
     );
   }
@@ -208,7 +209,7 @@ function createProject(input, { hzlService, fbMeta, projectsDir }) {
     }, true);
   } catch (e) {
     throw Object.assign(
-      new Error(`FlowBoard metadata creation failed: ${e.message}`),
+      new Error(`FlowBoard metadata creation failed: ${publicMessage(e, 'projects')}`),
       { code: 'METADATA_ERROR' }
     );
   }
@@ -226,7 +227,7 @@ function createProject(input, { hzlService, fbMeta, projectsDir }) {
     ({ warnings } = _scaffoldFilesystem(projectsDir, name, displayName, description));
   } catch (e) {
     throw Object.assign(
-      new Error(`Filesystem scaffold failed: ${e.message}`),
+      new Error(`Filesystem scaffold failed: ${publicMessage(e, 'projects')}`),
       { code: 'SCAFFOLD_ERROR' }
     );
   }
@@ -238,7 +239,7 @@ function createProject(input, { hzlService, fbMeta, projectsDir }) {
   try {
     hzlService.canvasMarkMigrated(name);
   } catch (e) {
-    warnings.push(`Could not mark canvas as DB-native: ${e.message}`);
+    warnings.push(`Could not mark canvas as DB-native: ${publicMessage(e, 'projects')}`);
   }
 
   const project = {
@@ -454,7 +455,7 @@ function deleteProject(name, { hzlService, fbMeta, projectsDir }) {
     deletedAt = fbMeta.deleteProjectMeta(name);
   } catch (e) {
     throw Object.assign(
-      new Error(`Metadata tombstone failed: ${e.message}`),
+      new Error(`Metadata tombstone failed: ${publicMessage(e, 'projects')}`),
       { code: 'METADATA_ERROR' }
     );
   }
@@ -464,7 +465,7 @@ function deleteProject(name, { hzlService, fbMeta, projectsDir }) {
 
   // 2. Archive the tasks
   try { archivedTaskCount = hzlService.archiveProjectTasks(name, deletedAt); }
-  catch (e) { warnings.push(`archive tasks: ${e.message}. The tasks are still active and show up in the search. To archive them, restore the project and delete it again.`); }
+  catch (e) { warnings.push(`archive tasks: ${publicMessage(e, 'projects')}. The tasks are still active and show up in the search. To archive them, restore the project and delete it again.`); }
 
   // 3. Move project dir into .trash (reversible by hand)
   const projectDir = path.join(projectsDir, name);
@@ -472,14 +473,14 @@ function deleteProject(name, { hzlService, fbMeta, projectsDir }) {
     const trashRoot = path.join(projectsDir, '.trash');
     if (!fs.existsSync(trashRoot)) {
       try { fs.mkdirSync(trashRoot, { recursive: true }); }
-      catch (e) { warnings.push(`mkdir .trash: ${e.message}`); }
+      catch (e) { warnings.push(`mkdir .trash: ${publicMessage(e, 'projects')}`); }
     }
     const ts = trashTimestamp();
     const dest = path.join(trashRoot, `${name}-${ts}`);
     try {
       fs.renameSync(projectDir, dest);
     } catch (e) {
-      warnings.push(`trash move: ${e.message}`);
+      warnings.push(`trash move: ${publicMessage(e, 'projects')}`);
     }
   }
 
@@ -530,7 +531,7 @@ function restoreProject(name, { hzlService, fbMeta, projectsDir }) {
     const latest = candidates[candidates.length - 1];
     if (latest) {
       try { fs.renameSync(path.join(trashRoot, latest), projectDir); restoredFrom = latest; }
-      catch (e) { warnings.push(`restore dir: ${e.message}`); }
+      catch (e) { warnings.push(`restore dir: ${publicMessage(e, 'projects')}`); }
     } else {
       warnings.push('no trashed directory snapshot found');
     }
@@ -542,7 +543,7 @@ function restoreProject(name, { hzlService, fbMeta, projectsDir }) {
     const deletedAt = fbMeta.listDeletedProjects().find(row => row.name === name)?.deleted_at ?? null;
     tasks = hzlService.restoreProjectTasks(name, { deletedAt, notBefore: lastTaskDeletion(name, projectsDir) });
   } catch (e) {
-    throw Object.assign(new Error(`The tasks were not restored, and the project is still deleted. Restore it again. (${e.message})`), { code: 'TASKS_NOT_RESTORED' });
+    throw Object.assign(new Error(`The tasks were not restored, and the project is still deleted. Restore it again. (${publicMessage(e, 'projects')})`), { code: 'TASKS_NOT_RESTORED' });
   }
   if (tasks.legacy && tasks.left > 0) {
     warnings.push(`${tasks.left} tasks stay archived: they were archived or deleted before the project, or, if FlowBoard 5.4.3 or earlier deleted it, their history does not tell for certain`);
@@ -607,7 +608,7 @@ function healProject(input, { hzlService, fbMeta, projectsDir }) {
       hzlService.createProject(name, description || null);
       actions.push('hzl_event');
     } catch (e) {
-      throw Object.assign(new Error(`HZL event creation failed: ${e.message}`), { code: 'HZL_ERROR' });
+      throw Object.assign(new Error(`HZL event creation failed: ${publicMessage(e, 'projects')}`), { code: 'HZL_ERROR' });
     }
   }
 
@@ -627,7 +628,7 @@ function healProject(input, { hzlService, fbMeta, projectsDir }) {
       }, true);
       actions.push('metadata_row');
     } catch (e) {
-      throw Object.assign(new Error(`FlowBoard metadata creation failed: ${e.message}`), { code: 'METADATA_ERROR' });
+      throw Object.assign(new Error(`FlowBoard metadata creation failed: ${publicMessage(e, 'projects')}`), { code: 'METADATA_ERROR' });
     }
   }
 

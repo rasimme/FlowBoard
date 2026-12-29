@@ -63,8 +63,16 @@ const MAX_BUNDLE_VALUES = 2_000_000;
 function portableContentPath(relativePath, section) {
   let normalized;
   try { normalized = normalizeRelativePath(relativePath); } catch { return null; }
+  // T-541: `Context/` is context/. Taken as it is, it would be a folder of its own on some
+  // volumes, which FlowBoard shows nowhere. In design/ the name is part of the format.
+  const [top, ...below] = normalized.split('/');
+  if (below.length && top !== top.toLowerCase()) {
+    if (!['context', 'specs'].includes(top.toLowerCase())) return null;
+    normalized = [top.toLowerCase(), ...below].join('/');
+  }
   const lower = normalized.toLowerCase();
-  const base = lower.split('/').pop();
+  // Compared as a volume may do: without invisible characters, and wide letters as plain ones.
+  const base = lower.normalize('NFKC').replace(/\p{Cf}/gu, '').split('/').pop();
   if (IMPORT_FORBIDDEN_FILES.has(base) || base.startsWith('flowboard.db')) return null;
   if (section === 'specs') {
     if (!lower.startsWith('specs/') && !lower.startsWith('context/')) return null;
@@ -508,7 +516,8 @@ function scanPathCollisions(bundle, errors) {
       if (typeof entry?.path !== 'string') return;
       let normalized;
       try { normalized = normalizeRelativePath(entry.path); } catch { return; }
-      const folded = normalized.toLocaleLowerCase('en-US');
+      // macOS takes both ways to write an accent for the same name (T-541).
+      const folded = normalized.normalize('NFC').toLocaleLowerCase('en-US');
       const previous = seen.get(folded);
       if (previous) {
         const exact = previous.path === normalized;
@@ -518,7 +527,7 @@ function scanPathCollisions(bundle, errors) {
           `${section}[${index}].path`,
           exact
             ? `path duplicates ${previous.section} content`
-            : `path collides case-insensitively with ${previous.section} content`,
+            : `path differs from ${previous.section} content only in case or in how accents are written`,
         );
       } else {
         seen.set(folded, { section, path: normalized });

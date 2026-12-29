@@ -66,6 +66,19 @@ async function main() {
     const specIndex = bundleWith({ specs: [{ path: 'specs/_index.json', taskId: 'T-001', content: '{}' }], files: [] });
     ok(!previewBundle(specIndex).ok, 'specs: _index.json is rejected');
 
+    // T-541: names a volume may take for the same.
+    const pathsOf = (...paths) => previewBundle(bundleWith({ files: paths.map((name) => ({ path: name, content: '# x\n' })) }));
+    const imported = (name) => pathsOf(name).preview?.fileList.map(({ path: shown, importAs }) => [shown, importAs]);
+    assert.deepEqual([imported('Context/a.md'), imported('SPECS/Notes/B.md'), imported('context/Sub/C.md')],
+      [[['context/a.md', 'context/a.md']], [['specs/Notes/B.md', 'specs/Notes/B.md']], [['context/Sub/C.md', 'context/Sub/C.md']]]);
+    ok(true, 'Context/ and SPECS/ are the folders FlowBoard has, names below them stay');
+    ok(codes(pathsOf('Design/D-001-loans.md')).includes('IMPORT_PATH_FORBIDDEN'), 'design/ is only known in lower case');
+    ok(codes(pathsOf('Context/a.md', 'context/A.md')).includes('PATH_CASE_COLLISION'), 'two names that end up as one are refused');
+    ok(codes(pathsOf('context/caf\u00e9.md', 'context/cafe\u0301.md')).includes('PATH_CASE_COLLISION'), 'also if only the accent is written in another way');
+    assert.deepEqual(imported('context/cafe\u0301.md'), [['context/cafe\u0301.md', 'context/cafe\u0301.md']]);
+    ok(true, 'a single one keeps its spelling, so that links in the text still fit');
+    ok(['context/AGENTS\u200b.md', 'context/\uff21GENTS.md'].every((name) => codes(pathsOf(name)).includes('IMPORT_PATH_FORBIDDEN')), 'invisible or wide letters do not hide a reserved name');
+
     const history = {
       comments: [
         { id: 'c-answer', taskId: 'T-001', body: 'Answer first', kind: 'answer', questionId: 'c-question', createdAt: '2026-08-01T10:00:00.000Z', sequence: 0 },
@@ -144,6 +157,10 @@ async function main() {
       const replaced = fs.readFileSync(path.join(ctx.projectsDir, 'with-optin', 'PROJECT.md'), 'utf8');
       ok(replaced.includes('# Imported'), 'explicit opt-in publishes PROJECT.md at the root');
       ok(!fs.existsSync(path.join(ctx.projectsDir, 'with-optin', 'context', 'imported-PROJECT.md')), 'opt-in does not also write the context copy');
+
+      const upper = await post(ctx, '/api/projects/import?targetName=upper-case', bundleWith({ bundleId: 'upper-case', files: [{ path: 'Context/NOTES.md', content: '# Notes\n' }] }));
+      ok(upper.status === 201 && fs.readdirSync(path.join(ctx.projectsDir, 'upper-case')).filter((name) => /^context$/i.test(name)).join() === 'context', `Context/ of a bundle lands in context/ (${upper.status} ${upper.body?.code})`);
+      ok(fs.readFileSync(path.join(ctx.projectsDir, 'upper-case', 'context', 'NOTES.md'), 'utf8') === '# Notes\n', 'with its content');
 
       const preview = await post(ctx, '/api/projects/import/preview?targetName=preview-only', bundleWith());
       ok(preview.status === 200 && Array.isArray(preview.body.fileList), 'HTTP preview returns the file list');

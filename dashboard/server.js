@@ -93,6 +93,7 @@ const snippetsDoctor = require('./snippets-doctor.js');
 const agentIdentity = require('./agent-identity.js');
 const claimGate = require('./claim-gate.js');
 const { projectFile } = require('./project-file.js');
+const { publicMessage } = require('./public-error.js');
 const { checkpointProblem, invalid: invalidCheckpoint } = require('./rejected-checkpoint.js');
 const { buildTelegramAuthConfig, validateTelegramInitData } = require('./telegram-auth.js');
 const {
@@ -1474,7 +1475,7 @@ function sendProjectFileError(res, err) {
 /** Map store errors (`.status` = 400/404/413) to the legacy JSON responses. */
 function sendCanvasError(res, err) {
   if (err?.code === 'LINK_LEAVES_PROJECT') return sendProjectFileError(res, err);
-  if (err && err.status) return res.status(err.status).json({ error: err.message });
+  if (err && err.status) return res.status(err.status).json({ error: publicMessage(err) });
   console.error('[api]', err);
   return res.status(500).json({ error: 'Internal server error' });
 }
@@ -2324,7 +2325,7 @@ app.put('/api/projects/:name', (req, res) => {
   } catch (e) {
     if (e.code === 'VALIDATION_ERROR') return res.status(400).json({ error: e.message });
     if (e.code === 'NOT_FOUND')        return res.status(404).json({ error: e.message });
-    if (e.code === 'METADATA_ERROR')   return res.status(500).json({ error: e.message });
+    if (e.code === 'METADATA_ERROR')   return res.status(500).json({ error: publicMessage(e) });
     console.error('[projects] updateProject failed:', e.message);
     return res.status(500).json({ error: 'Internal server error' });
   }
@@ -2405,7 +2406,7 @@ app.delete('/api/projects/:name', (req, res) => {
     return res.json(response);
   } catch (e) {
     if (e.code === 'NOT_FOUND')      return res.status(404).json({ error: e.message });
-    if (e.code === 'METADATA_ERROR') return res.status(500).json({ error: e.message });
+    if (e.code === 'METADATA_ERROR') return res.status(500).json({ error: publicMessage(e) });
     console.error('[projects] deleteProject failed:', e.message);
     return res.status(500).json({ error: 'Internal server error' });
   }
@@ -2435,7 +2436,7 @@ app.post('/api/projects/:name/restore', (req, res) => {
   } catch (e) {
     if (e.code === 'NOT_FOUND') return res.status(404).json({ error: e.message });
     console.error('[projects] restoreProject failed:', e.message);
-    if (e.code === 'TASKS_NOT_RESTORED') return res.status(503).json({ error: e.message, code: e.code });
+    if (e.code === 'TASKS_NOT_RESTORED') return res.status(503).json({ error: publicMessage(e), code: e.code });
     return res.status(500).json({ error: 'Internal server error' });
   }
 });
@@ -3086,7 +3087,7 @@ app.post('/api/update/run', (req, res) => {
     res.status(202).json({ ok: true, started: true, command });
   } catch (err) {
     console.error('[update/run]', err);
-    res.status(500).json({ error: 'Failed to start update', detail: err.message });
+    res.status(500).json({ error: 'Failed to start update', detail: publicMessage(err, 'update/run') });
   }
 });
 
@@ -3147,7 +3148,7 @@ app.get('/api/projects/:name/bootstrap', (req, res) => {
         bootstrapOptions.taskStateBlocker = `Could not fetch live task state for project \`${req.params.name}\`: project not found.`;
       }
     } catch (taskErr) {
-      bootstrapOptions.taskStateBlocker = `Could not fetch live task state for project \`${req.params.name}\` (${taskErr?.message || 'task read failed'}).`;
+      bootstrapOptions.taskStateBlocker = `Could not fetch live task state for project \`${req.params.name}\` (${publicMessage(taskErr)}).`;
     }
 
     const content = rulesApi.buildBootstrapDocument(req.params.name, bootstrapOptions);
@@ -3359,7 +3360,7 @@ app.post('/api/projects/:name/tasks', taskDesign(), (req, res) => {
       });
       return res.json({ ok: true, batch: true, parent: taskWithSpecStatus(req.params.name, parent), subtasks: subtasks.map(t => taskWithSpecStatus(req.params.name, t)), ...req.taskDesign.answer() });
     } catch (err) {
-      return res.status(err.status || 400).json({ error: err.message, code: err.code || 'BATCH_CREATE_FAILED', leftoverTaskIds: err.leftoverTaskIds });
+      return res.status(err.status || 400).json({ error: publicMessage(err), code: err.code || 'BATCH_CREATE_FAILED', leftoverTaskIds: err.leftoverTaskIds });
     }
   }
   const { title, priority, parentId } = req.body;
@@ -3418,7 +3419,7 @@ app.post('/api/projects/:name/tasks', taskDesign(), (req, res) => {
     resolveWorkStatePayload(req.body, null);
   } catch (err) {
     return res.status(err.status || 400).json({
-      error: err.message,
+      error: publicMessage(err),
       code: err.code || 'WORK_STATE_INVALID',
       ...(err.field ? { field: err.field } : {}),
       ...(err.fields ? { fields: err.fields } : {}),
@@ -3469,7 +3470,7 @@ app.post('/api/projects/:name/tasks', taskDesign(), (req, res) => {
     return res.json(response);
   } catch (err) {
     if (err?.status || err?.leftoverTaskIds) {
-      return res.status(err.status || 500).json({ error: err.message, code: err.code, leftoverTaskIds: err.leftoverTaskIds });
+      return res.status(err.status || 500).json({ error: publicMessage(err), code: err.code, leftoverTaskIds: err.leftoverTaskIds });
     }
     console.error('[api]', err); return res.status(500).json({ error: 'Internal server error' });
   }
@@ -3521,7 +3522,7 @@ app.put('/api/projects/:name/tasks/:id', taskDesign(req => hzlService.getTask(re
     try {
       hzlService.assertSpecsIndexReadable(req.params.name);
       if (updates.specFile !== null) hzlService.assertOwnId(req.params.name, req.params.id);
-    } catch (err) { return res.status(err.status).json({ error: err.message, code: err.code }); }
+    } catch (err) { return res.status(err.status).json({ error: publicMessage(err), code: err.code }); }
     const nextSpec = updates.specFile;
     if (nextSpec !== null) {
       if (typeof nextSpec !== 'string' || !nextSpec.trim()) {
@@ -3574,7 +3575,7 @@ app.put('/api/projects/:name/tasks/:id', taskDesign(req => hzlService.getTask(re
       resolveWorkStatePayload(updates, task);
     } catch (err) {
       return res.status(err.status || 400).json({
-        error: err.message,
+        error: publicMessage(err),
         code: err.code || 'WORK_STATE_INVALID',
         ...(err.field ? { field: err.field } : {}),
         ...(err.fields ? { fields: err.fields } : {}),
@@ -3742,7 +3743,7 @@ app.put('/api/projects/:name/tasks/:id', taskDesign(req => hzlService.getTask(re
   } catch (err) {
     // T-419: surface tagged validation errors (e.g. archive rules) as the real
     // client error instead of masking every throw as a generic 500.
-    if (err.status) return res.status(err.status).json({ error: err.message });
+    if (err.status) return res.status(err.status).json({ error: publicMessage(err) });
     console.error('[api]', err); return res.status(500).json({ error: 'Internal server error' });
   }
 });
@@ -3759,7 +3760,7 @@ app.delete('/api/projects/:name/tasks/trash', (req, res) => {
     audit({ action: 'trash.empty', project: req.params.name, target: `removed:${result.removed}` }, req);
     return res.json({ ok: true, removed: result.removed, failed: result.failed, ...(result.keptSpecs?.length ? { keptSpecs: result.keptSpecs } : {}) });
   } catch (err) {
-    if (err.code === 'SPEC_INDEX_UNREADABLE') return res.status(err.status).json({ error: err.message, code: err.code });
+    if (err.code === 'SPEC_INDEX_UNREADABLE') return res.status(err.status).json({ error: publicMessage(err), code: err.code });
     console.error('[api]', err);
     return res.status(500).json({ error: 'Internal server error' });
   }
@@ -3798,7 +3799,7 @@ app.delete('/api/projects/:name/tasks/:id', (req, res) => {
   try {
     hzlService.deleteTask(req.params.name, req.params.id, req.query.mode);
   } catch (err) {
-    if (err.subtaskCount) return res.status(400).json({ error: err.message, subtaskCount: err.subtaskCount });
+    if (err.subtaskCount) return res.status(400).json({ error: publicMessage(err), subtaskCount: err.subtaskCount });
     console.error('[api]', err); return res.status(500).json({ error: 'Internal server error' });
   }
 
@@ -4419,7 +4420,7 @@ app.post('/api/projects/:name/specs/:taskId', (req, res) => {
     specFileRelPath = writeSpecFileForTask(req.params.name, task, template);
   } catch (err) {
     if (!String(err.code).startsWith('SPEC_INDEX_') && err.code !== 'DUPLICATE_TASK_ID') throw err;
-    return res.status(err.status).json({ error: err.message, code: err.code });
+    return res.status(err.status).json({ error: publicMessage(err), code: err.code });
   }
   // T-458: the task was flagged for having no spec and now has one — that
   // The flag is retired inside writeSpecFileForTask above — every path that
@@ -4448,7 +4449,7 @@ app.put('/api/projects/:name/specs/:taskId', parseSpecUpdate, (req, res) => {
     // With an unreadable index a linked task looks like one without a spec.
     hzlService.assertSpecsIndexReadable(name);
   } catch (err) {
-    return res.status(err.status).json({ error: err.message, code: err.code });
+    return res.status(err.status).json({ error: publicMessage(err), code: err.code });
   }
   const noSpec = () => res.status(404).json({
     error: `Task ${taskId} has no spec file — create one with POST /api/projects/${name}/specs/${taskId}`,
@@ -4995,7 +4996,7 @@ app.post('/api/projects/:name/canvas/promote', async (req, res) => {
         : null,
     });
   } catch (err) {
-    return res.status(409).json({ error: err.message });
+    return res.status(err.status || 409).json({ error: publicMessage(err), ...(err.status ? { code: err.code } : {}) });
   }
 
   const message = `[SPECIFY_SESSION]
@@ -5136,7 +5137,7 @@ app.post('/api/specify/sessions', (req, res) => {
     res.status(201).json({ session });
   } catch (err) {
     console.error('[api]', err);
-    res.status(400).json({ error: err.message });
+    res.status(err.status || 400).json({ error: publicMessage(err), ...(err.status ? { code: err.code } : {}) });
   }
 });
 
@@ -5262,7 +5263,7 @@ async function handleSpecifyStep(req, res, mode) {
     });
   } catch (err) {
     console.error('[api]', err);
-    res.status(500).json({ error: err.message || 'Internal server error' });
+    res.status(500).json({ error: publicMessage(err) });
   }
 }
 
@@ -5435,7 +5436,7 @@ app.post('/api/specify/sessions/:id/answer', async (req, res) => {
     });
   } catch (err) {
     console.error('[api]', err);
-    res.status(500).json({ error: err.message || 'Internal server error' });
+    res.status(500).json({ error: publicMessage(err) });
   }
 });
 
@@ -5525,13 +5526,13 @@ app.post('/api/specify/sessions/:id/confirm', async (req, res) => {
       // stepper offers retry/close there.
       if (!specifySession.isTerminal(session.status)) {
         try {
-          session = specifySession.recordFailure(req.params.id, 'persist', err) || session;
+          session = specifySession.recordFailure(req.params.id, 'persist', { message: publicMessage(err) }) || session;
         } catch (transitionErr) {
           console.error('[specify] failed to record persist failure:', transitionErr.message);
         }
       }
       res.status(err.message.includes('Session not found') ? 404 : 400).json({
-        error: err.message,
+        error: publicMessage(err),
         session,
       });
     } else {
@@ -5618,7 +5619,7 @@ app.post('/api/projects/:name/tasks/:id/claim', async (req, res) => {
     res.json(withSpecStatus(req.params.name, response));
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message });
+    res.status(status).json({ error: publicMessage(err) });
   }
 });
 
@@ -5659,7 +5660,7 @@ app.post('/api/projects/:name/tasks/:id/release', (req, res) => {
     res.json(result);
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message });
+    res.status(status).json({ error: publicMessage(err) });
   }
 });
 
@@ -5690,7 +5691,7 @@ app.post('/api/projects/:name/tasks/:id/complete', express.json({ limit: COMPLET
     res.json({ ...withSpecStatus(req.params.name, response), ...designFeedback.record(req.params.name, task.id, feedback) });
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message, ...(typeof err.code === 'string' ? { code: err.code } : {}) });
+    res.status(status).json({ error: publicMessage(err), ...(typeof err.code === 'string' ? { code: err.code } : {}) });
   }
 });
 
@@ -5704,8 +5705,8 @@ app.post('/api/projects/:name/tasks/:id/deviation/screenshots', async (req, res)
     if (!hzlService.getTask(name, id, { includeArchived: true })) return res.status(404).json({ error: 'Task not found' });
     res.json({ ok: true, ...await designFeedback.addScreenshots(name, id, req.body.screenshots, identity.id) });
   } catch (err) {
-    if (err.details) return res.status(err.status).json({ error: err.message, code: err.code, ...err.details });
-    res.status(httpStatusForError(err)).json({ error: err.message });
+    if (err.details) return res.status(err.status).json({ error: publicMessage(err), code: err.code, ...err.details });
+    res.status(httpStatusForError(err)).json({ error: publicMessage(err) });
   }
 });
 
@@ -5732,7 +5733,7 @@ function handleStuckIndicatorAction(req, res, action) {
     return res.json({ ok: true, task: taskWithSpecStatus(project, task), indicator });
   } catch (err) {
     const status = httpStatusForError(err);
-    return res.status(status).json({ error: err.message });
+    return res.status(status).json({ error: publicMessage(err) });
   }
 }
 
@@ -5765,7 +5766,7 @@ app.post('/api/projects/:name/tasks/:id/approve', (req, res) => {
     const status = httpStatusForError(err);
     // The service code (NOT_IN_REVIEW, …) lets API clients — the Gateway
     // feature adapter among them — branch on the refusal, not its wording.
-    res.status(status).json({ error: err.message, ...(typeof err.code === 'string' ? { code: err.code } : {}) });
+    res.status(status).json({ error: publicMessage(err), ...(typeof err.code === 'string' ? { code: err.code } : {}) });
   }
 });
 
@@ -5781,7 +5782,7 @@ app.post('/api/projects/:name/tasks/:id/exception-review', (req, res) => {
     res.json({ ok: true, task: taskWithSpecStatus(req.params.name, task) });
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+    res.status(status).json({ error: publicMessage(err), ...(err.code ? { code: err.code } : {}) });
   }
 });
 
@@ -5790,7 +5791,7 @@ app.post('/api/projects/:name/tasks/:id/structure-review', (req, res) => {
     const task = hzlService.reviewStructure(req.params.name, req.params.id, { principal: governance.resolvePrincipal(req) });
     return res.json({ ok: true, task: taskWithSpecStatus(req.params.name, task) });
   } catch (err) {
-    return res.status(httpStatusForError(err)).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+    return res.status(httpStatusForError(err)).json({ error: publicMessage(err), ...(err.code ? { code: err.code } : {}) });
   }
 });
 
@@ -5818,7 +5819,7 @@ app.post('/api/projects/:name/tasks/:id/reject', (req, res) => {
     const status = httpStatusForError(err);
     // The service code (NOT_IN_REVIEW, …) lets API clients — the Gateway
     // feature adapter among them — branch on the refusal, not its wording.
-    res.status(status).json({ error: err.message, ...(typeof err.code === 'string' ? { code: err.code } : {}) });
+    res.status(status).json({ error: publicMessage(err), ...(typeof err.code === 'string' ? { code: err.code } : {}) });
   }
 });
 
@@ -5845,7 +5846,7 @@ app.post('/api/projects/:name/tasks/:id/checkpoint', (req, res) => {
     // T-437: the next stuck reminder says that the agent did try, and why it failed.
     const refused = /^CHECKPOINT_/.test(err.code);
     if (holder && refused) hzlService.rememberRejectedCheckpoint(name, id, err);
-    res.status(status).json({ error: err.message, ...(typeof err.code === 'string' ? { code: err.code } : {}), ...(refused ? err.details : {}) });
+    res.status(status).json({ error: publicMessage(err), ...(typeof err.code === 'string' ? { code: err.code } : {}), ...(refused ? err.details : {}) });
   }
 });
 
@@ -5856,7 +5857,7 @@ app.get('/api/projects/:name/tasks/:id/checkpoints', (req, res) => {
     res.json({ ok: true, checkpoints });
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message });
+    res.status(status).json({ error: publicMessage(err) });
   }
 });
 
@@ -5892,7 +5893,7 @@ app.post('/api/projects/:name/tasks/:id/comment', (req, res) => {
     res.json({ ok: true, comment });
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message });
+    res.status(status).json({ error: publicMessage(err) });
   }
 });
 
@@ -5902,7 +5903,7 @@ app.get('/api/projects/:name/tasks/:id/comments', (req, res) => {
     const comments = hzlService.getComments(req.params.name, req.params.id);
     res.json({ ok: true, comments });
   } catch (err) {
-    res.status(httpStatusForError(err)).json({ error: err.message });
+    res.status(httpStatusForError(err)).json({ error: publicMessage(err) });
   }
 });
 
@@ -5916,7 +5917,7 @@ app.get('/api/projects/:name/tasks/:id/events', (req, res) => {
     res.json({ ok: true, events });
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message });
+    res.status(status).json({ error: publicMessage(err) });
   }
 });
 
@@ -5931,7 +5932,7 @@ app.post('/api/projects/:name/tasks/:id/move', (req, res) => {
     res.json(withSpecStatus(toProject, { ok: true, task }));
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message, ...(typeof err.code === 'string' ? { code: err.code } : {}) });
+    res.status(status).json({ error: publicMessage(err), ...(typeof err.code === 'string' ? { code: err.code } : {}) });
   }
 });
 
@@ -5946,7 +5947,7 @@ app.post('/api/projects/:name/tasks/:id/parent', (req, res) => {
     res.json(withSpecStatus(req.params.name, { ok: true, task }));
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message, ...(typeof err.code === 'string' ? { code: err.code } : {}) });
+    res.status(status).json({ error: publicMessage(err), ...(typeof err.code === 'string' ? { code: err.code } : {}) });
   }
 });
 
@@ -6300,7 +6301,7 @@ app.post('/api/workflows/start', async (req, res) => {
     res.json({ ok: true, ...withSpecStatus(project, result), ...(assignment ? { assignment } : {}), ...(sessionBinding ? { sessionBinding } : {}), agentIdentity: agentIdentity.responseMeta(identity) });
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message });
+    res.status(status).json({ error: publicMessage(err) });
   }
 });
 
@@ -6328,7 +6329,7 @@ app.post('/api/workflows/handoff', (req, res) => {
     res.json({ ok: true, ...withSpecStatus(project, result) });
   } catch (err) {
     const status = httpStatusForError(err);
-    res.status(status).json({ error: err.message });
+    res.status(status).json({ error: publicMessage(err) });
   }
 });
 
@@ -6358,7 +6359,7 @@ app.post('/api/workflows/delegate', (req, res) => {
   } catch (err) {
     const status = httpStatusForError(err);
     res.status(status).json({
-      error: err.message,
+      error: publicMessage(err),
       ...(err.code ? { code: err.code } : {}),
     });
   }
@@ -6386,7 +6387,7 @@ app.get('/api/projects/:name/tasks/:id/handoff', async (req, res) => {
     });
     res.type('text/markdown; charset=utf-8').send(markdown);
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    res.status(400).json({ error: publicMessage(err) });
   }
 });
 
@@ -6403,7 +6404,7 @@ app.post('/api/projects/:name/tasks/:id/route', (req, res) => {
     const task = hzlService.routeTask(req.params.name, req.params.id, identity.id);
     res.json(withSpecStatus(req.params.name, { ok: true, task }));
   } catch (err) {
-    res.status(httpStatusForError(err)).json({ error: err.message });
+    res.status(httpStatusForError(err)).json({ error: publicMessage(err) });
   }
 });
 

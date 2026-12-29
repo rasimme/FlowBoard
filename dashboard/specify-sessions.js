@@ -9,6 +9,22 @@ const _sessions = new Map(); // id → session object
 let _sessionSeq = 0;
 const { proposalIdentityOf } = require('./governance');
 
+// T-541: sessions are kept in memory, also finished ones, because their result can be read
+// again and a failed one be repeated. Far more than people and agents have at the same time.
+const MAX_SESSIONS = 200;
+
+/** Makes room for one more: finished sessions go first, the one that rests longest before the others. */
+function makeRoom() {
+  if (_sessions.size < MAX_SESSIONS) return;
+  const finished = [..._sessions.values()].filter(s => isTerminal(s.status)).sort((a, b) => a.lastActivity - b.lastActivity);
+  for (const { id } of finished.slice(0, _sessions.size - MAX_SESSIONS + 1)) _sessions.delete(id);
+  if (_sessions.size >= MAX_SESSIONS) {
+    throw Object.assign(new Error(`There are ${MAX_SESSIONS} unfinished Specify sessions already. Finish or abort some, or wait: one that rests for two hours is aborted.`), {
+      code: 'SPECIFY_TOO_MANY_SESSIONS', status: 429,
+    });
+  }
+}
+
 function freezeProposalIdentity(identity) {
   if (!identity) return null;
   return Object.freeze({
@@ -67,6 +83,7 @@ function createSession({ project, origin, sourceNoteIds = [], agentId, sourceDes
     }
   }
 
+  makeRoom();
   const now = Date.now();
   const id = `specify-${now}-${++_sessionSeq}`;
   let binding = principalBinding && typeof principalBinding === 'object'
@@ -273,6 +290,7 @@ function listSessions({ project, status, agentId } = {}) {
 }
 
 module.exports = {
+  MAX_SESSIONS,
   createSession,
   getSession,
   getActiveSessionForAgent,

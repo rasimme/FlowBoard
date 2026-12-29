@@ -306,8 +306,10 @@ retaining upload state. v1 accepts only
 Any non-identity `Content-Encoding` is rejected as well; v1 never decompresses
 uploads.
 The route uses a bounded raw parser, strict UTF-8 decoding, schema/checksum and
-reference validation, path/link metadata checks, case-fold collision checks,
-and value-blind sensitive-content warnings.
+reference validation, path/link metadata checks, collision checks of names that
+differ only in case or in how an accent is written, and value-blind
+sensitive-content warnings. Files in `Context/` or `Specs/`, however these are written,
+belong to `context/` and `specs/`.
 
 The optional `targetName` query parameter is the lowercase destination slug.
 An existing, tombstoned, or already-present destination returns a successful

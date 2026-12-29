@@ -527,7 +527,7 @@ class ProjectBundleImporter {
       this.fs.mkdirSync(path.dirname(destination), { recursive: true, mode: 0o700 });
       const content = String(entry.content);
       const expectedChecksum = entry.section === 'files'
-        ? bundle.manifest.checksums.files[relative]
+        ? entry.sha256 // the same as in the manifest, which knows it under the name in the bundle
         : sha256(content, { canonical: false });
       const actualChecksum = sha256(content, { canonical: false });
       if (actualChecksum !== expectedChecksum) {
