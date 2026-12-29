@@ -1,8 +1,9 @@
 'use strict';
 
 /**
- * T-561: the board of the tasks. Undo brings back everything one delete moved to Trash, and
- * answers that come in another order leave no older state.
+ * T-561: the board of the tasks. Undo brings back everything one delete moved to Trash,
+ * answers that come in another order leave no older state, and a title somebody started
+ * for a new task stays with its project.
  *
  * The page part needs `npm run build:plugin` in the repository root.
  *
@@ -19,6 +20,7 @@ process.exitCode = 1; // until the end is reached: a promise that never settles 
 const r = reporter('The board of the tasks (T-561)');
 const only = process.argv[2] || '';
 const SHORT = { timeout: 10000 };
+const TITLE = '#newTaskTitle';
 
 async function step(message, fn) {
   if (only && !message.includes(only)) return;
@@ -146,6 +148,88 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     await statusOf('T-001', 'open', SHORT).catch(async () => {
       assert.equal(await page.evaluate(() => window.appState.tasks[0].status), 'open', 'status on the board');
     });
+  });
+
+  await step(`${view}: a title started for a new task stays with its project`, async () => {
+    const project = await projectWith({ title: 'Shed' });
+    const other = await projectWith({ title: 'Pond' });
+    const picked = () => page.$$eval('.add-task-form .priority-selector button', nodes => nodes.filter(node => !node.classList.contains('opacity-50')).map(node => node.textContent.trim()));
+    const titleIs = async (wanted) => {
+      await page.waitForSelector('.add-task-btn, #newTaskTitle', WAIT);
+      assert.equal(await page.$eval('.column[data-status="backlog"]', column => column.querySelector('#newTaskTitle')?.value ?? null), wanted, 'title in the form');
+    };
+    const go = async (name) => {
+      await d.project(name);
+      await page.waitForFunction(title => window.appState.tasks.some(task => task.title === title), WAIT, name === project ? 'Shed' : 'Pond');
+    };
+    await start(project);
+    await d.click('.add-task-btn');
+    await page.type(TITLE, 'Harvest');
+    await d.click('.add-task-form .priority-selector button', 'high');
+    await go(other);
+    await titleIs(null);
+    await go(project);
+    await titleIs('Harvest');
+    assert.deepEqual(await picked(), ['high']);
+
+    // Also after loading the page anew.
+    await d.open({ project });
+    await d.tab('tasks');
+    await titleIs('Harvest');
+
+    // Cancel and Escape give it up.
+    for (const giveUp of [() => d.click('.add-task-form button', 'Cancel'), async () => { await page.focus(TITLE); await page.keyboard.press('Escape'); }]) {
+      if (!await page.$(TITLE)) {
+        await d.click('.add-task-btn');
+        await page.type(TITLE, 'Harvest');
+      }
+      await giveUp();
+      await go(other);
+      await go(project);
+      await titleIs(null);
+    }
+
+    // A task that was created leaves nothing behind, also if its answer comes elsewhere.
+    await d.click('.add-task-btn');
+    await page.type(TITLE, 'Harvest');
+    const held = new Promise((resolve) => {
+      d.answer = (request, url) => {
+        const creates = prefix ? request.postData()?.includes('"flowboard.api.write"') : request.method() === 'POST';
+        if (!creates || url !== `/api/projects/${project}/tasks`) return false;
+        d.answer = null;
+        resolve(request);
+        return true;
+      };
+    });
+    await page.keyboard.press('Enter');
+    const answer = await done(await held);
+    await go(other);
+    await go(project);
+    await titleIs(null); // it is on its way, nobody can send it twice
+    await go(other);
+    await answer();
+    await go(project);
+    await titleIs(null);
+
+    // One that was refused is there again.
+    await d.click('.add-task-btn');
+    await page.type(TITLE, 'Seeds');
+    const refused = new Promise((resolve) => {
+      d.answer = (request, url) => {
+        const creates = prefix ? request.postData()?.includes('"flowboard.api.write"') : request.method() === 'POST';
+        if (!creates || url !== `/api/projects/${project}/tasks`) return false;
+        d.answer = null;
+        resolve(request);
+        return true;
+      };
+    });
+    await page.keyboard.press('Enter');
+    const request = await refused;
+    await go(other);
+    d.reply(request, 500, { error: 'Something broke' });
+    await d.toast('was not created');
+    await go(project);
+    await titleIs('Seeds');
   });
 
   await page.close();

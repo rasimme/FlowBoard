@@ -29,6 +29,8 @@ A title or description you changed in the detail panel and have not saved keeps 
 
 If the panel goes anyway, the text stays with its task and is in the field again when you open that. This is so when you go back in the browser to another project, open another area of OpenClaw, load the page again, or close the panel before FlowBoard has refused to save. **Save** or **Cancel** ends it; for a title these are `Enter` and `Esc` in its field, and a title that is in the field again also has a **Cancel** button below it. No number of other drafts displaces it. The text is kept in this browser tab only, so the browser asks before you close it.
 
+A title you started for a **New Task** stays with its project in this tab: the form is open with it when you come back, until you create the task or give it up with **Cancel** or `Esc`.
+
 If somebody else has changed the title or description in between, FlowBoard replaces nothing. The panel shows what it says now below your text: **Overwrite with my text**, or **Overwrite with my title**, replaces it, **Cancel** gives yours up. `Enter` and leaving the title field do not replace a title of somebody else.
 
 ## Trash, restore, archive

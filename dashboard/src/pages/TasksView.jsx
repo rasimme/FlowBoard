@@ -20,6 +20,7 @@ import { Plus, Trash2, FileText, FilePlus, Archive, ListTree, RotateCcw, ArrowUp
 import { apiFetch } from '../utils/apiFetch.js';
 import { createBacklogTask } from '../utils/taskCreation.js';
 import { boardOf, getTasks, notify } from '../state/appStateBridge.mjs';
+import { draftOf, keepDraft } from '../state/drafts.mjs';
 import { patchTask, applyTaskResponse, rollbackOptimisticFields, snapshotTask } from '../state/taskState.mjs';
 import { startWrite } from '../state/taskWrites.mjs';
 import { pendingReviewTasks, boardTopLevelTasks, describeStructureReasons } from '../utils/exceptionReview.mjs';
@@ -933,12 +934,17 @@ function DeleteTaskModal({ task, project, onConfirm, onCancel }) {
 function AddTaskForm({ project, onCreated }) {
   const { intent: navIntent, clearPendingNewTask } = useNavigation();
   const specify = useSpecify();
-  const [open, setOpen] = useState(false);
-  const [title, setTitle] = useState('');
-  const [priority, setPriority] = useState('medium');
+  // T-561: a title that was started stays with its project, and the form is open with it again.
+  const [started] = useState(() => draftOf('new-task', project));
+  const [open, setOpen] = useState(Boolean(started));
+  const [title, setTitle] = useState(started?.title || '');
+  const [priority, setPriority] = useState(started?.priority || 'medium');
   const [submitting, setSubmitting] = useState(false);
   const inputRef = useRef(null);
   const haptic = useHaptic();
+  const keep = (next) => keepDraft('new-task', project, next.title ? next : null);
+  const typeTitle = (next) => { setTitle(next); keep({ title: next, priority }); };
+  const pickPriority = (next) => { setPriority(next); keep({ title, priority: next }); };
 
   const handleOpen = () => {
     setOpen(true);
@@ -954,6 +960,7 @@ function AddTaskForm({ project, onCreated }) {
   }, [navIntent.pendingNewTask]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const reset = () => {
+    keep({ title: '' });
     setTitle('');
     setPriority('medium');
     setOpen(false);
@@ -964,6 +971,7 @@ function AddTaskForm({ project, onCreated }) {
     const trimmed = title.trim();
     if (!trimmed || submitting) return;
     setSubmitting(true);
+    keep({ title: '' }); // sent: not to be sent a second time from a form that is opened again
     try {
       // Shared with the framed Specify surface (T-499): creation + the
       // explicit SPECIFY_REQUIRED recovery live in createBacklogTask.
@@ -982,8 +990,13 @@ function AddTaskForm({ project, onCreated }) {
       }
       if (window.showToast) window.showToast(`Created ${data.task?.id || 'task'}${elsewhere(project)}`, 'success');
       onCreated?.(data.task?.id);
-      reset();
+      // Only this form: by now another one of this project can have a new title in it.
+      setTitle('');
+      setPriority('medium');
+      setOpen(false);
+      setSubmitting(false);
     } catch (err) {
+      if (!draftOf('new-task', project)) keep({ title, priority });
       console.warn('[add-task]', err);
       haptic.error();
       if (window.showToast) window.showToast(notCreated(trimmed, project, err), 'error');
@@ -1011,7 +1024,7 @@ function AddTaskForm({ project, onCreated }) {
         id="newTaskTitle"
         type="text"
         value={title}
-        onChange={(e) => setTitle(e.target.value)}
+        onChange={(e) => typeTitle(e.target.value)}
         onKeyDown={handleKeyDown}
         placeholder="Task title..."
         maxLength={128}
@@ -1022,7 +1035,7 @@ function AddTaskForm({ project, onCreated }) {
           <PriorityPill
             key={p}
             priority={p}
-            onClick={() => setPriority(p)}
+            onClick={() => pickPriority(p)}
             className={priority !== p ? 'opacity-50' : ''}
           />
         ))}
