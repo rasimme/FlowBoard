@@ -12,18 +12,19 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { withIsolatedDashboard } = require('./test-support/server-harness.js');
-const { reporter } = require('./test-support/browser-harness.js');
 
 process.exitCode = 1; // until the end is reached
 
-const r = reporter('Expected text of a task write (T-566)');
+let pass = 0, fail = 0;
 
 async function step(message, fn) {
   try {
     await fn();
-    r.ok(true, message);
+    pass++;
+    console.log(`  ok - ${message}`);
   } catch (error) {
-    r.ok(false, `${message}: ${error.message}`);
+    fail++;
+    console.log(`  not ok - ${message}: ${error.message}`);
   }
 }
 
@@ -107,7 +108,10 @@ withIsolatedDashboard(async ({ api, base }) => {
     assert.equal(answer.status, 200, JSON.stringify(answer.body).slice(0, 200));
     assert.equal((await read(id)).description, after);
   });
-}).then(() => r.done(), (error) => {
+}).then(() => {
+  console.log(`\n${pass} passed, ${fail} failed`);
+  process.exit(fail ? 1 : 0);
+}, (error) => {
   console.error(error);
   process.exit(1);
 });
