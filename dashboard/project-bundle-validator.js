@@ -48,8 +48,11 @@ function isForbiddenField(name) {
   return FORBIDDEN_TOKENS.has(fieldToken(name));
 }
 
+// T-541: enough to see what is wrong. A bundle of millions of empty entries had as many errors.
+const MAX_ISSUES = 1000;
+
 function addIssue(list, code, path, message, extra = {}) {
-  list.push({ code, path, message, ...extra });
+  if (list.length < MAX_ISSUES) list.push({ code, path, message, ...extra });
 }
 
 function requireObject(value, path, errors) {
@@ -65,7 +68,10 @@ function requireArray(value, path, errors, max = Infinity) {
     addIssue(errors, 'TYPE_INVALID', path, 'must be an array');
     return false;
   }
-  if (value.length > max) addIssue(errors, 'LIMIT_EXCEEDED', path, `contains more than ${max} items`);
+  if (value.length > max) {
+    addIssue(errors, 'LIMIT_EXCEEDED', path, `contains more than ${max} items`);
+    return false; // and is not looked at any further
+  }
   return true;
 }
 
@@ -164,7 +170,10 @@ function validateStringArray(value, path, errors, { maxItems = 100, maxItemBytes
     addIssue(errors, 'TYPE_INVALID', path, 'must be an array');
     return;
   }
-  if (value.length > maxItems) addIssue(errors, 'LIMIT_EXCEEDED', path, `contains more than ${maxItems} items`);
+  if (value.length > maxItems) {
+    addIssue(errors, 'LIMIT_EXCEEDED', path, `contains more than ${maxItems} items`);
+    return;
+  }
   const seen = new Set();
   value.forEach((item, index) => {
     if (typeof item !== 'string') addIssue(errors, 'TYPE_INVALID', `${path}[${index}]`, 'must be a string');
@@ -312,6 +321,27 @@ function validateGithub(github, path, errors) {
   }
 }
 
+/**
+ * Goes along all references and names every task that leads back into its own way. Without
+ * recursion (T-541): a chain can be as long as there are tasks.
+ */
+function forEachCycle(ids, referencesOf, found) {
+  const DONE = 2;
+  const state = new Map(); // 1 while it is on the way
+  for (const start of ids) {
+    if (state.has(start)) continue;
+    state.set(start, 1);
+    const way = [[start, referencesOf(start).values()]];
+    while (way.length) {
+      const [id, references] = way.at(-1);
+      const { value, done } = references.next();
+      if (done) { state.set(id, DONE); way.pop(); }
+      else if (!state.has(value)) { state.set(value, 1); way.push([value, referencesOf(value).values()]); }
+      else if (state.get(value) !== DONE) found(value);
+    }
+  }
+}
+
 function validateTasks(tasks, errors) {
   if (!requireArray(tasks, 'tasks', errors, LIMITS.tasks)) return new Map();
   const ids = new Set();
@@ -366,29 +396,11 @@ function validateTasks(tasks, errors) {
       }
     }
   }
-  const visiting = new Set(); const visited = new Set();
-  function visit(id) {
-    if (visiting.has(id)) { addIssue(errors, 'HIERARCHY_CYCLE', `tasks.${id}.parentId`, 'parent references contain a cycle'); return; }
-    if (visited.has(id)) return;
-    visiting.add(id);
-    if (parentOf.has(id) && byId.has(parentOf.get(id))) visit(parentOf.get(id));
-    visiting.delete(id); visited.add(id);
-  }
-  for (const id of byId.keys()) visit(id);
-  const dependencyVisiting = new Set(); const dependencyVisited = new Set();
-  function visitDependencies(id) {
-    if (dependencyVisiting.has(id)) {
-      addIssue(errors, 'DEPENDENCY_CYCLE', `tasks.${id}.dependsOn`, 'dependency references contain a cycle');
-      return;
-    }
-    if (dependencyVisited.has(id)) return;
-    dependencyVisiting.add(id);
-    for (const dependency of dependencyOf.get(id) || []) {
-      if (byId.has(dependency)) visitDependencies(dependency);
-    }
-    dependencyVisiting.delete(id); dependencyVisited.add(id);
-  }
-  for (const id of byId.keys()) visitDependencies(id);
+  const inBundle = ids => ids.filter(id => byId.has(id));
+  forEachCycle(byId.keys(), id => inBundle(parentOf.has(id) ? [parentOf.get(id)] : []),
+    id => addIssue(errors, 'HIERARCHY_CYCLE', `tasks.${id}.parentId`, 'parent references contain a cycle'));
+  forEachCycle(byId.keys(), id => inBundle(dependencyOf.get(id) || []),
+    id => addIssue(errors, 'DEPENDENCY_CYCLE', `tasks.${id}.dependsOn`, 'dependency references contain a cycle'));
   return byId;
 }
 

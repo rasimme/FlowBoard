@@ -16,6 +16,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createBundle } = require('./project-bundle-schema.js');
+const { validateBundle } = require('./project-bundle-validator.js');
 const { previewBundle, parseJsonBody } = require('./project-bundle-import-preview.js');
 const { withIsolatedDashboard } = require('./test-support/server-harness.js');
 
@@ -89,6 +90,24 @@ async function main() {
     let deepCode = null;
     try { parseJsonBody(Buffer.from(`{"manifest":${deep}}`)); } catch (error) { deepCode = error.code; }
     ok(deepCode === 'BUNDLE_TOO_DEEP', 'deeply nested JSON is refused before any recursive scan');
+
+    // T-541: small files that kept the server busy for seconds, or ended in a stack overflow.
+    const codeOf = (text) => { try { parseJsonBody(Buffer.from(text)); return null; } catch (error) { return error.code; } };
+    ok(codeOf(`{"tasks":[${'0,'.repeat(2_000_000)}0]}`) === 'BUNDLE_TOO_MANY_VALUES', 'more than two million values are refused before any scan');
+    ok(codeOf(`{"tasks":[${'0,'.repeat(1_900_000)}0]}`) === null, 'fewer are looked at');
+    const crowded = { ...bundleWith(), tasks: Array.from({ length: 200_000 }, () => ({})) };
+    const refused = validateBundle(crowded);
+    ok(!refused.ok && refused.errors.some(({ code, path: at }) => code === 'LIMIT_EXCEEDED' && at === 'tasks'), 'a list that is too long is an error');
+    ok(!refused.errors.some(({ path: at }) => at.startsWith('tasks[')), `and its entries are not checked one by one (${refused.errors.length} errors)`);
+    const many = validateBundle({ ...bundleWith(), tasks: Array.from({ length: 9_000 }, () => ({})) });
+    ok(!many.ok && many.errors.length === 1000, `not more than 1000 errors are kept (${many.errors.length})`);
+    const chain = (length, last) => Array.from({ length }, (_, index) => ({
+      ...bundleWith().tasks[0], id: `T-${index + 1}`, specFile: null, dependsOn: index + 1 < length ? [`T-${index + 2}`] : last,
+    }));
+    const dependencyCodes = (tasks) => codes(previewBundle(bundleWith({ tasks, specs: [], history: undefined })));
+    ok(!dependencyCodes(chain(10_000, [])).length, 'ten thousand tasks that wait for one another are a valid bundle');
+    ok(dependencyCodes(chain(10_000, ['T-1'])).join() === 'DEPENDENCY_CYCLE', 'a circle through all of them is found');
+    ok(dependencyCodes(chain(3, ['T-2'])).join() === 'DEPENDENCY_CYCLE' && !dependencyCodes(chain(3, [])).length, 'so is a small one, and only that');
   }
 
   console.log('\n— Unit: preview lists files and flags agent context (A2)');

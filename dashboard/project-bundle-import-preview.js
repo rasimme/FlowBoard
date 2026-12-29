@@ -50,6 +50,10 @@ const INSTRUCTION_LIKE_BASENAMES = new Set([
   'project-rules.md', 'rules.md', '.cursorrules', 'soul.md', 'memory.md',
 ]);
 const MAX_BUNDLE_DEPTH = 64;
+// Values of any kind in one bundle (T-541). The largest one FlowBoard would accept has some
+// hundred thousand; a file of the allowed size can have tens of millions, and every check
+// goes over all of them while the server answers nobody else.
+const MAX_BUNDLE_VALUES = 2_000_000;
 
 /**
  * Normalize a bundle content path and return it when it is inside the import
@@ -150,18 +154,25 @@ function buildFileListPreview(bundle, options) {
   return files;
 }
 
-/** Iterative nesting check so recursive scanners can never overflow. */
-function exceedsDepth(value, limit = MAX_BUNDLE_DEPTH) {
+/**
+ * Iterative check of nesting and size, so recursive scanners can never overflow and
+ * the others end in time. The code of what is wrong, or null.
+ */
+function shapeProblem(value, limit = MAX_BUNDLE_DEPTH) {
   const stack = [[value, 0]];
+  let values = 0;
   while (stack.length > 0) {
     const [current, depth] = stack.pop();
     if (current === null || typeof current !== 'object') continue;
-    if (depth >= limit) return true;
-    for (const child of Array.isArray(current) ? current : Object.values(current)) {
+    if (depth >= limit) return 'BUNDLE_TOO_DEEP';
+    const children = Array.isArray(current) ? current : Object.values(current);
+    values += children.length;
+    if (values > MAX_BUNDLE_VALUES) return 'BUNDLE_TOO_MANY_VALUES';
+    for (const child of children) {
       if (child !== null && typeof child === 'object') stack.push([child, depth + 1]);
     }
   }
-  return false;
+  return null;
 }
 
 const ARCHIVE_METADATA_KEYS = Object.freeze([
@@ -413,8 +424,9 @@ function parseJsonBody(body) {
     }
     throw Object.assign(new Error('request body is not valid JSON'), { code: 'MALFORMED_JSON' });
   }
-  if (exceedsDepth(bundle)) {
-    throw Object.assign(new Error('request body is nested too deeply'), { code: 'BUNDLE_TOO_DEEP' });
+  const problem = shapeProblem(bundle);
+  if (problem) {
+    throw Object.assign(new Error(problem === 'BUNDLE_TOO_DEEP' ? 'request body is nested too deeply' : `request body has more than ${MAX_BUNDLE_VALUES} values`), { code: problem });
   }
   return { bundle, decodedBytes: Buffer.byteLength(text, 'utf8') };
 }
@@ -634,11 +646,12 @@ function makeDigest(bundle) {
  * `design` is what project-bundle-design.js found out about its topics.
  */
 function previewBundle(bundle, { targetName: requestedTarget, existingProjects, deletedProjects, directoryExists = false, importProjectMd = false, sensitiveMode = 'redact', design = null } = {}) {
-  if (exceedsDepth(bundle)) {
+  const problem = shapeProblem(bundle);
+  if (problem) {
     return {
       ok: false,
       bundleDigest: null,
-      errors: [{ code: 'BUNDLE_TOO_DEEP', path: '$' }],
+      errors: [{ code: problem, path: '$' }],
       warnings: [],
       securityWarnings: [],
       target: buildTargetAvailability(String(requestedTarget || ''), { existingProjects, deletedProjects, directoryExists }),
@@ -735,7 +748,7 @@ module.exports = {
   MAX_BUNDLE_DEPTH,
   PROJECT_MD,
   classifyContentPath,
-  exceedsDepth,
+  shapeProblem,
   importDestinationPath,
   importedProjectMdPath,
   portableContentPath,
