@@ -1212,7 +1212,7 @@ export default function DetailPanel() {
                 ref={titleTextareaRef}
                 value={editTitle}
                 onChange={(e) => type(titleEditor, e.target.value)}
-                onBlur={() => saveText(titleEditor)}
+                onBlur={(e) => { if (!e.relatedTarget?.closest('[data-title-actions]')) saveText(titleEditor); }}
                 onKeyDown={handleTitleKeyDown}
                 maxLength={128}
                 rows={1}
@@ -1225,16 +1225,16 @@ export default function DetailPanel() {
                 {editTitle.length}/128 characters
               </div>
               {isOutdated(titleEditor) && (
-                <>
-                  <div role="alert" className="text-xs mt-1 text-warn">
-                    Changed meanwhile, it is “{shownText(titleEditor)}” now. Your title is still here, and nothing was replaced.
-                  </div>
-                  {/* The field keeps the focus: leaving it saves, and closes the keyboard of a phone below the finger. */}
-                  <div className="flex flex-wrap justify-end gap-2 mt-2" onMouseDown={e => e.preventDefault()}>
-                    <Button size="xs" variant="ghost" className="min-h-[44px]" onClick={() => stopEditing(titleEditor)}>Cancel</Button>
-                    <Button size="xs" variant="accent" className="min-h-[44px]" disabled={!editTitle.trim()} onClick={() => saveText(titleEditor, { over: true })}>Overwrite with my title</Button>
-                  </div>
-                </>
+                <div role="alert" className="text-xs mt-1 text-warn">
+                  Changed meanwhile, it is “{shownText(titleEditor)}” now. Your title is still here, and nothing was replaced.
+                </div>
+              )}
+              {(isOutdated(titleEditor) || titleEditor.edit.restored) && (
+                // The field keeps the focus: leaving it saves, and closes the keyboard of a phone below the finger.
+                <div data-title-actions className="flex flex-wrap justify-end gap-2 mt-2" onMouseDown={e => e.preventDefault()}>
+                  <Button size="xs" variant="ghost" className="min-h-[44px]" onClick={() => stopEditing(titleEditor)}>Cancel</Button>
+                  {isOutdated(titleEditor) && <Button size="xs" variant="accent" className="min-h-[44px]" disabled={!editTitle.trim()} onClick={() => saveText(titleEditor, { over: true })}>Overwrite with my title</Button>}
+                </div>
               )}
             </div>
           ) : (
