@@ -952,10 +952,17 @@ export default function DetailPanel() {
     if (!t) return;
     setArchiveConfirmOpen(false);
     try {
-      if (t.status !== 'done') {
+      // T-564: the panel can be behind, so the server says what the task is now. It refuses
+      // to archive with a subtask that is not done, and only after the task was set to done.
+      const tasks = await fetchTasksForProject(project);
+      const now = tasks.find(task => task.id === t.id);
+      if (!now) throw new Error('Task not found');
+      const open = tasks.filter(task => now.subtaskIds?.includes(task.id) && !['done', 'archived'].includes(task.status));
+      if (open.length) throw new Error(`Cannot archive: ${open.length} subtask(s) not done (${open.map(task => task.id).join(', ')})`);
+      if (now.status !== 'done') {
         // T-186: archive-from-review must approve first (review -> done is
         // sensitive). Other non-done sources still chain via PUT.
-        if (t.status === 'review') {
+        if (now.status === 'review') {
           await write(t.id, ['status', ...OF_STATUS], `/projects/${project}/tasks/${t.id}/approve`, {
             method: 'POST',
             body: { actor: window.appState?.agentId || 'human' },
@@ -963,7 +970,7 @@ export default function DetailPanel() {
         } else await put(t.id, { status: 'done' }, OF_STATUS);
       }
       // `done` is only the way there: a task that was given up was not completed (T-560).
-      const finished = t.status === 'done' || t.status === 'review';
+      const finished = now.status === 'done' || now.status === 'review';
       await put(t.id, { status: 'archived', ...(finished ? {} : { completed: null }) }, OF_STATUS);
       showToast(`${t.id} archived`, 'success');
       closeAfterAnswer();

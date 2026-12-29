@@ -105,7 +105,45 @@ async function walk(browser, view, { base, prefix, api, errors }) {
       assert.deepEqual([task.status, Boolean(task.completed)], ['archived', status === 'done'], status);
     }
   });
+  // Archiving in the panel of this task, up to the message about it.
+  const archive = async (id, message) => {
+    await d.toastsGone();
+    await page.evaluate(selector => document.querySelector(`${selector} [aria-label="Archive task"]`).click(), PANEL);
+    await d.has(PANEL, `Archive ${id}?`);
+    await page.evaluate(selector => [...document.querySelectorAll(`${selector} button`)].find(node => node.textContent === 'Archive').click(), PANEL);
+    await d.toast(message);
+  };
+  const create = async more => (await api('POST', `/projects/${project}/tasks`, { status: 'open', ...more })).body.task.id;
+  const read = async id => (await api('GET', `/projects/${project}/tasks/${id}`)).body.task;
+  await step(`${view}: a main task with a subtask that is not done is not archived, and stays as it was`, async () => {
+    silent = false;
+    const id = await create({ title: 'Main' });
+    const sub = await create({ title: 'Part', parentId: id });
+    await d.open({ project, task: id });
+    await d.panel('Main');
+    await archive(id, `Archive failed: Cannot archive: 1 subtask(s) not done (${sub})`);
+    const task = await read(id);
+    assert.deepEqual([task.status, task.completed], ['open', null]);
+    await api('PUT', `/projects/${project}/tasks/${sub}`, { status: 'done' });
+    await archive(id, `${id} archived`);
+    assert.equal((await read(id)).status, 'archived');
+  });
+  await step(`${view}: a panel that is behind archives a finished task with its day of completion`, async () => {
+    silent = false;
+    const id = await create({ title: 'Behind', status: 'in-progress' });
+    await d.open({ project, task: id });
+    await d.panel('Behind');
+    silent = true; // the panel does not hear that it was finished
+    await api('PUT', `/projects/${project}/tasks/${id}`, { status: 'done' });
+    const { completed } = await read(id);
+    assert.ok(completed);
+    await d.has(`${PANEL} button[aria-label="Change status"]`, 'In Progress');
+    await archive(id, `${id} archived`);
+    const task = await read(id);
+    assert.deepEqual([task.status, task.completed], ['archived', completed]);
+  });
   await step(`${view}: a task an agent still holds after it went back to open can be released`, async () => {
+    silent = false;
     const { id } = (await api('POST', `/projects/${project}/tasks`, { title: 'Held', status: 'open' })).body.task;
     const claim = agent => api('POST', `/projects/${project}/tasks/${id}/claim`, { agent, lease: 600 });
     assert.equal((await claim('helper')).status, 200);
