@@ -12,6 +12,7 @@ import { TaskCardStateChip, hasCardStateContent } from '../components/WorkStateC
 import NoProject from '../components/NoProject.jsx';
 import UndoToast from '../components/UndoToast.jsx';
 import TrashPanel from '../components/TrashPanel.jsx';
+import { subtasksOnBoard, trashRows } from '../utils/trash.mjs';
 import { useHaptic } from '../hooks/useHaptic.js';
 import { isActivelyClaimed, ownerLabel } from '../utils/formatting.js';
 import { normalizeTaskWorkState } from '../utils/workState.js';
@@ -156,7 +157,7 @@ function computeDropIndex(columnEl, clientY) {
 
 // --- Subtask progress bar ---
 function SubtaskProgress({ task, allTasks, expanded, onToggle }) {
-  const subtasks = allTasks.filter(t => t.parentId === task.id && t.status !== 'archived');
+  const subtasks = subtasksOnBoard(allTasks, task.id);
   const total = subtasks.length;
   if (total === 0) return null;
 
@@ -325,7 +326,7 @@ const TaskCard = memo(function TaskCard({ task, allTasks, expanded, onToggleExpa
   // T-295: derive from the live task list, not task.subtaskIds — a PUT
   // response can momentarily carry an empty subtaskIds and unmount the
   // subtask UI (flicker). allTasks is always the source of truth here.
-  const hasSubtasks = allTasks.some(t => t.parentId === task.id && t.status !== 'archived');
+  const hasSubtasks = subtasksOnBoard(allTasks, task.id).length > 0;
   const hasUsableSpec = task.specFile && task.specExists !== false;
   const activeSubtaskClaims = getActiveSubtaskClaims(task, allTasks);
   const hasDerivedSubtaskActivity = !isActivelyClaimed(task) && activeSubtaskClaims.length > 0;
@@ -694,8 +695,7 @@ const TaskCard = memo(function TaskCard({ task, allTasks, expanded, onToggleExpa
 function ExpandedSubtasks({ task, allTasks, project, onTaskUpdated, showAddForm, onSubtaskCreated, onCancelAdd, staleThresholdMinutes }) {
   // Stable numeric order by FlowBoard id (T-x-1 … T-x-10) — never by
   // status/update order, so status changes don't reshuffle the list (T-246-6).
-  const subtasks = allTasks
-    .filter(t => t.parentId === task.id && t.status !== 'archived')
+  const subtasks = subtasksOnBoard(allTasks, task.id)
     .sort((a, b) => {
       const na = parseInt(a.id.split('-').pop() || '0', 10);
       const nb = parseInt(b.id.split('-').pop() || '0', 10);
@@ -1367,12 +1367,11 @@ function TasksBoard() {
     }
   }, [viewedProject]);
 
-  // T-161-4: Undo a delete (clear trashedAt, keep current status), for a main task
-  // and the subtasks that went with it (T-561). The main task comes back first.
-  const handleUndoTrash = useCallback(async () => {
-    if (!undoState) return;
+  // T-161-4: bring tasks back from the trash (clear trashedAt, keep the status), a main
+  // task before the subtasks that went with it (T-561).
+  const restoreTasks = useCallback(async (taskIds) => {
     const restored = [];
-    for (const taskId of undoState.taskIds) {
+    for (const taskId of taskIds) {
       const write = startWrite(viewedProject, taskId, ['trashedAt']);
       try {
         const res = await apiFetch(`/api/projects/${viewedProject}/tasks/${taskId}`, {
@@ -1391,28 +1390,16 @@ function TasksBoard() {
       }
     }
     if (restored.length && window.showToast) window.showToast(`Restored ${withSubtasks(restored)}${elsewhere(viewedProject)}`, 'success');
-    setUndoState(current => (current === undoState ? null : current)); // another delete can have come since
-  }, [undoState, viewedProject]);
-
-  // T-161-4: Restore a single task from the Trash panel (not the undo toast).
-  const handleRestoreFromTrash = useCallback(async (task) => {
-    const write = startWrite(viewedProject, task.id, ['trashedAt']);
-    try {
-      const res = await apiFetch(`/api/projects/${viewedProject}/tasks/${task.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ trashedAt: null }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to restore');
-      const answer = write.answered(data);
-      boardOf(viewedProject).change(tasks => applyTaskResponse(tasks, answer));
-      if (window.showToast) window.showToast(`Restored ${task.id}${elsewhere(viewedProject)}`, 'success');
-    } catch (err) {
-      write.failed();
-      if (window.showToast) window.showToast(`${task.id}${elsewhere(viewedProject)} was not restored: ${err.message}`, 'error');
-    }
   }, [viewedProject]);
+
+  const handleUndoTrash = useCallback(async () => {
+    if (!undoState) return;
+    await restoreTasks(undoState.taskIds);
+    setUndoState(current => (current === undoState ? null : current)); // another delete can have come since
+  }, [undoState, restoreTasks]);
+
+  // The Trash panel: what was deleted together comes back together (T-572).
+  const handleRestoreFromTrash = useCallback(({ task, together }) => restoreTasks([task.id, ...together]), [restoreTasks]);
 
   // T-161-4: after Empty Trash, the affected tasks are gone server-side.
   // Trigger a refresh so state.tasks drops them and the panel + toolbar
@@ -1748,7 +1735,11 @@ function TasksBoard() {
     setLiveMsg(`${st.id}: ${STATUS_LABELS[s]} column, position ${index + 1}.`);
   }, [handleDrop]);
 
-  const { grouped, archivedTopLevel, trashedTopLevel } = useMemo(() => {
+  // The trash is that of the whole project, also while the board shows a part of it.
+  const trashed = useMemo(() => trashRows(allTasks), [allTasks]);
+  const trashedCount = useMemo(() => allTasks.filter(t => t.trashedAt).length, [allTasks]);
+
+  const { grouped, archivedTopLevel } = useMemo(() => {
     const reviewFilterActive = showPendingExceptions || showPendingStructure;
     const sourceTasks = pendingReviewTasks(withoutTopic ? openWithoutTopic(allTasks) : allTasks, {
       exceptionReview: showPendingExceptions,
@@ -1758,17 +1749,13 @@ function TasksBoard() {
     const groups = {};
     STATUS_KEYS.forEach(s => { groups[s] = []; });
     const archived = [];
-    const trashed = [];
     for (const t of topLevel) {
       // T-161-4: trashedAt is a FlowBoard-only flag orthogonal to status.
       // Trashed tasks are hidden from both Kanban and Archive section and
       // only visible in the Trash panel. Their status (typically archived
       // because the previous "hard delete" path used to archive the row)
       // is preserved for correct Restore behaviour.
-      if (t.trashedAt) {
-        trashed.push(t);
-        continue;
-      }
+      if (t.trashedAt) continue;
       if (t.status === 'archived') {
         archived.push(t);
       } else if (groups[t.status]) {
@@ -1778,9 +1765,7 @@ function TasksBoard() {
     for (const s of STATUS_KEYS) {
       groups[s] = sortTasks(groups[s], sortMode);
     }
-    // Sort trashed newest-first by trashedAt so recently deleted items surface first
-    trashed.sort((a, b) => new Date(b.trashedAt).getTime() - new Date(a.trashedAt).getTime());
-    return { grouped: groups, archivedTopLevel: archived, trashedTopLevel: trashed };
+    return { grouped: groups, archivedTopLevel: archived };
   }, [allTasks, sortMode, showPendingExceptions, showPendingStructure, withoutTopic]);
 
   if (!viewedProject) {
@@ -1877,17 +1862,17 @@ function TasksBoard() {
         {/* T-161-4: Trash toolbar icon. Rendered only when the project has
             at least one trashed task so an empty Trash does not clutter the
             header. Badge shows the count; click opens the TrashPanel. */}
-        {trashedTopLevel.length > 0 && (
+        {trashedCount > 0 && (
           <button
             type="button"
             className="btn btn-ghost btn-sm trash-toolbar-btn"
             style={{ fontSize: '11px', display: 'flex', alignItems: 'center', gap: '4px' }}
             onClick={() => setTrashPanelOpen(true)}
-            title={`Trash (${trashedTopLevel.length})`}
-            aria-label={`Open trash (${trashedTopLevel.length} item${trashedTopLevel.length === 1 ? '' : 's'})`}
+            title={`Trash (${trashedCount})`}
+            aria-label={`Open trash (${trashedCount} item${trashedCount === 1 ? '' : 's'})`}
           >
             <Trash2 size={12} />
-            <span className="trash-toolbar-count">{trashedTopLevel.length}</span>
+            <span className="trash-toolbar-count">{trashedCount}</span>
           </button>
         )}
       </div>
@@ -1933,7 +1918,8 @@ function TasksBoard() {
       <TrashPanel
         open={trashPanelOpen}
         project={viewedProject}
-        trashedTasks={trashedTopLevel}
+        rows={trashed}
+        count={trashedCount}
         onClose={() => setTrashPanelOpen(false)}
         onRestore={handleRestoreFromTrash}
         onEmptied={handleTrashEmptied}

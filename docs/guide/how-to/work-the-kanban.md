@@ -37,7 +37,7 @@ A task that gets another parent, or moves to another project, gets another numbe
 
 ## Trash, restore, archive
 
-- **Trash** a task to soft-delete it — an **Undo** toast appears immediately, and trashed tasks collect in the **Trash** panel where you can restore them or **Empty Trash** to clear them. Undo brings back everything that delete moved, with a task also the subtasks you deleted with it. Undo is about the project you are in: when you open another one it goes away, and the task stays in the trash of its own project.
+- **Trash** a task to soft-delete it — an **Undo** toast appears immediately, and trashed tasks collect in the **Trash** panel where you can restore them or **Empty Trash** to clear them. A task in the panel comes back with the subtasks that were deleted with it, a subtask deleted alone has a row of its own. Undo brings back everything that delete moved, with a task also the subtasks you deleted with it. Undo is about the project you are in: when you open another one it goes away, and the task stays in the trash of its own project.
 - **Archive** a task (or restore it) from the card or its detail panel when you want it off the board without deleting it.
 
 ## See also

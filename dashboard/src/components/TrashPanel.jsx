@@ -15,12 +15,13 @@ import { getOverlayRoot } from '../utils/portalRoot.js';
  * Props:
  *   open            — whether the panel is shown
  *   project         — current project name
- *   trashedTasks    — pre-filtered list of tasks with trashedAt set
+ *   rows            — `{ task, together }`, see trashRows in utils/trash.mjs
+ *   count           — all tasks in the trash, which is what Empty Trash deletes
  *   onClose         — called when user closes the panel
- *   onRestore       — (taskId, prevStatus) → clear trashedAt, restore status
+ *   onRestore       — (row) → bring the task back, and what was deleted with it
  *   onEmptied       — called after successful Empty Trash
  */
-export default function TrashPanel({ open, project, trashedTasks, onClose, onRestore, onEmptied }) {
+export default function TrashPanel({ open, project, rows, count, onClose, onRestore, onEmptied }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -77,7 +78,7 @@ export default function TrashPanel({ open, project, trashedTasks, onClose, onRes
           <div className="flex items-center gap-2">
             <Trash2 size={16} className="text-muted" />
             <h2 className="m-0 text-base font-semibold text-text-strong">Trash</h2>
-            <span className="text-xs text-muted">{trashedTasks.length} item{trashedTasks.length === 1 ? '' : 's'}</span>
+            <span className="text-xs text-muted">{count} item{count === 1 ? '' : 's'}</span>
           </div>
           <button
             onClick={onClose}
@@ -90,24 +91,25 @@ export default function TrashPanel({ open, project, trashedTasks, onClose, onRes
 
         {/* List */}
         <div className="flex-1 overflow-y-auto">
-          {trashedTasks.length === 0 && (
+          {count === 0 && (
             <div className="p-8 text-center text-sm text-muted">
               Trash is empty.
             </div>
           )}
-          {trashedTasks.map((t) => (
+          {rows.map(({ task: t, together }) => (
             <div key={t.id} className="flex items-start gap-3 px-4 py-3 border-b border-border hover:bg-bg-hover transition-colors">
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 text-xs text-muted font-mono mb-0.5">
                   <span>{t.id}</span>
                   <span>·</span>
                   <span>deleted {formatWhen(t.trashedAt)}</span>
+                  {together.length > 0 && <><span>·</span><span>with {together.length} subtask{together.length === 1 ? '' : 's'}</span></>}
                 </div>
                 <div className="text-sm text-text break-words">{t.title}</div>
               </div>
               <button
                 type="button"
-                onClick={() => onRestore?.(t)}
+                onClick={() => onRestore?.({ task: t, together })}
                 title={`Restore ${t.id}`}
                 aria-label={`Restore ${t.id}`}
                 className="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg text-muted hover:text-ok hover:bg-ok-subtle bg-transparent cursor-pointer appearance-none outline-none focus-visible:shadow-focus-accent border border-solid border-transparent"
@@ -126,14 +128,14 @@ export default function TrashPanel({ open, project, trashedTasks, onClose, onRes
               size="md"
               className="w-full"
               onClick={() => setConfirming(true)}
-              disabled={trashedTasks.length === 0 || busy}
+              disabled={count === 0 || busy}
             >
               Empty Trash
             </Button>
           ) : (
             <div className="flex items-center gap-2">
               <span className="text-xs text-muted flex-1">
-                {trashedTasks.length} task{trashedTasks.length === 1 ? '' : 's'} will be permanently deleted. No undo.
+                {count} task{count === 1 ? '' : 's'} will be permanently deleted. No undo.
               </span>
               <Button variant="ghost" size="xs" onClick={() => setConfirming(false)} disabled={busy}>
                 Cancel

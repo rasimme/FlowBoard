@@ -122,9 +122,9 @@
     }
   },
   "controlUi": {
-    "entry": "dist/control-ui/11d452a85107eb01fc5947fa92b5efbee4d4a1cebab3217e94d2445e55197ed0/index.js",
+    "entry": "dist/control-ui/31d7781162c63fd88686728ace43412fcc1bd4191e4d46245222baee1a271172/index.js",
     "styles": [
-      "dist/control-ui/11d452a85107eb01fc5947fa92b5efbee4d4a1cebab3217e94d2445e55197ed0/index.css"
+      "dist/control-ui/31d7781162c63fd88686728ace43412fcc1bd4191e4d46245222baee1a271172/index.css"
     ]
   },
   "contracts": {

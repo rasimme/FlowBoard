@@ -102,6 +102,49 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     await d.has(`${card('T-001')} .progress-text`, '0/2');
   });
 
+  const PANEL = '.animate-slide-in-right';
+  const rows = () => page.$$eval(`${PANEL} button[aria-label^="Restore "]`, nodes => nodes.map(node => node.parentElement.textContent.replace(/deleted .*? ago|deleted just now/, 'deleted')));
+  const inTrash = async (project, ids) => { const found = []; for (const id of ids) if ((await read(project, id)).trashedAt) found.push(id); return found; };
+
+  await step(`${view}: the trash brings a task back with the subtasks that were deleted with it, and shows one that was deleted alone`, async () => {
+    const project = await projectWith({ title: 'Shed' }, { title: 'Roof', parentId: 'T-001' }, { title: 'Floor', parentId: 'T-001' }, { title: 'Door', parentId: 'T-001' });
+    const ids = ['T-001', 'T-001-1', 'T-001-2', 'T-001-3'];
+    assert.equal((await api('PUT', `/projects/${project}/tasks/T-001-3`, { trashedAt: '2026-01-02T10:00:00.000Z' })).status, 200);
+    await start(project);
+    await d.has(`${card('T-001')} .progress-text`, '0/2'); // the one in the trash is not on the board
+    await page.click('.trash-toolbar-btn');
+    await page.waitForSelector(`${PANEL} [aria-label="Restore T-001-3"]`, WAIT);
+    await d.click(`${PANEL} [aria-label="Close trash panel"]`); // not with the mouse: the panel slides in
+    await page.$eval(`${card('T-001')} .card-hover-btn-delete`, button => button.click());
+    await d.click('[role="dialog"] button', 'Move to Trash');
+    await d.has('[role="status"]', 'T-001 and 2 subtasks moved to Trash');
+    await d.has('.trash-toolbar-count', '4');
+    await page.click('.trash-toolbar-btn');
+    await page.waitForSelector(`${PANEL} [aria-label="Restore T-001"]`, WAIT);
+    assert.deepEqual(await rows(), ['T-001·deleted·with 2 subtasksShed']);
+    await d.click(`${PANEL} [aria-label="Restore T-001"]`);
+    await d.toast('Restored T-001 and 2 subtasks');
+    assert.deepEqual(await inTrash(project, ids), ['T-001-3'], 'in the trash after restoring the main task');
+    await page.waitForSelector(`${PANEL} [aria-label="Restore T-001-3"]`, WAIT);
+    await d.click(`${PANEL} [aria-label="Restore T-001-3"]`);
+    await d.toast('Restored T-001-3');
+    assert.deepEqual(await inTrash(project, ids), []);
+    await d.has(`${card('T-001')} .progress-text`, '0/3');
+  });
+
+  await step(`${view}: Empty Trash names all the tasks it deletes`, async () => {
+    const project = await projectWith({ title: 'Shed' }, { title: 'Roof', parentId: 'T-001' }, { title: 'Pond' }, { title: 'Fish', parentId: 'T-002' });
+    for (const id of ['T-001', 'T-001-1', 'T-002-1']) assert.equal((await api('PUT', `/projects/${project}/tasks/${id}`, { trashedAt: new Date().toISOString() })).status, 200);
+    await start(project);
+    await page.click('.trash-toolbar-btn');
+    await d.click(`${PANEL} button`, 'Empty Trash');
+    await d.has(PANEL, 'permanently deleted. No undo.');
+    assert.match(await page.$eval(PANEL, node => node.textContent), /3 tasks will be permanently deleted/);
+    await d.click(`${PANEL} button`, 'Delete forever');
+    await d.toast('3 tasks permanently deleted');
+    await page.waitForFunction(() => window.appState.tasks.length === 1, WAIT);
+  });
+
   await step(`${view}: two subtasks changed quickly, answers in the other order: the parent keeps the newer status`, async () => {
     const project = await projectWith({ title: 'Shed' }, { title: 'Roof', parentId: 'T-001' }, { title: 'Floor', parentId: 'T-001' });
     assert.equal((await api('PUT', `/projects/${project}/tasks/T-001-2`, { status: 'review' })).status, 200);
