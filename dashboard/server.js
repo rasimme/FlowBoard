@@ -3221,7 +3221,10 @@ app.get('/api/projects/:name/tasks', (req, res) => {
 app.get('/api/projects/:name/tasks/:id', (req, res) => {
   if (!projectExists(req.params.name)) return res.status(404).json({ error: 'Project not found' });
   const task = hzlService.getTask(req.params.name, req.params.id, { includeArchived: true });
-  if (!task) return res.status(404).json({ error: 'Task not found' });
+  if (!task) {
+    const movedTo = hzlService.movedTo(req.params.name, req.params.id); // T-564
+    return res.status(404).json({ error: 'Task not found', ...(movedTo && { movedTo }) });
+  }
   // Enrich against the complete project projection so a parent retains its
   // canonical subtask progress object on the single-task endpoint.
   const allTasks = hzlService.listTasks(req.params.name, { includeArchived: true });

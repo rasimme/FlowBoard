@@ -26,7 +26,7 @@ import { getState } from '../state/appStore.mjs';
 import { draftOf, keepDraft, onOtherDrafts } from '../state/drafts.mjs';
 import { staysOpen } from '../state/pageHistory.mjs';
 import { applyTaskResponse, patchTask, rollbackOptimisticFields, snapshotTask } from '../state/taskState.mjs';
-import { keepTaskText, madeFrom, taskText } from '../state/taskTexts.mjs';
+import { keepTaskText, madeFrom, moveTaskTexts, tasksWithTexts, taskText } from '../state/taskTexts.mjs';
 import { startWrite, withoutOlder } from '../state/taskWrites.mjs';
 import { apiJson as apiFetch } from '../utils/apiFetch.js';
 import { fetchTasksForProject } from '../utils/dashboardApi.js';
@@ -126,6 +126,9 @@ function taskProgressFor(task, items = []) {
   return latestCheckpointProgress(items);
 }
 
+// T-564: a text field has `\n` only, so other line ends are no change.
+const lines = text => String(text || '').replace(/\r\n?/g, '\n');
+
 // The operational statuses plus `archived` as a deliberate restore target
 // inside the panel. Archived surfaces only when the currently viewed task
 // is itself archived, so the picker becomes the restore affordance.
@@ -212,6 +215,23 @@ const isOwn = (key, text, base) => {
   const sent = unclear.get(key) || [];
   return sent.some(own => own.text === text) && sent.some(own => own.over === base || own.text === base);
 };
+
+// T-564: where the task is that had this id before another parent or project gave it a new
+// one, `{ project, id }`, or null.
+async function whereNow(project, id) {
+  try {
+    await apiFetch(`/projects/${project}/tasks/${id}`);
+    return null;
+  } catch (err) {
+    return err.movedTo || null;
+  }
+}
+
+/** Takes the texts of that task along, and says so. */
+function textsGoAlong(project, id, to) {
+  moveTaskTexts({ project, id }, to);
+  showToast(`${id} is ${to.id} now${to.project === project ? '' : ` in ${to.project}`}. Your text is kept there`, 'warn');
+}
 
 // --- Main Component ---
 
@@ -351,7 +371,7 @@ export default function DetailPanel() {
   };
 
   // T-543-13: whoever goes back does not lose what they typed here, see PageLinks.
-  const shownText = (editor, t = task) => t?.[editor.field] || '';
+  const shownText = (editor, t = task) => lines(t?.[editor.field]);
   const isUnsaved = editor => editor.edit && editor.edit.text !== editor.edit.base && editor.edit.text !== shownText(editor);
   const saveKey = editor => `${editor.field} ${project}/${taskId}`;
   // T-562: somebody else changed it since it was opened here.
@@ -440,6 +460,22 @@ export default function DetailPanel() {
       return same ? prev : { ...prev, ...live };
     });
   }, [version, taskId, isEditingTitle, isEditingDescription]);
+
+  // T-564: texts of tasks that are not listed any more go with them. The one of the task
+  // that is open here does when it is saved.
+  const askedFor = useRef(new Set());
+  useEffect(() => {
+    if (!project) return;
+    const listed = new Set(getTasks().map(t => t.id));
+    for (const id of tasksWithTexts(project)) {
+      const key = `${project}/${id}`;
+      if (listed.has(id)) askedFor.current.delete(key);
+      else if (!askedFor.current.has(key) && !(openedRef.current?.project === project && openedRef.current.id === id)) {
+        askedFor.current.add(key);
+        whereNow(project, id).then(to => to && textsGoAlong(project, id, to));
+      }
+    }
+  }, [version, project, taskId]);
 
   // --- Load activity feed ---
   const loadActivity = useCallback(async () => {
@@ -1012,10 +1048,11 @@ export default function DetailPanel() {
       const path = `/projects/${project}/tasks/${t.id}`;
       const read = async () => (await apiFetch(path)).task;
       const now = await read();
-      let found = now[field] || '';
-      if (found === text) return { task: now }; // an earlier attempt whose answer was lost
+      let found = now[field] || ''; // as it is written there, for `expected`
+      if (lines(found) === text) return { task: now }; // an earlier attempt whose answer was lost
       for (;;) {
-        if (found !== known && found !== base && !isOwn(key, found, base)) throw Object.assign(new Error('it was changed meanwhile'), { found });
+        const seen = lines(found);
+        if (seen !== known && seen !== base && !isOwn(key, seen, base)) throw Object.assign(new Error('it was changed meanwhile'), { found });
         try {
           // T-566: refused if it is another text by then, also when this arrives much later.
           const res = await apiFetch(path, { method: 'PUT', body: { ...patch, expected: { [field]: found } } });
@@ -1023,13 +1060,13 @@ export default function DetailPanel() {
           return res;
         } catch (err) {
           const refused = err.status >= 400 && err.status < 500;
-          if (!refused) unclear.set(key, [...unclear.get(key) || [], { text, over: found }]);
+          if (!refused) unclear.set(key, [...unclear.get(key) || [], { text, over: seen }]);
           const after = await read().catch(() => null); // it can have been written all the same
           const there = after && (after[field] || '');
-          if (there === text) return { task: after };
+          if (after && lines(there) === text) return { task: after };
           if (err.code === 'TASK_TEXT_CHANGED') {
             // An own text that was late got there since it was read: over that one.
-            if (after && there !== found && isOwn(key, there, base)) { found = there; continue; }
+            if (after && there !== found && isOwn(key, lines(there), base)) { found = there; continue; }
             err.message = 'it was changed meanwhile';
           }
           throw after ? Object.assign(err, { found: there }) : err;
@@ -1054,6 +1091,16 @@ export default function DetailPanel() {
       try { window.Telegram?.WebApp?.HapticFeedback?.impactOccurred('light'); } catch {}
     } catch (err) {
       sent.failed();
+      const to = err.status === 404 && await whereNow(project, t.id);
+      if (to) {
+        textsGoAlong(project, t.id, to);
+        if (!showsSameTask()) return;
+        editors.forEach(editor => editor.show(null));
+        // Its panel has the text in the field.
+        if (to.project === getState().viewedProject) window.openTaskDetail(to.id);
+        else close();
+        return;
+      }
       // The text that was not saved, or what was made from it since.
       const typed = taskText(field, project, t.id);
       const left = typed && typed.text !== text ? madeFrom(typed, text, known) : { text, base: known };

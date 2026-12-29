@@ -137,6 +137,22 @@ async function run() {
     r = await api('POST', `/projects/src/tasks/${newParent}/parent`, { parentId: r.body.task.id });
     ok(r.status === 409, `parent with subtasks cannot become a subtask (got ${r.status})`);
 
+    // --- T-564: an id a task had before says where it is now ---
+    const goner = (await api('POST', '/projects/src/tasks', { title: 'Goes on' })).body.task.id;
+    const under = (await api('POST', `/projects/src/tasks/${goner}/parent`, { parentId: newParent })).body.task.id;
+    r = await api('GET', `/projects/src/tasks/${goner}`);
+    ok(r.status === 404 && r.body.movedTo?.id === under && r.body.movedTo.project === 'src', `the old id of a new subtask says where it is (got ${JSON.stringify(r.body)})`);
+    const top = (await api('POST', `/projects/src/tasks/${under}/parent`, { parentId: null })).body.task.id;
+    const there = (await api('POST', `/projects/src/tasks/${top}/move`, { toProject: 'dst' })).body.task.id;
+    for (const old of [goner, under]) {
+      r = await api('GET', `/projects/src/tasks/${old}`);
+      // An id that another task has by now is that task.
+      if (r.status === 200) continue;
+      ok(r.status === 404 && r.body.movedTo?.id === there && r.body.movedTo.project === 'dst', `${old} says that it is in another project by now (got ${JSON.stringify(r.body)})`);
+    }
+    r = await api('GET', '/projects/src/tasks/T-998');
+    ok(r.status === 404 && !('movedTo' in r.body), 'an id no task had says nothing more');
+
     // --- T-366: lifecycle endpoints propagate to the parent ---
     await api('POST', '/projects', { name: 'prop' });
     const P = (await api('POST', '/projects/prop/tasks', { title: 'Parent' })).body.task.id;       // backlog

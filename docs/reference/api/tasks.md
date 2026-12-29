@@ -20,6 +20,9 @@ show only exception-created tasks in that review state.
 ### `GET /api/projects/:name/tasks/:id`
 
 Return one canonical task projection. Unknown projects or task IDs return **404**.
+If another task has not taken the ID since, the 404 of a task that got a new ID, by another
+parent or by a move to another project since the server started, says where it is:
+`{"error": "Task not found", "movedTo": {"project": "...", "id": "T-012-1"}}`.
 
 **Response 200:** `{"ok": true, "task": {<task>}}`. For a parent task,
 `task.progress` is exactly `{ "done": <number>, "inProgress": <number>,

@@ -2972,6 +2972,15 @@ function _keptLinkNote(project, oldId, link) {
   return ` Spec link "${link}" of ${oldId} stayed in project "${project}": the id was shared, so it may belong to another task.`;
 }
 
+// T-564: the ids that tasks had before another parent or project gave them a new one, since
+// the server started. Whoever has unsaved text for such an id asks where the task is now.
+const _formerIds = new Map(); // "project:id" -> ulid
+
+function movedTo(project, id) {
+  const task = _cache.get(_ulidToFb.get(_formerIds.get(`${project}:${id}`)));
+  return task ? { project: task._project, id: task.id } : null;
+}
+
 /**
  * T-302: move a top-level task (with its subtasks) to another project.
  * FlowBoard ids are project-scoped, so the task and its subtasks receive
@@ -3027,6 +3036,7 @@ function moveTaskToProject(project, flowboardId, toProject) {
     const ownKey = _fbToUlid.get(oldKey) === t.ulid;
     const listed = ownKey ? _cache.delete(oldKey) : _ulidToFb.has(t.ulid);
     if (ownKey) _fbToUlid.delete(oldKey);
+    if (ownKey) _formerIds.set(oldKey, t.ulid);
     _fbToUlid.set(`${toProject}:${t.newId}`, t.ulid); // the id is taken either way
     if (listed) _ulidToFb.set(t.ulid, `${toProject}:${t.newId}`); // a deleted one stays unlisted
   }
@@ -3121,6 +3131,7 @@ function setTaskParent(project, flowboardId, newParentId) {
   _fbToUlid.delete(key);
   _fbToUlid.set(`${project}:${newId}`, ulid);
   _ulidToFb.set(ulid, `${project}:${newId}`);
+  _formerIds.set(key, ulid);
   if (link) {
     const settled = { ...staged };
     delete settled[flowboardId];
@@ -6177,6 +6188,7 @@ module.exports = {
   designStandings,
   moveTaskToProject,
   setTaskParent,
+  movedTo,
   listTasks,
   getTask,
   getTaskDependencies,

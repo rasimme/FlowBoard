@@ -19,3 +19,21 @@ export function keepTaskText(field, project, id, edit) {
  * counted only until then, it is made from the other one.
  */
 export const madeFrom = (edit, before, now) => (edit?.base === before ? { ...edit, base: now } : edit);
+
+/** T-564: the ids of this project that have a text. */
+export const tasksWithTexts = project => [...new Set(texts.ids().map(id => id.slice(id.indexOf(' ') + 1))
+  .filter(of => of.startsWith(`${project}/`)).map(of => of.slice(project.length + 1)))];
+
+/**
+ * T-564: a task has another id now, `from` and `to` are `{ project, id }`. Its texts go with
+ * it. One that is there already for the new id stays, and so does the other one.
+ */
+export function moveTaskTexts(from, to) {
+  for (const field of ['title', 'description']) {
+    const old = idOf(field, from.project, from.id);
+    const kept = texts.get(old);
+    if (!kept || texts.get(idOf(field, to.project, to.id))) continue;
+    texts.keep(idOf(field, to.project, to.id), kept);
+    texts.keep(old, null);
+  }
+}

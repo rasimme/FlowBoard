@@ -538,6 +538,86 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     await d.toast('Task title updated');
     assert.equal((await read(child)).title, 'Roof and gutter');
   });
+  // T-564: the task gets another id while its text is open here.
+  const create = async (title, description = 'What to do.') => (await api('POST', `/projects/${project}/tasks`, { title, description, status: 'open' })).body.task.id;
+  const moved = async (id, to) => {
+    const answer = await api('POST', `/projects/${project}/tasks/${id}/${to.project ? 'move' : 'parent'}`, to.project ? { toProject: to.project } : { parentId: to.parent });
+    assert.equal(answer.status, 200, JSON.stringify(answer.body));
+    return answer.body.task.id;
+  };
+  const save = () => d.click(`${PANEL} button`, 'Save');
+  const toasts = async () => {
+    await page.waitForSelector('.toast', WAIT);
+    return page.$$eval('.toast', nodes => nodes.map(node => node.textContent).join(' | '));
+  };
+  await step(`${view}: the task got another parent while its description was open: saving says where it is, and the text is there`, async () => {
+    await reset();
+    const [id, main] = [await create('Gutter'), await create('Hut')];
+    await task(id, 'Gutter');
+    await type();
+    const now = await moved(id, { parent: main });
+    await d.toastsGone();
+    await save();
+    const said = await toasts();
+    assert.match(said, new RegExp(`${id} is ${now} now\\. Your text is kept there`));
+    await isValue(FIELD, MINE);
+    await d.has(`${PANEL} span.font-mono`, now);
+    await save();
+    await noField();
+    await page.waitForFunction(() => !window.appState.openTask?.unsaved, WAIT);
+    for (const end = Date.now() + WAIT.timeout; (await read(now)).description !== MINE;) assert.ok(Date.now() < end, 'not saved');
+    await page.waitForFunction(() => !Object.keys(sessionStorage).some(key => key.startsWith('flowboard:task-text:')), WAIT);
+  });
+  await step(`${view}: the task went to another project and the panel went away: the text goes with the task`, async () => {
+    await reset();
+    const id = await create('Trough');
+    await task(id, 'Trough');
+    await type();
+    const now = await moved(id, { project: other });
+    asked = 0;
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    assert.equal(asked, 1, 'the browser asks');
+    await d.open({ project });
+    await page.waitForFunction((from, to) => {
+      const keys = Object.keys(sessionStorage).filter(key => key.startsWith('flowboard:task-text:'));
+      return keys.join() === `flowboard:task-text:description ${to}` || !keys.includes(`flowboard:task-text:description ${from}`);
+    }, { timeout: 10000 }, `${project}/${id}`, `${other}/${now}`).catch(async () => {
+      assert.equal(await kept(), `flowboard:task-text:description ${other}/${now}`, 'where the text is kept');
+    });
+    await d.open({ project: other, task: now });
+    await d.panel('Trough');
+    await isValue(FIELD, MINE);
+    await d.click(`${PANEL} button`, 'Cancel');
+    await noField();
+    assert.equal(await kept(), null);
+  });
+  await step(`${view}: line ends of Windows do not count as a change`, async () => {
+    await reset();
+    const id = await create('Ditch', 'One.\r\nTwo.');
+    await task(id, 'Ditch');
+    const edit = async () => {
+      await d.click(`${PANEL} [title="Click to edit"]`, 'One.');
+      await page.waitForFunction(selector => document.activeElement?.matches(selector), WAIT, FIELD);
+    };
+    await edit();
+    await page.keyboard.type('x');
+    await page.keyboard.press('Backspace');
+    await d.frames();
+    assert.equal(await kept(), null, 'nothing to keep');
+    assert.equal(await page.evaluate(() => Boolean(window.appState.openTask?.unsaved)), false, 'nothing unsaved');
+    await save();
+    await noField();
+    assert.equal((await read(id)).description, 'One.\r\nTwo.', 'nothing written');
+    // A real change is saved, and not taken for one of somebody else.
+    await edit();
+    await page.$eval(FIELD, node => node.setSelectionRange(node.value.length, node.value.length));
+    await page.keyboard.type(' Three.');
+    await save();
+    await noField();
+    for (const end = Date.now() + 10000; (await read(id)).description !== 'One.\nTwo. Three.';) {
+      if (Date.now() > end) assert.equal((await read(id)).description, 'One.\nTwo. Three.');
+    }
+  });
   await page.close({ runBeforeUnload: false });
 }
 

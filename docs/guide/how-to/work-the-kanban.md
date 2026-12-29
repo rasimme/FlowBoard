@@ -33,6 +33,8 @@ A title you started for a **New Task** stays with its project in this tab: the f
 
 If somebody else has changed the title or description in between, FlowBoard replaces nothing. The panel shows what it says now below your text: **Overwrite with my text**, or **Overwrite with my title**, replaces it, **Cancel** gives yours up. `Enter` and leaving the title field do not replace a title of somebody else.
 
+A task that gets another parent, or moves to another project, gets another number. If that happens while you have text for it, FlowBoard says so when you save, or when the panel is closed, and the text is with the task under its new number. FlowBoard knows the former number until it is restarted.
+
 ## Trash, restore, archive
 
 - **Trash** a task to soft-delete it — an **Undo** toast appears immediately, and trashed tasks collect in the **Trash** panel where you can restore them or **Empty Trash** to clear them. Undo brings back everything that delete moved, with a task also the subtasks you deleted with it. Undo is about the project you are in: when you open another one it goes away, and the task stays in the trash of its own project.

@@ -176,6 +176,7 @@ export class ApiError extends Error {
     code = null,
     retryAfterSeconds = null,
     rateLimitScope = null,
+    movedTo = null,
   } = {}) {
     super(message);
     this.name = 'ApiError';
@@ -187,6 +188,7 @@ export class ApiError extends Error {
       this.retryAfterSeconds = retryAfterSeconds;
     }
     if (typeof rateLimitScope === 'string' && rateLimitScope) this.rateLimitScope = rateLimitScope;
+    if (movedTo) this.movedTo = movedTo; // T-564: `{ project, id }` of a task that has another id now
     if (cause) this.cause = cause;
   }
 }
@@ -362,6 +364,7 @@ export async function apiJson(path, opts = {}) {
         path: normalizedPath,
         code: !parseError && typeof data?.code === 'string' ? data.code : null,
         retryAfterSeconds,
+        movedTo: !parseError ? data?.movedTo : null,
         rateLimitScope: !parseError && typeof data?.scope === 'string'
           ? data.scope
           : (!parseError && typeof data?.lane === 'string' ? data.lane : null),
