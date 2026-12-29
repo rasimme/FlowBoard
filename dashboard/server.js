@@ -95,7 +95,7 @@ const claimGate = require('./claim-gate.js');
 const { projectFile } = require('./project-file.js');
 const { publicMessage } = require('./public-error.js');
 const { checkpointProblem, invalid: invalidCheckpoint } = require('./rejected-checkpoint.js');
-const { buildTelegramAuthConfig, validateTelegramInitData } = require('./telegram-auth.js');
+const { AUTH_FAILURES, buildTelegramAuthConfig, validateTelegramInitData } = require('./telegram-auth.js');
 const {
   RateLimiter,
   LaneTokenBucketLimiter,
@@ -433,6 +433,18 @@ const SESSION_COOKIE_OPTS = { httpOnly: true, secure: true, sameSite: 'none', pa
 const SESSION_CLEAR_COOKIE_OPTS = { httpOnly: true, secure: true, sameSite: 'none', path: '/' };
 // Pin HS256 so a token cannot be presented under a different (or "none") alg.
 function verifySession(token) { return jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }); }
+/**
+ * The session of a request: `user`, or null. `revoked` if its user has been taken off
+ * ALLOWED_USER_IDS since: the cookie lives for eight hours, the permission need not (T-541).
+ */
+function readSession(req) {
+  const token = req.cookies?.flowboard_session;
+  if (!token) return { user: null, revoked: false };
+  let user = null;
+  try { user = verifySession(token); } catch { /* expired/invalid */ }
+  const revoked = user !== null && !ALLOWED_USER_IDS.includes(user.id);
+  return { user: revoked ? null : user, revoked };
+}
 function issueSession(res, user) {
   const sessionToken = jwt.sign(
     {
@@ -480,10 +492,7 @@ function rejectTelegramAuth(req, res, failure, { clearExistingSession = false } 
 // credential exchange so reopening a Mini App cannot inherit another bot.
 function authenticateOrChallenge(req, res, next) {
   const token = req.cookies?.flowboard_session;
-  let sessionUser = null;
-  if (token) {
-    try { sessionUser = verifySession(token); } catch { /* expired/invalid */ }
-  }
+  const { user: sessionUser, revoked } = readSession(req);
 
   const initData = req.headers['x-telegram-init-data'];
   const hasInitData = typeof initData === 'string' && initData.length > 0;
@@ -519,6 +528,7 @@ function authenticateOrChallenge(req, res, next) {
     return next();
   }
 
+  if (revoked) return rejectTelegramAuth(req, res, AUTH_FAILURES.USER_NOT_ALLOWED, { clearExistingSession: true });
   return rejectTelegramAuth(req, res, validateTelegramWebApp(null));
 }
 
@@ -585,6 +595,12 @@ function telegramAuthMiddleware(req, res, next) {
       // caller. This is what lets an authenticated Dashboard on localhost
       // establish a verified human principal without making loopback itself
       // evidence of one.
+      // A local browser that still has the cookie of a removed user is what it was without
+      // one, the local operator, and not locked out (T-541).
+      if (typeof req.headers['x-telegram-init-data'] !== 'string' && readSession(req).revoked) {
+        clearSession(res);
+        return next();
+      }
       const hasCredential = typeof req.headers['x-telegram-init-data'] === 'string'
         || typeof req.cookies?.flowboard_session === 'string';
       if (hasCredential) return authenticateOrChallenge(req, res, next);

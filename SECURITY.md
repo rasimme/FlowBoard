@@ -74,7 +74,9 @@ middleware fails closed:
 
 - **Tunnelled / external** (Cloudflare `cf-ray` header present) → must present a
   valid session, else `403`. If auth is not configured, external requests are
-  rejected outright.
+  rejected outright. Other tunnels and reverse proxies that connect from this
+  machine are not recognized as such: set `AUTH_ALWAYS=true` with them, unless
+  they do the login themselves.
 - **Non-loopback source IP, auth not configured** → `403` (no implicit trust of
   arbitrary hosts).
 - **Direct loopback (`127.0.0.1`/`::1`)** → allowed without a token *unless*
@@ -87,6 +89,8 @@ middleware fails closed:
 - **Fresh Telegram credentials outrank cookies.** Valid fresh init-data issues or
   rebinds the JWT to the matched agent; invalid fresh data cannot inherit a
   session from another bot on the same origin.
+- **Sessions follow the allowlist.** A session cookie of a user who is no longer in
+  `ALLOWED_USER_IDS` is refused and cleared, however long it would have been valid.
 - **Expired init-data is verified before it is classified.** HMAC, allowed-user,
   bot, and agent mapping checks all run before `EXPIRED` is returned. A
   steady-state cookie fallback requires the same Telegram user and bot-agent
