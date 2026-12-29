@@ -914,10 +914,16 @@ While the id is shared, deleting, moving, re-parenting and emptying the trash
 leave that link and its file where they are. A delete names the kept files in
 `keptSpecs`; a move or re-parent says so in the task's audit comment; both are
 logged. A task that stays behind after the others moved away or were purged
-keeps this protection until its spec is linked or unlinked by hand
-(`PUT` with `specFile`), which settles that the link is its own. Until then,
-claim, `workflows/start` and the handoff say at the spec that it may belong to
-another task.
+keeps this protection. Until it is settled whose the link is, claim,
+`workflows/start` and the handoff say at the spec that it may belong to another
+task.
+
+Linking the spec by hand (`PUT` with `specFile`, also with the path it has)
+settles that it belongs to the task listed under the id: at once, also while
+others still share the id, whatever their status, and after a restart (T-549).
+From then on it is changed, moved and deleted with that task like any other. For
+the other tasks with the id it stays protected; if one of them is listed under
+the id later and links it by hand, only that counts.
 
 **Export and import.** An export carries `.dup` ids as they are listed. In the
 imported project they are ordinary stored ids: nothing is logged about them and

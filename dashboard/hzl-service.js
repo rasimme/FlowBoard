@@ -91,6 +91,8 @@ const _ulidToFb  = new Map(); // ULID → "T-042"
 // ULID → listed id, for a task whose stored id another task of the project
 // holds (T-545). Such an id exists only in memory.
 const _aliasIds = new Map();
+// The tasks that shared their stored id with another one at the start.
+let _sharingTasks = new Set();
 
 // Which design topics the tasks refer to, for the versions of topics (T-543-4).
 // Follows the stored metadata, so tasks that are trashed or deleted but still
@@ -986,7 +988,7 @@ async function rebuildCache() {
   }
 
   // Every id is assigned before the first task is built: a parent is named by its listed id.
-  const sharing = _assignIds([...active, ...archived]);
+  _sharingTasks = _assignIds([...active, ...archived]);
   for (const tasks of [active, archived]) tasks.forEach((t, i) => { tasks[i] = _dropCarriedReference(t); });
   for (const t of [...active, ...archived]) _indexReference(t);
 
@@ -1023,7 +1025,7 @@ async function rebuildCache() {
   for (const hzlTask of archived) {
     // As right after deleting it: its id stays taken, and it is listed nowhere (T-568). One
     // that shares its id is, because that has to be resolved before going back to 5.4.3.
-    if (_isDeleted(hzlTask) && !sharing.has(hzlTask.task_id)) {
+    if (_isDeleted(hzlTask) && !_sharingTasks.has(hzlTask.task_id)) {
       _ulidToFb.delete(hzlTask.task_id);
       continue;
     }
@@ -1151,7 +1153,7 @@ function _assignIds(hzlTasks) {
 // task would scan the whole project each time (T-545).
 function _readStoredIds(project) {
   const rows = _taskService.db.prepare(
-    "SELECT task_id, json_extract(metadata, '$.flowboard.id') AS id, json_extract(metadata, '$.flowboard.sharedId') AS mark FROM tasks_current WHERE project = ?"
+    "SELECT task_id, json_extract(metadata, '$.flowboard.id') AS id, json_extract(metadata, '$.flowboard.sharedId') AS mark, json_extract(metadata, '$.flowboard.specOwner') AS owner FROM tasks_current WHERE project = ?"
   ).all(project);
   const tasks = new Map(rows.map(row => [row.task_id, row]));
   const holders = new Map(); // stored id → tasks storing it
@@ -1160,11 +1162,12 @@ function _readStoredIds(project) {
     holders.get(id).push(task_id);
   }
   return {
+    project,
     // A task the project does not hold, such as a stray subtask, is read on its own.
     of(ulid) {
       if (!tasks.has(ulid)) {
         const fb = _taskService.getTaskById(ulid)?.metadata?.flowboard;
-        tasks.set(ulid, { id: fb?.id, mark: fb?.sharedId });
+        tasks.set(ulid, { id: fb?.id, mark: fb?.sharedId, owner: fb?.specOwner });
       }
       return tasks.get(ulid);
     },
@@ -1174,8 +1177,10 @@ function _readStoredIds(project) {
 
 // True while delete and move must leave the link and its file where they are.
 // The mark outlives the sharing: a task leaving does not settle whose link it is.
+// Linking by hand does, see setSpecLink.
 function _specLinkInDoubt(stored, ulid) {
-  const { id, mark } = stored.of(ulid);
+  const { id, mark, owner } = stored.of(ulid);
+  if (owner && owner === `${stored.project}:${id}`) return false;
   // Any other holder counts, also when this task itself is held elsewhere.
   return Boolean(id) && (mark === id || stored.holdersOf(id).some(other => other !== ulid));
 }
@@ -2765,10 +2770,14 @@ function setSpecLink(project, flowboardId, specFile) {
   }
   _saveSpecsIndex(project, index);
 
-  // Linking or unlinking by hand settles whose spec it is (T-545).
-  const ulid = _fbToUlid.get(`${project}:${flowboardId}`);
-  if (ulid && _taskService.getTaskById(ulid)?.metadata?.flowboard?.sharedId) {
-    _updateMetadata(ulid, { flowboard: { sharedId: undefined } });
+  // Linking or unlinking by hand settles whose spec it is (T-545). While others still share
+  // the id, the task notes that the link is its own, and the last one to do so has it (T-549).
+  const key = `${project}:${flowboardId}`;
+  const ulid = _fbToUlid.get(key);
+  if (ulid && _taskService.getTaskById(ulid)) {
+    const others = _sharingTasks.has(ulid) ? _readStoredIds(project).holdersOf(flowboardId).filter(other => other !== ulid) : [];
+    for (const other of others) _updateMetadata(other, { flowboard: { specOwner: undefined } });
+    _updateMetadata(ulid, { flowboard: { sharedId: undefined, specOwner: specFile !== null && others.length > 0 ? key : undefined } });
   }
 
   // Update cache
