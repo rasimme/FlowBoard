@@ -173,6 +173,11 @@ try {
       const named = mine.prepare('SELECT @a AS v');
       assert.equal(named.get({ a: 'n' }).v, 'n');
       assert.throws(() => named.get({ a: true }), TypeError);
+      // What stands in quotes or in a comment is no parameter (T-559).
+      const quoted = mine.prepare(`SELECT @a AS "why?", 'really?' AS b -- sure?`);
+      assert.deepEqual([quoted.get({ a: 'n' })['why?'], quoted.get({ a: 'n' }).b], ['n', 'really?']);
+      assert.throws(() => mine.prepare("SELECT ? AS v, ':a' AS w").get({ a: 1 }), TypeError);
+      assert.throws(() => mine.prepare("SELECT ':a' AS v").get({ a: 1 }), TypeError);
     } finally { mine.close(); }
   });
   check('a closed database is an error, not the end of the process', () => {

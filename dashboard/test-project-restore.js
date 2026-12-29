@@ -95,6 +95,12 @@ function announced({ cacheDbPath }) {
   try { return db.prepare('SELECT COUNT(*) AS n FROM hook_outbox').all()[0].n; } finally { db.close(); }
 }
 
+/** When each task was finished, as the database has it: not part of any answer. */
+function whenDone({ cacheDbPath }) {
+  const db = new Database(cacheDbPath, { readonly: true });
+  try { return db.prepare('SELECT task_id, terminal_at FROM tasks_current ORDER BY task_id').all(); } finally { db.close(); }
+}
+
 // An archived subtask shows a few milliseconds less until the next start; not about restoring.
 const settled = (state, { archivedChild }) => ({ ...state, [archivedChild]: { ...state[archivedChild], enteredStatusAt: null } });
 const without = (state, ...ids) => Object.fromEntries(Object.entries(state).filter(([id]) => !ids.includes(id)));
@@ -111,6 +117,8 @@ async function currentVersion() {
     beta = await state('beta');
     before = await state();
     const hooks = announced(server);
+    const ended = whenDone(server);
+    assert.ok(ended.filter(({ terminal_at: at }) => at).length > 2);
     await wait(1100); // or a time that is written anew would look like the old one
     await check('every task is as before: status, claim, parent, trash, spec, dates', async () => {
       const { archivedTaskCount } = await remove();
@@ -119,6 +127,7 @@ async function currentVersion() {
       assert.equal(answer.warnings, undefined);
       assert.equal(answer.restoredTaskCount, 14);
       assert.deepEqual(await state(), before);
+      assert.deepEqual(whenDone(server), ended);
     });
     await check('again and again, also with a change in between', async () => {
       await remove();
@@ -239,6 +248,23 @@ async function stoppedInBetween() {
         db.close();
       }
     };
+    await check('if the project cannot be marked as deleted, nothing has happened to it', async () => {
+      const db = new Database(server.cacheDbPath);
+      const statuses = () => db.prepare('SELECT task_id, status FROM tasks_current ORDER BY task_id').all();
+      const stored = statuses();
+      db.exec("CREATE TRIGGER stop BEFORE INSERT ON flowboard_deleted_projects BEGIN SELECT RAISE(ABORT, 'stopped'); END");
+      try {
+        await ok('PUT', P, { archived: true });
+        assert.equal((await server.api('DELETE', `${P}?confirm=alpha&hardDelete=true`)).status, 500);
+        assert.deepEqual(statuses(), stored);
+      } finally {
+        db.exec('DROP TRIGGER stop');
+        db.close();
+      }
+      await ok('PUT', P, { archived: false });
+      assert.deepEqual(await state(), before);
+      assert.ok(fs.existsSync(path.join(server.projectsDir, 'alpha', 'PROJECT.md')));
+    });
     await check('archiving the tasks fails in the middle: the project is deleted, and restored as it was', async () => {
       const answer = await refusing('task_archived', ids.parent, () => remove());
       assert.match(answer.warnings.join(), /archive tasks/);
@@ -259,7 +285,7 @@ async function stoppedInBetween() {
   });
 }
 
-/** Up to a restart a deleted project takes changes to its tasks, so a note can stay behind. */
+/** Restored with 5.4.3, which knows no notes, and worked on there: they stay behind. */
 async function noteFromBefore() {
   const kept = path.join(root, 'note');
   let id;
@@ -276,9 +302,8 @@ async function noteFromBefore() {
     await check('a note from an earlier deletion does not reopen what the user archived since', async () => {
       const db = new Database(server.cacheDbPath, { readonly: true });
       const noted = () => db.prepare("SELECT count(*) AS n FROM tasks_current WHERE json_extract(metadata, '$.flowboard.deletedWithProject') IS NOT NULL").all()[0].n;
-      await server.api('PUT', `${P}/tasks/${id}`, { status: 'open' });
-      await restore();
-      assert.equal(noted(), 1, 'a note stayed behind, or this checks nothing');
+      for (const task of ['T-001', 'T-002']) await ok('PUT', `${P}/tasks/${task}`, { status: 'open' });
+      assert.equal(noted(), 2, 'the notes stayed behind, or this checks nothing');
       db.close();
       await ok('PUT', `${P}/tasks/${id}`, { status: 'archived' });
       const before = await state();
@@ -287,7 +312,16 @@ async function noteFromBefore() {
       assert.equal((await restore()).restoredTaskCount, 1);
       assert.deepEqual(await state(), before);
     });
-  }, { prepare: ({ tempRoot }) => { fs.cpSync(kept, tempRoot, { recursive: true }); } });
+  }, {
+    prepare: ({ tempRoot, cacheDbPath, projectsDir }) => {
+      fs.cpSync(kept, tempRoot, { recursive: true });
+      const [trashed] = fs.readdirSync(path.join(projectsDir, '.trash'));
+      fs.renameSync(path.join(projectsDir, '.trash', trashed), path.join(projectsDir, 'alpha'));
+      const db = new Database(cacheDbPath);
+      db.exec("DELETE FROM flowboard_deleted_projects");
+      db.close();
+    },
+  });
 }
 
 /** What deleting a project did up to 5.4.3: one task after the other, without a note, then the tombstone. */

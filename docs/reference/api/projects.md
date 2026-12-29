@@ -116,6 +116,8 @@ Hard-delete a project — a deliberately two-step, guarded operation (T-357/T-35
 **Side effects:**
 - Tombstones the project name; the folder moves to `.trash/<name>-<timestamp>/` — **recoverable** via restore below.
 - Every `flowboard_agents` row pointing at this project is cleared (`active_project = null`).
+- Until it is restored, every write below the project (`/api/projects/:name/…`) and every `/api/workflows/…` call with its name is a **404** `Project not found` (T-559).
+- `warnings` with `archive tasks: …`: the project is deleted, but its tasks could not be archived. They still show up in the search. Restore the project and delete it again.
 
 ## `GET /api/projects/deleted`
 

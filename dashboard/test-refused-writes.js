@@ -39,7 +39,7 @@ const REFUSED = [
   ]),
 ];
 
-async function session(fn) {
+async function session(fn, options) {
   await withIsolatedDashboard(async (server) => {
     const send = async (method, url, body) => {
       const response = await fetch(`${server.base}/api${url}`, {
@@ -65,7 +65,7 @@ async function session(fn) {
       }
     };
     await fn({ ...server, send, ok, goesOn });
-  });
+  }, options);
 }
 
 async function check(name, fn) {
@@ -100,8 +100,27 @@ async function behindTheRoutes() {
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 }
 
+// The same over HTTP: a route that forgets to look at a value does not end the server (T-559).
+async function unchecked() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-unchecked-'));
+  const forget = path.join(root, 'forget.cjs');
+  fs.writeFileSync(forget, `require(${json(path.join(__dirname, 'task-request.js'))}).nameError = () => null;`);
+  try {
+    await session(async ({ send, ok, goesOn }) => {
+      await check('a boolean that no route has refused is an error, and the server goes on', async () => {
+        const { task: { id } } = await ok('POST', T, { title: 'x' });
+        const answer = await send('POST', `${T}/${id}/comment`, json({ message: 'm', author: true })).catch(error => ({ status: 0, body: error.message }));
+        await goesOnOr(answer, goesOn);
+        assert.equal(answer.status, 400, json(answer.body));
+        assert.match(answer.body.error, /boolean/);
+      });
+    }, { env: { NODE_OPTIONS: `--require ${json(forget)}` } });
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+}
+
 async function main() {
   await behindTheRoutes();
+  await unchecked();
   // A server of its own after each failure: it may take nothing any more.
   const open = [...REFUSED];
   while (open.length) {

@@ -940,10 +940,17 @@ function sanitizeProjectName(name) {
   return true;
 }
 
+// T-559: what is below a deleted project cannot be written until it is restored. The
+// project itself, restore and heal answer on their own.
+const BELOW_PROJECT = /^\/api\/projects\/[^/]+\/(?!(?:restore|heal)\/?$)./i;
+
 // All routes with :name are /api/projects/:name/* — validate once here
 app.param('name', (req, res, next, name) => {
   if (!sanitizeProjectName(name)) {
     return res.status(400).json({ error: 'Invalid project name' });
+  }
+  if (!['GET', 'HEAD'].includes(req.method) && BELOW_PROJECT.test(req.path) && fbMeta.isProjectDeleted(name)) {
+    return res.status(404).json({ error: 'Project not found' });
   }
   next();
 });
@@ -1001,6 +1008,7 @@ function persistSpecifyProposal(session, opts = {}) {
   const cleanupNotes = opts.cleanupNotes !== false;
   const proposal = session.draftProposal;
   if (!proposal) throw new Error('No draft proposal to persist');
+  if (fbMeta.isProjectDeleted(session.project)) throw new Error('Project not found'); // deleted since (T-559)
 
   const tasks = normalizeTaskBreakdown(proposal);
   const specContent = proposal.specContent || [
@@ -6237,6 +6245,7 @@ app.post('/api/workflows/start', async (req, res) => {
     const identity = agentIdentity.validateAgentId(agent, 'agent');
     if (!identity.ok) return res.status(400).json({ error: identity.error });
     if (!project || typeof project !== 'string') return res.status(400).json({ error: 'project is required' });
+    if (fbMeta.isProjectDeleted(project)) return res.status(404).json({ error: 'Project not found' });
     const session = readOptionalSessionKey(req.body);
     if (!session.ok) return res.status(400).json({ error: session.error });
     const result = hzlService.workflowStart(project, {
@@ -6265,6 +6274,7 @@ app.post('/api/workflows/handoff', (req, res) => {
   try {
     const { project, fromTaskId, title, agent, carryCheckpoints, carryMaxChars, opId } = req.body || {};
     if (!project || typeof project !== 'string') return res.status(400).json({ error: 'project is required' });
+    if (fbMeta.isProjectDeleted(project)) return res.status(404).json({ error: 'Project not found' });
     let routedAgent = null;
     if (agent !== undefined && agent !== null && agent !== '') {
       const identity = agentIdentity.validateAgentId(agent, 'agent');
@@ -6292,6 +6302,7 @@ app.post('/api/workflows/delegate', (req, res) => {
   try {
     const { project, fromTaskId, title, agent, noDepends, pauseParent, checkpoint, opId } = req.body || {};
     if (!project || typeof project !== 'string') return res.status(400).json({ error: 'project is required' });
+    if (fbMeta.isProjectDeleted(project)) return res.status(404).json({ error: 'Project not found' });
     let routedAgent = null;
     if (agent !== undefined && agent !== null && agent !== '') {
       const identity = agentIdentity.validateAgentId(agent, 'agent');
