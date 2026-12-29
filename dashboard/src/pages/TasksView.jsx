@@ -49,6 +49,9 @@ function activeClaimColorsForAgent(agent, claimedAt = null, pulseDelayMs = null)
 // T-554: a message about a task says where it is, if that is not on screen any more.
 const elsewhere = project => (boardOf(project).onScreen() ? '' : ` in ${project}`);
 
+// What one delete took along, the main task first (T-561).
+const withSubtasks = ([first, ...more]) => (more.length ? `${first} and ${more.length} subtask${more.length === 1 ? '' : 's'}` : first);
+
 const STATUS_KEYS = ['backlog', 'open', 'in-progress', 'review', 'done'];
 const STATUS_LABELS = {
   backlog: 'Backlog',
@@ -351,10 +354,12 @@ const TaskCard = memo(function TaskCard({ task, allTasks, expanded, onToggleExpa
     const subs = options.deleteSubtasks
       ? getTasks().filter(t => task.subtaskIds?.includes(t.id) && !t.trashedAt)
       : [];
+    // T-561: what this one delete moved to Trash, so that Undo brings all of it back.
+    const together = [];
     try {
-      await onTaskTrashed?.(task.id);
+      await onTaskTrashed?.(task.id, together);
       for (const sub of subs) {
-        try { await onTaskTrashed?.(sub.id); } catch { /* best-effort per child */ }
+        try { await onTaskTrashed?.(sub.id, together); } catch { /* best-effort per child */ }
       }
     } catch { /* said by onTaskTrashed */ }
   };
@@ -1183,7 +1188,7 @@ function TasksBoard() {
   // handleTaskTrashed so the user can reverse a just-deleted task without
   // needing to open the Trash panel.
   const [trashPanelOpen, setTrashPanelOpen] = useState(false);
-  const [undoState, setUndoState] = useState(null); // { taskId }
+  const [undoState, setUndoState] = useState(null); // { taskIds }, the main task first
 
   const draggedId = useRef(null);
   // T-368-5: teardown for an in-flight pointer-drag, so unmounting mid-drag
@@ -1327,7 +1332,7 @@ function TasksBoard() {
   // T-161-4: soft-delete a task by setting metadata.flowboard.trashedAt. Its
   // status stays, so Undo brings it back where it was. The card disappears
   // from the Kanban via the grouped-filter re-run.
-  const handleTaskTrashed = useCallback(async (taskId) => {
+  const handleTaskTrashed = useCallback(async (taskId, together = []) => {
     const now = new Date().toISOString();
     const write = startWrite(viewedProject, taskId, ['trashedAt']);
     try {
@@ -1340,7 +1345,8 @@ function TasksBoard() {
       if (!res.ok) throw new Error(data.error || 'Failed to move to trash');
       const answer = write.answered(data);
       boardOf(viewedProject).change(tasks => applyTaskResponse(tasks, answer));
-      setUndoState({ taskId });
+      together.push(taskId);
+      setUndoState({ taskIds: [...together] });
     } catch (err) {
       write.failed();
       if (window.showToast) window.showToast(`${taskId}${elsewhere(viewedProject)} was not deleted: ${err.message}`, 'error');
@@ -1348,28 +1354,31 @@ function TasksBoard() {
     }
   }, [viewedProject]);
 
-  // T-161-4: Undo a just-deleted task (clear trashedAt, keep current status).
+  // T-161-4: Undo a delete (clear trashedAt, keep current status), for a main task
+  // and the subtasks that went with it (T-561). The main task comes back first.
   const handleUndoTrash = useCallback(async () => {
     if (!undoState) return;
-    const { taskId } = undoState;
-    const write = startWrite(viewedProject, taskId, ['trashedAt']);
-    try {
-      const res = await apiFetch(`/api/projects/${viewedProject}/tasks/${taskId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ trashedAt: null }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to restore');
-      const answer = write.answered(data);
-      boardOf(viewedProject).change(tasks => applyTaskResponse(tasks, answer));
-      if (window.showToast) window.showToast(`Restored ${taskId}${elsewhere(viewedProject)}`, 'success');
-    } catch (err) {
-      write.failed();
-      if (window.showToast) window.showToast(`${taskId}${elsewhere(viewedProject)} was not restored: ${err.message}`, 'error');
-    } finally {
-      setUndoState(null);
+    const restored = [];
+    for (const taskId of undoState.taskIds) {
+      const write = startWrite(viewedProject, taskId, ['trashedAt']);
+      try {
+        const res = await apiFetch(`/api/projects/${viewedProject}/tasks/${taskId}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ trashedAt: null }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to restore');
+        const answer = write.answered(data);
+        boardOf(viewedProject).change(tasks => applyTaskResponse(tasks, answer));
+        restored.push(taskId);
+      } catch (err) {
+        write.failed();
+        if (window.showToast) window.showToast(`${taskId}${elsewhere(viewedProject)} was not restored: ${err.message}`, 'error');
+      }
     }
+    if (restored.length && window.showToast) window.showToast(`Restored ${withSubtasks(restored)}${elsewhere(viewedProject)}`, 'success');
+    setUndoState(current => (current === undoState ? null : current)); // another delete can have come since
   }, [undoState, viewedProject]);
 
   // T-161-4: Restore a single task from the Trash panel (not the undo toast).
@@ -1916,8 +1925,8 @@ function TasksBoard() {
       />
       {undoState && (
         <UndoToast
-          key={undoState.taskId}
-          message={`${undoState.taskId} moved to Trash`}
+          key={undoState.taskIds[0]}
+          message={`${withSubtasks(undoState.taskIds)} moved to Trash`}
           onUndo={handleUndoTrash}
           onDismiss={() => setUndoState(null)}
         />
