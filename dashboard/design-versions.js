@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS design_versions (
 // revision: SHA-256 of content.
 // source:   'first' the text FlowBoard found, 'file' an edit of the file,
 //           'api' written through the API, 'import' brought by a project bundle.
+// created_at: stays when a version takes in another edit of the file. When it last did is
+//           in `edited_at`, a column that is added with the first such edit (T-570).
 
 const LIMITS = Object.freeze({
   mergeMs: 2 * 60 * 1000,  // direct edits within this time are one version
@@ -157,6 +159,15 @@ function createDesignVersions({ getDb, taskReferences = NO_TASK_REFERENCES, now 
     return last;
   }
 
+  const hasEditedAt = db => rows(db, "SELECT 1 FROM pragma_table_info('design_versions') WHERE name = 'edited_at'").length > 0;
+
+  function takeIn(db, project, topicId, state, last) {
+    if (!hasEditedAt(db)) db.exec('ALTER TABLE design_versions ADD COLUMN edited_at TEXT');
+    db.prepare('UPDATE design_versions SET edited_at = ? WHERE project = ? AND topic = ? AND version = ?')
+      .run(new Date(now()).toISOString(), project, topicId, last.version);
+    return replace(db, project, topicId, state, last);
+  }
+
   const remove = (db, project, topicId, version) => db.prepare('DELETE FROM design_versions WHERE project = ? AND topic = ? AND version = ?')
     .run(project, topicId, version);
 
@@ -173,9 +184,8 @@ function createDesignVersions({ getDb, taskReferences = NO_TASK_REFERENCES, now 
     const last = lastRow(db, project, topicId);
     if (!last) return add(db, project, topicId, state, 'first', null);
     if (last.revision === state.revision) return last;
-    if (sameText(contentOf(db, project, topicId, last.version), state.bytes) || takesInEdit(project, topicId, last)) {
-      return replace(db, project, topicId, state, last);
-    }
+    if (sameText(contentOf(db, project, topicId, last.version), state.bytes)) return replace(db, project, topicId, state, last);
+    if (takesInEdit(project, topicId, last)) return takeIn(db, project, topicId, state, last);
     return add(db, project, topicId, state, 'file', last);
   }
 
@@ -202,6 +212,13 @@ function createDesignVersions({ getDb, taskReferences = NO_TASK_REFERENCES, now 
     // For what design-images.js keeps beside each version, with the same care
     // for a database that is locked or has no table.
     database: { withDb, inTransaction, rows },
+
+    /**
+     * Number, revision and times of all versions of a topic, the oldest first. `editedAt`:
+     * when a later edit of the file went into the version, or null. In `withDb`.
+     */
+    history: (db, project, topicId) => rows(db, `SELECT version, revision, created_at AS at, ${hasEditedAt(db) ? 'edited_at' : 'NULL'} AS editedAt
+      FROM design_versions WHERE project = ? AND topic = ? ORDER BY version`, project, topicId),
 
     /**
      * The version of the text a topic file has right now, recorded if it is new.

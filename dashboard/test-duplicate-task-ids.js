@@ -217,7 +217,9 @@ async function moveRenumbersEverything(d) {
   ok(unique(d.stored('dst').map(t => t.id)) && next.id !== deleted?.id, 'a later subtask does not reuse its id');
 
   await d.restart();
-  ok(!d.logs().includes('DUPLICATE') && await allFindable(d, 'dst'), 'after a restart every task is listed, no duplicate is reported');
+  const listed = (await d.list('dst')).map(t => t.title);
+  ok(!d.logs().includes('DUPLICATE') && !listed.includes('Deleted sub') && listed.length === d.stored('dst').length - 1,
+    'after a restart every other task is listed, no duplicate is reported');
 
   // Archived together with their parent, then moved.
   await d.projects('arc-src', 'arc-dst');
@@ -592,6 +594,86 @@ async function sharedIdsAndSpecRoutes(d) {
     && r.body.keptSpecs?.join() === first.damaged.specFile, 'after the repair the link of the shared id still stays');
 }
 
+async function confirmedByHand(d) {
+  console.log('# (4d) linking the spec again settles whose it is, also while the id is shared (T-549)');
+  const names = ['active', 'stored', 'trashed', 'removed', 'later', 'taken', 'unlinked', 'foreign', 'freed'];
+  const first = {};
+  for (const name of names) first[name] = await twins(d, name);
+  await d.projects('plain', 'sink');
+  const plain = await d.create('plain', { title: 'Alone', spec: 'plain spec' });
+  await d.restart(() => { for (const name of names) share(d, name, first[name]); });
+  const link = (name, id = first[name].id, specFile = first[name].specFile) => d.api('PUT', `/projects/${name}/tasks/${id}`, { specFile });
+  const spec = async (name, id = first[name].id) => (await d.api('GET', `/projects/${name}/tasks/${id}/handoff?format=json`)).body.assignment.spec;
+  const update = async (name) => {
+    const { version } = (await d.api('GET', `/projects/${name}/files/${first[name].specFile}`)).body;
+    return (await d.api('PUT', `/projects/${name}/specs/${first[name].id}`, { content: 'rewritten', expectedVersion: version })).status;
+  };
+  const there = name => d.spec(name, first[name].specFile) && d.links(name)[first[name].id] === first[name].specFile;
+
+  // The other task is active, archived, in the trash or deleted.
+  const other = async name => listed(d, name, 'Second');
+  await d.archive('stored', await other('stored'));
+  await d.trash('trashed', await other('trashed'));
+  await d.remove('removed', await other('removed'));
+  for (const name of ['active', 'stored', 'trashed', 'removed']) {
+    ok(flagged(await spec(name)) && await update(name) === 409, `${name}: before, the spec is in doubt and cannot be changed`);
+    const { status } = await link(name);
+    ok(status === 200 && !flagged(await spec(name)) && await update(name) === 200, 'linked again, it is this task\'s own at once');
+  }
+  await d.restart();
+  ok(!flagged(await spec('active')) && await update('active') === 200, 'and stays that after a restart');
+
+  // The second task gets the plain id, which shows it the spec of the first.
+  await link('later');
+  await d.archive('later', first.later.id);
+  await d.restart();
+  ok(await other('later') === first.later.id && flagged(await spec('later')) && await update('later') === 409,
+    'if the other task is listed under the id later, the spec is in doubt there');
+  await d.remove('later', first.later.id);
+  ok(there('later'), 'and is not deleted with it');
+
+  await link('taken');
+  await d.archive('taken', first.taken.id);
+  await d.restart();
+  await link('taken');
+  ok(!flagged(await spec('taken')), 'until it is linked there as well');
+  const owners = d.stored('taken').filter(t => t.specOwner).map(t => t.title);
+  ok(owners.join() === 'Second', `then only that counts (${owners})`);
+  await d.archive('taken', first.taken.id);
+  await d.api('PUT', `/projects/taken/tasks/${await listed(d, 'taken', 'First')}`, { status: 'open' });
+  await d.restart();
+  ok(await listed(d, 'taken', 'First') === first.taken.id && flagged(await spec('taken')), 'and the first task has lost it');
+  await d.remove('taken', first.taken.id);
+  ok(there('taken'), 'so the spec is not deleted with the first one');
+
+  // An earlier version lists the other task under the id, and it gets a spec of its own there.
+  await link('foreign');
+  await d.restart(() => {
+    fs.writeFileSync(path.join(d.projectsDir, 'foreign', 'specs', 'theirs.md'), 'theirs');
+    fs.writeFileSync(path.join(d.workspace, 'projects', 'foreign', 'specs', '_index.json'), JSON.stringify({ [first.foreign.id]: 'specs/theirs.md' }));
+  });
+  ok(flagged(await spec('foreign')), 'a confirmation is about one file: another one under the id is in doubt');
+  await d.remove('foreign', first.foreign.id);
+  ok(d.spec('foreign', 'specs/theirs.md') && d.links('foreign')[first.foreign.id] === 'specs/theirs.md', 'and is not deleted with the task');
+
+  // A deleted task with a shared id is listed. Moving it, as the log says, makes it a task again.
+  await d.remove('freed', await other('freed'));
+  await d.restart();
+  const freed = (await d.move('freed', await other('freed'), 'sink')).body?.task;
+  await d.restart();
+  ok(freed && (await d.get('sink', freed.id))?.title === 'Second', 'one that was moved out of a shared id is there after a restart');
+
+  // Its own spec goes where the task goes; the other one does not get it.
+  const moved = (await d.move('active', first.active.id, 'sink')).body.task;
+  ok(moved.specFile && d.spec('sink', moved.specFile) && !d.spec('active', first.active.specFile), 'moving takes the confirmed spec along');
+  await link('unlinked');
+  await link('unlinked', first.unlinked.id, null);
+  ok(d.stored('unlinked').every(t => !t.specOwner), 'without a link nothing is confirmed');
+
+  await link('plain', plain.id, plain.specFile);
+  ok(d.stored('plain').every(t => !('specOwner' in t) && !('sharedId' in t)), 'a project without shared ids gets no entries for it');
+}
+
 async function straySubtaskTakesNothingAlong(d) {
   console.log('# (4c) a subtask held in another project does not take the spec of a task with the same id along');
   await d.projects('home', 'away', 'goal');
@@ -736,6 +818,7 @@ async function survivesHardCrash(d, fault, label) {
     startsWithDuplicates,
     sharedIdsKeepSpecs,
     sharedIdsAndSpecRoutes,
+    confirmedByHand,
     straySubtaskTakesNothingAlong,
     listedIdsStayWithTheirTask,
     storedIdsAreReadOnce,

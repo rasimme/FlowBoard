@@ -118,7 +118,7 @@ Update a task. Property whitelist enforced server-side.
 
 **Body:** any whitelisted subset (`title`, `priority`, `status`, `workState`, `workStateDetails`, `design`, ...). `routedAgent` is set with `/route`.
 **Response 200:** `{"ok": true, "task": {<updated>}}`
-**400** a value cannot be used, for example a `completed` that is neither a date (`YYYY-MM-DD`, a time may follow) nor `null`. Nothing is changed.
+**400** a value cannot be used, for example a `completed` that is neither a date (`YYYY-MM-DD`, a time may follow) nor `null`, an empty `title` or one over 128 characters, more than 100 `tags` or one over 64 characters, a `staleAfterMinutes` that is neither a positive whole number nor `null`, or an unknown `status`. Nothing is changed. Creating a task refuses the same, but ignores `completed`.
 
 **Expected text (optional).** Send the `title` or `description` you read as `expected`, and the task is written only while it still has that text. So a write that is late does not replace a newer text.
 
@@ -145,13 +145,16 @@ rewrite `workStateDetails`.
 |---|---|
 | `review` → `done` | **409** with `Use POST /api/projects/:project/tasks/:id/approve for review -> done`. Use `/approve`. |
 | `done` → `open` / `in-progress` / `review` / `backlog` | **409**. Pass `adminOverride: true` together with a `reason` (and optional `actor`) to bypass; the override is recorded as an audit comment. |
-| `done` → `archived` | Allowed (terminal cleanup). |
-| `archived` → `done` | Allowed (restore from archive). |
+| `done` → `archived` | Allowed (terminal cleanup). `completed` stays (T-560). |
+| `archived` → `done` | Allowed (restore from archive), with the `completed` it had. |
+| a subtask from `archived` to anything else | **409** while its parent is archived or deleted: restore the parent, its archived subtasks come back with it (T-560), deleted ones do not (T-568). |
 | Other transitions | Allowed. |
 
 ### `DELETE /api/projects/:name/tasks/:id`
 
-Delete the task, with no way back through the API (the trash is `PUT` with `trashedAt`). A task with subtasks needs `?mode=keep-children`, or `?mode=all` with `{"confirmation": "delete-task-cascade"}`.
+Delete the task, with no way back through the API (the trash is `PUT` with `trashedAt`). A task with subtasks needs `?mode=keep-children`, or `?mode=all` with `{"confirmation": "delete-task-cascade"}`. Any other `mode` is a **400** and deletes nothing, also for a task without subtasks (T-550).
+
+A deleted task is in no list from then on, also not with `?includeArchived=true` or after a restart, and reading or changing it answers `404` (T-568). Its id is not used again. Two exceptions are listed as archived after a restart: a task that FlowBoard 5.4.3 or earlier deleted, because it cannot be told for certain from an archived one, and one that [shares its id](#duplicate-task-ids) with another task. Put it in the trash and empty that to remove it for good.
 
 The linked spec file is removed only when it is a file in `specs/` that no other
 task links. Shared specs and `context/` documents stay; only the link goes.
@@ -434,13 +437,15 @@ transition the task to `in-progress`; no additional `PUT` is required.
 With `sessionKey`, a successful claim binds that session to the project (ADR-0039) and the response adds `sessionBinding: {sessionKey, activeProject, binding: "session", changed}`. An invalid key is a **400** and nothing is claimed.
 
 **Response 200:** `{"ok": true, "task": {<task with claim fields populated>}, "assignment": {<see Assignment>}}`. The task holds on to the version of its design topic from then on, see [Design reference](#design-reference). A refused claim changes nothing.
-**409** `ALREADY_CLAIMED` — another agent holds an unexpired lease.
+**409** `ALREADY_CLAIMED` — another agent holds an unexpired lease, also if the task was moved back to `open` or `backlog` meanwhile (T-547).
 **409** `PARENT_NOT_CLAIMABLE` — the task has subtasks and the caller does not hold it: claim a subtask instead. A parent is never newly claimed. The agent that holds one (its claim is still set and the task is `in-progress`, `open` or `backlog`) may claim it again and gets **200** with `task` and `assignment`: owner, status and `claimedAt` stay, the lease is renewed.
 **403** `ROUTING_MISMATCH` — task is routed to a different agent.
 
+**400** the task is in the trash (restore it first), in `review`, `done` or `archived`, or `lease` is not a positive number.
+
 ### `POST /api/projects/:name/tasks/:id/release`
 
-Release a claim. The task returns to the status it had before the first claim (`open` or `backlog`), however often it was claimed or started again in between, also after another agent took it over on an expired lease. A release never leaves it `in-progress` without an owner: without a remembered resting status it goes to `open`.
+Release a claim. The task returns to the status it had before the first claim (`open` or `backlog`), however often it was claimed or started again in between, also after another agent took it over on an expired lease. A release never leaves it `in-progress` without an owner: without a remembered resting status it goes to `open`. A task that is `open` or `backlog` while its claim still stands, such as a parent its subtasks moved back, keeps its status and only loses the claim (T-547).
 
 **Body:** `{"agent": "<id>", "force"?: boolean}`
 **Response 200:** `{"ok": true, ...}`
@@ -592,7 +597,7 @@ question is settled with a [decision](design.md#post-apiprojectsnamedesigntopici
 
 ### `GET /api/projects/:name/tasks/:id/events`
 
-Status-change event stream sourced from the HZL event store. Includes block/unblock/route/status-change events visible to all agents, not just the actor.
+Status-change event stream sourced from the HZL event store. Includes block/unblock/route/status-change events visible to all agents, not just the actor. The status names are those of FlowBoard: a completed task went `in-progress -> review` (T-570).
 
 **Response 200:** `{"ok": true, "events": [{<event>}, ...]}`
 
@@ -684,6 +689,8 @@ With `sessionKey`, mode `resume` or `claim_next` binds that session to the proje
 
 `assignment` is present in the modes that hold a task. `alternates` entries are brief: `{id, title, status, priority}`; fetch `GET /api/projects/:name/tasks/:id` for the rest.
 
+**400** `lease` is not a positive number of minutes, or `resumePolicy` is unknown. Mode `none` always means that there is no work (T-550). Tasks in the trash are never handed out.
+
 A task the agent held when it got subtasks stays with that agent while its claim stands, and never makes start fail (`409`). `heldParents` lists the parents with such a claim, also ones their subtasks have moved back to `open` or `backlog` (same brief entries, only when there are any).
 
 A parent without a claim no longer holds its former worker: after a release, start neither returns nor lists it. The exception is a parent sent back from review (`in-progress`, every subtask in `review` or `done`): it goes to its previous worker (`resume`, not claimed anew), though `heldParents` does not name it.
@@ -695,7 +702,7 @@ Start picks, in this order:
 3. otherwise: the next eligible task (`claim_next`);
 4. with nothing eligible: such a parent, also a paused one or one moved back to `open` or `backlog` (`resume`); else `none`.
 
-A returned parent is not claimed anew: owner and status stay, and a claim that is still set gets a fresh lease. `alternates` then names the other eligible tasks too. An agent with nothing to do on a parent sets `workState: paused` on it, and start moves on; it does not complete a parent while subtasks are open. A subtask of a held parent that another agent still holds is not handed out.
+A returned parent is not claimed anew: owner and status stay, and a claim that is still set gets a fresh lease. `alternates` then names the other eligible tasks too. An agent with nothing to do on a parent sets `workState: paused` on it, and start moves on; it does not complete a parent while subtasks are open. A task that another agent holds with an unexpired lease is neither handed out nor named, whatever its status (T-547); below a held parent that goes for an expired one, too.
 
 ### Assignment
 
@@ -762,7 +769,9 @@ Carried checkpoints longer than `carryMaxChars` (default 4000) are shortened; th
 Create delegated child work from a source task, optionally route it, checkpoint the parent, and pause the parent.
 
 **Body:** `{"project":"<name>","fromTaskId":"T-001","title":"Sub-work","agent":"<optional-routed-agent>","pauseParent":true}`
-**Response 200:** `{"ok": true, "workflow":"delegate", "sourceTask": {...}, "delegatedTask": {...}}`
+**Response 200:** `{"ok": true, "workflow":"delegate", "sourceTask": {...}, "delegatedTask": {...}, "dependencyAdded": false, "checkpointAdded": false, "parentPaused": true}`
+
+The new task is a subtask, not a dependency, so `dependencyAdded` is always `false` (T-550).
 
 ### `GET /api/projects/:name/tasks/:id/handoff`
 
@@ -860,7 +869,9 @@ Body: `{ toProject }`.
 Re-parent a task within its project (T-302): make it a subtask (`parentId`)
 or promote it to top-level (`parentId: null`). Max nesting depth stays 1;
 the task receives a fresh id matching its new position, old and new parent
-statuses are recalculated (ADR-0022). The spec link follows the new id; the file
+statuses are recalculated (ADR-0022). An old parent without subtasks is an ordinary
+task again right away; if it was `in-progress` only because of the one that left and
+nobody holds it, it goes to `open` (T-547). The spec link follows the new id; the file
 stays where it is. An inherited [design reference](#design-reference) becomes the
 task's own.
 
@@ -903,10 +914,16 @@ While the id is shared, deleting, moving, re-parenting and emptying the trash
 leave that link and its file where they are. A delete names the kept files in
 `keptSpecs`; a move or re-parent says so in the task's audit comment; both are
 logged. A task that stays behind after the others moved away or were purged
-keeps this protection until its spec is linked or unlinked by hand
-(`PUT` with `specFile`), which settles that the link is its own. Until then,
-claim, `workflows/start` and the handoff say at the spec that it may belong to
-another task.
+keeps this protection. Until it is settled whose the link is, claim,
+`workflows/start` and the handoff say at the spec that it may belong to another
+task.
+
+Linking the spec by hand (`PUT` with `specFile`, also with the path it has)
+settles that it belongs to the task listed under the id: at once, also while
+others still share the id, whatever their status, and after a restart (T-549).
+From then on it is changed, moved and deleted with that task like any other. For
+the other tasks with the id it stays protected; if one of them is listed under
+the id later and links it by hand, only that counts.
 
 **Export and import.** An export carries `.dup` ids as they are listed. In the
 imported project they are ordinary stored ids: nothing is logged about them and

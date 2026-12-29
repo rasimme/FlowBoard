@@ -735,7 +735,7 @@ async function interrupted() {
         }
         assert.deepEqual([at('quiet').title, at('quiet').design.version, now.find(({ id }) => id === ids.titled).title], ['quiet by the plan', version, 'By a person']);
         const { tasks: away } = await ok('GET', '/projects/away/tasks');
-        assert.deepEqual([away.map(({ title, design }) => [title, design]), now.find(({ id }) => id === ids.deleted).status], [[['moved by the plan', null]], 'archived'], 'as after every restart');
+        assert.deepEqual([away.map(({ title, design }) => [title, design]), now.find(({ id }) => id === ids.deleted)], [[['moved by the plan', null]], undefined], 'the deleted one stays deleted');
         const [main, below] = ['New main', 'New below'].map(title => now.filter(task => task.title === title));
         assert.deepEqual([main.length, below.length, below[0].parentId], [1, 1, main[0].id]);
         const [comments, checkpoints, search] = counted.split('/').map(Number);

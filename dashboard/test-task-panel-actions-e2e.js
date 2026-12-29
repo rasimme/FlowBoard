@@ -90,6 +90,37 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     }
     assert.equal((await api('GET', `/projects/${project}/tasks/${id}`)).body.task.status, 'done');
   });
+  await step(`${view}: a task that is given up is archived without a day of completion, a finished one keeps it`, async () => {
+    silent = false;
+    for (const status of ['backlog', 'open', 'in-progress', 'done']) {
+      const { id } = (await api('POST', `/projects/${project}/tasks`, { title: `Old ${status}`, status: status === 'done' ? 'open' : status })).body.task;
+      if (status === 'done') await api('PUT', `/projects/${project}/tasks/${id}`, { status });
+      await d.open({ project, task: id });
+      await d.panel(`Old ${status}`);
+      await page.evaluate(selector => document.querySelector(`${selector} [aria-label="Archive task"]`).click(), PANEL);
+      await d.has(PANEL, `Archive ${id}?`);
+      await page.evaluate(selector => [...document.querySelectorAll(`${selector} button`)].find(node => node.textContent === 'Archive').click(), PANEL);
+      await d.toast(`${id} archived`);
+      const { task } = (await api('GET', `/projects/${project}/tasks/${id}`)).body;
+      assert.deepEqual([task.status, Boolean(task.completed)], ['archived', status === 'done'], status);
+    }
+  });
+  await step(`${view}: a task an agent still holds after it went back to open can be released`, async () => {
+    const { id } = (await api('POST', `/projects/${project}/tasks`, { title: 'Held', status: 'open' })).body.task;
+    const claim = agent => api('POST', `/projects/${project}/tasks/${id}/claim`, { agent, lease: 600 });
+    assert.equal((await claim('helper')).status, 200);
+    await d.open({ project, task: id });
+    await d.panel('Held');
+    await page.waitForSelector(`${PANEL} [title^="Claimed by helper"]`, WAIT);
+    assert.ok(!(await page.$$eval(`${PANEL} button`, nodes => nodes.map(node => node.textContent))).includes('Release'), 'not while it is at work');
+    await api('PUT', `/projects/${project}/tasks/${id}`, { status: 'open' });
+    assert.equal((await claim('other')).status, 409);
+    await d.open({ project, task: id });
+    await d.panel('Held');
+    await d.click(`${PANEL} button`, 'Release');
+    await d.toast('Task released');
+    assert.equal((await claim('other')).status, 200);
+  });
   await page.close();
 }
 

@@ -464,7 +464,7 @@ function deleteProject(name, { hzlService, fbMeta, projectsDir }) {
 
   // 2. Archive the tasks
   try { archivedTaskCount = hzlService.archiveProjectTasks(name, deletedAt); }
-  catch (e) { warnings.push(`archive tasks: ${e.message}`); }
+  catch (e) { warnings.push(`archive tasks: ${e.message}. The tasks are still active and show up in the search. To archive them, restore the project and delete it again.`); }
 
   // 3. Move project dir into .trash (reversible by hand)
   const projectDir = path.join(projectsDir, name);

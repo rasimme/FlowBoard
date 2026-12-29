@@ -78,7 +78,7 @@ For request bodies and status codes see `api-access` § Coordination.
 - **Checkpoint**: only the claiming agent. `progress` (integer 0–100) is stored with the checkpoint. A checkpoint on your own claim renews the lease to 20 minutes from now, also after it expired. After `complete` you can still add a closing checkpoint.
 - **Checkpoint on commit (OpenClaw)**: a successful `git commit` whose subject contains the id of a task you hold (e.g. `(T-123)`) records a checkpoint automatically when the plugin option `commitCheckpoints` is on. Put the task id in commit subjects. This does not replace a closing checkpoint or `complete`.
 - **Complete**: only the claiming agent. The task goes to `review`, never to `done`. If it has a design topic, send the result of your comparison with it (`design` § Check).
-- **Release**: clears claim and lease and returns the task to `open` or `backlog`. Use it when you give the task up; for a blocked task set `workState` instead.
+- **Release**: clears claim and lease and returns the task to `open` or `backlog`, also a held parent. Use it when you give the task up; for a blocked task set `workState` instead.
 - **Route**: soft-assigns to an agent. The target still has to claim.
 - **Approval**: `review` waits for the user. Call `/approve` or `/reject` only when the user, or a reviewer they named, decided so; never approve your own work, and do not set it to `done` with `PUT` either. Use `adminOverride` only when the user asks for it.
 - **Work state**: set `workState: working` again when you continue. Claim, complete and release do not reset it, and `start` never hands out a `blocked` task that is `open` or `backlog`.
@@ -129,7 +129,7 @@ Never send this without `sessionKey`: it would drop the agent-wide project that 
 Both calls do not check who calls them: use them only for a task you hold. An `opId` makes a retry safe until the server restarts.
 
 - `POST /api/workflows/handoff` `{ project, fromTaskId, title, agent? }`: the in-progress source goes to review and a follow-on task is created in `open`, routed to `agent`. Recent checkpoints of the source become a comment on it.
-- `POST /api/workflows/delegate` `{ project, fromTaskId, title, agent?, pauseParent?, checkpoint?, noDepends? }`: creates a subtask of `fromTaskId`, so you then hold a parent (above). `noDepends: true` creates a top-level task instead. `dependencyAdded` in the answer does not mean that anything enforces an order. **When every subtask is in review or done, the parent goes to review by itself and your claim ends**, also if paused: finish your own work on it before that, or give it its own subtask.
+- `POST /api/workflows/delegate` `{ project, fromTaskId, title, agent?, pauseParent?, checkpoint?, noDepends? }`: creates a subtask of `fromTaskId`, so you then hold a parent (above). `noDepends: true` creates a top-level task instead. No dependency is added (`dependencyAdded` is `false`), and nothing enforces an order. **When every subtask is in review or done, the parent goes to review by itself and your claim ends**, also if paused: finish your own work on it before that, or give it its own subtask.
 
 The new task has only a title. Add `description` or a spec before its agent claims it (`api-access`).
 

@@ -192,14 +192,17 @@ function shouldRunIndexMigration() {
   return countProjects() === 0;
 }
 
+// The row of a deleted project waits for its restore (T-558); until then it is none.
+const NOT_DELETED = 'name NOT IN (SELECT name FROM flowboard_deleted_projects)';
+
 function getProject(name) {
   if (!_db) return null;
-  return _db.prepare('SELECT * FROM flowboard_projects WHERE name = ?').get(name) || null;
+  return _db.prepare(`SELECT * FROM flowboard_projects WHERE name = ? AND ${NOT_DELETED}`).get(name) || null;
 }
 
 function listMetaProjects() {
   if (!_db) return [];
-  return _db.prepare('SELECT * FROM flowboard_projects').all();
+  return _db.prepare(`SELECT * FROM flowboard_projects WHERE ${NOT_DELETED}`).all();
 }
 
 /**
@@ -379,14 +382,16 @@ function updateProjectMeta(name, patch) {
 
 /**
  * T-136: Tombstone-delete a project from flowboard metadata.
- * Removes the flowboard_projects row and inserts a tombstone row so listProjects()
- * filters this name out even though HZL retains the projection. Returns its deleted_at.
+ * Inserts a tombstone row so listProjects() filters this name out even though HZL retains
+ * the projection. The flowboard_projects row stays for a restore, with name, group, order
+ * and settings (T-558), and says `active`, which a restored project is; earlier versions
+ * leave the row alone. Returns its deleted_at.
  */
 function deleteProjectMeta(name) {
   if (!_db) throw new Error('[flowboard-meta] Not initialized — call init() first');
   const now = new Date().toISOString();
   const tx = _db.transaction((n) => {
-    _write('DELETE FROM flowboard_projects WHERE name = ?').run(n);
+    _write("UPDATE flowboard_projects SET status = 'active' WHERE name = ?").run(n);
     _write(
       'INSERT OR REPLACE INTO flowboard_deleted_projects (name, deleted_at) VALUES (?, ?)'
     ).run(n, now);
@@ -398,7 +403,8 @@ function deleteProjectMeta(name) {
 /**
  * T-358: Reverse a tombstone-delete. Removing the flowboard_deleted_projects
  * row makes listProjects() surface the project again — HZL retains the
- * projection (projects + tasks_current), so the project and its tasks reappear.
+ * projection (projects + tasks_current), so the project and its tasks reappear, and
+ * the flowboard_projects row counts again.
  * The caller also moves the project directory back from .trash/. Returns true
  * if a tombstone row was actually removed.
  */

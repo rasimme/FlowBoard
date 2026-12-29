@@ -46,6 +46,8 @@ function lockBeforeWrites(db) {
 }
 
 const NAMED = /[@:$][A-Za-z_]\w*/;
+// Text, quoted names and comments hold no parameters.
+const NO_PARAMETERS = /'(?:[^']|'')*'|"(?:[^"]|"")*"|--.*|\/\*[\s\S]*?\*\//g;
 
 /**
  * Refuse what ends the whole process in the driver instead of raising an error (libsql 0.5.29):
@@ -55,7 +57,8 @@ function assertBindable(sql, values) {
   const [only] = values;
   let bound = values.flat();
   if (values.length === 1 && only !== null && typeof only === 'object' && !Array.isArray(only)) {
-    if (!NAMED.test(sql) || sql.includes('?')) throw new TypeError('An object cannot be stored as a value in the database');
+    const code = sql.replace(NO_PARAMETERS, ' ');
+    if (!NAMED.test(code) || code.includes('?')) throw new TypeError('An object cannot be stored as a value in the database');
     bound = Object.values(only);
   }
   if (bound.some(value => typeof value === 'boolean')) throw new TypeError('A boolean cannot be stored as a value in the database');

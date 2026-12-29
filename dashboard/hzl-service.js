@@ -91,6 +91,8 @@ const _ulidToFb  = new Map(); // ULID → "T-042"
 // ULID → listed id, for a task whose stored id another task of the project
 // holds (T-545). Such an id exists only in memory.
 const _aliasIds = new Map();
+// The tasks that shared their stored id with another one at the start.
+let _sharingTasks = new Set();
 
 // Which design topics the tasks refer to, for the versions of topics (T-543-4).
 // Follows the stored metadata, so tasks that are trashed or deleted but still
@@ -405,8 +407,31 @@ function _priorityToInt(s) {
   return map[s] ?? 1;
 }
 
-// T-551: after a restart, a deleted subtask is in the cache as an archived one. A
-// subtask is only archived together with its parent, so below a parent that is
+// T-568: in the database a deleted task is archived, like one its user archived. The note
+// that deleting leaves says how these fields were at that moment. An earlier version ignores
+// it and lists the task as archived after a restart. What somebody restored, archived again,
+// put in the trash or moved there differs from the note, and is a task again.
+const NOTED_ON_DELETE = ['enteredStatusAt', 'trashedAt', 'movedFrom', 'id'];
+
+function _isDeleted({ status, metadata }) {
+  const { deleted, ...flowboard } = metadata?.flowboard || {};
+  return status === 'archived' && flowboard.status === 'archived' && _isJsonObject(deleted)
+    && NOTED_ON_DELETE.every(key => deleted[key] === flowboard[key]);
+}
+
+// Delete one task in the database. If the note cannot be written, the task stays.
+function _deleteStored(ulid) {
+  const flowboard = _clearStuckStateMetadata(_taskService.getTaskById(ulid)?.metadata?.flowboard || {});
+  const enteredStatusAt = new Date().toISOString();
+  if (!flowboard.trashedAt) flowboard.trashedAt = undefined; // 5.4.3 leaves null when it takes a task out of the trash
+  const deleted = Object.fromEntries(NOTED_ON_DELETE.map(key => [key, flowboard[key]]));
+  // The status goes there as well, so that it persists across restarts.
+  _updateMetadata(ulid, { flowboard: { ...flowboard, status: 'archived', enteredStatusAt, deleted: { ...deleted, enteredStatusAt } } }, { enteredStatusAt });
+  _taskService.archiveTask(ulid);
+}
+
+// T-551: a subtask that an earlier version deleted is in the cache as an archived one.
+// A subtask is only archived together with its parent, so below a parent that is
 // not archived it is a deleted one, and must not make that task a parent.
 function _countsBelow(subtask, parent) {
   return subtask.status !== 'archived' || parent.status === 'archived';
@@ -964,7 +989,10 @@ async function rebuildCache() {
   }
 
   // Every id is assigned before the first task is built: a parent is named by its listed id.
-  _assignIds([...active, ...archived]);
+  _sharingTasks = _assignIds([...active, ...archived]);
+  for (const tasks of [active, archived]) tasks.forEach((t, i) => { tasks[i] = _dropCarriedReference(t); });
+  // One with a subtask that is at work is listed, or nobody finds that one.
+  const liveParents = new Set(active.map(t => `${t.project}:${t.metadata?.flowboard?.parentId}`));
   for (const t of [...active, ...archived]) _indexReference(t);
 
   // Collect tasks per project to group them
@@ -998,6 +1026,12 @@ async function rebuildCache() {
 
   // Build and store archived tasks in the cache (for includeArchived support)
   for (const hzlTask of archived) {
+    // As right after deleting it: its id stays taken, and it is listed nowhere (T-568). One
+    // that shares its id is, because that has to be resolved before going back to 5.4.3.
+    if (_isDeleted(hzlTask) && !_sharingTasks.has(hzlTask.task_id) && !liveParents.has(_ulidToFb.get(hzlTask.task_id))) {
+      _ulidToFb.delete(hzlTask.task_id);
+      continue;
+    }
     const proj = hzlTask.project;
     if (!_specsIndex.has(proj)) _loadSpecsIndex(proj);
     const fbTask = _toFbTask(hzlTask, proj);
@@ -1009,6 +1043,41 @@ async function rebuildCache() {
   }
 
   return fbByProject;
+}
+
+/**
+ * T-568: FlowBoard 5.4.3 knows no design topics and moves a task to another project together
+ * with its reference, which would mean a topic of that project then. It is taken out, as
+ * moving does here. In which project it was made, the events say.
+ */
+function _dropCarriedReference(hzlTask) {
+  const { design, movedFrom } = hzlTask.metadata?.flowboard || {};
+  if (!design || !movedFrom || _isDeleted(hzlTask)) return hzlTask;
+  try {
+    let project = null; // where the task was
+    let madeIn = null;  // and where when it got the reference
+    for (const event of getAllTaskEvents(hzlTask.task_id)) {
+      const data = _eventData(event);
+      if (event.type === _EventType.TaskCreated) {
+        project = data.project;
+        if (data.metadata?.flowboard?.design) madeIn = project;
+      } else if (event.type === _EventType.TaskMoved) project = data.to_project;
+      else if (event.type === _EventType.TaskUpdated && data.field === 'metadata'
+        && !_jsonDeepEqual(data.old_value?.flowboard?.design, data.new_value?.flowboard?.design)) madeIn = project;
+    }
+    if (!madeIn || madeIn === hzlTask.project) return hzlTask;
+    _updateMetadata(hzlTask.task_id, { flowboard: { design: undefined, designCheck: undefined } });
+    const [, id] = _ulidToFb.get(hzlTask.task_id).split(':');
+    addComment(hzlTask.project, id, {
+      message: `The design reference (${designReferences.nameReference(design)}) was removed: an earlier version of FlowBoard moved this task here, and the topic belongs to project "${madeIn}".`,
+      author: 'system',
+    });
+    return _taskService.getTaskById(hzlTask.task_id);
+  } catch (error) {
+    // Tried again at the next start.
+    console.warn('[hzl-service] reference of a moved task not checked:', error.message);
+    return hzlTask;
+  }
 }
 
 // Since when the task has held this id in this project: the first event that
@@ -1035,8 +1104,9 @@ function _heldSince(task, project, id) {
 // tasks of a project with one stored id (T-545). Nothing is rewritten: one of
 // them is listed under it, the others as `<id>.dup_<suffix>`, and each is reported.
 // The id stays with a live task before a trashed or archived one, then with the
-// task that held it in the project first.
+// task that held it in the project first. Returns the tasks that share an id.
 function _assignIds(hzlTasks) {
+  const sharing = new Set();
   const holders = new Map(); // "project:id" → tasks storing it
   for (const task of hzlTasks) {
     const id = task.metadata?.flowboard?.id;
@@ -1062,6 +1132,7 @@ function _assignIds(hzlTasks) {
     const [first, ...others] = tasks;
     claim(key, first);
     if (others.length === 0) continue;
+    for (const task of tasks) sharing.add(task.task_id);
 
     const listed = others.map(task => {
       // Built from the task's own ULID, so it can never come to mean another
@@ -1078,13 +1149,14 @@ function _assignIds(hzlTasks) {
       + 'Move a .dup task to another project or re-parent it to give it an id of its own.'
     );
   }
+  return sharing;
 }
 
 // Which tasks of a project store which id, read in one pass: asking task by
 // task would scan the whole project each time (T-545).
 function _readStoredIds(project) {
   const rows = _taskService.db.prepare(
-    "SELECT task_id, json_extract(metadata, '$.flowboard.id') AS id, json_extract(metadata, '$.flowboard.sharedId') AS mark FROM tasks_current WHERE project = ?"
+    "SELECT task_id, json_extract(metadata, '$.flowboard.id') AS id, json_extract(metadata, '$.flowboard.sharedId') AS mark, json_extract(metadata, '$.flowboard.specOwner') AS owner FROM tasks_current WHERE project = ?"
   ).all(project);
   const tasks = new Map(rows.map(row => [row.task_id, row]));
   const holders = new Map(); // stored id → tasks storing it
@@ -1092,12 +1164,16 @@ function _readStoredIds(project) {
     if (!holders.has(id)) holders.set(id, []);
     holders.get(id).push(task_id);
   }
+  let index = {};
+  try { index = _readSpecsIndex(project); } catch { /* unreadable: nothing is settled */ }
   return {
+    project,
+    linkOf: id => index[id],
     // A task the project does not hold, such as a stray subtask, is read on its own.
     of(ulid) {
       if (!tasks.has(ulid)) {
         const fb = _taskService.getTaskById(ulid)?.metadata?.flowboard;
-        tasks.set(ulid, { id: fb?.id, mark: fb?.sharedId });
+        tasks.set(ulid, { id: fb?.id, mark: fb?.sharedId, owner: fb?.specOwner });
       }
       return tasks.get(ulid);
     },
@@ -1107,8 +1183,10 @@ function _readStoredIds(project) {
 
 // True while delete and move must leave the link and its file where they are.
 // The mark outlives the sharing: a task leaving does not settle whose link it is.
+// Linking by hand does, see setSpecLink.
 function _specLinkInDoubt(stored, ulid) {
-  const { id, mark } = stored.of(ulid);
+  const { id, mark, owner } = stored.of(ulid);
+  if (owner && owner === `${stored.project}:${id}:${stored.linkOf(id)}`) return false;
   // Any other holder counts, also when this task itself is held elsewhere.
   return Boolean(id) && (mark === id || stored.holdersOf(id).some(other => other !== ulid));
 }
@@ -1361,6 +1439,7 @@ function workflowStart(project, opts = {}) {
   if (!agent) throw new Error('Agent name is required');
   if (!project) throw new Error('Project is required');
   if (!['priority', 'first', 'latest'].includes(resumePolicy)) throw new Error('Invalid resumePolicy');
+  _clampLease(lease); // or each claim below fails, as if there were no work (T-550)
 
   const tasks = listTasks(project, { includeArchived: false }).filter(t => !t.trashedAt);
   // A task that got subtasks stays with its holder, but the work is now in the
@@ -1406,7 +1485,8 @@ function workflowStart(project, opts = {}) {
     .filter(t => t.workState !== 'blocked')
     .filter(t => !isParent(t))
     .filter(t => !t.routedAgent || t.routedAgent === agent)
-    // A subtask another agent still holds stays with that agent.
+    .filter(t => !_heldByOther(t, agent))
+    // A subtask another agent still holds stays with that agent, also after its lease.
     .filter(t => !(heldIds.has(t.parentId) && t.claimedAt && t.agent !== agent))
     .sort(_taskSortPriority);
 
@@ -1525,7 +1605,7 @@ function workflowDelegate(project, opts = {}) {
     opId,
     sourceTask: getTask(project, fromTaskId),
     delegatedTask: getTask(project, delegated.id),
-    dependencyAdded: !noDepends,
+    dependencyAdded: false, // a subtask is no dependency; the field stays for its readers (T-550)
     checkpointAdded: !!checkpoint,
     parentPaused: !!pauseParent,
   });
@@ -2070,10 +2150,10 @@ function updateTask(project, flowboardId, updates) {
 
     metaUpdates.flowboard.status = updates.status;
     if (updates.status === 'done') {
-      const completedDate = updates.completed || new Date().toISOString().slice(0, 10);
+      const completedDate = updates.completed || (cached.status === 'archived' && cached.completed) || new Date().toISOString().slice(0, 10);
       metaUpdates.flowboard.completed = completedDate;
       effectiveCompleted = completedDate;
-    } else if (updates.status !== 'done' && cached.status === 'done') {
+    } else if (updates.status !== 'archived' && ['done', 'archived'].includes(cached.status)) {
       metaUpdates.flowboard.completed = null;
       effectiveCompleted = null;
     }
@@ -2172,6 +2252,7 @@ function updateTask(project, flowboardId, updates) {
   // Write metadata via direct event emission (hzl-core updateTask ignores metadata).
   // The work-state helper above prepared the canonical fields; emit one
   // combined metadata event so a dual-field update cannot leave a half-write.
+  metaUpdates.flowboard.deleted = undefined; // what somebody changes is a task again
   _updateMetadata(ulid, metaUpdates);
 
   // Update cache to reflect the orchestrator's intent (the explicit fields
@@ -2179,10 +2260,7 @@ function updateTask(project, flowboardId, updates) {
   // truth — including any null-clears applied by the auto-release block
   // above (when transitioning to review/done).
   const cacheUpdates = { ...updates };
-  if (updates.status === 'done' && !Object.prototype.hasOwnProperty.call(cacheUpdates, 'completed')) {
-    cacheUpdates.completed = effectiveCompleted ?? metaUpdates.flowboard.completed;
-  } else if (updates.status !== undefined && updates.status !== 'done'
-      && cached.status === 'done' && !Object.prototype.hasOwnProperty.call(cacheUpdates, 'completed')) {
+  if (effectiveCompleted !== undefined && !Object.prototype.hasOwnProperty.call(cacheUpdates, 'completed')) {
     cacheUpdates.completed = effectiveCompleted;
   }
   const ALLOWED = ['title', 'status', 'priority', 'specFile', 'completed', 'workState', 'workStateDetails', 'stuckIndicator', 'trashedAt', 'agent', 'staleAfterMinutes', 'tags', 'order', 'description'];
@@ -2305,7 +2383,18 @@ function emptyTrash(project) {
 
   const taskIds = victims.map(v => v.ulid);
   const leaving = new Set(taskIds);
-  for (const { id, ulid } of victims) _keepInheritedReferences(project, ulid, id, leaving);
+  for (const { id, ulid } of victims) {
+    _keepInheritedReferences(project, ulid, id, leaving);
+    // Subtasks that stay become tasks of their own: no board shows one whose parent is gone,
+    // and nothing brings an archived one back (T-560).
+    for (const childUlid of _childrenOf(project, ulid, id).keys()) {
+      if (leaving.has(childUlid)) continue;
+      _taskService.setParent(childUlid, null);
+      const metadata = _taskService.getTaskById(childUlid)?.metadata || {};
+      _updateMetadata(childUlid, { ...metadata, flowboard: { ...(metadata.flowboard || {}), parentId: null } });
+      _resyncCachedTask(childUlid);
+    }
+  }
   const cacheDb = _taskService.db;
   const eventsDb = _taskService.eventsDb;
 
@@ -2382,13 +2471,7 @@ function deleteTask(project, flowboardId, mode) {
       for (const subId of [...cached.subtaskIds]) {
         const subUlid = _fbToUlid.get(`${project}:${subId}`);
         if (subUlid) {
-          // Update metadata before archiving so status persists across restarts
-          try {
-            const subFull = _taskService.getTaskById(subUlid);
-            const subMeta = { ...(subFull?.metadata || {}), flowboard: { ..._clearStuckStateMetadata(subFull?.metadata?.flowboard || {}), status: 'archived' } };
-            _updateMetadata(subUlid, subMeta);
-            _taskService.archiveTask(subUlid);
-          } catch (e) { console.warn(e); }
+          try { _deleteStored(subUlid); } catch (e) { console.warn(e); }
           _ulidToFb.delete(subUlid); // Fix #5: clean up reverse map
         }
         _cache.delete(`${project}:${subId}`);
@@ -2420,14 +2503,8 @@ function deleteTask(project, flowboardId, mode) {
     }
   }
 
-  // Update metadata before archiving so status persists across restarts
-  try {
-    const currentFull = _taskService.getTaskById(ulid);
-    const archiveMeta = { ...(currentFull?.metadata || {}), flowboard: { ..._clearStuckStateMetadata(currentFull?.metadata?.flowboard || {}), status: 'archived' } };
-    _updateMetadata(ulid, archiveMeta);
-  } catch (e) { console.warn('[hzl-service] metadata update before archive:', e.message); }
-  // If archiveTask throws, do NOT touch cache/maps — task is still in DB
-  _taskService.archiveTask(ulid);
+  // If this throws, do NOT touch cache/maps — task is still in DB
+  _deleteStored(ulid);
   _cache.delete(`${project}:${flowboardId}`);
   // Note: _fbToUlid entry kept intentionally — _nextTaskId scans it to prevent ID reuse
   _ulidToFb.delete(ulid);
@@ -2509,7 +2586,8 @@ function _statesBeforeLegacyDelete(ulids, { deletedAt, notBefore }) {
  * the events, and how many are still archived.
  */
 function restoreProjectTasks(project, { deletedAt = null, notBefore = null } = {}) {
-  const rows = _cacheDb.prepare("SELECT task_id, agent, claimed_at, lease_until, metadata FROM tasks_current WHERE project = ? AND status = 'archived'").all(project);
+  const rows = _cacheDb.prepare("SELECT task_id, agent, claimed_at, lease_until, metadata FROM tasks_current WHERE project = ? AND status = 'archived'").all(project)
+    .filter(({ metadata }) => !_isDeleted({ status: 'archived', metadata: safeJson(metadata) }));
   const states = new Map();
   for (const { task_id: ulid, metadata } of rows) {
     const state = safeJson(metadata).flowboard?.deletedWithProject;
@@ -2699,10 +2777,14 @@ function setSpecLink(project, flowboardId, specFile) {
   }
   _saveSpecsIndex(project, index);
 
-  // Linking or unlinking by hand settles whose spec it is (T-545).
-  const ulid = _fbToUlid.get(`${project}:${flowboardId}`);
-  if (ulid && _taskService.getTaskById(ulid)?.metadata?.flowboard?.sharedId) {
-    _updateMetadata(ulid, { flowboard: { sharedId: undefined } });
+  // Linking or unlinking by hand settles whose spec it is (T-545). While others still share
+  // the id, the task notes that the link is its own, and the last one to do so has it (T-549).
+  const key = `${project}:${flowboardId}`;
+  const ulid = _fbToUlid.get(key);
+  if (ulid && _taskService.getTaskById(ulid)) {
+    const others = _sharingTasks.has(ulid) ? _readStoredIds(project).holdersOf(flowboardId).filter(other => other !== ulid) : [];
+    for (const other of others) _updateMetadata(other, { flowboard: { specOwner: undefined } });
+    _updateMetadata(ulid, { flowboard: { sharedId: undefined, specOwner: specFile !== null && others.length > 0 ? `${key}:${specFile}` : undefined } });
   }
 
   // Update cache
@@ -2857,11 +2939,13 @@ function _moveTaskRecords(project, toProject, moving) {
     _taskService.moveWithSubtasks(rootUlid, toProject);
     for (const t of moving) {
       const current = _taskService.getTaskById(t.ulid);
+      const movedFrom = `${project}:${t.oldId}`;
       _updateMetadata(t.ulid, { flowboard: {
         ...(current.metadata?.flowboard || {}),
         id: t.newId,
         parentId: t.parentId,
-        movedFrom: `${project}:${t.oldId}`,
+        movedFrom,
+        deleted: _isDeleted(current) && !_ulidToFb.has(t.ulid) ? { movedFrom, id: t.newId } : undefined, // and stays deleted, unless it was listed
         design: undefined,
         designCheck: undefined,
       } });
@@ -2961,6 +3045,14 @@ function moveTaskToProject(project, flowboardId, toProject) {
   return _publicTask(_cache.get(`${toProject}:${newId}`));
 }
 
+// T-547: a parent that nobody holds can be in progress only because of its last
+// subtask, if that was begun. One that was sent back from review stays with its worker:
+// there the subtask was finished.
+function _leftIdleBy(subtask, parent) {
+  return !_hasSubtasks(parent) && parent.status === 'in-progress' && !parent.claimedAt && !['open', 'backlog'].includes(subtask.status)
+    && !(parent.agent && designFeedback.FINISHED.has(subtask.status));
+}
+
 /**
  * T-302: re-parent a task within its project (task <-> subtask, max depth 1).
  * The task receives a fresh id matching its new position; old and new parent
@@ -3034,10 +3126,16 @@ function setTaskParent(project, flowboardId, newParentId) {
     delete settled[flowboardId];
     try { _saveSpecsIndex(project, settled); } catch (e) { console.warn('[reparent] old spec link left behind:', e.message); }
   }
-  _resyncCachedTask(ulid);
+  const moved = _resyncCachedTask(ulid);
 
   for (const pid of [oldParentId, target]) {
-    if (pid) { try { recalcParentStatus(project, pid); } catch (e) { console.warn('[reparent] recalc:', e.message); } }
+    if (!pid) continue;
+    // Whether it is a parent follows from this list, also if its status stays (T-547).
+    const parent = _resyncCachedTask(_fbToUlid.get(`${project}:${pid}`));
+    try {
+      if (pid === oldParentId && parent && _leftIdleBy(moved, parent)) updateTask(project, pid, { status: 'open' });
+      else recalcParentStatus(project, pid);
+    } catch (e) { console.warn('[reparent] recalc:', e.message); }
   }
   try {
     const note = keptLink ? _keptLinkNote(project, flowboardId, keptLink) : '';
@@ -3213,6 +3311,12 @@ function _hasSubtasks(cached) {
   return Boolean(cached?.subtaskIds?.length);
 }
 
+// Another agent's claim that is still valid, also on a task that was moved back to
+// open or backlog meanwhile (T-547). `agent` alone is history: it stays after a release.
+function _heldByOther({ agent, claimedAt, leaseUntil }, who) {
+  return Boolean(agent && claimedAt && agent !== who && !(leaseUntil && new Date(leaseUntil).getTime() < Date.now()));
+}
+
 // Minutes, 1min..24h.
 function _clampLease(lease) {
   if (typeof lease !== 'number' || !Number.isFinite(lease) || lease <= 0) {
@@ -3253,6 +3357,10 @@ function claimTask(project, flowboardId, opts) {
 
   const CLAIMABLE_STATUSES = new Set(['open', 'in-progress', 'backlog']);
 
+  if (cached.trashedAt) {
+    throw Object.assign(new Error('Cannot claim a task that is in the trash; restore it first'), { code: 'NOT_CLAIMABLE' });
+  }
+
   // Validation: a parent task (with subtasks) is never newly claimed. The agent
   // that already holds it takes nothing new and gets it again (T-546).
   if (_hasSubtasks(cached)) {
@@ -3275,20 +3383,10 @@ function claimTask(project, flowboardId, opts) {
   const clampedLease = _clampLease(lease);
 
   // Validation: Already actively claimed by another agent — allow re-claim
-  // only if lease expired or there's no active claim. With T-161's soft-chip
-  // semantic, `agent` may be set as historical attribution while
-  // `claimed_at` is null (released task, owner preserved for "Last worked
-  // by X"). A null claimed_at means the claim is no longer active and a
-  // fresh agent can pick the task up.
+  // only if lease expired or there's no active claim (steal).
   const hzlTask = _taskService.getTaskById(ulid);
-  if (hzlTask && hzlTask.agent && hzlTask.agent !== agent && hzlTask.status === 'in_progress') {
-    const hasActiveClaim = !!hzlTask.claimed_at;
-    const leaseExpired = hzlTask.lease_until && new Date(hzlTask.lease_until).getTime() < Date.now();
-    if (hasActiveClaim && !leaseExpired) {
-      throw Object.assign(new Error(`Task already claimed by "${hzlTask.agent}"`), { code: 'ALREADY_CLAIMED' });
-    }
-    // Either no active claim (claimed_at=null, just historical attribution)
-    // or lease expired — allow re-claim (steal).
+  if (hzlTask && _heldByOther({ agent: hzlTask.agent, claimedAt: hzlTask.claimed_at, leaseUntil: hzlTask.lease_until }, agent)) {
+    throw Object.assign(new Error(`Task already claimed by "${hzlTask.agent}"`), { code: 'ALREADY_CLAIMED' });
   }
 
   // Calculate lease_until ISO timestamp
@@ -3368,6 +3466,16 @@ function releaseTask(project, flowboardId, opts = {}) {
       const fb = hzlTask.metadata?.flowboard || {};
       _updateMetadata(ulid, { flowboard: { ..._clearStuckStateMetadata(fb), status: 'open' } });
     }
+    return { ok: true };
+  }
+
+  // T-547: the claim outlives a move back to open or backlog, by hand or by the
+  // subtasks. HZL releases only what is in progress, and the status is right already.
+  if (cached.claimedAt && ['open', 'backlog'].includes(cached.status)) {
+    const flowboard = _taskService.getTaskById(ulid)?.metadata?.flowboard || {};
+    _updateMetadata(ulid, { flowboard: { ..._clearStuckStateMetadata(flowboard), previousStatus: null } });
+    _alignProjectionToCache(ulid, { ...cached, claimedAt: null, leaseUntil: null });
+    _resyncCachedTask(ulid);
     return { ok: true };
   }
 
@@ -3919,6 +4027,8 @@ function getProjectActivity(project, opts = {}) {
   if (ulids.length === 0) return [];
   const placeholders = ulids.map(() => '?').join(',');
   const out = [];
+  const before = _eventsDb.prepare('SELECT * FROM events WHERE task_id = ? AND id < ? ORDER BY id DESC LIMIT 1');
+  const after = _eventsDb.prepare('SELECT * FROM events WHERE task_id = ? AND id > ? ORDER BY id LIMIT 2');
   const BATCH = 500;
   let beforeId = Number.MAX_SAFE_INTEGER;
   while (out.length < cap) {
@@ -3946,6 +4056,8 @@ function getProjectActivity(project, opts = {}) {
         // checkpoints store their message as the event name (data.name)
         const body = data.name || data.message || '';
         message = 'checkpoint' + (body ? `: ${String(body).slice(0, 90)}` : '');
+      } else if (ev.type === 'status_changed') {
+        message = _statusChangeMessage(ev, before.all(ev.task_id, ev.id)[0], ...after.all(ev.task_id, ev.id));
       } else {
         message = renderStatusEventMessage(ev.type, data);
       }
@@ -4146,13 +4258,14 @@ function getStatusEvents(project, flowboardId) {
 
   const raw = getAllTaskEvents(ulid);
   const out = [];
-  for (const ev of raw) {
+  for (const [i, ev] of raw.entries()) {
     // Skip the two event types that already surface via their own
     // endpoints — we don't want them duplicated in the Activity Feed.
     if (ev.type === 'comment_added' || ev.type === 'checkpoint_recorded') continue;
 
-    const data = (typeof ev.data === 'string') ? safeJson(ev.data) : (ev.data || {});
-    const message = renderStatusEventMessage(ev.type, data);
+    const message = ev.type === 'status_changed'
+      ? _statusChangeMessage(ev, raw[i - 1], raw[i + 1], raw[i + 2])
+      : renderStatusEventMessage(ev.type, _eventData(ev));
     if (!message) continue; // skip events with no user-visible meaning
 
     out.push({
@@ -4177,15 +4290,36 @@ function hzlStatusLabel(s) {
   return s;
 }
 
+// Rows of the database and events of the store alike.
+const _eventData = event => (typeof event?.data === 'string' ? safeJson(event.data) : event?.data || {});
+const _eventId = event => event?.rowid ?? event?.id;
+
+/**
+ * A change of status in the words of FlowBoard (T-570). For HZL a task is done when its
+ * agent is, for FlowBoard it waits for the user then. The status of FlowBoard is in the
+ * metadata, whose event comes right behind. `previous` to `afterNext` are the events of the
+ * task around this one. Null: a step on the way to the change that the next event names.
+ */
+function _statusChangeMessage(event, previous, next, afterNext) {
+  const nameOf = (item) => {
+    const { field, old_value: before, new_value: after } = item?.type === 'task_updated' ? _eventData(item) : {};
+    const [from, to] = [before?.flowboard?.status, after?.flowboard?.status];
+    return field === 'metadata' && from && to && from !== to ? `Status: ${from} -> ${to}` : null;
+  };
+  const data = _eventData(event);
+  const from = hzlStatusLabel(data.from) || '?';
+  // A new task gets its status in an event of its own, behind its metadata.
+  const created = previous?.type === 'task_created' ? _eventData(previous).metadata?.flowboard?.status : null;
+  if (created && data.from === 'backlog' && FB_TO_HZL[created] === data.to) return `Status: ${from} -> ${created}`;
+  // Moving a task to review can take HZL two steps.
+  if (next?.type === 'status_changed' && _eventId(next) === _eventId(event) + 1 && nameOf(afterNext)) return null;
+  return nameOf(next) || `Status: ${from} -> ${hzlStatusLabel(data.to) || '?'}`;
+}
+
 function renderStatusEventMessage(type, data) {
   switch (type) {
     case 'task_created':
       return 'Created';
-    case 'status_changed': {
-      const from = hzlStatusLabel(data.from) || '?';
-      const to = hzlStatusLabel(data.to) || '?';
-      return `Status: ${from} -> ${to}`;
-    }
     case 'task_archived':
       return 'Archived';
     case 'dependency_added':

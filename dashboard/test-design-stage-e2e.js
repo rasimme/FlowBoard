@@ -1378,9 +1378,12 @@ async function failing(d, at, s, h) {
     s.write(s.name, `${HEAD}\n## Open questions\n\n${WHO}`);
     await d.look();
     await h.title('Who may extend a loan?');
-    s.write(s.name, HEAD);
+    // An edit since the last visit is news, also if it goes into the version of the one before (T-570).
+    await h.open(); // that was the last visit
+    await h.title('Who may extend a loan?');
+    s.write(s.name, `${HEAD}\n## Limits\n\n- Settled elsewhere.\n`);
     await d.look();
-    await h.title('Nothing waits for you');
+    await h.is('news');
   });
 }
 
