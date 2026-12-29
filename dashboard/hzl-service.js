@@ -405,8 +405,30 @@ function _priorityToInt(s) {
   return map[s] ?? 1;
 }
 
-// T-551: after a restart, a deleted subtask is in the cache as an archived one. A
-// subtask is only archived together with its parent, so below a parent that is
+// T-568: in the database a deleted task is archived, like one its user archived. The note
+// that deleting leaves says how these fields were at that moment. An earlier version ignores
+// it and lists the task as archived after a restart. What somebody restored, archived again,
+// put in the trash or moved there differs from the note, and is a task again.
+const NOTED_ON_DELETE = ['enteredStatusAt', 'trashedAt', 'movedFrom'];
+
+function _isDeleted({ status, metadata }) {
+  const { deleted, ...flowboard } = metadata?.flowboard || {};
+  return status === 'archived' && flowboard.status === 'archived' && _isJsonObject(deleted)
+    && NOTED_ON_DELETE.every(key => (deleted[key] ?? null) === (flowboard[key] ?? null));
+}
+
+// Delete one task in the database. If the note cannot be written, the task stays.
+function _deleteStored(ulid) {
+  const flowboard = _clearStuckStateMetadata(_taskService.getTaskById(ulid)?.metadata?.flowboard || {});
+  const enteredStatusAt = new Date().toISOString();
+  const deleted = Object.fromEntries(NOTED_ON_DELETE.map(key => [key, flowboard[key] ?? null]));
+  // The status goes there as well, so that it persists across restarts.
+  _updateMetadata(ulid, { flowboard: { ...flowboard, status: 'archived', enteredStatusAt, deleted: { ...deleted, enteredStatusAt } } }, { enteredStatusAt });
+  _taskService.archiveTask(ulid);
+}
+
+// T-551: a subtask that an earlier version deleted is in the cache as an archived one.
+// A subtask is only archived together with its parent, so below a parent that is
 // not archived it is a deleted one, and must not make that task a parent.
 function _countsBelow(subtask, parent) {
   return subtask.status !== 'archived' || parent.status === 'archived';
@@ -964,7 +986,8 @@ async function rebuildCache() {
   }
 
   // Every id is assigned before the first task is built: a parent is named by its listed id.
-  _assignIds([...active, ...archived]);
+  const sharing = _assignIds([...active, ...archived]);
+  for (const tasks of [active, archived]) tasks.forEach((t, i) => { tasks[i] = _dropCarriedReference(t); });
   for (const t of [...active, ...archived]) _indexReference(t);
 
   // Collect tasks per project to group them
@@ -998,6 +1021,12 @@ async function rebuildCache() {
 
   // Build and store archived tasks in the cache (for includeArchived support)
   for (const hzlTask of archived) {
+    // As right after deleting it: its id stays taken, and it is listed nowhere (T-568). One
+    // that shares its id is, because that has to be resolved before going back to 5.4.3.
+    if (_isDeleted(hzlTask) && !sharing.has(hzlTask.task_id)) {
+      _ulidToFb.delete(hzlTask.task_id);
+      continue;
+    }
     const proj = hzlTask.project;
     if (!_specsIndex.has(proj)) _loadSpecsIndex(proj);
     const fbTask = _toFbTask(hzlTask, proj);
@@ -1009,6 +1038,41 @@ async function rebuildCache() {
   }
 
   return fbByProject;
+}
+
+/**
+ * T-568: FlowBoard 5.4.3 knows no design topics and moves a task to another project together
+ * with its reference, which would mean a topic of that project then. It is taken out, as
+ * moving does here. In which project it was made, the events say.
+ */
+function _dropCarriedReference(hzlTask) {
+  const { design, movedFrom } = hzlTask.metadata?.flowboard || {};
+  if (!design || !movedFrom || _isDeleted(hzlTask)) return hzlTask;
+  try {
+    let project = null; // where the task was
+    let madeIn = null;  // and where when it got the reference
+    for (const event of getAllTaskEvents(hzlTask.task_id)) {
+      const data = _eventData(event);
+      if (event.type === _EventType.TaskCreated) {
+        project = data.project;
+        if (data.metadata?.flowboard?.design) madeIn = project;
+      } else if (event.type === _EventType.TaskMoved) project = data.to_project;
+      else if (event.type === _EventType.TaskUpdated && data.field === 'metadata'
+        && !_jsonDeepEqual(data.old_value?.flowboard?.design, data.new_value?.flowboard?.design)) madeIn = project;
+    }
+    if (!madeIn || madeIn === hzlTask.project) return hzlTask;
+    _updateMetadata(hzlTask.task_id, { flowboard: { design: undefined, designCheck: undefined } });
+    const [, id] = _ulidToFb.get(hzlTask.task_id).split(':');
+    addComment(hzlTask.project, id, {
+      message: `The design reference (${designReferences.nameReference(design)}) was removed: an earlier version of FlowBoard moved this task here, and the topic belongs to project "${madeIn}".`,
+      author: 'system',
+    });
+    return _taskService.getTaskById(hzlTask.task_id);
+  } catch (error) {
+    // Tried again at the next start.
+    console.warn('[hzl-service] reference of a moved task not checked:', error.message);
+    return hzlTask;
+  }
 }
 
 // Since when the task has held this id in this project: the first event that
@@ -1035,8 +1099,9 @@ function _heldSince(task, project, id) {
 // tasks of a project with one stored id (T-545). Nothing is rewritten: one of
 // them is listed under it, the others as `<id>.dup_<suffix>`, and each is reported.
 // The id stays with a live task before a trashed or archived one, then with the
-// task that held it in the project first.
+// task that held it in the project first. Returns the tasks that share an id.
 function _assignIds(hzlTasks) {
+  const sharing = new Set();
   const holders = new Map(); // "project:id" → tasks storing it
   for (const task of hzlTasks) {
     const id = task.metadata?.flowboard?.id;
@@ -1062,6 +1127,7 @@ function _assignIds(hzlTasks) {
     const [first, ...others] = tasks;
     claim(key, first);
     if (others.length === 0) continue;
+    for (const task of tasks) sharing.add(task.task_id);
 
     const listed = others.map(task => {
       // Built from the task's own ULID, so it can never come to mean another
@@ -1078,6 +1144,7 @@ function _assignIds(hzlTasks) {
       + 'Move a .dup task to another project or re-parent it to give it an id of its own.'
     );
   }
+  return sharing;
 }
 
 // Which tasks of a project store which id, read in one pass: asking task by
@@ -2392,13 +2459,7 @@ function deleteTask(project, flowboardId, mode) {
       for (const subId of [...cached.subtaskIds]) {
         const subUlid = _fbToUlid.get(`${project}:${subId}`);
         if (subUlid) {
-          // Update metadata before archiving so status persists across restarts
-          try {
-            const subFull = _taskService.getTaskById(subUlid);
-            const subMeta = { ...(subFull?.metadata || {}), flowboard: { ..._clearStuckStateMetadata(subFull?.metadata?.flowboard || {}), status: 'archived' } };
-            _updateMetadata(subUlid, subMeta);
-            _taskService.archiveTask(subUlid);
-          } catch (e) { console.warn(e); }
+          try { _deleteStored(subUlid); } catch (e) { console.warn(e); }
           _ulidToFb.delete(subUlid); // Fix #5: clean up reverse map
         }
         _cache.delete(`${project}:${subId}`);
@@ -2430,14 +2491,8 @@ function deleteTask(project, flowboardId, mode) {
     }
   }
 
-  // Update metadata before archiving so status persists across restarts
-  try {
-    const currentFull = _taskService.getTaskById(ulid);
-    const archiveMeta = { ...(currentFull?.metadata || {}), flowboard: { ..._clearStuckStateMetadata(currentFull?.metadata?.flowboard || {}), status: 'archived' } };
-    _updateMetadata(ulid, archiveMeta);
-  } catch (e) { console.warn('[hzl-service] metadata update before archive:', e.message); }
-  // If archiveTask throws, do NOT touch cache/maps — task is still in DB
-  _taskService.archiveTask(ulid);
+  // If this throws, do NOT touch cache/maps — task is still in DB
+  _deleteStored(ulid);
   _cache.delete(`${project}:${flowboardId}`);
   // Note: _fbToUlid entry kept intentionally — _nextTaskId scans it to prevent ID reuse
   _ulidToFb.delete(ulid);
@@ -2519,7 +2574,8 @@ function _statesBeforeLegacyDelete(ulids, { deletedAt, notBefore }) {
  * the events, and how many are still archived.
  */
 function restoreProjectTasks(project, { deletedAt = null, notBefore = null } = {}) {
-  const rows = _cacheDb.prepare("SELECT task_id, agent, claimed_at, lease_until, metadata FROM tasks_current WHERE project = ? AND status = 'archived'").all(project);
+  const rows = _cacheDb.prepare("SELECT task_id, agent, claimed_at, lease_until, metadata FROM tasks_current WHERE project = ? AND status = 'archived'").all(project)
+    .filter(({ metadata }) => !_isDeleted({ status: 'archived', metadata: safeJson(metadata) }));
   const states = new Map();
   for (const { task_id: ulid, metadata } of rows) {
     const state = safeJson(metadata).flowboard?.deletedWithProject;
@@ -2867,11 +2923,13 @@ function _moveTaskRecords(project, toProject, moving) {
     _taskService.moveWithSubtasks(rootUlid, toProject);
     for (const t of moving) {
       const current = _taskService.getTaskById(t.ulid);
+      const movedFrom = `${project}:${t.oldId}`;
       _updateMetadata(t.ulid, { flowboard: {
         ...(current.metadata?.flowboard || {}),
         id: t.newId,
         parentId: t.parentId,
-        movedFrom: `${project}:${t.oldId}`,
+        movedFrom,
+        ...(_isDeleted(current) ? { deleted: { movedFrom } } : {}), // and stays deleted
         design: undefined,
         designCheck: undefined,
       } });

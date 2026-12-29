@@ -217,7 +217,9 @@ async function moveRenumbersEverything(d) {
   ok(unique(d.stored('dst').map(t => t.id)) && next.id !== deleted?.id, 'a later subtask does not reuse its id');
 
   await d.restart();
-  ok(!d.logs().includes('DUPLICATE') && await allFindable(d, 'dst'), 'after a restart every task is listed, no duplicate is reported');
+  const listed = (await d.list('dst')).map(t => t.title);
+  ok(!d.logs().includes('DUPLICATE') && !listed.includes('Deleted sub') && listed.length === d.stored('dst').length - 1,
+    'after a restart every other task is listed, no duplicate is reported');
 
   // Archived together with their parent, then moved.
   await d.projects('arc-src', 'arc-dst');

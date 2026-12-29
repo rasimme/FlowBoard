@@ -147,12 +147,14 @@ rewrite `workStateDetails`.
 | `done` → `open` / `in-progress` / `review` / `backlog` | **409**. Pass `adminOverride: true` together with a `reason` (and optional `actor`) to bypass; the override is recorded as an audit comment. |
 | `done` → `archived` | Allowed (terminal cleanup). `completed` stays (T-560). |
 | `archived` → `done` | Allowed (restore from archive), with the `completed` it had. |
-| a subtask from `archived` to anything else | **409** while its parent is archived or deleted: restore the parent, its subtasks come back with it (T-560). |
+| a subtask from `archived` to anything else | **409** while its parent is archived or deleted: restore the parent, its archived subtasks come back with it (T-560), deleted ones do not (T-568). |
 | Other transitions | Allowed. |
 
 ### `DELETE /api/projects/:name/tasks/:id`
 
 Delete the task, with no way back through the API (the trash is `PUT` with `trashedAt`). A task with subtasks needs `?mode=keep-children`, or `?mode=all` with `{"confirmation": "delete-task-cascade"}`. Any other `mode` is a **400** and deletes nothing, also for a task without subtasks (T-550).
+
+A deleted task is in no list from then on, also not with `?includeArchived=true` or after a restart, and reading or changing it answers `404` (T-568). Its id is not used again. Two exceptions are listed as archived after a restart: a task that FlowBoard 5.4.3 or earlier deleted, because it cannot be told for certain from an archived one, and one that [shares its id](#duplicate-task-ids) with another task. Put it in the trash and empty that to remove it for good.
 
 The linked spec file is removed only when it is a file in `specs/` that no other
 task links. Shared specs and `context/` documents stay; only the link goes.

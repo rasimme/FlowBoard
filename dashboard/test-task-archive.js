@@ -95,18 +95,19 @@ async function run() {
     await withIsolatedDashboard(async ({ api }) => {
       const { ok, put, read } = board(api);
       await check('after a restart the day is there', async () => assert.equal((await read(ids.kept)).completed, DAY));
-      for (const [name, id, parent] of [['a deleted', ids.gone, ids.deleted], ['an archived', ids.below, ids.archived]]) {
-        await check(`${name} one: the subtask is not opened on its own`, async () => {
-          const before = await read(id);
-          for (const status of ['open', 'in-progress', 'done']) {
-            const { status: code, body } = await api('PUT', `${tasks}/${id}`, { status, title: 'Changed' });
-            assert.equal(code, 409, status);
-            assert.ok(body.error.includes(parent), body.error);
-          }
-          assert.deepEqual(await read(id), before);
-          assert.ok(!(await ok('GET', tasks)).tasks.some(task => task.id === id));
-        });
-      }
+      await check('a deleted one: the subtask is gone with it (T-568)', async () => {
+        for (const id of [ids.gone, ids.deleted]) assert.equal((await api('PUT', `${tasks}/${id}`, { status: 'open' })).status, 404);
+      });
+      await check('an archived one: the subtask is not opened on its own', async () => {
+        const before = await read(ids.below);
+        for (const status of ['open', 'in-progress', 'done']) {
+          const { status: code, body } = await api('PUT', `${tasks}/${ids.below}`, { status, title: 'Changed' });
+          assert.equal(code, 409, status);
+          assert.ok(body.error.includes(ids.archived), body.error);
+        }
+        assert.deepEqual(await read(ids.below), before);
+        assert.ok(!(await ok('GET', tasks)).tasks.some(task => task.id === ids.below));
+      });
       await check('it comes back with its parent, and can be opened then', async () => {
         await put(ids.archived, { status: 'done' });
         const child = await read(ids.below);
