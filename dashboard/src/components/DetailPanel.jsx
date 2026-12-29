@@ -203,6 +203,10 @@ function useEditedText(field) {
 }
 
 const textSaves = new Map(); // "field project/id" -> the last save under way: { ended, text, base }
+// T-566: texts that were sent and may be on the server or still get there, as no answer
+// said no. They are the own ones, not those of somebody else. Until a save succeeds.
+const unclear = new Map(); // "field project/id" -> [text]
+const isOwn = (key, text) => Boolean(unclear.get(key)?.includes(text));
 
 // --- Main Component ---
 
@@ -344,8 +348,9 @@ export default function DetailPanel() {
   // T-543-13: whoever goes back does not lose what they typed here, see PageLinks.
   const shownText = (editor, t = task) => t?.[editor.field] || '';
   const isUnsaved = editor => editor.edit && editor.edit.text !== editor.edit.base && editor.edit.text !== shownText(editor);
+  const saveKey = editor => `${editor.field} ${project}/${taskId}`;
   // T-562: somebody else changed it since it was opened here.
-  const isOutdated = editor => Boolean(isUnsaved(editor)) && editor.edit.base !== shownText(editor);
+  const isOutdated = editor => Boolean(isUnsaved(editor)) && editor.edit.base !== shownText(editor) && !isOwn(saveKey(editor), shownText(editor));
   const unsaved = Boolean(task) && editors.some(isUnsaved);
   useEffect(() => {
     const { openTask: shown } = getState();
@@ -953,7 +958,6 @@ export default function DetailPanel() {
   }
 
   // --- Title and description, edited in place ---
-  const saveKey = editor => `${editor.field} ${project}/${taskId}`;
   const savingOf = editor => textSaves.get(saveKey(editor)) || null;
   function type(editor, text) {
     const next = { ...editor.at.current, text };
@@ -984,7 +988,7 @@ export default function DetailPanel() {
       stopEditing(editor);
       return;
     }
-    if (edit.base !== shown && !over) return; // the notice beside it says why
+    if (!over && isOutdated(editor)) return; // the notice beside it says why
     const base = shown;
     const patch = { [field]: text };
     // Until the server has it, it stays with the task: the panel can be closed by then.
@@ -1001,17 +1005,28 @@ export default function DetailPanel() {
       const path = `/projects/${project}/tasks/${t.id}`;
       const read = async () => (await apiFetch(path)).task;
       const now = await read();
-      const found = now[field] || '';
+      let found = now[field] || '';
       if (found === text) return { task: now }; // an earlier attempt whose answer was lost
-      if (found !== known && found !== base) throw Object.assign(new Error('it was changed meanwhile'), { found });
-      try {
-        const res = await apiFetch(path, { method: 'PUT', body: patch });
-        if (!res || res.error) throw new Error(res?.error || 'No answer');
-        return res;
-      } catch (err) {
-        const after = await read().catch(() => null); // it can have been written all the same
-        if (after && (after[field] || '') === text) return { task: after };
-        throw after ? Object.assign(err, { found: after[field] || '' }) : err;
+      for (;;) {
+        if (found !== known && found !== base && !isOwn(key, found)) throw Object.assign(new Error('it was changed meanwhile'), { found });
+        try {
+          // T-566: refused if it is another text by then, also when this arrives much later.
+          const res = await apiFetch(path, { method: 'PUT', body: { ...patch, expected: { [field]: found } } });
+          if (!res || res.error) throw new Error(res?.error || 'No answer');
+          return res;
+        } catch (err) {
+          const refused = err.status >= 400 && err.status < 500;
+          if (!refused) unclear.set(key, [...unclear.get(key) || [], text]);
+          const after = await read().catch(() => null); // it can have been written all the same
+          const there = after && (after[field] || '');
+          if (there === text) return { task: after };
+          if (err.code === 'TASK_TEXT_CHANGED') {
+            // An own text that was late got there since it was read: over that one.
+            if (after && there !== found && isOwn(key, there)) { found = there; continue; }
+            err.message = 'it was changed meanwhile';
+          }
+          throw after ? Object.assign(err, { found: there }) : err;
+        }
       }
     })();
     const ended = save.then(() => text, () => known);
@@ -1021,6 +1036,7 @@ export default function DetailPanel() {
     const name = field === 'title' ? 'Title' : 'Description';
     try {
       takeAnswer(sent.answered(await save));
+      unclear.delete(key); // whatever is still on its way expects an older text
       // What was typed since then stays.
       const kept = taskText(field, project, t.id);
       const since = edit => madeFrom(madeFrom(edit, base, text), known, text);
