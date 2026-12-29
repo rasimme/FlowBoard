@@ -275,9 +275,11 @@ audited and, for the highest-blast-radius ones, gated:
   line to `<projects-dir>/.audit/destructive.log` recording timestamp, action
   (e.g. `agent.force-delete`), project, target, and actor (`dashboard/audit-log.js`).
   Force-delete is labeled by intent (it yanked live claims) and records the
-  attempted/released claim counts. The actor is the self-asserted
-  agent-id (or `localhost-unauth`) — attribution, consistent with the trust
-  model above. Logging is fail-soft and never blocks a request.
+  attempted/released claim counts. The actor is what the server
+  checked for the request: `session:<user>` (with the `agentId` of its bot),
+  `gateway:<profile>`, or `local:operator` for every local process without a
+  login. A name the request only gave (`actor` in the body) is kept beside it as
+  `claimedActor` and proves nothing. Logging is fail-soft and never blocks a request.
 - **Self-update** (`POST /api/update/run`) is **off by default**: it requires
   `FLOWBOARD_ENABLE_SELF_UPDATE=true` *and* a typed body
   `{"confirmation":"update-confirmed"}`. The operator CLI path

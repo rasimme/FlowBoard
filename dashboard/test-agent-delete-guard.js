@@ -107,8 +107,8 @@ async function run() {
     ok(actions.has('agent.delete'), 'audit log recorded agent.delete (claim-less)');
     const forceEntry = entries.find(e => e.action === 'agent.force-delete');
     ok(forceEntry && /worker-one/.test(forceEntry.target || ''), 'force-delete audit names the agent');
-    // Attribution must be a real, falsifiable value (not just "truthy" — resolveActor never returns falsy).
-    ok(forceEntry && forceEntry.actor === 'operator-x', 'force-delete audit records the asserted actor VALUE (operator-x)');
+    // T-541: who the server saw, and beside it whom the request named.
+    ok(forceEntry && forceEntry.actor === 'local:operator' && forceEntry.claimedActor === 'operator-x', `force-delete audit records the caller, and the name it gave as a claim (${forceEntry?.actor}, ${forceEntry?.claimedActor})`);
     // Audit label keyed on INTENT (force + live claims), recording attempted + released counts —
     // so a force-delete that yanked live claims is never mislabeled, even if releases fail.
     ok(forceEntry && /claims:1/.test(forceEntry.target || '') && /released:1/.test(forceEntry.target || ''),

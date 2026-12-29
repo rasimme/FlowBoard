@@ -30,9 +30,9 @@ const PROJECTS_DIR = fs.existsSync(SHARED_PROJECTS_DIR) ? SHARED_PROJECTS_DIR : 
 // T-417-16: append-only destructive-action audit trail (ClawHub Excessive
 // Agency). Lives in a dot-dir under PROJECTS_DIR — outside any project dir,
 // skipped by the file tree/drift, and unreachable via the file read route.
-const { auditDestructive, resolveActor } = require('./audit-log.js');
+const { auditCaller, auditDestructive } = require('./audit-log.js');
 const AUDIT_DIR = path.join(PROJECTS_DIR, '.audit');
-const audit = (entry, req) => auditDestructive({ ...entry, actor: resolveActor(req) }, { dir: AUDIT_DIR });
+const audit = (entry, req) => auditDestructive({ ...entry, ...auditCaller(req) }, { dir: AUDIT_DIR });
 // T-417-23: typed-confirmation guard for the highest-blast-radius destructive
 // endpoints (ClawHub #7b + the accident class that hard-deleted a live project).
 // Returns true when the caller supplied the exact token; otherwise writes a 400

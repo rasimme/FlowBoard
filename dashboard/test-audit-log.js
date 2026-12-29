@@ -11,7 +11,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { auditDestructive, resolveActor } = require('./audit-log.js');
+const { auditCaller, auditDestructive } = require('./audit-log.js');
 
 let pass = 0, fail = 0;
 function ok(c, m) { if (c) { pass++; console.log(`  ✅ ${m}`); } else { fail++; console.error(`  ❌ ${m}`); } }
@@ -44,9 +44,17 @@ catch { threw = true; }
 ok(threw === false, 'never throws when the log cannot be written (fail-soft)');
 
 // 4. actor resolution precedence
-ok(resolveActor({ user: { agentId: 'a1' }, body: { actor: 'b1' } }) === 'a1', 'resolveActor prefers req.user.agentId');
-ok(resolveActor({ body: { actor: 'b1' } }) === 'b1', 'resolveActor falls back to body.actor');
-ok(resolveActor({}) === 'localhost-unauth', 'resolveActor defaults to localhost-unauth');
+const is = (req, wanted, message) => ok(JSON.stringify(auditCaller(req)) === JSON.stringify(wanted), `${message} (${JSON.stringify(auditCaller(req))})`);
+const local = { ip: '127.0.0.1' };
+is({ ...local, user: { id: 7, agentId: 'a1' }, body: { actor: 'b1' } }, { actor: 'session:7', agentId: 'a1', claimedActor: 'b1' }, 'a login is the actor, whatever the body says');
+is({ ...local, serviceCaller: { source: 'openclaw-gateway', profileId: 'p1' }, body: { actor: 'session:7' } }, { actor: 'gateway:p1', claimedActor: 'session:7' }, 'so is a profile the Gateway has checked');
+is({ ...local, body: { actor: 'b1' } }, { actor: 'local:operator', claimedActor: 'b1' }, 'a name in the body is only a claim');
+is({ ...local, body: { actor: { a: 1 } } }, { actor: 'local:operator' }, 'and only if it is a text');
+is({ ip: '192.0.2.1', body: { actor: 'x'.repeat(500) } }, { actor: 'agent:unverified', claimedActor: 'x'.repeat(128) }, 'from elsewhere without a login nobody is known, and a claim is short');
+is(undefined, { actor: 'agent:unverified' }, 'no request, no actor');
+auditDestructive({ action: 'x', project: 'p', target: 't', ...auditCaller({ ...local, body: { actor: 'b1' } }) }, { dir });
+const e3 = JSON.parse(fs.readFileSync(path.join(dir, 'destructive.log'), 'utf8').trim().split('\n').at(-1));
+ok(e3.actor === 'local:operator' && e3.claimedActor === 'b1', 'both are in the log');
 
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`\n✅ ${pass} passed, ❌ ${fail} failed`);
