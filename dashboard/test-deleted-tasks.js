@@ -179,6 +179,41 @@ async function earlierVersions() {
   });
 }
 
+async function takenBack() {
+  console.log('# 2b. deleted here, changed with 5.4.3, and taken back here');
+  const kept = path.join(root, 'taken-back');
+  const ids = {};
+  await serve(kept, async (server) => {
+    const { ok, add, remove } = board(server, 'demo');
+    await ok('POST', '/projects', { name: 'demo' });
+    for (const title of ['Out of the trash here', 'Out of the trash there']) await remove(ids[title] = await add(title));
+    ids.parent = await add('Deleted parent');
+    ids.below = await add('Opened again there', { parentId: ids.parent });
+    await remove(ids.parent, 'all');
+  });
+  const change = ({ events, cache }, title, changes) => writeMetadata({ events, cache }, stored(cache, title), changes);
+  await serve(kept, async (server) => {
+    const { put } = board(server, 'demo');
+    assert.equal((await put(ids['Out of the trash here'], { trashedAt: null })).trashedAt, null);
+  }, (dbs) => {
+    change(dbs, 'Out of the trash here', { trashedAt: '2027-01-01T11:00:00.000Z' });
+    change(dbs, 'Out of the trash there', { trashedAt: '2027-01-01T11:00:00.000Z' });
+    change(dbs, 'Out of the trash there', { trashedAt: null });
+    change(dbs, 'Opened again there', { status: 'open', enteredStatusAt: '2027-01-01T11:00:00.000Z' });
+    dbs.cache.prepare("UPDATE tasks_current SET status = 'ready' WHERE title = 'Opened again there'").run();
+  });
+  await serve(kept, async (server) => {
+    const { read, put } = board(server, 'demo');
+    for (const title of ['Out of the trash here', 'Out of the trash there']) {
+      await check(`${title}: it is still there after the next start`, async () => assert.equal((await read(ids[title]))?.title, title));
+    }
+    await check('a subtask at work has its parent, which can be restored', async () => {
+      assert.deepEqual([(await read(ids.below)).status, (await read(ids.parent))?.status], ['open', 'archived']);
+      assert.equal((await put(ids.parent, { status: 'open' })).status, 'open');
+    });
+  });
+}
+
 async function movedWithReference() {
   console.log('# 3. moved by a version that knows no design topics');
   const kept = path.join(root, 'moved');
@@ -232,6 +267,7 @@ async function movedWithReference() {
 async function run() {
   await deleted();
   await earlierVersions();
+  await takenBack();
   await movedWithReference();
 }
 

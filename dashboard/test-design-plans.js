@@ -775,7 +775,7 @@ async function interrupted() {
         assert.equal((await confirm(proposed)).status, 200);
         const { tasks: all } = await ok('GET', '/projects/p/tasks?includeArchived=true');
         assert.deepEqual(['Below deleted', 'Below moved', 'Main to delete'].map(name => all.filter(({ title }) => title === name).map(({ parentId, status }) => [parentId, status])),
-          [[[gone.id, 'backlog']], [[stays.id, 'backlog']], []]);
+          [[[gone.id, 'backlog']], [[stays.id, 'backlog']], [[null, 'archived']]]);
       });
     } finally { other.close(); }
   });

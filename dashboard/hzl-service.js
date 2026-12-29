@@ -411,19 +411,20 @@ function _priorityToInt(s) {
 // that deleting leaves says how these fields were at that moment. An earlier version ignores
 // it and lists the task as archived after a restart. What somebody restored, archived again,
 // put in the trash or moved there differs from the note, and is a task again.
-const NOTED_ON_DELETE = ['enteredStatusAt', 'trashedAt', 'movedFrom'];
+const NOTED_ON_DELETE = ['enteredStatusAt', 'trashedAt', 'movedFrom', 'id'];
 
 function _isDeleted({ status, metadata }) {
   const { deleted, ...flowboard } = metadata?.flowboard || {};
   return status === 'archived' && flowboard.status === 'archived' && _isJsonObject(deleted)
-    && NOTED_ON_DELETE.every(key => (deleted[key] ?? null) === (flowboard[key] ?? null));
+    && NOTED_ON_DELETE.every(key => deleted[key] === flowboard[key]);
 }
 
 // Delete one task in the database. If the note cannot be written, the task stays.
 function _deleteStored(ulid) {
   const flowboard = _clearStuckStateMetadata(_taskService.getTaskById(ulid)?.metadata?.flowboard || {});
   const enteredStatusAt = new Date().toISOString();
-  const deleted = Object.fromEntries(NOTED_ON_DELETE.map(key => [key, flowboard[key] ?? null]));
+  if (!flowboard.trashedAt) flowboard.trashedAt = undefined; // 5.4.3 leaves null when it takes a task out of the trash
+  const deleted = Object.fromEntries(NOTED_ON_DELETE.map(key => [key, flowboard[key]]));
   // The status goes there as well, so that it persists across restarts.
   _updateMetadata(ulid, { flowboard: { ...flowboard, status: 'archived', enteredStatusAt, deleted: { ...deleted, enteredStatusAt } } }, { enteredStatusAt });
   _taskService.archiveTask(ulid);
@@ -990,6 +991,8 @@ async function rebuildCache() {
   // Every id is assigned before the first task is built: a parent is named by its listed id.
   _sharingTasks = _assignIds([...active, ...archived]);
   for (const tasks of [active, archived]) tasks.forEach((t, i) => { tasks[i] = _dropCarriedReference(t); });
+  // One with a subtask that is at work is listed, or nobody finds that one.
+  const liveParents = new Set(active.map(t => `${t.project}:${t.metadata?.flowboard?.parentId}`));
   for (const t of [...active, ...archived]) _indexReference(t);
 
   // Collect tasks per project to group them
@@ -1025,7 +1028,7 @@ async function rebuildCache() {
   for (const hzlTask of archived) {
     // As right after deleting it: its id stays taken, and it is listed nowhere (T-568). One
     // that shares its id is, because that has to be resolved before going back to 5.4.3.
-    if (_isDeleted(hzlTask) && !_sharingTasks.has(hzlTask.task_id)) {
+    if (_isDeleted(hzlTask) && !_sharingTasks.has(hzlTask.task_id) && !liveParents.has(_ulidToFb.get(hzlTask.task_id))) {
       _ulidToFb.delete(hzlTask.task_id);
       continue;
     }
@@ -1161,8 +1164,11 @@ function _readStoredIds(project) {
     if (!holders.has(id)) holders.set(id, []);
     holders.get(id).push(task_id);
   }
+  let index = {};
+  try { index = _readSpecsIndex(project); } catch { /* unreadable: nothing is settled */ }
   return {
     project,
+    linkOf: id => index[id],
     // A task the project does not hold, such as a stray subtask, is read on its own.
     of(ulid) {
       if (!tasks.has(ulid)) {
@@ -1180,7 +1186,7 @@ function _readStoredIds(project) {
 // Linking by hand does, see setSpecLink.
 function _specLinkInDoubt(stored, ulid) {
   const { id, mark, owner } = stored.of(ulid);
-  if (owner && owner === `${stored.project}:${id}`) return false;
+  if (owner && owner === `${stored.project}:${id}:${stored.linkOf(id)}`) return false;
   // Any other holder counts, also when this task itself is held elsewhere.
   return Boolean(id) && (mark === id || stored.holdersOf(id).some(other => other !== ulid));
 }
@@ -2246,6 +2252,7 @@ function updateTask(project, flowboardId, updates) {
   // Write metadata via direct event emission (hzl-core updateTask ignores metadata).
   // The work-state helper above prepared the canonical fields; emit one
   // combined metadata event so a dual-field update cannot leave a half-write.
+  metaUpdates.flowboard.deleted = undefined; // what somebody changes is a task again
   _updateMetadata(ulid, metaUpdates);
 
   // Update cache to reflect the orchestrator's intent (the explicit fields
@@ -2777,7 +2784,7 @@ function setSpecLink(project, flowboardId, specFile) {
   if (ulid && _taskService.getTaskById(ulid)) {
     const others = _sharingTasks.has(ulid) ? _readStoredIds(project).holdersOf(flowboardId).filter(other => other !== ulid) : [];
     for (const other of others) _updateMetadata(other, { flowboard: { specOwner: undefined } });
-    _updateMetadata(ulid, { flowboard: { sharedId: undefined, specOwner: specFile !== null && others.length > 0 ? key : undefined } });
+    _updateMetadata(ulid, { flowboard: { sharedId: undefined, specOwner: specFile !== null && others.length > 0 ? `${key}:${specFile}` : undefined } });
   }
 
   // Update cache
@@ -2938,7 +2945,7 @@ function _moveTaskRecords(project, toProject, moving) {
         id: t.newId,
         parentId: t.parentId,
         movedFrom,
-        ...(_isDeleted(current) ? { deleted: { movedFrom } } : {}), // and stays deleted
+        deleted: _isDeleted(current) && !_ulidToFb.has(t.ulid) ? { movedFrom, id: t.newId } : undefined, // and stays deleted, unless it was listed
         design: undefined,
         designCheck: undefined,
       } });

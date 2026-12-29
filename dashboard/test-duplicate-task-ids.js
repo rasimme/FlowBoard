@@ -596,7 +596,7 @@ async function sharedIdsAndSpecRoutes(d) {
 
 async function confirmedByHand(d) {
   console.log('# (4d) linking the spec again settles whose it is, also while the id is shared (T-549)');
-  const names = ['active', 'stored', 'trashed', 'removed', 'later', 'taken', 'unlinked'];
+  const names = ['active', 'stored', 'trashed', 'removed', 'later', 'taken', 'unlinked', 'foreign', 'freed'];
   const first = {};
   for (const name of names) first[name] = await twins(d, name);
   await d.projects('plain', 'sink');
@@ -645,6 +645,23 @@ async function confirmedByHand(d) {
   ok(await listed(d, 'taken', 'First') === first.taken.id && flagged(await spec('taken')), 'and the first task has lost it');
   await d.remove('taken', first.taken.id);
   ok(there('taken'), 'so the spec is not deleted with the first one');
+
+  // An earlier version lists the other task under the id, and it gets a spec of its own there.
+  await link('foreign');
+  await d.restart(() => {
+    fs.writeFileSync(path.join(d.projectsDir, 'foreign', 'specs', 'theirs.md'), 'theirs');
+    fs.writeFileSync(path.join(d.workspace, 'projects', 'foreign', 'specs', '_index.json'), JSON.stringify({ [first.foreign.id]: 'specs/theirs.md' }));
+  });
+  ok(flagged(await spec('foreign')), 'a confirmation is about one file: another one under the id is in doubt');
+  await d.remove('foreign', first.foreign.id);
+  ok(d.spec('foreign', 'specs/theirs.md') && d.links('foreign')[first.foreign.id] === 'specs/theirs.md', 'and is not deleted with the task');
+
+  // A deleted task with a shared id is listed. Moving it, as the log says, makes it a task again.
+  await d.remove('freed', await other('freed'));
+  await d.restart();
+  const freed = (await d.move('freed', await other('freed'), 'sink')).body?.task;
+  await d.restart();
+  ok(freed && (await d.get('sink', freed.id))?.title === 'Second', 'one that was moved out of a shared id is there after a restart');
 
   // Its own spec goes where the task goes; the other one does not get it.
   const moved = (await d.move('active', first.active.id, 'sink')).body.task;
