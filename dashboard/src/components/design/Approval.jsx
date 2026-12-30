@@ -5,7 +5,7 @@ import Modal from '../Modal.jsx';
 import ScrollArea from '../ScrollArea.jsx';
 import { approvalState, approveTopic, onApprovals, withdrawApproval } from '../../utils/approvalRequests.mjs';
 import { answerId, answerOf } from '../../utils/designAnswers.mjs';
-import { approvalOf, IS_OFF, LOOKS_GOOD, OFF_KEY, offPoint, staySaid, taskSaid } from '../../utils/topicApproval.mjs';
+import { approvalOf, IS_OFF, ITS_NOTE, LOOKS_GOOD, OFF_KEY, offPoint, staySaid, taskSaid } from '../../utils/topicApproval.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
 import { PointForm, useSettled } from './Points.jsx';
 
@@ -48,7 +48,7 @@ function ApprovalForm({ project, topic, said, onOff, onApproved = () => {} }) {
   return (
     <div className="design-approval-form">
       {said.said.map(sentence => <p key={sentence}>{sentence}</p>)}
-      {note && <p className="design-note" tabIndex={note.length > 600 ? 0 : undefined}>{note}</p>}
+      {note && <p className="design-note" tabIndex={note.length > 600 ? 0 : undefined}>{ITS_NOTE} {note}</p>}
       <TaskList said={approvesSaid} tasks={approves} />
       <TaskList said={staysSaid} tasks={stays} status />
       {open && <p>{open}</p>}
@@ -110,7 +110,7 @@ export function ApprovalPanel({ project, topic }) {
   if (!said) return null;
   return (
     <section ref={ref} tabIndex={-1} className={`design-approval is-${said.state}`} aria-label="Approval" data-approval={said.state} onClick={() => { acted.current = true; }}>
-      <h2>{said.head}</h2>
+      <h2>{said.title}</h2>
       <ApprovalForm project={project} topic={topic} said={said} onOff={() => setOff(true)} />
       {off && <OffDialog project={project} topic={topic} onClose={close} />}
     </section>

@@ -80,7 +80,7 @@
 .design-marks-bar .is-active { background: var(--status-in-progress); box-shadow: none; }
 
 /* --- The end of a topic: compared, approved (T-576) --- */
-.design-approval { max-width: 76ch; margin: 18px 0 4px; padding: 14px 16px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--card); font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.design-approval { max-width: 76ch; margin: 0 0 20px; padding: 14px 16px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--card); font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
 .design-approval:focus { outline: none; }
 .design-approval > h2 { margin-bottom: 6px; font-size: 15px; font-weight: 600; color: var(--text-strong); }
 .design-approval.is-done { border-color: var(--ok-border); background: var(--ok-subtle); }

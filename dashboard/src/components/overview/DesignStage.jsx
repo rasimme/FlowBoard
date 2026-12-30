@@ -569,7 +569,6 @@ function Approve({ project, topic, steady, onApproved, onLook, onOff, editing, .
     const answer = await approveTopic(project, topic);
     if (answer) onApproved(answer);
   };
-  const sentences = approvalInShort(said);
   return (
     <Card
       {...card}
@@ -578,7 +577,7 @@ function Approve({ project, topic, steady, onApproved, onLook, onOff, editing, .
       tone="waits"
       kind={said.head}
       of={topic.title}
-      title="Does the result look good?"
+      title={said.title}
       trouble={problem && <p className="ds-trouble" role="alert" ref={problemRef} tabIndex={-1}>{problem.title}. {problem.text}</p>}
       actions={(text) => {
         const seen = aboutSeen(text);
@@ -590,8 +589,7 @@ function Approve({ project, topic, steady, onApproved, onLook, onOff, editing, .
         );
       }}
     >
-      {sentences.map(sentence => <p key={sentence} {...asked}>{sentence}</p>)}
-      {said.note && <p className="ds-report" {...asked}>{said.note}</p>}
+      {approvalInShort(said).map(sentence => <p key={sentence} className="ds-report" {...asked}>{sentence}</p>)}
     </Card>
   );
 }

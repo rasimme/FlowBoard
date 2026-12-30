@@ -7,7 +7,7 @@
  * wrong with a result, and what happens if something else comes first or nothing answers.
  * The page part needs `npm run build:plugin` in the repository root.
  *
- * Run: npx vite build && node test-design-approval-e2e.js [part of a name]
+ * Run: npx vite build && node test-design-approval-e2e.js [part of a name] [directory for pictures]
  */
 
 const assert = require('node:assert/strict');
@@ -22,7 +22,7 @@ process.exitCode = 1; // until the end is reached: a promise that never settles 
 
 const r = reporter('Finishing a design topic (T-576)');
 const only = process.argv[2] || '';
-const SHOTS = process.env.FLOWBOARD_SHOTS || ''; // a directory for pictures of what is tested
+const SHOTS = process.argv[3] || '';
 
 async function step(message, fn) {
   if (only && !message.includes(only)) return;
@@ -81,9 +81,12 @@ function maker(api, prefix) {
   };
 }
 
-function flow(d, at, make, { phone, light }) {
+function flow(d, at, make, { phone }) {
   const { page } = d;
+  // A dialog fades in, and nothing of it can be read or looked at before.
+  const still = () => page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running' || animation.effect.getTiming().iterations === Infinity), WAIT);
   const readable = async (selector) => {
+    await still();
     const [faintest] = await contrasts(page, selector);
     assert.ok(faintest[0] >= 4.5, `${faintest}`);
     await d.fits(selector);
@@ -105,7 +108,8 @@ function flow(d, at, make, { phone, light }) {
   const noDialog = () => page.waitForFunction(selector => !document.querySelector(selector), WAIT, DIALOG);
   const shot = async (name) => {
     if (!SHOTS) return;
-    await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running' || animation.effect.getTiming().iterations === Infinity), WAIT);
+    await still();
+    await page.evaluate(() => document.querySelectorAll('.toast').forEach(node => node.remove()));
     await page.screenshot({ path: path.join(SHOTS, `${name}-${at.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.png`) });
   };
   const isApproval = url => /\/design\/D-001\/approval$/.test(url);
@@ -127,7 +131,8 @@ function flow(d, at, make, { phone, light }) {
       await stateIs('Built, not checked');
       await panelIs('built');
       await d.has(PANEL, 'Nobody has compared the result with the whole topic yet.');
-      await readable('.design-view');
+      await readable(PANEL);
+      await readable('.design-meta');
       await shot('built');
       await open(other);
       await page.waitForFunction(selector => !document.querySelector(selector), WAIT, `${PANEL} .design-main`).catch(() => {});
@@ -146,13 +151,15 @@ function flow(d, at, make, { phone, light }) {
       await d.title('Loans');
       await panelIs('checked');
       const said = await d.text(PANEL);
-      for (const words of ['reviewer compared the result with the whole topic', 'it matches.', 'All points, on the phone as well.', 'Looks good also approves 2 tasks in review:', `“Print the list” (${s.ids[0]})`, `“Mark late loans” (${s.ids[1]})`, '1\u00a0assumption to confirm']) assert.ok(said.includes(words), `${words}: ${said}`);
+      for (const words of ['Does the result look good?', 'compared with the whole topic by reviewer', 'it matches.', 'Its note: All points, on the phone as well.', 'Looks good also approves 2 tasks in review:', `“Print the list” (${s.ids[0]})`, `“Mark late loans” (${s.ids[1]})`, '1\u00a0assumption to confirm']) assert.ok(said.includes(words), `${words}: ${said}`);
       assert.ok(!said.includes('Later'), 'nothing of the trash');
       await readable(PANEL);
       // It can be seen without scrolling.
       assert.ok(await page.$eval(PRESS, node => node.getBoundingClientRect().bottom <= window.innerHeight), 'the button is in sight');
       await shot('checked');
-      await d.click(PRESS, 'Looks good');
+      // With the keyboard, which goes on at the panel once the button is gone.
+      await page.focus(PRESS);
+      await page.keyboard.press('Enter');
       await panelIs('done');
       await d.toast('“Loans” is done. 2 tasks are approved.');
       await stateIs('Done');
@@ -160,7 +167,8 @@ function flow(d, at, make, { phone, light }) {
       await d.has('.design-tasks .design-task-status', 'Done');
       await page.waitForFunction(selector => document.querySelector(selector).contains(document.activeElement), WAIT, PANEL);
       await d.has(PANEL, 'The approval did not answer that.');
-      await readable('.design-view');
+      await readable(PANEL);
+      await readable('.design-meta');
       await shot('done');
       await d.click('.design-crumbs button', 'All topics');
       await d.has('.design-card.is-done .design-state.is-done', 'Done');
@@ -194,6 +202,7 @@ function flow(d, at, make, { phone, light }) {
       await d.click(PRESS, 'Something is off');
       await page.waitForSelector(FIELD, WAIT);
       assert.equal(await page.$eval(`${DIALOG} button[type="submit"]`, node => node.disabled), true, 'not without words');
+      await readable(DIALOG);
       assert.deepEqual(await labels(`${DIALOG} option`), [`“Mark late loans” (${s.ids[1]})`, `“Print the list” (${s.ids[0]})`], 'the one finished last is chosen');
       await page.type(FIELD, 'The date is missing.');
       // What was typed is there again.
@@ -202,7 +211,6 @@ function flow(d, at, make, { phone, light }) {
       await d.click(PRESS, 'Something is off');
       await page.waitForFunction(selector => document.querySelector(selector)?.value === 'The date is missing.', WAIT, FIELD);
       await page.select(`${DIALOG} select`, s.ids[0]);
-      await readable(DIALOG);
       await shot('off');
       await d.click(`${DIALOG} button[type="submit"]`, 'Send back to work');
       await noDialog();
@@ -303,7 +311,7 @@ function flow(d, at, make, { phone, light }) {
       await page.waitForFunction(selector => document.querySelector(`${selector} .ds`).dataset.stage !== 'approval', WAIT, STAGE);
       assert.deepEqual([await s.state(), await s.statuses()], ['building', ['review', 'in-progress']]);
     }),
-  ].filter(() => !(light && phone));
+  ];
 }
 
 async function main() {
@@ -333,7 +341,7 @@ async function main() {
             page.on('pageerror', error => errors.push(`${view}: ${error.message}`));
             await page.bringToFront();
             const at = `${view}, ${phone ? 'phone' : 'wide'}`;
-            for (const run of flow(d, at, maker(api, `${name}-${phone ? 'phone' : 'wide'}`), { phone, light: where.theme === 'light' })) await run();
+            for (const run of flow(d, at, maker(api, `${name}-${phone ? 'phone' : 'wide'}`), { phone })) await run();
             await page.close();
           }
         }

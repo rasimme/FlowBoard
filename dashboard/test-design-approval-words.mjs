@@ -30,9 +30,10 @@ const all = said => approvalInShort(said).join(' ')
 
 await check('a compared topic: who compared it, what came out, and which tasks are approved with it', () => {
   const said = approvalOf(topic('checked', { lastCheck: matches }))
-  assert.deepEqual([said.head, said.canApprove, said.canWithdraw, said.note], ['Checked, waiting for you', true, false, 'Test 7.'])
+  assert.deepEqual([said.head, said.title, said.canApprove, said.canWithdraw, said.note], ['Checked, waiting for you', 'Does the result look good?', true, false, 'Test 7.'])
   assert.deepEqual(approvalInShort(said), [
-    'reviewer compared the result with the whole topic on 14 Mar 2026: it matches.',
+    'The result was compared with the whole topic by reviewer on 14 Mar 2026: it matches.',
+    'Its note: Test 7.',
     'Looks good also approves 2 tasks in review: “Task T-1” (T-1), “Task T-2” (T-2).',
   ])
   assert.deepEqual(said.request, { expectedRevision: 'r1', tasks: ['T-1', 'T-2'] }, 'exactly what is said')
@@ -43,7 +44,7 @@ await check('without a comparison, or after an old one, that is said', () => {
   assert.deepEqual([never.head, never.canApprove], ['Built, not checked', true])
   assert.match(all(never), /^Nobody has compared the result with the whole topic yet\./)
   assert.match(all(approvalOf(topic('built', { lastCheck: { ...matches, result: 'unchecked' } }))), /^Nobody has compared/)
-  assert.match(all(approvalOf(topic('built', { lastCheck: matches }))), /with version 3\. Since then the topic or its tasks have changed, so that does not count any more/)
+  assert.match(all(approvalOf(topic('built', { lastCheck: matches }))), /in version 3\. Since then the topic or its tasks have changed, so that does not count any more/)
   assert.equal(approvalOf(topic('built', { lastCheck: matches })).note, '', 'nor does its note')
   assert.match(all(approvalOf(topic('done', { approval: { version: 3, by: 'human', at, compared: false } }))), /^Version 3 was approved on 14 Mar 2026\. Nobody had compared the result with the whole topic before that\./)
 })
@@ -52,7 +53,7 @@ await check('what stays as it is, is named with the reason, and what is open wit
     lastCheck: matches, openQuestions: [{ id: 'who', text: 'Who?' }], assumptions: [{ id: 'a', text: 'One.' }],
     work: { review: [], open: [task('T-3', { status: 'backlog', blocked: false }), task('T-4', { status: 'review', blocked: true })], sendBack: [] },
   }))
-  assert.deepEqual(approvalInShort(said).slice(1), [
+  assert.deepEqual(approvalInShort(said).slice(2), [
     'No task is in review, so no task changes.',
     '2 tasks stay as they are: “Task T-3” (T-3), backlog; “Task T-4” (T-4), blocked.',
     'Still open on this topic: 1\u00a0question, 1\u00a0assumption to confirm. Your approval does not answer that.',

@@ -9,6 +9,8 @@ import { countOf, dateOf, stateLabel } from './designTopics.mjs';
 /** What the buttons say. */
 export const LOOKS_GOOD = 'Looks good';
 export const IS_OFF = 'Something is off';
+/** What an approval answers. */
+export const ASKED = 'Does the result look good?';
 
 // Names that say nothing about who it was. The dashboard itself sends the first one.
 const NOBODY = new Set(['human', 'user', 'unknown']);
@@ -24,8 +26,8 @@ const statusSaid = ({ status, blocked }) => (blocked ? 'blocked' : (TASK_STATUS[
 function comparedSaid({ state, lastCheck, approval }) {
   if (state === 'done') return approval?.compared ? '' : 'Nobody had compared the result with the whole topic before that.';
   if (!isCompared(lastCheck)) return 'Nobody has compared the result with the whole topic yet. You can ask your agent for that first, or decide without it.';
-  const by = `${lastCheck.agent || 'An agent'} compared the result with the whole topic${onDay(lastCheck.at)}`;
-  if (state !== 'checked') return `${by}, with version ${lastCheck.version}. Since then the topic or its tasks have changed, so that does not count any more.`;
+  const by = `The result was compared with the whole topic${byWhom(lastCheck.agent)}${onDay(lastCheck.at)}`;
+  if (state !== 'checked') return `${by}, in version ${lastCheck.version}. Since then the topic or its tasks have changed, so that does not count any more.`;
   return `${by}: it ${lastCheck.result === 'matches' ? 'matches' : 'differs'}.`;
 }
 
@@ -41,7 +43,7 @@ function approvalSaid({ state, approval }) {
  * or to do. `topic` is an entry of the design list, or the answer for one topic.
  *
  *   state     as the server says
- *   head      the state in a few words
+ *   head      the state in a few words, `title` what is to be decided, or what was
  *   canApprove, canWithdraw   which buttons there are
  *   said      sentences, in this order
  *   note      what the agent wrote about the comparison that counts now, or ''
@@ -73,6 +75,7 @@ export function approvalOf(topic) {
   return {
     state,
     head: state === 'building' ? 'Not everything is built yet' : stateLabel(state, topic),
+    title: { done: 'Approved', building: canApprove ? ASKED : 'Not everything is built yet' }[state] || ASKED,
     canApprove,
     canWithdraw: state === 'done',
     said: [approvalSaid(topic), canApprove || state === 'done' ? comparedSaid(topic) : ''].filter(Boolean),
@@ -87,10 +90,14 @@ export function approvalOf(topic) {
   };
 }
 
+/** Before the words of the agent. */
+export const ITS_NOTE = 'Its note:';
+
 /** The same without lists, for a view with little room: every task is named in a sentence. */
-export function approvalInShort({ said, approves, approvesSaid, stays, staysSaid, open }) {
+export function approvalInShort({ said, note, approves, approvesSaid, stays, staysSaid, open }) {
   return [
     ...said,
+    note && `${ITS_NOTE} ${note}`,
     approvesSaid && `${approvesSaid}${approves.length ? `: ${approves.map(taskSaid).join(', ')}` : ''}.`,
     staysSaid && `${staysSaid}: ${stays.map(task => `${taskSaid(task)}, ${statusSaid(task)}`).join('; ')}.`,
     open,
