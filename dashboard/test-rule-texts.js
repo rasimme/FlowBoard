@@ -137,6 +137,11 @@ function textsStayTrue() {
     // The guide, the concept and the changelog say the same.
     ['docs/guide/how-to/read-design-topics.md', 'docs/concepts/design-topics.md', 'CHANGELOG.md'].every(file => /asked for tasks/.test(read(file)) && /tasks without a design first/.test(read(file))));
 
+  guard('design: the version of a result is explained, and the reference is not looked for in another repository',
+    saysInBlock('design', /with complete/, /version: the one you compared with/),
+    saysInBlock('design', /FlowBoard's own repository/, /docs\/reference\/design-topics\.md/),
+    fs.existsSync(path.join(REPO, 'docs/reference/design-topics.md')));
+
   // T-543-24: a prototype can have megabytes, and it does not say what counts.
   guard('design: an HTML prototype is only a link, and never read as a whole',
     says('design', /Text and images count/i),

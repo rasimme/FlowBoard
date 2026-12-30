@@ -184,10 +184,16 @@ Task, topic and project open on the FlowBoard page with a click.
 
 A task that refers to a topic is approved with the topic. As long as somebody
 works on that topic, or its result is compared next, its tasks in review do not
-ask for you one by one.
+ask for you one by one. If nobody has compared or gone on with a topic for half an
+hour since it was built, it is offered for approval as the last thing that waits,
+and the view says that nobody has compared it.
+
+If a task or the comparison changes while you press **Looks good**, nothing is
+approved. The view says so and shows how it is now.
 
 **The sign.** Above the conversation stands **FlowBoard · 1 waiting**, or only
-**FlowBoard** with a quiet dot if nothing waits. It opens the view. The view never
+**FlowBoard** with a quiet dot if nothing waits. The task in front counts as well
+while it is blocked, unless it only waits for other tasks. The sign opens the view. The view never
 opens by itself. Without a project in the conversation there is no sign, and the
 view says why it is empty. Opening the view from the sign needs OpenClaw
 2026.10.1 or newer; before that the sign only says what there is, and you choose
@@ -195,7 +201,8 @@ view says why it is empty. Opening the view from the sign needs OpenClaw
 
 **Whose task is it?** A task belongs to the conversation that took it over, or
 that last recorded a checkpoint on it or completed it, so two conversations of
-the same agent show their own tasks. If a subagent takes a task over, it shows up
+the same agent show their own tasks. If an agent continues work in a conversation
+that has no task yet, it takes over the running one, and the task moves there. If a subagent takes a task over, it shows up
 in the conversation that started the subagent. Tasks for which no conversation is
 known, such as those of an agent that sends no session key, are shown in every
 conversation of that agent in the project.

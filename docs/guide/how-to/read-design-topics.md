@@ -11,7 +11,7 @@ The state of a topic:
 | State | Meaning |
 |---|---|
 | No tasks linked | No task refers to the topic. That says nothing about whether it is built already. |
-| Building | Tasks refer to it, and at least one is not finished. |
+| Building | Tasks refer to it, and at least one is not finished. A task that is linked later counts as well, also an older one. |
 | Built, not checked | All its tasks are finished or in review. Nobody has compared the result with the whole topic yet. |
 | Checked, waiting for you | An agent has compared the result with the whole topic. Now [you say](#finish-a-topic) whether it is good. |
 | Done | You have approved it. |
@@ -28,7 +28,7 @@ The state comes from tasks, comparisons and your approval, never from the file. 
 Beside the cards stands what waits for you in all topics. On a phone it stands below them, and a line above the cards, **Waiting for you**, says how much there is of each kind. Tap it to get there. If nothing waits, it says so. It also names how many topics could not be read, because something may wait there.
 
 - **Needs you**: results that deviate from the design, the newest first, and open questions.
-- **Topics to approve**: they stand under **Needs you** as well. Select one to [finish it](#finish-a-topic) on its page.
+- **Topics to approve**: they stand under **Needs you** as well. Select one to [finish it](#finish-a-topic) on its page. After those that were compared come topics that have been built for half an hour and that nobody compares.
 - **Assumed by agents**: what agents assumed to keep going, until you confirm it or decide differently.
 
 Each entry names its topic. Select it to answer it there. The page of a topic has the same answers: deviations in a box beside the text, questions and assumptions where they stand. A deviation can also be answered [from its task](#the-topic-of-a-task).
@@ -61,17 +61,21 @@ The widget **Agent Questions** on the overview shows deviations too, and leads t
 
 ## Finish a topic
 
-When the last task of a topic is completed, FlowBoard asks the agent to compare the result with the whole topic, for larger or visible work through a fresh agent. The outcome stands on the page of the topic, below its goal, and the topic waits for you. It also shows up on the [overview](../reference/widget-catalog.md#design), after everything else that waits.
+When the last task of a topic is completed, FlowBoard asks the agent to compare the result with the whole topic, for larger or visible work through a fresh agent. The outcome stands on the page of the topic, below its goal, and the topic waits for you. If nobody compares it, and nobody goes on working on it for half an hour, it waits for you all the same, and says that nobody has compared it. It also shows up on the [overview](../reference/widget-catalog.md#design), after everything else that waits.
 
-- **Looks good** approves the topic: it is **Done**, and its tasks in review are approved with it. The page names these tasks before you select it. Tasks that are open, in progress, blocked or in the trash are never approved with it, and neither is a main task that only has a subtask in this topic. They are named too, if there are some.
-- **Something is off** asks what is wrong, in your words. A finished task goes back to work with them, and the topic is **Building** again. The task that was finished last is chosen; you can take another one. After that the topic is compared anew.
+- **Looks good** approves the topic: it is **Done**, and its tasks in review are approved with it. The page names these tasks before you select it. Tasks that are open, in progress, blocked or in the trash are never approved with it, and neither is a main task that only has a subtask in this topic, or one with a part that stays unfinished, blocked or in review elsewhere. They are named too, if there are some. How many tasks were archived without being finished is said as well.
+- **Something is off** asks what is wrong, in your words. A finished task goes back to work with them, and the topic is **Building** again. The task that was finished last is chosen; you can take another one. Tasks that were archived without being finished are not offered. After that the topic is compared anew.
 - **Take approval back** is there as long as the topic is done. It changes no task: what was approved with it stays approved.
 
 You can approve a topic without a comparison. Then it says so, before and after. Open questions, deviations and assumptions do not stop you either: they are named, and still wait for your answer afterwards. While somebody works on a task of the topic there is nothing to approve; if tasks are only left for later, you can.
 
-An approval counts for what you have seen. If the content of the topic changes, it says **Changed since approval**, and **Compare with version …** shows what is new. If a new task comes, or one goes back to work, the topic is **Building** again. A correction of the language, and an assumption you only confirm, change nothing.
+An approval counts for what you have seen. If the content of the topic changes, it says **Changed since approval**, and **Compare with version …** shows what is new. If a new task comes, an older one that is still open is linked, or one goes back to work, the topic is **Building** again. A correction of the language, and an assumption you only confirm, change nothing. Neither does putting a task in the archive.
 
-If tasks or topic change while you are looking, nothing is approved, and you see how it is now. If not all of it could be done, FlowBoard says which tasks are approved, and that the topic is not: select **Looks good** again to go on. The same helps if the connection is lost: nothing is approved twice.
+If you accept what was built differently with **Update design**, you have decided the difference yourself. Once none is open any more and nothing else was changed, the topic does not have to be compared again: it waits for your approval, or stays **Done**.
+
+The page says who approved the topic if somebody gave another name than the dashboard does, and also if nobody said it.
+
+If somebody works on a task, compares the result again or changes the topic while you are looking, nothing is approved. FlowBoard says so and shows how it is now. If not all of it could be done, FlowBoard says which tasks are approved, and that the topic is not: select **Looks good** again to go on. The same helps if the connection is lost: nothing is approved twice.
 
 ## The page
 

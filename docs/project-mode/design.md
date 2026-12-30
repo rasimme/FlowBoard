@@ -3,7 +3,7 @@
 ## Purpose
 A topic says what should be true, tasks what to do next. File: `design/D-<number>-<name>.md`, id `D-001`.
 
-Never required: work without a topic is normal.
+Work without a topic is normal.
 
 ## Read
 - **Before you start a task that refers to or names a topic, also in its spec or parent**, or the user names one.
@@ -17,7 +17,7 @@ Never required: work without a topic is normal.
 ## Refer to it from a task
 - Create a task with `design: { topic: "D-001" }` or `PUT` it. `element` names a part. It is not the spec link.
 - A subtask without one has its parent's (`inheritedFrom`). `null` removes its own.
-- Unknown ones are not stored, the task is saved anyway.
+- Unknown ones are not stored; the task is.
 
 ## Questions and assumptions
 - **Settle first what you can.** Only what the user has to decide is a question: goal, behavior, look, cost, risk. Technical details go in task, spec or ADR. An assumption is what the user would notice in the result.
@@ -39,17 +39,17 @@ Never required: work without a topic is normal.
 - New topic, only if the user wants it: `POST …/design` with `title`, `goal`.
 
 ## Check
-Before you complete, read it again and compare your result with every point it touches. Send `design: { result, version, note }` with `complete`: `matches` with evidence in `note`, `deviates` with the difference, `unchecked` with reason.
+Before you complete, read it again and compare your result with every point it touches. Send `design: { result, version, note }` with `complete` (`version`: the one you compared with): `matches` with evidence in `note`, `deviates` with the difference, `unchecked` with reason.
 
 `note` holds 4,000, a checkpoint 256 characters, a comment more: `POST …/tasks/:id/comment`. See `warnings`.
 
 A deviation does not stop you: complete. It becomes a question to the user, do not post it again. **If it is about the look, add a screenshot**, uploaded and cropped like the design image, as `screenshots: [{ path, of, note }]` in `design`: `of` the design image's path, `note` what differs and why. Later: `POST …/tasks/:id/deviation/screenshots` with `{ agent, screenshots }`.
 
-**A fresh agent also checks larger or visual work**, not only its builder. If you cannot start one, say so in the result.
+**A fresh agent also checks larger or visual work.** If you cannot start one, say so.
 
 **`checksDue` in the answer: the topic is built. Compare the result with all of it now**: `POST …/design/<id>/check` with `{ agent, result, version, note }`.
 
-No result replaces the user's approval. **Never approve a topic unless the user tells you to**: `POST …/design/<id>/approval` with `{ expectedRevision, tasks, actor }`.
+A result is no approval. **Never approve a topic unless the user tells you to**: `POST …/design/<id>/approval` with `{ expectedRevision, tasks, actor }`.
 
 ## Format
 ```markdown
@@ -82,4 +82,4 @@ Nobody can.
 Recommended: Members.
 ```
 
-Section names are fixed and optional. Third-level headings are elements and occur once. `- label: [Name](#element)` relates it to another one, `D-001#element` across topics: one link per item, nothing after it. Images too, not as `![…](…)`, paths relative to `design/`. More: `docs/reference/design-topics.md`.
+Section names are fixed and optional. Third-level headings are elements and occur once. `- label: [Name](#element)` relates it to another one, `D-001#element` across topics: one link per item, nothing after it. Images too, not as `![…](…)`, paths relative to `design/`. More, in FlowBoard's own repository: `docs/reference/design-topics.md`.
