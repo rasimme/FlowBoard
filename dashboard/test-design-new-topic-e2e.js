@@ -453,6 +453,9 @@ async function talking(d, view, seeded, h, host) {
       assert.match(url.pathname, new RegExp(`^${basePath}/chat/${agentId}/dashboard/[0-9a-f-]{36}$`));
       assert.equal(url.search, '');
       assert.equal(await page.$eval('textarea', node => node.value), textAbout(seeded.name, version));
+      // What is beside that chat shows the topic before there is any task (T-577-2).
+      const { body: about } = await seeded.api('GET', `/session-tasks?${new URLSearchParams({ agentId, sessionKey: `agent:${agentId}:dashboard:${url.pathname.split('/').at(-1)}` })}`);
+      assert.deepEqual([about.project, about.topic, about.binding], [seeded.name, 'D-002', 'topic']);
     }
   });
   await step(`${view}: the back button leads back to the topic, and another conversation can start`, async () => {

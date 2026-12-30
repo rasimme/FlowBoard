@@ -38,7 +38,7 @@ const CREATE_CONVERSATIONS_SQL = `
   )
 `;
 const KEPT_DAYS = 90; // of a conversation no task refers to
-const MOST_PARENTS = 16; // a chain of subagents is never that long
+const MOST_PARENTS = 16; // a chain of subagents is never that long, and a circle ends here
 
 // The conversation of a subagent, or of an agent another program runs for one: it works for
 // whoever started it.
@@ -123,7 +123,7 @@ function lineOf(sessionKey, conversation) {
   const line = [sessionKey];
   while (line.length < MOST_PARENTS) {
     const parent = conversation(line.at(-1))?.parent;
-    if (!parent || line.includes(parent)) break;
+    if (!parent) break;
     line.push(parent);
   }
   return line;

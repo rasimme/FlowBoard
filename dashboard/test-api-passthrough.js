@@ -163,6 +163,11 @@ async function allowListTests() {
     assert.equal(verdict({ path: answers }, false).code, 'GATEWAY_PATH_NOT_ALLOWED');
     assert.equal(verdict({ method: 'POST', path: `${answers}/1` }, true).code, 'GATEWAY_PATH_NOT_ALLOWED');
   });
+  await check('what a conversation is about can be read and noted from beside a chat (T-577-2)', () => {
+    assert.equal(verdict({ path: '/api/session-tasks?agentId=a&sessionKey=agent%3Aa%3Aone' }, false).ok, true);
+    assert.equal(verdict({ method: 'PUT', path: '/api/session-context', body: '{}' }, true).ok, true);
+    for (const [method, path] of [['PUT', '/api/session-context/x'], ['DELETE', '/api/session-context'], ['PUT', '/api/session-tasks']]) assert.equal(verdict({ method, path }, true).code, 'GATEWAY_PATH_NOT_ALLOWED', `${method} ${path}`);
+  });
   await check('a topic can be approved, and that taken back (T-576)', () => {
     // Comparing is for agents, which come another way.
     for (const path of ['approval', 'approval/withdraw']) assert.equal(verdict({ method: 'POST', path: `/api/projects/demo/design/D-002/${path}`, body: '{}' }, true).ok, true, path);
