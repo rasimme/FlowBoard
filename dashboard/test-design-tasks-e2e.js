@@ -538,15 +538,15 @@ async function onThePage(v, view, { name, ids, P, api }) {
 
 async function inTheList(v, view, { name, ids, P, api }) {
   const { page } = v;
-  await step(`${view}: the list says for each topic how many tasks are done, in progress and open`, async () => {
+  await step(`${view}: the list says for each topic how many tasks are done, in review, in progress and open`, async () => {
     await v.list(name);
     const foot = id => page.$eval(`[data-topic="${id}"] .design-card-foot`, node => node.textContent.replace(/\s+/g, ' '));
-    assert.equal(await foot('D-001'), '0 of 6 tasks: 0 done, 5 in progress, 1 open1 deviationNo open questionsRead topic');
+    assert.equal(await foot('D-001'), '0 of 6 tasks: 0 done, 4 in review, 1 in progress, 1 open1 deviationNo open questionsRead topic');
     assert.equal(await foot('D-002'), '0 of 2 tasks: 0 done, 0 in progress, 2 openNo open questionsRead topic');
     assert.equal(await foot('D-004'), '20 tasks: 0 done, 0 in progress, 20 openNo open questionsRead topic');
     assert.equal(await foot('D-005'), 'No open questionsRead topic', 'the state says already that there are none');
     assert.equal(await v.text('[data-topic="D-005"] .design-state'), 'No tasks linked');
-    assert.deepEqual(await page.$$eval('[data-topic="D-001"] .design-mark', nodes => nodes.map(node => node.className.split('is-')[1])), ['active', 'active', 'active', 'active', 'active', 'open']);
+    assert.deepEqual(await page.$$eval('[data-topic="D-001"] .design-mark', nodes => nodes.map(node => node.className.split('is-')[1])), ['review', 'review', 'review', 'review', 'active', 'open']);
   });
   await step(`${view}: "Without a topic" is a number and opens exactly these tasks`, async () => {
     assert.equal(await v.text('[aria-label="Without a topic"]'), '2 open tasks without a topic. Fine for small fixes. Show tasks');
