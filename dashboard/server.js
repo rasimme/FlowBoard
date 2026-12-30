@@ -6301,7 +6301,7 @@ app.get('/api/tasks/notifiable-stuck', (req, res) => {
 });
 
 // T-577: the tasks of one conversation, see task-sessions.js.
-registerTaskSessionRoutes(app, { fbMeta, hzlService, enrichTasks });
+registerTaskSessionRoutes(app, { fbMeta, hzlService, enrichTasks, projectExists, designStamp: project => designTopics.stamp(project) });
 
 // POST /api/workflows/start — resume current agent work or claim next eligible task
 app.post('/api/workflows/start', async (req, res) => {

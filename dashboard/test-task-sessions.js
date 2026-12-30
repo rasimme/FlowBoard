@@ -43,12 +43,13 @@ function pureFunction() {
     { id: 'T-8', agent: 'a', status: 'review' },
     { id: 'T-9', agent: 'a', status: 'open', claimedAt: '2026-01-01' },
   ];
-  const known = { 'T-1': 's1', 'T-2': 's1', 'T-3': 's1', 'T-4': 's1', 'T-5': 's1', 'T-6': 's1', 'T-7': 's2' };
+  const by = (session, agent = 'a', at = '2026-01-01') => ({ agent, session, at });
+  const known = { 'T-1': by('s1'), 'T-2': by('s1'), 'T-3': by('s1'), 'T-4': by('s1', 'a'), 'T-5': by('s1'), 'T-6': by('s1'), 'T-7': by('s2') };
   const asked = [];
   const reads = {
     resolveProject: (agentId, sessionKey) => { asked.push([agentId, sessionKey]); return { activeProject: 'p', binding: 'session' }; },
     listTasks: project => (project === 'p' ? tasks : []),
-    sessionOf: (project, task) => known[task.id],
+    noteOf: (project, task) => known[task.id],
   };
   const view = taskSessions.conversationView({ agentId: 'a', sessionKey: 's1' }, reads);
   same(asked, [['a', 's1']], 'the project is asked for this agent and session');
@@ -60,10 +61,67 @@ function pureFunction() {
   const nowhere = taskSessions.conversationView({ agentId: 'a', sessionKey: 's1' }, {
     resolveProject: () => ({ activeProject: null, binding: null }),
     listTasks: () => { throw new Error('must not read tasks without a project'); },
-    sessionOf: () => undefined,
+    noteOf: () => undefined,
   });
-  same([nowhere.project, nowhere.binding, nowhere.tasks, nowhere.unassigned], [null, null, [], []], 'without a project the lists are empty');
+  same([nowhere.project, nowhere.binding, nowhere.tasks, nowhere.unassigned, nowhere.topic, nowhere.families], [null, null, [], [], null, []], 'without a project the lists are empty');
+}
 
+function subagents() {
+  console.log('# 1b. whose conversation the task of a subagent belongs to');
+  const MAIN = 'agent:a:dashboard:one';
+  const [CHILD, GRANDCHILD, LOST, ACP] = ['agent:b:subagent:c', 'agent:a:subagent:g', 'agent:a:subagent:l', 'agent:x:acp:z'];
+  const tasks = [
+    { id: 'T-1', agent: 'b', status: 'in-progress', claimedAt: '2026-01-04' },
+    { id: 'T-2', agent: 'a', status: 'in-progress', claimedAt: '2026-01-03' },
+    { id: 'T-3', agent: 'a', status: 'in-progress', claimedAt: '2026-01-02' },
+    { id: 'T-4', agent: 'x', status: 'review', claimedAt: '2026-01-01' },
+  ];
+  const notes = { 'T-1': CHILD, 'T-2': GRANDCHILD, 'T-3': LOST, 'T-4': ACP };
+  const started = { [CHILD]: MAIN, [GRANDCHILD]: CHILD };
+  const see = (agentId, sessionKey, parents = started) => {
+    const view = taskSessions.conversationView({ agentId, sessionKey }, {
+      resolveProject: () => ({ activeProject: 'p', binding: 'session' }), listTasks: () => tasks,
+      noteOf: (project, { id }) => ({ agent: tasks.find(task => task.id === id).agent, session: notes[id], at: '2026-01-01' }),
+      conversation: key => (parents[key] ? { parent: parents[key] } : null),
+    });
+    return [view.tasks.map(t => t.id), view.unassigned.map(t => t.id)];
+  };
+  same(see('a', MAIN), [['T-1', 'T-2'], ['T-3']], 'it is in the one that started it, also over two steps and as another agent; without a known one it is the agent\'s');
+  same(see('b', CHILD), [['T-1', 'T-2'], []], 'and in its own, with what it started itself');
+  same(see('a', 'agent:a:dashboard:two'), [[], ['T-3']], 'another conversation does not get it');
+  same(see('x', 'agent:x:main'), [[], ['T-4']], 'the same for one that runs through ACP');
+  same(see('a', MAIN, {}), [[], ['T-2', 'T-3']], 'nobody noted anything: every task is at its agent, and none is gone');
+  same(see('a', MAIN, { [CHILD]: GRANDCHILD, [GRANDCHILD]: CHILD }), [[], ['T-2', 'T-3']], 'a circle ends, and nothing gets lost');
+}
+
+function topicAndFamily() {
+  console.log('# 1c. topic and main task');
+  const design = topic => ({ topic, version: 1 });
+  const tasks = [
+    { id: 'T-1', agent: null, status: 'in-progress', title: 'Main', subtaskIds: ['T-1-2', 'T-1-1', 'T-1-3', 'T-1-9'], design: design('D-001') },
+    { id: 'T-1-1', agent: 'a', status: 'done', title: 'One', parentId: 'T-1', design: design('D-001') },
+    { id: 'T-1-2', agent: 'a', status: 'in-progress', title: 'Two', parentId: 'T-1', design: design('D-001') },
+    { id: 'T-1-3', agent: null, status: 'open', title: 'Three', parentId: 'T-1', trashedAt: '2026-01-01' },
+    { id: 'T-2', agent: 'a', status: 'done', title: 'Alone', design: design('D-002') },
+  ];
+  const see = (notes, own = null, bound = { activeProject: 'p', binding: 'agent' }, more = {}) => taskSessions.conversationView({ agentId: 'a', sessionKey: 's' }, {
+    resolveProject: () => bound, listTasks: project => (project === 'p' ? tasks : []), conversation: key => (key === 's' ? own : null),
+    noteOf: (project, { id }) => (notes[id] ? { agent: 'a', session: 's', at: notes[id] } : null), ...more,
+  });
+  const family = { id: 'T-1', title: 'Main', topic: 'D-001', parts: [{ id: 'T-1-2', title: 'Two', status: 'in-progress' }, { id: 'T-1-1', title: 'One', status: 'done' }] };
+  const working = see({ 'T-1-2': '2026-01-02', 'T-2': '2026-01-01' });
+  same([working.topic, working.families], ['D-001', [family]], 'the topic of the task noted last, and its main task with the parts there are, in their order');
+  same(see({ 'T-1': '2026-01-02', 'T-1-2': '2026-01-01' }).families, [family], 'a main task is its own family, once');
+  const finished = see({ 'T-1-1': '2026-01-01', 'T-2': '2026-01-02' });
+  same([finished.tasks, finished.topic, finished.families.map(({ id }) => id)], [[], 'D-002', ['T-1']], 'a finished task still says the topic, and adds no family without a main task');
+  const talk = { project: 'p', topic: 'D-003', at: '2026-01-05' };
+  same(see({}, talk).topic, 'D-003', 'without a task it is the topic the conversation was opened for');
+  same([see({ 'T-2': '2026-01-06' }, talk).topic, see({ 'T-2': '2026-01-04' }, talk).topic], ['D-002', 'D-003'], 'of both the newer one');
+  const elsewhere = { activeProject: 'q', binding: 'agent' };
+  same([see({}, talk, elsewhere).project, see({}, talk, elsewhere).binding], ['p', 'topic'], 'its project comes before that of the agent');
+  same(see({}, talk, { activeProject: 'q', binding: 'session' }).project, 'q', 'but not before one the conversation was bound to');
+  same(see({}, talk, { activeProject: 'q', binding: 'session' }).topic, null, 'and there the topic is none of it');
+  same(see({}, talk, elsewhere, { isProject: () => false }).project, 'q', 'a project that is gone counts for nothing');
 }
 
 // The calls of one running dashboard.
@@ -289,6 +347,42 @@ function noteRows(cacheDbPath, where = '1') {
   finally { db.close(); }
 }
 
+async function context(server) {
+  const { add, act, view, fresh, call, put } = client(server);
+  const say = body => server.api('PUT', '/session-context', body);
+
+  console.log('# 10b. what is noted about a conversation');
+  const p = await fresh('started-by');
+  const CHILD = `agent:helper:subagent:child-${MARK}`;
+  const task = await add(p, 'By a subagent');
+  await act(p, task, 'claim', { agent: 'helper', sessionKey: CHILD });
+  await act(p, task, 'checkpoint', { agent: 'helper', message: 'First', sessionKey: CHILD });
+  await act(p, task, 'checkpoint', { agent: 'helper', message: 'Halfway', sessionKey: CHILD });
+  await act(p, task, 'comment', { author: 'human', agent: undefined, message: 'Thanks' });
+  await call('PUT', '/status', { agentId: 'helper', project: p });
+  same([(await view(ONE)).tasks.length, (await view('agent:helper:main', 'helper')).unassigned.map(t => t.id)], [0, [task]], 'nobody said who started it: the task is at its agent');
+  same((await say({ sessionKey: CHILD, parentSessionKey: ONE })).body, { ok: true }, 'the answer repeats no key');
+  same([(await view(ONE)).tasks.map(t => t.id), (await view('agent:helper:main', 'helper')).unassigned], [[task], []], 'after that it is in the conversation that did');
+  same((await view(ONE)).tasks[0].lastReport.text, 'Halfway', 'with the last report of the agent, not the word of a person');
+  ok(!JSON.stringify(await view(ONE)).includes(MARK), 'and still without a key');
+
+  same((await say({ sessionKey: TWO, project: p, topic: 'D-7' })).status, 200, 'the topic a conversation is opened for is noted');
+  same([(await view(TWO)).topic, (await view(TWO)).binding], ['D-007', 'topic'], 'and read with its project');
+  await say({ sessionKey: TWO, parentSessionKey: ONE });
+  same((await view(TWO)).topic, 'D-007', 'what is not said again stays');
+  for (const [body, status] of [[{}, 400], [{ sessionKey: TWO }, 400], [{ sessionKey: TWO, parentSessionKey: TWO }, 400], [{ sessionKey: TWO, parentSessionKey: 'x'.repeat(257) }, 400],
+    [{ sessionKey: TWO, project: p, topic: 'nope' }, 400], [{ sessionKey: TWO, project: p }, 400], [{ sessionKey: TWO, project: 'not-there', topic: 'D-1' }, 404]]) {
+    same((await say(body)).status, status, `refused: ${JSON.stringify(body).slice(0, 60)}`);
+  }
+
+  const url = `${server.base}/api/session-tasks?${new URLSearchParams({ agentId: AGENT, sessionKey: ONE })}`;
+  const etag = (await fetch(url)).headers.get('etag');
+  const again = () => fetch(url, { headers: { 'If-None-Match': etag } });
+  same((await again()).status, 304, 'who asks again without a change gets no body');
+  await put(p, task, { title: 'By a helper' });
+  same((await again()).status, 200, 'and a new one after a change');
+}
+
 async function afterRestart() {
   console.log('# 11. restart and emptying the trash');
   const keep = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'fb-task-sessions-'));
@@ -322,11 +416,14 @@ async function afterRestart() {
 
 (async () => {
   pureFunction();
+  subagents();
+  topicAndFamily();
   await withIsolatedDashboard(async server => {
     await takingOver(server);
     await workflows(server);
     await movesAndRestart(server);
     await hiddenKey(server);
+    await context(server);
   });
   await afterRestart();
   console.log(`\nTask sessions: ${passed} passed, ${failed} failed`);
