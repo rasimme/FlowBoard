@@ -1,27 +1,12 @@
-// T-515-6: which project and tasks the native session panel shows.
+// T-515-6, T-577: which tasks the native session panel shows.
 import assert from 'node:assert/strict';
-import { mergeTaskFeed, pickSessionTasks, resolveSessionProject } from '../openclaw/native-ui/session-tasks.js';
+import { mergeTaskFeed, pickSessionTasks } from '../openclaw/native-ui/session-tasks.js';
 
-const agents = [
-  { agent_id: 'a', active_project: 'wide', sessions: [{ sessionKey: 's1', activeProject: 'bound' }] },
-  { agent_id: 'b', active_project: null, sessions: [] },
-];
-assert.equal(resolveSessionProject(agents, { agentId: 'a', sessionKey: 's1' }), 'bound', 'session binding wins');
-assert.equal(resolveSessionProject(agents, { agentId: 'a', sessionKey: 'other' }), 'wide', 'falls back to the agent binding');
-assert.equal(resolveSessionProject(agents, { agentId: 'b', sessionKey: 's1' }), null, 'another agent\'s session key grants nothing');
-assert.equal(resolveSessionProject(agents, { agentId: 'zz' }), null);
-assert.equal(resolveSessionProject(null, { agentId: 'a' }), null);
-
-const tasks = [
-  { id: 'T-1', agent: 'a', status: 'review', claimedAt: '2026-01-01' },
-  { id: 'T-2', agent: 'a', status: 'in-progress', lastCheckpointAt: '2026-01-02' },
-  { id: 'T-3', agent: 'a', status: 'in-progress', lastCheckpointAt: '2026-01-03' },
-  { id: 'T-4', agent: 'b', status: 'in-progress' },
-  { id: 'T-5', agent: 'a', status: 'done' },
-  { id: 'T-6', agent: 'a', status: 'in-progress', trashedAt: '2026-01-01' },
-];
-assert.deepEqual(pickSessionTasks(tasks, 'a').map((t) => t.id), ['T-3', 'T-2', 'T-1'], 'in progress first, newest first, then review');
-assert.deepEqual(pickSessionTasks(tasks, null), []);
+// T-577: FlowBoard picks the tasks (test-task-sessions.js); the panel lists this conversation's first.
+const view = { tasks: [{ id: 'T-3' }, { id: 'T-1' }], unassigned: [{ id: 'T-2' }] };
+assert.deepEqual(pickSessionTasks(view).map((t) => t.id), ['T-3', 'T-1', 'T-2']);
+assert.deepEqual(pickSessionTasks({ tasks: [], unassigned: [{ id: 'T-2' }] }).map((t) => t.id), ['T-2']);
+assert.deepEqual(pickSessionTasks(undefined), []);
 
 const feed = mergeTaskFeed(
   [{ author: 'human', message: 'c1', timestamp: '2026-01-02' }, { message: '' }],

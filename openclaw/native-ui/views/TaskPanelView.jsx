@@ -1,12 +1,12 @@
 /**
- * Task detail as a session panel (T-515-6): the task the session's agent is
- * working on in the session's FlowBoard project, with its latest activity, a
- * comment box and the approve gate.
+ * Task detail as a session panel (T-515-6): the task this session is working on
+ * in its FlowBoard project, with its latest activity, a comment box and the
+ * approve gate.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { apiJson } from '../../../dashboard/src/utils/apiFetch.js';
 import MarkdownPreview from '../../../dashboard/src/components/MarkdownPreview.jsx';
-import { mergeTaskFeed, pickSessionTasks, resolveSessionProject } from '../session-tasks.js';
+import { mergeTaskFeed, pickSessionTasks } from '../session-tasks.js';
 
 const REFRESH_MS = 20000;
 
@@ -26,11 +26,10 @@ export default function TaskPanelView({ session, subscribe, onOpen }) {
 
   const load = useCallback(async () => {
     try {
-      const { agents } = await apiJson('/api/agents');
-      const project = resolveSessionProject(agents, { agentId, sessionKey });
-      if (!project) { setState({ loading: false, project: null, tasks: [], error: null }); return; }
-      const { tasks } = await apiJson(`/api/projects/${encodeURIComponent(project)}/tasks`);
-      setState({ loading: false, project, tasks: pickSessionTasks(tasks, agentId), error: null });
+      if (!agentId) { setState({ loading: false, project: null, tasks: [], error: null }); return; }
+      const query = new URLSearchParams(sessionKey ? { agentId, sessionKey } : { agentId });
+      const view = await apiJson(`/api/session-tasks?${query}`);
+      setState({ loading: false, project: view.project, tasks: pickSessionTasks(view), error: null });
     } catch (error) {
       setState((prev) => ({ ...prev, loading: false, error: error?.message || 'FlowBoard is unavailable' }));
     }
@@ -86,7 +85,7 @@ export default function TaskPanelView({ session, subscribe, onOpen }) {
     return (
       <div className="ov-empty" data-fb-view="task-panel" data-fb-state="no-task">
         <span className="ov-empty-title">No claimed task</span>
-        <span className="ov-empty-hint">{agentId} holds no task in progress or in review in {state.project}.</span>
+        <span className="ov-empty-hint">{agentId} has no task in progress or in review for this session in {state.project}.</span>
         <button className="btn btn-ghost btn-sm" onClick={() => onOpen(state.project, null)}>Open {state.project}</button>
       </div>
     );

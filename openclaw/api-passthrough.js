@@ -62,6 +62,7 @@ export const ALLOW_RULES = Object.freeze([
   ['GET', '/api/health'],
   ['GET', '/api/status'],
   ['GET', '/api/agents'],
+  ['GET', '/api/session-tasks'],
   ['GET', '/api/search'],
   ['GET', '/api/tasks/stuck'],
   ['GET', '/api/overview/widgets'],

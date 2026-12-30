@@ -119,7 +119,13 @@ export function createTaskDiscipline({ adapter, logger } = {}) {
         const task = await adapter.getTask(project, id).catch(() => null);
         // Only a live claim of this agent: the commit is evidence of its work.
         if (!task || task.agent !== agentId || !task.claimedAt || task.status !== 'in-progress') continue;
-        await adapter.addCheckpoint(project, id, { agent: agentId, message: checkpointMessage(commit), sessionKey });
+        await adapter.addCheckpoint(project, id, {
+          agent: agentId,
+          message: checkpointMessage(commit),
+          // T-577: a checkpoint with a key moves the task to that conversation. A commit
+          // of a subagent run is no reason to take it from the one that holds it.
+          sessionKey: isSubagentSession(sessionKey) ? null : sessionKey,
+        });
       }
     } catch (error) {
       debug(`commit checkpoint skipped: ${error?.message || error}`);

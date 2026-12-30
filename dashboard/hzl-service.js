@@ -25,6 +25,7 @@ const { stuckIndicatorMateriallyEqual } = require('./hzl-compaction.js');
 const { stageSpecTransfer, syncDirectory, writeNewFileSynced } = require('./spec-links.js');
 const { keepStatementsUsable, lockBeforeWrites } = require('./sqlite-write.js');
 const designReferences = require('./design-references.js');
+const taskSessions = require('./task-sessions.js');
 const { inOneStep } = require('./design-assignment.js');
 const { formerProjectsDir, workspaceDir } = require('./workspace-dir.js');
 const { assertCacheNotLost } = require('./lost-cache.js');
@@ -911,6 +912,7 @@ async function init(dbPath) {
   // boot paths that bypass the registry (unit tests, restored events DB with
   // intact cache DB). Idempotent DDL — see canvasEnsureSchema().
   canvasEnsureSchema();
+  taskSessions.init(datastore.cacheDb); // T-577
 
   await rebuildCache();
   _takeOverFormerFiles();
@@ -1431,12 +1433,15 @@ function _briefTask({ id, title, status, priority }) {
 // whose claim has ended cannot be newly claimed, so it is returned as it is.
 function _resumeOwnTask(project, flowboardId, opts) {
   const cached = _cache.get(`${project}:${flowboardId}`);
-  if (_hasSubtasks(cached) && !cached.claimedAt) return _publicTask(cached);
+  if (_hasSubtasks(cached) && !cached.claimedAt) {
+    taskSessions.note(_fbToUlid.get(`${project}:${flowboardId}`), opts.agent, opts.sessionKey);
+    return _publicTask(cached);
+  }
   return claimTask(project, flowboardId, opts);
 }
 
 function workflowStart(project, opts = {}) {
-  const { agent, lease = 30, resumePolicy = 'priority', includeAlternates = true } = opts;
+  const { agent, lease = 30, resumePolicy = 'priority', includeAlternates = true, sessionKey = null } = opts;
   if (!agent) throw new Error('Agent name is required');
   if (!project) throw new Error('Project is required');
   if (!['priority', 'first', 'latest'].includes(resumePolicy)) throw new Error('Invalid resumePolicy');
@@ -1473,7 +1478,7 @@ function workflowStart(project, opts = {}) {
   });
   const resume = (task, others = []) => reply(
     'resume',
-    { resumed: _resumeOwnTask(project, task.id, { agent, lease }) },
+    { resumed: _resumeOwnTask(project, task.id, { agent, lease, sessionKey }) },
     [...orderedResume.filter(t => t.id !== task.id), ...others],
   );
 
@@ -1501,7 +1506,7 @@ function workflowStart(project, opts = {}) {
 
   for (const next of queue) {
     try {
-      const claimed = claimTask(project, next.id, { agent, lease });
+      const claimed = claimTask(project, next.id, { agent, lease, sessionKey });
       return reply('claim_next', { claimed }, candidates.filter(t => t.id !== next.id));
     } catch {
       // Another agent may have claimed it between list and claim; try next.
@@ -2423,6 +2428,7 @@ function emptyTrash(project) {
       _cache.delete(`${project}:${id}`);
       _ulidToFb.delete(ulid);
       _referenceIndex.remove(ulid);
+      taskSessions.forget(ulid);
       // Note: _fbToUlid entry intentionally kept — _nextTaskId scans it
       // to prevent ID reuse of deleted tasks.
       removed.push(id);
@@ -3358,10 +3364,10 @@ function _renewHeldParent(ulid, cached, leaseMinutes) {
  * Uses hzl-core native claimTask() which handles atomic status transitions.
  * @param {string} project
  * @param {string} flowboardId
- * @param {object} opts - { agent: string, lease?: number (minutes, default 30) }
+ * @param {object} opts - { agent: string, lease?: number (minutes, default 30), sessionKey?: string }
  */
 function claimTask(project, flowboardId, opts) {
-  const { agent, lease = 30 } = opts;
+  const { agent, lease = 30, sessionKey = null } = opts;
   if (!agent) throw new Error('Agent name is required');
 
   const ulid = _fbToUlid.get(`${project}:${flowboardId}`);
@@ -3382,7 +3388,9 @@ function claimTask(project, flowboardId, opts) {
     if (cached.agent !== agent || !cached.claimedAt || !CLAIMABLE_STATUSES.has(cached.status)) {
       throw Object.assign(new Error('Cannot claim parent task — claim subtasks instead'), { code: 'PARENT_NOT_CLAIMABLE' });
     }
-    return _renewHeldParent(ulid, cached, _clampLease(lease));
+    const renewed = _renewHeldParent(ulid, cached, _clampLease(lease));
+    taskSessions.note(ulid, agent, sessionKey);
+    return renewed;
   }
 
   // Validation: Agent routing enforcement
@@ -3406,6 +3414,9 @@ function claimTask(project, flowboardId, opts) {
 
   // Calculate lease_until ISO timestamp
   const leaseUntil = new Date(Date.now() + clampedLease * 60 * 1000).toISOString();
+
+  // T-577: taken before the claim changes it. See task-sessions.js.
+  const continued = cached.agent === agent && (Boolean(cached.claimedAt) || cached.status === 'in-progress');
 
   // Use hzl-core native claimTask
   const result = _taskService.claimTask(ulid, {
@@ -3441,6 +3452,7 @@ function claimTask(project, flowboardId, opts) {
   // return value matches projection truth (and any HZL field we didn't patch
   // incrementally above gets surfaced).
   const refreshed = _resyncCachedTask(ulid);
+  taskSessions.claimed(ulid, agent, sessionKey, continued);
   return _publicTask(refreshed || cached);
 }
 
@@ -3468,6 +3480,8 @@ function releaseTask(project, flowboardId, opts = {}) {
     throw Object.assign(new Error(`Only the owning agent "${cached.agent}" can release (or use force=true)`), { code: 'NOT_OWNER' });
   }
 
+  const released = () => { taskSessions.forget(ulid); return { ok: true }; }; // T-577
+
   // Gracefully handle obsolete 'ready' status (data inconsistency from old HZL versions)
   if (cached.status === 'ready') {
     cached.agent = null;
@@ -3481,7 +3495,7 @@ function releaseTask(project, flowboardId, opts = {}) {
       const fb = hzlTask.metadata?.flowboard || {};
       _updateMetadata(ulid, { flowboard: { ..._clearStuckStateMetadata(fb), status: 'open' } });
     }
-    return { ok: true };
+    return released();
   }
 
   // T-547: the claim outlives a move back to open or backlog, by hand or by the
@@ -3491,7 +3505,7 @@ function releaseTask(project, flowboardId, opts = {}) {
     _updateMetadata(ulid, { flowboard: { ..._clearStuckStateMetadata(flowboard), previousStatus: null } });
     _alignProjectionToCache(ulid, { ...cached, claimedAt: null, leaseUntil: null });
     _resyncCachedTask(ulid);
-    return { ok: true };
+    return released();
   }
 
   // Use hzl-core native releaseTask
@@ -3521,7 +3535,7 @@ function releaseTask(project, flowboardId, opts = {}) {
 
   // Cache-projection sync after release.
   _resyncCachedTask(ulid);
-  return { ok: true };
+  return released();
 }
 
 /**
@@ -3532,7 +3546,7 @@ function releaseTask(project, flowboardId, opts = {}) {
  * the status. Without one an earlier result is gone.
  */
 function completeTask(project, flowboardId, opts = {}) {
-  const { agent, designCheck } = opts;
+  const { agent, designCheck, sessionKey } = opts;
 
   const ulid = _fbToUlid.get(`${project}:${flowboardId}`);
   if (!ulid) throw new Error(`Task not found: ${flowboardId}`);
@@ -3593,6 +3607,7 @@ function completeTask(project, flowboardId, opts = {}) {
   // as the T-006 bug.
   _alignProjectionToCache(ulid, cached);
   const refreshed = _resyncCachedTask(ulid);
+  if (completingAgent && completingAgent === agent) taskSessions.note(ulid, agent, sessionKey);
   return _publicTask(refreshed || cached);
 }
 
@@ -3694,7 +3709,7 @@ function rejectTask(project, flowboardId, opts = {}) {
  * Uses hzl-core native addCheckpoint().
  */
 function addCheckpoint(project, flowboardId, opts) {
-  const { message, agent, progress } = opts;
+  const { message, agent, progress, sessionKey } = opts;
 
   const ulid = _fbToUlid.get(`${project}:${flowboardId}`);
   if (!ulid) throw new Error(`Task not found: ${flowboardId}`);
@@ -3747,6 +3762,7 @@ function addCheckpoint(project, flowboardId, opts) {
   cached.leaseUntil = leaseUntil;
   cached.stuckIndicator = null;
   _forgetRejectedCheckpoint(ulid);
+  if (cached.agent && cached.agent === agent) taskSessions.note(ulid, agent, sessionKey);
 
   return {
     id: result.event_rowid,

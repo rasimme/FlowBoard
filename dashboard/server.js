@@ -92,6 +92,8 @@ const rulesApi = require('./rules-api.js');
 const snippetsDoctor = require('./snippets-doctor.js');
 const agentIdentity = require('./agent-identity.js');
 const claimGate = require('./claim-gate.js');
+const { redactSessionKey } = require('./task-sessions.js');
+const { registerTaskSessionRoutes } = require('./task-session-routes.js');
 const { projectFile } = require('./project-file.js');
 const { publicMessage } = require('./public-error.js');
 const { checkpointProblem, invalid: invalidCheckpoint } = require('./rejected-checkpoint.js');
@@ -644,7 +646,7 @@ installPrivacyFilter();
 // S-15: Request logger — only in development or when explicitly enabled
 if (process.env.LOG_REQUESTS === 'true' || process.env.DEBUG || process.env.NODE_ENV !== 'production') {
   app.use('/api/', (req, res, next) => {
-    console.log(`[REQ] ${req.method} ${req.originalUrl} ip=${req.ip} cf-ray=${req.headers['cf-ray'] || 'none'}`);
+    console.log(`[REQ] ${req.method} ${redactSessionKey(req.originalUrl)} ip=${req.ip} cf-ray=${req.headers['cf-ray'] || 'none'}`);
     next();
   });
 }
@@ -5620,7 +5622,7 @@ app.post('/api/projects/:name/tasks/:id/claim', async (req, res) => {
     if (!identity.ok) return res.status(400).json({ error: identity.error });
     const session = readOptionalSessionKey(req.body);
     if (!session.ok) return res.status(400).json({ error: session.error });
-    const task = hzlService.claimTask(req.params.name, req.params.id, { agent: identity.id, lease });
+    const task = hzlService.claimTask(req.params.name, req.params.id, { agent: identity.id, lease, sessionKey: session.key });
     resolveRejectedWrites(req.params.name, req.params.id, identity.id);
     const sessionBinding = bindSessionToProject(identity.id, session.key, req.params.name);
     // T-366: claiming a subtask moves it to in-progress; pull the parent along
@@ -5698,7 +5700,7 @@ app.post('/api/projects/:name/tasks/:id/complete', express.json({ limit: COMPLET
     // T-543-7: the result on the design topic. It never refuses the completion,
     // and note and question are only written once that has succeeded.
     const feedback = designFeedback.read(req.params.name, req.params.id, req.body, identity.id, prepared);
-    const task = hzlService.completeTask(req.params.name, req.params.id, { agent: identity.id, designCheck: feedback?.check });
+    const task = hzlService.completeTask(req.params.name, req.params.id, { agent: identity.id, designCheck: feedback?.check, sessionKey: session.key });
     refreshSessionBinding(identity.id, session.key, req.params.name);
     // Recalculate parent status if this is a subtask (T-366: also report it back)
     const response = { ok: true, task };
@@ -5854,7 +5856,7 @@ app.post('/api/projects/:name/tasks/:id/checkpoint', (req, res) => {
     if (!message) throw checkpointProblem({ message });
     const refusal = notClaimedRefusal(name, id, identity.id, 'checkpoint', { sessionKey: session.key, message, progress });
     if (refusal) return res.status(409).json(refusal);
-    const checkpoint = hzlService.addCheckpoint(name, id, { message, agent: identity.id, progress });
+    const checkpoint = hzlService.addCheckpoint(name, id, { message, agent: identity.id, progress, sessionKey: session.key });
     refreshSessionBinding(identity.id, session.key, name);
     res.json({ ok: true, checkpoint, agentIdentity: agentIdentity.responseMeta(identity) });
   } catch (err) {
@@ -6289,6 +6291,9 @@ app.get('/api/tasks/notifiable-stuck', (req, res) => {
   }
 });
 
+// T-577: the tasks of one conversation, see task-sessions.js.
+registerTaskSessionRoutes(app, { fbMeta, hzlService, enrichTasks });
+
 // POST /api/workflows/start — resume current agent work or claim next eligible task
 app.post('/api/workflows/start', async (req, res) => {
   try {
@@ -6305,6 +6310,7 @@ app.post('/api/workflows/start', async (req, res) => {
       lease,
       resumePolicy,
       includeAlternates,
+      sessionKey: session.key,
     });
     const heldTaskId = result.resumed?.id || result.claimed?.id;
     if (heldTaskId && (result.mode === 'resume' || result.mode === 'claim_next')) resolveRejectedWrites(project, heldTaskId, identity.id);

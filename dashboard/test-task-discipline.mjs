@@ -65,6 +65,13 @@ await check('a commit naming a held task records one checkpoint', async () => {
   assert.equal(cps[0][3].sessionKey, 'agent:dev:main');
   assert.match(cps[0][3].message, /^Commit 1a2b3c4d5: fix/);
 });
+await check('a commit of a subagent run records its checkpoint without moving the task (T-577)', async () => {
+  const adapter = fakeAdapter();
+  await createTaskDiscipline({ adapter }).onAfterToolCall(commitEvent(), { ...ctx, sessionKey: 'agent:dev:subagent:1', toolCallId: 'sub' });
+  const cps = adapter.calls.filter((c) => c[0] === 'checkpoint');
+  assert.equal(cps.length, 1);
+  assert.equal(cps[0][3].sessionKey, null);
+});
 await check('no checkpoint without a claim, a project or a task id', async () => {
   for (const over of [
     { getTask: async () => ({ agent: 'other', claimedAt: 'x', status: 'in-progress' }) },
