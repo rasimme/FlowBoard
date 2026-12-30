@@ -11,7 +11,7 @@ one:
 |---|---|---|
 | **2026.6.6 – 2026.7.x** | Baseline: the `project-context` hook that tells every agent run which project it is on, plus the standalone dashboard | Nothing |
 | **2026.8.x** | Baseline, and the install asks you to approve FlowBoard's capabilities | Nothing |
-| **≥ 2026.9.2** | Baseline plus the feature layer: the dashboard as a native **FlowBoard** page in the OpenClaw sidebar, a "Needs me" widget and a session task panel | The *Custom plugin UI* lab (`gateway.controlUi.experimental.customPlugins`), which is off by default (hosts before 2026.9.6 need a Gateway restart after enabling it) |
+| **≥ 2026.9.2** | Baseline plus the feature layer: the dashboard as a native **FlowBoard** page in the OpenClaw sidebar and a view beside every chat | The *Custom plugin UI* lab (`gateway.controlUi.experimental.customPlugins`), which is off by default (hosts before 2026.9.6 need a Gateway restart after enabling it) |
 | **No OpenClaw at all** | The standalone dashboard and the REST API for external agents | Nothing |
 
 Nothing above is a fork in the road: one install works on all of them. On an

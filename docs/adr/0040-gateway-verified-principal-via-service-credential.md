@@ -78,6 +78,10 @@ and keeps deciding who is acting.
   host-attested profile of the calling connection, keyed by `connId`, and the
   feature operations look it up. The browser triggers the capture; it never
   supplies the identity.
+- **No capture any more (T-577-2).** With the "needs me" query the last feature
+  operation that reached FlowBoard is gone. Everything goes through the raw methods
+  of ADR-0042, which receive the attested client itself. `flowboard.ui.identity`
+  only says that a connection has a FlowBoard view, and answers who is signed in.
 - **Older hosts are unaffected.** The whole facade lives in the feature layer
   the entry loads only when the host has the feature SDK (≥ 2026.9.2). On
   2026.6.6 / 2026.7.x FlowBoard stays hook-only, no credential is read, and the

@@ -132,7 +132,8 @@ function mountView(container, context, className, render, { dialogs = false } = 
 }
 
 /** What `GET /api/session-tasks` says, as conversation-store.js wants it. */
-async function readConversation({ agentId, sessionKey }, etag) {
+async function readConversation({ agentId: named, sessionKey }, etag) {
+  const agentId = named || /^agent:([^:]+):/u.exec(sessionKey || '')?.[1]; // the host may leave it out
   if (!agentId) return { data: { project: null } };
   const query = new URLSearchParams(sessionKey ? { agentId, sessionKey } : { agentId });
   try {

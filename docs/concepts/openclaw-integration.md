@@ -97,19 +97,39 @@ workflow and heal endpoints, and governance mode switches. Requests and response
 response headers passes. The caller's identity is never taken from the request: it is the profile
 the Gateway attested for that connection.
 
-### Widget and session panel (T-515-6)
+### Beside a chat (T-577-2)
 
-The same bundle registers two more views. The **"Needs me" widget** renders the `tasks.needing-me`
-query on a session dashboard; the host shows it only because the backend also registers a Control UI
-descriptor with `surface: "widget"` and the same id, which is how the Gateway advertises the kind
-`flowboard:needs-me` for a connection's scopes. The **task panel** is a session panel: it reads
-`GET /api/session-tasks` (the project from the session's binding, falling back to the agent's), lists
-this session's tasks in progress or in review and after them the agent's tasks of which no session is
-known, and writes comments and approvals through the API passthrough
-(ADR-0042), so they carry the Gateway-verified operator like every other write. Both open the page
-through `host.navigation.openPage` with `project` / `task` parameters. Claims are per agent; which
-session works on a task is a note beside it
-([ADR-0039](../adr/0039-session-scoped-project-binding.md), T-577).
+The same bundle registers a session panel (`registerPanel`, id `task`) and an accessory above the
+conversation (`registerAccessory`, `session-header`), which opens the panel with
+`host.ui.openPanel`. Both show one conversation. What comes first, and which of what waits belongs
+to it, is decided in `openclaw/native-ui/conversation.js`; that something waits is found by the
+modules of the dashboard (`designStage.mjs`, `topicApproval.mjs`), and answers go through
+`designAnswers.mjs` and `approvalRequests.mjs` like those of the overview. Whether text and
+consequence were in sight is measured by the same hook as there, `useScrolls`.
+
+Both share one state per conversation (`conversation-store.js`):
+
+- One small request, `GET /api/session-tasks`, says project, tasks, main tasks with their parts, the
+  topic, and a `designStamp`. It has an ETag, so nothing new is an empty `304`.
+- `GET …/design` is read when that stamp, the project or the day is another one, or something was
+  answered. Nothing else is read again and again.
+- It looks at once when the change poll announces the board, and after 10 seconds with the view open
+  or 30 with only the sign, because nobody announces an edit of a design file. While neither can be
+  seen, nothing is asked. The project goes to `ui.focus` so that the plugin watches its board; after
+  that it is the board of the FlowBoard page again (`lib/focus.js`).
+
+Dialogs are placed in the body of the document: a panel can be 320 pixels wide, and what holds it can
+keep `position: fixed` inside. The panel keeps the id of the one before, so that a saved arrangement
+of the side panel finds it.
+
+**The conversation of a subagent.** A subagent has a session of its own, and a task it claims is noted
+there. The plugin hears of every start through the typed hook `subagent_spawned`
+(`openclaw/subagent-parents.js`), which names the child in the event and the requester in its context,
+and tells FlowBoard with `PUT /api/session-context`. FlowBoard follows these notes upwards when it
+reads, so the order of claim and note does not matter, a subagent of a subagent works too, and the task
+stays in its place when OpenClaw has removed the session. The hook needs no access to conversations and
+is not waited for; if the dashboard does not answer, it tries three more times. A task of a subagent
+whose starter nobody noted counts as one without a conversation, and is shown at its agent.
 
 ### Conversations about a design topic (T-543-14)
 
@@ -133,6 +153,8 @@ normal navigation and does not imitate the host's router.
   the meantime, and the host does not say for sure that nobody was.
 - Somebody who went to another topic, project or page meanwhile stays there. While a task, a dialog or a
   text field is in use the page is not left either; over a task the dialog offers text and conversation.
+- FlowBoard notes for the new session which topic it was opened for (`PUT /api/session-context`), so that the
+  view beside that chat shows it before there is any task. It does not bind the session to the project.
 - From then until the chat answers a dialog covers the page, so that nothing is typed there that would be
   lost. Whoever chooses to stay, closes it after 6 seconds or goes back calls the navigation off with
   `window.stop()`. That also ends other HTTP requests of the Control UI page that are under way at that
@@ -165,7 +187,7 @@ principal.
 
 ### The attribution boundary
 
-Every write from the page, the widget and the panel goes through the passthrough and carries the
+Every write from the page and from beside a chat goes through the passthrough and carries the
 Gateway-verified principal under the service credential
 ([ADR-0040](../adr/0040-gateway-verified-principal-via-service-credential.md)). It is recorded
 against the signed-in OpenClaw profile; without a service token it is recorded as the local
@@ -180,14 +202,12 @@ FlowBoard authorizes every write itself.
 |---|---|---|---|
 | `flowboard.api.read` | Gateway method | `operator.read` | One allow-listed `GET` against the dashboard API |
 | `flowboard.api.write` | Gateway method | `operator.write` | One allow-listed `PUT`/`POST`/`DELETE` against the dashboard API |
-| `flowboard.ui.identity` | Gateway method | `operator.read` | Binds the connection's attested profile for later calls (ADR-0040) |
-| `tasks.needing-me` | contract query | `operator.read` | `GET /api/tasks/stuck` + `GET …/tasks?status=review`, merged and bounded |
+| `flowboard.ui.identity` | Gateway method | `operator.read` | Says that this connection has a FlowBoard view, so that the change poll runs, and answers who is signed in |
 | `ui.focus` | contract action | `operator.write` | Per-connection state in the Gateway; writes nothing to FlowBoard |
 | `tasks-changed`, `projects-changed` | contract events | — | Emitted by the change poll |
 
 The feature contract is deliberately small. The typed transport is worth having where the host
-adds something: `feature.watch` re-runs the "needs me" query when an event arrives, and the events
-themselves are how a change reaches an open page. Everything else is the dashboard's own REST API
+adds something: the events are how a change reaches an open page. Everything else is the dashboard's own REST API
 behind the passthrough, so there is one definition of each operation, not two.
 
 `ui.focus` records, per Gateway connection, which project a page is looking at, so the background
@@ -206,8 +226,7 @@ revisiting as its own task if agent-facing tools are ever wanted.
 
 ### How a native view stays fresh
 
-`feature.watch` refreshes on contract events and never polls, and FlowBoard's dashboard cannot push
-into the Gateway, so the plugin polls FlowBoard — server-side, and only while a Control UI client
+FlowBoard's dashboard cannot push into the Gateway, so the plugin polls FlowBoard — server-side, and only while a Control UI client
 is registered. The `flowboard:change-poll` service (its id must differ from the
 `<pluginId>:feature-events` service the feature SDK registers for the event emitter) runs two lanes
 on one timer:
@@ -228,7 +247,7 @@ caller would get. Deliberately *not* digested: the stuck indicator, which FlowBo
 every evaluation, and the lease, which expires on a clock — either would wake every open page on a
 timer instead of on a change.
 
-The React page (T-515-8) uses the same events without `feature.watch`: it subscribes to
+The React page (T-515-8) uses these events: it subscribes to
 `tasks-changed` and `projects-changed`, reloads its snapshot when one arrives, and reports the board
 on screen through `ui.focus`. Its own poll stays only as a safety net at the 30 s ceiling, for
 changes the digest above deliberately ignores. The standalone dashboard has no push source and keeps

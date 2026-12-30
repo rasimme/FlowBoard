@@ -973,7 +973,15 @@
     {
       "method": "GET",
       "path": "/api/session-tasks",
-      "description": "Project and tasks of one conversation of an agent, and apart from them the agent's tasks without a noted conversation (T-577). Query: agentId, optional sessionKey. Read only; the answer does not repeat the key.",
+      "description": "Project, tasks, main tasks and design topic of one conversation of an agent, and apart from them the agent's tasks without a noted conversation (T-577). Query: agentId, optional sessionKey. Read only, with an ETag; the answer does not repeat a key.",
+      "auth": "user",
+      "group": "tasks",
+      "doc": "api/tasks.md"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/session-context",
+      "description": "Note which conversation started this one, or which design topic it was opened for (T-577-2). Body: sessionKey, and parentSessionKey or project and topic. Context for GET /api/session-tasks, never authorization.",
       "auth": "user",
       "group": "tasks",
       "doc": "api/tasks.md"

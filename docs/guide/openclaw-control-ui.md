@@ -11,9 +11,8 @@ page is the FlowBoard dashboard itself, running natively in the Control UI:
 - the Control UI's look: the page follows the theme you chose in OpenClaw
   (light, dark or custom) and has no header of its own.
 
-Two smaller views come with it: a **"Needs me" widget** for session dashboards
-and a **task panel** for a session's side panel (see
-[below](#dashboard-widget-and-session-panel)).
+Beside a chat, FlowBoard shows [what this conversation is about](#beside-a-chat)
+and what waits for you there, and a small sign above the chat says so.
 
 On the page of a design topic, **Discuss with agent** opens a
 [new conversation](how-to/read-design-topics.md#discuss-a-topic-with-an-agent)
@@ -160,32 +159,51 @@ to where you were. After going back from a topic, the forward button can lead to
 the tab you were on before the topic instead of the one after it. A link to
 something that is not there says so. The
 standalone dashboard understands the same parameters without `p.`:
-`?project=my-app&topic=D-002&element=loan`. The "Needs me"
-widget and the session task panel use the same links.
+`?project=my-app&topic=D-002&element=loan`. The view beside a chat uses the
+same links.
 
-## Dashboard widget and session panel
+## Beside a chat
 
-Two smaller FlowBoard views live outside the page, next to your sessions.
+**The view.** In the side panel of a conversation, choose **FlowBoard**. It shows
+one thing: what this conversation is about right now.
 
-**"Needs me" widget.** A widget for a session dashboard that lists what is
-waiting on you across projects: tasks in review, and blocked or stalled work.
-Clicking a row opens that task on the FlowBoard page. An agent places it with
-its `dashboard` tool, using the plugin widget kind `flowboard:needs-me`:
+1. **What waits for you**, first what is about the topic and the tasks of this
+   conversation, then the rest of its project: questions, deviations from the
+   design, assumptions, topics to approve, and single tasks in review. With more
+   than one it says **1 of 2**, and the arrows lead to the others.
+2. Otherwise **the task the agent works on here**: how long, how far its main task
+   is, the last report, what comes next, and the design topic, small.
+3. Otherwise **the design topic** of the conversation: that of its last task, or
+   the one it was opened for with **Discuss with agent**.
 
-```json
-{ "kind": "plugin", "pluginKind": "flowboard:needs-me" }
-```
+You answer right there, with the same words and rules as under **Design**. One tap
+saves an answer only if its text and what follows from it were in sight. If not,
+the button ends with "…" and opens the same dialog as under **Design**. What you
+have typed stays, also if something changes meanwhile or you close the panel.
+Task, topic and project open on the FlowBoard page with a click.
 
-**Task panel.** In a session's side panel, choose **FlowBoard task**. The
-panel shows the tasks this session works on — in progress or in review — in the
-project the session is bound to (or the agent's project when the session has no
-binding of its own). It shows the task's description and
-latest comments and checkpoints, takes a comment, approves a task in review,
-and **Open in FlowBoard** opens the task on the page. A task belongs to the
-session that took it over, or that last recorded a checkpoint on it or
-completed it, so two sessions of the same agent show their own tasks. Tasks of
-the agent for which no session is known, such as ones claimed by an agent that
-sends no session key, are listed after them in each.
+A task that refers to a topic is approved with the topic. As long as somebody
+works on that topic, or its result is compared next, its tasks in review do not
+ask for you one by one.
+
+**The sign.** Above the conversation stands **FlowBoard · 1 waiting**, or only
+**FlowBoard** with a quiet dot if nothing waits. It opens the view. The view never
+opens by itself. Without a project in the conversation there is no sign, and the
+view says why it is empty. Opening the view from the sign needs OpenClaw
+2026.10.1 or newer; before that the sign only says what there is, and you choose
+**FlowBoard** in the side panel.
+
+**Whose task is it?** A task belongs to the conversation that took it over, or
+that last recorded a checkpoint on it or completed it, so two conversations of
+the same agent show their own tasks. If a subagent takes a task over, it shows up
+in the conversation that started the subagent. Tasks for which no conversation is
+known, such as those of an agent that sends no session key, are shown in every
+conversation of that agent in the project.
+
+**If you used the "Needs me" widget:** it is gone since this version. OpenClaw
+leaves a widget that was pinned on a dashboard in its place, without content.
+Remove it there with its menu. What waits across projects is on the overview of
+the FlowBoard page and in the project list.
 
 ## Checkpoints without reminders
 
@@ -223,7 +241,7 @@ receives (so the model's prompt cache is unaffected):
   run yourself.
 
 Agents outside OpenClaw have no such hooks. For them, and as the backstop for
-everyone, stalled claims still show up in the "Needs me" widget and the stall
+everyone, stalled claims still show up in the overview and the stall
 detection.
 
 ## Other things worth knowing
@@ -236,8 +254,11 @@ detection.
   reloads every 30 seconds while it is visible, and every 10 seconds while
   design topics are on screen, because nobody announces an edit of their
   files.
+  Beside a chat, FlowBoard looks for changes every 10 seconds, and every 30 with
+  only the sign. If nothing has changed, the answer is empty.
 - **Nothing is polled when nobody is watching.** The check runs only while a
-  Control UI client has the plugin loaded.
+  Control UI client has the plugin loaded. What is beside a chat asks for nothing
+  while it is hidden or the browser tab is in the background.
 - **Permissions.** Reading uses your `operator.read` scope and every write
   uses your `operator.write` scope. FlowBoard applies its own rules on top;
   the Gateway scope is a ceiling, not a FlowBoard role. Every write is

@@ -194,6 +194,29 @@ does not record its session.
   so that an automatic step does not take a task from the conversation that holds
   it. A subagent that claims a task itself is that task's conversation.
 
+## Amendment: what else is noted about a conversation (T-577-2)
+
+A task a subagent took over was noted for the subagent's own session, which nobody
+looks at, and a conversation without a task was about nothing. A second table in
+the cache database, `flowboard_conversations` (`session_key`, `parent_key`,
+`project`, `topic`), holds what no task says: which conversation started this one,
+and which design topic it was opened for. `PUT /api/session-context` writes it.
+The OpenClaw plugin does for every `subagent_spawned`, the FlowBoard page for
+**Discuss with agent**.
+
+- `GET /api/session-tasks` follows `parent_key` upwards, at most 16 steps. A task
+  is in the list of its own conversation and of every one it was started from,
+  whichever agent the subagent runs as.
+- **What is not known loses nothing.** The task of a subagent (`agent:<id>:subagent:…`
+  or `agent:<id>:acp:…`) without a noted starter counts as one without a
+  conversation and is shown at its agent. Without any note everything is as before.
+- The project of such a topic comes after a binding of the session and before that
+  of the agent, for this read only (`binding: "topic"`). It activates nothing and
+  changes no injected context.
+- It is context like the rest: anybody who can write to the dashboard can write it,
+  and it decides about nothing but what is shown. Notes nobody refers to go after
+  90 days.
+
 ## See also
 
 - [ADR-0001](0001-live-inject-bootstrap.md) — live-injected bootstrap from the canonical row

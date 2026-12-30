@@ -44,8 +44,8 @@ function Pager({ items, item, place, onPage }) {
   const to = step => items[(at + step + items.length) % items.length].id;
   return (
     <span className="fbc-pager">
-      <button type="button" aria-label="Show the one before" title="Before" onClick={() => onPage(to(-1))}><ChevronLeft size={16} aria-hidden="true" /></button>
-      <button type="button" aria-label={`${place}, show the next one`} title="Next" onClick={() => onPage(to(1))}><ChevronRight size={16} aria-hidden="true" /></button>
+      <button type="button" data-to="before" aria-label="Show the one before" title="Before" onClick={() => onPage(to(-1), 'before')}><ChevronLeft size={16} aria-hidden="true" /></button>
+      <button type="button" data-to="next" aria-label={`${place}, show the next one`} title="Next" onClick={() => onPage(to(1), 'next')}><ChevronRight size={16} aria-hidden="true" /></button>
     </span>
   );
 }
@@ -322,7 +322,7 @@ export default function ConversationPanel({ conversation, presented, overlay, on
   const toTitle = useRef(false);
   const [approving, setApproving] = useState(null); // `{ item, dialog }`: `look` or `off`
   const [large, setLarge] = useState(null); // the image that is shown large
-  const [paged, setPaged] = useState(false);
+  const [paged, setPaged] = useState(null); // the way somebody went last, `before` or `next`
   // What was settled comes with the next look, which the conversation takes by itself.
   const { onScreen, saved, setSaved, settle, isSettled, dialog, inField, openDialog, closeDialog, opener, onSent } = useAnswering({ project, data: design, reload: () => {}, titleRef, onClose: () => setApproving(null) });
   // A task can come back to review while the topics stay as they are.
@@ -335,6 +335,10 @@ export default function ConversationPanel({ conversation, presented, overlay, on
     if (!item) return;
     setChosen(item.id);
     conversation.place = item.id;
+  }, [item?.id]);
+  // The pager belongs to what is shown, so the one that was pressed is gone.
+  useEffect(() => {
+    if (paged && document.activeElement === document.body) root.current?.querySelector(`.fbc-pager [data-to="${paged}"]`)?.focus({ preventScroll: true });
   }, [item?.id]);
   onScreen.current = item;
   const steady = useSteady(saved ? `${saved.point.id} saved` : item && `${item.id} ${item.basis}`); // another text of the same thing is something else
@@ -373,7 +377,7 @@ export default function ConversationPanel({ conversation, presented, overlay, on
   ].filter(Boolean);
   const notices = said.map(words => <p key={words} className="fbc-quiet" role="status">{words}</p>);
   const crumbs = (id, name, where) => <Crumbs project={project} id={id} name={name} onProject={() => open({})} onOpen={() => open(where)} />;
-  const status = kind => <Status tone="waits" pager={<Pager items={items} item={item} place={place} onPage={(id) => { setChosen(id); setPaged(true); }} />}>{[kind, place].filter(Boolean).join(' · ')}</Status>;
+  const status = kind => <Status tone="waits" pager={<Pager items={items} item={item} place={place} onPage={(id, way) => { setChosen(id); setPaged(way); }} />}>{[kind, place].filter(Boolean).join(' · ')}</Status>;
 
   let content;
   if (!view) {

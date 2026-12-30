@@ -473,13 +473,25 @@ no heartbeat.
 
 **Query:** `agentId` (required), `sessionKey` (optional, URL-encoded).
 
-`project` is the session's binding, else the agent's, else `null`, and `binding`
-says which (`session`, `agent`, `null`). `tasks` are the tasks of that project
-noted for this conversation; `unassigned` are the agent's tasks there for which
-no conversation is noted. Both hold `in-progress` tasks first, then `review`,
-newest first, each as complete as in a task list. A task noted for another
-conversation is in neither. Without `sessionKey`, `tasks` is empty. The answer
-does not repeat the key.
+`project` is the session's binding, else the project of the topic it was opened
+for, else the agent's, else `null`, and `binding` says which (`session`, `topic`,
+`agent`, `null`). `tasks` are the tasks of that project noted for this conversation,
+or for one of a subagent it started, whichever agent that runs as; `unassigned` are
+the agent's tasks there for which no conversation is noted, or only that of a
+subagent nobody knows the starter of. Both hold `in-progress` tasks first, then
+`review`, newest first, each as complete as in a task list. The first three of each
+have `lastReport`, `{ text, at }`: the last checkpoint or comment of the agent, or
+`null`. A task noted for another conversation is in neither. Without `sessionKey`,
+`tasks` is empty. The answer does not repeat a key.
+
+`topic` is the design topic of the conversation: of the task noted last, also a
+finished one, or the one it was opened for, whichever is newer. `families` are the
+main tasks of the listed tasks and of that last one, `{ id, title, topic, parts }`
+with `parts` as `[{ id, title, status }]`. `designStamp` is another text once the
+design topics of the project look different, and `null` without any.
+
+The answer has an `ETag`. With `If-None-Match` it is an empty `304` as long as
+nothing has changed.
 
 ```
 GET /api/session-tasks?agentId=main&sessionKey=agent%3Amain%3Amain
@@ -491,13 +503,34 @@ GET /api/session-tasks?agentId=main&sessionKey=agent%3Amain%3Amain
   "agentId": "main",
   "project": "demo",
   "binding": "session",
-  "tasks": [{ "id": "T-12", "title": "Retry uploads", "status": "in-progress", "agent": "main" }],
-  "unassigned": []
+  "topic": "D-002",
+  "designStamp": "…",
+  "tasks": [{ "id": "T-12-1", "title": "Retry uploads", "status": "in-progress", "agent": "main", "lastReport": { "text": "Works for small files.", "at": "2026-03-10T09:12:00.000Z" } }],
+  "unassigned": [],
+  "families": [{ "id": "T-12", "title": "Uploads", "topic": "D-002", "parts": [{ "id": "T-12-1", "title": "Retry uploads", "status": "in-progress" }] }]
 }
 ```
 
 **400** `agentId` is missing or invalid, or `sessionKey` is longer than 256
 characters or has control characters.
+
+### `PUT /api/session-context`
+
+What no task says about a conversation. Context, never authorization
+([ADR-0039](../../adr/0039-session-scoped-project-binding.md)): it decides what
+`GET /api/session-tasks` shows and nothing else. The OpenClaw plugin sends it when a
+subagent is started, and the FlowBoard page when a conversation about a topic is.
+
+**Body:** `sessionKey` (required), and
+
+- `parentSessionKey`: the conversation that started this one, or
+- `project` and `topic`: the design topic this one was opened for.
+
+What is left out stays as it was noted. The answer is `{ "ok": true }`.
+
+**400** a key is missing, longer than 256 characters or has control characters, a
+conversation is named as its own starter, `topic` is no topic id, or there is
+nothing to note. **404** the project does not exist.
 
 ### `POST /api/projects/:name/tasks/:id/claim`
 

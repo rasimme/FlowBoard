@@ -50,8 +50,7 @@ On OpenClaw 2026.9.2 or newer, FlowBoard is a page in the OpenClaw sidebar — t
 | | |
 |---|---|
 | ![The FlowBoard page in the OpenClaw sidebar](https://raw.githubusercontent.com/rasimme/FlowBoard/main/docs/screenshot-openclaw-page.png) | **The whole dashboard, native.** Overview, Design, Tasks and Files, following your OpenClaw theme (light, dark or custom). |
-| ![The "Needs me" widget on a session dashboard](https://raw.githubusercontent.com/rasimme/FlowBoard/main/docs/screenshot-openclaw-widget.png) | **"Needs me" widget.** Reviews waiting for you and blocked or stalled work, across all projects, on any session dashboard. |
-| ![The task panel next to a session](https://raw.githubusercontent.com/rasimme/FlowBoard/main/docs/screenshot-openclaw-panel.png) | **Task panel.** The task a session is working on, next to the chat: activity, comments, approve. |
+| ![FlowBoard beside a chat](https://raw.githubusercontent.com/rasimme/FlowBoard/main/docs/screenshot-openclaw-panel.png) | **Beside the chat.** What this conversation is about: a question with its answers to tap, the task the agent works on, or a result that waits for your approval. A small sign above the chat says whether something waits. |
 
 It also helps agents keep the board honest:
 
@@ -121,7 +120,7 @@ To get the page inside OpenClaw, enable **Settings → Labs → Custom plugin UI
 
 | Your OpenClaw | What you get |
 |---|---|
-| **≥ 2026.9.2** | Everything: context hook, standalone dashboard, native page, widget, task panel, checkpoint hooks |
+| **≥ 2026.9.2** | Everything: context hook, standalone dashboard, native page, the view beside the chat, checkpoint hooks |
 | **2026.6.6 – 2026.8.x** | Context hook and standalone dashboard |
 | **None** | Standalone dashboard and the REST API for external agents |
 

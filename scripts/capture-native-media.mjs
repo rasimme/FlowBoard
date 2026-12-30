@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Capture the demo media of FlowBoard running as a native page inside the
 // OpenClaw Control UI: the tour GIF (Overview -> Design -> Tasks -> Files) and
-// three stills (page, "Needs me" widget, session task panel).
+// two stills (the page, and the view beside a chat).
 //
 // Run it against a DISPOSABLE Gateway and dashboard, never your own instance:
 //
@@ -11,8 +11,14 @@
 //      plugin installed, the Custom plugin UI lab on and `dashboardBaseUrl`
 //      pointing at that dashboard
 //
+//   3. at least one session in that Gateway (`openclaw gateway call sessions.create`)
+//
 //   FLOWBOARD_GATEWAY_URL=http://localhost:18880 OPENCLAW_GATEWAY_TOKEN=... \
-//     node scripts/capture-native-media.mjs [--gif] [--stills]
+//   FLOWBOARD_API=http://127.0.0.1:18881 \
+//     node scripts/capture-native-media.mjs [--gif] [--stills] [--beside]
+//
+// `--beside` makes only the still of the view beside a chat. It creates the project
+// `tool-library` in the dashboard at FLOWBOARD_API, which has to be the disposable one.
 //
 // Names the host shows (operator, session titles) are replaced on every frame.
 // Set FLOWBOARD_CAPTURE_FORBIDDEN to a regex of text that must never appear;
@@ -22,6 +28,7 @@ import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { drawScreens, seedBeside } from './lib/beside-demo.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(resolve(repoRoot, 'dashboard', 'package.json'));
@@ -37,7 +44,10 @@ const ROOT = '.fb-native-root';
 const args = process.argv.slice(2);
 const wantGif = args.length === 0 || args.includes('--gif');
 const wantStills = args.length === 0 || args.includes('--stills');
+const wantBeside = args.length === 0 || args.includes('--beside') || args.includes('--stills');
+const API = (process.env.FLOWBOARD_API || '').replace(/\/$/, '');
 
+if (wantBeside && !API) throw new Error('Set FLOWBOARD_API to the disposable dashboard: the demo project for the view beside a chat is made there.');
 if (!TOKEN) throw new Error('Set OPENCLAW_GATEWAY_TOKEN to the disposable Gateway\'s token.');
 const browserPath = [
   process.env.FLOWBOARD_BROWSER,
@@ -142,19 +152,27 @@ try {
     await openPage();
     await wait(3000);
     await shot(resolve(DOCS, 'screenshot-openclaw-page.png'));
-    // A session: the dashboard with the "Needs me" widget, then the task panel.
+    console.log('wrote docs/screenshot-openclaw-page.png');
+  }
+
+  if (wantBeside) {
     await go('/', 5000);
     await page.keyboard.press('Escape'); await wait(800);
     await page.evaluate(`(() => { (${deep})('.sidebar-recent-session__name')[0]?.closest('a,button')?.click(); })()`);
     await wait(5000);
-    const session = page.url().split('#')[0].replace(GW, '');
-    await go(`${session}?dashboard=expanded`, 8000);
-    await shot(resolve(DOCS, 'screenshot-openclaw-widget.png'));
-    await go(session, 5000);
-    await clickDeep('^\\s*Side panel'); await wait(2000);
-    await clickDeep('^\\s*FlowBoard task'); await wait(6000);
+    // /chat/<agent>/<name>-<32 digits of the UUID the key ends with>, see "Control UI URLs" of OpenClaw.
+    const [, agent, digits] = /\/chat\/([^/]+)\/(?:[^/]*-)?([0-9a-f]{32})(?:[/?#]|$)/.exec(page.url().replace(/([0-9a-f]{8})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{12})/, '$1$2$3$4$5')) || [];
+    if (!digits) throw new Error(`No session to show: ${page.url().split('#')[0]}`);
+    const sessionKey = `agent:${agent}:dashboard:${digits.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5')}`;
+    await seedBeside(API, { sessionKey, screens: await drawScreens(browser) });
+    await page.bringToFront();
+    await go(page.url().split('#')[0].replace(GW, ''), 8000);
+    await page.waitForSelector('button.fbc-sign.is-waits', { timeout: 30000 });
+    await page.click('button.fbc-sign');
+    await page.waitForSelector('.fbc[data-steady] .fbc-picture img', { timeout: 30000 });
+    await wait(1500);
     await shot(resolve(DOCS, 'screenshot-openclaw-panel.png'));
-    console.log('wrote docs/screenshot-openclaw-{page,widget,panel}.png');
+    console.log('wrote docs/screenshot-openclaw-panel.png');
   }
 } finally {
   await browser.close();
