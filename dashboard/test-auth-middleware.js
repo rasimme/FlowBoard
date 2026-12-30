@@ -55,6 +55,8 @@ async function run() {
       TELEGRAM_BOT_TOKEN: CREDENTIALS.botToken, JWT_SECRET: SECRET, ALLOWED_USER_IDS: '42',
       FLOWBOARD_TELEGRAM_AGENT_IDS: 'main',
       FLOWBOARD_TRUSTED_PROXY_IPS: '127.0.0.1,::1',
+      // Little comes back per second, so a busy computer reaches the limit, too.
+      FLOWBOARD_RATE_LIMIT_READ: '20',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -79,7 +81,7 @@ async function run() {
     ok((await req(base, '/api/projects', {})).status === 200, 'direct localhost (no cf-ray) → 200 without cookie');
 
     // --- Rate limiter: NOT skipped for tunnel traffic, skipped for local ---
-    // Authed tunnel requests share one key (cf-connecting-ip) → limited after 60.
+    // Authed tunnel requests share one key (the user) → limited after 20 a minute and a burst of 30.
     let saw429 = false;
     for (let i = 0; i < 340; i++) {
       const s = (await req(base, '/api/projects', { ...CF, Cookie: goodCookie })).status;
