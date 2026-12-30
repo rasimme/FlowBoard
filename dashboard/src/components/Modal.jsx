@@ -2,7 +2,7 @@ import { useEffect, useRef, useCallback, useId } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import Button from './Button.jsx';
-import { getPortalRoot } from '../utils/portalRoot.js';
+import { usePortalRoot } from '../context/PortalContext.jsx';
 import { useVisibleArea } from '../hooks/useVisibleArea.js';
 
 const widths = {
@@ -45,6 +45,7 @@ export default function Modal({
   const overlayRef = useRef(null);
   const panelRef = useRef(null);
   const titleId = useId();
+  const getPortalRoot = usePortalRoot();
   useVisibleArea(overlayRef, open && fitted);
 
   const handleKeyDown = useCallback((e) => {
@@ -69,7 +70,7 @@ export default function Modal({
         first.focus();
       }
     }
-  }, [onClose, dismissible]);
+  }, [onClose, dismissible, getPortalRoot]);
 
   useEffect(() => {
     if (!open) return;

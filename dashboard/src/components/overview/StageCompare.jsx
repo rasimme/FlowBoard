@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronsLeftRight, Maximize2 } from 'lucide-react';
-import { goneSaid, NOT_KNOWN, noPlaceSaid, REPLACED, sentBySaid, useImages } from '../design/Comparison.jsx';
+import { goneSaid, lacksScreenshot, NO_SCREENSHOT, NOT_KNOWN, noPlaceSaid, REPLACED, sentBySaid, useImages } from '../design/Comparison.jsx';
 import { ImageDialog, useNear } from '../design/TopicImage.jsx';
 import { useDesignImage } from '../../hooks/useDesignImage.js';
 import { useImageSize } from '../../hooks/useImageSize.js';
 import { answerId, openImages, roundOf, sawImage } from '../../utils/designAnswers.mjs';
+import { limitOf, reportedBy } from '../../utils/designPoints.mjs';
 import { shapeOf } from '../../utils/designStage.mjs';
 
 /**
@@ -84,6 +85,21 @@ export function useCompared(project, point, away) {
   const onDrawn = ({ file }, { naturalWidth, naturalHeight }) => setDrawn(before => (before[file] ? before : { ...before, [file]: naturalHeight / naturalWidth }));
   const hints = shot && mode !== 'loading' ? [noDesign, noBuilt, noPlaceSaid(shot), sentBySaid(shot, point.deviation)].filter(Boolean) : [];
   return { seenBy, id, mode, shape, shot, design, built, drawn, onDrawn, whole, setWhole, uncovered, setUncovered, hints, images, more: shots.length - 1, version };
+}
+
+/** What is to be said about a deviation beside its report, a sentence each. `still` while the layout is edited. */
+export function comparedSaid(point, { mode, whole, uncovered, hints }, still = false) {
+  const { deviation, reopen, working } = point;
+  return [
+    // Not where the images have no room, see useRoom of DesignStage.jsx.
+    mode === 'pair' && whole && !uncovered && !still && 'Drag the handle all the way to the left to see all of what was built.',
+    mode === 'pair' && whole === false && 'You see only the top of the images. Show them large to see the rest.',
+    ...hints,
+    lacksScreenshot(point) && NO_SCREENSHOT,
+    limitOf(point),
+    reopen && working && `${deviation.task.sharesId ? 'The task' : deviation.task.id} is open again already.`,
+    reportedBy(deviation),
+  ].filter(Boolean);
 }
 
 /** One image on the paper, as wide as it is. */

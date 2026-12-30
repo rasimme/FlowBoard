@@ -7,6 +7,7 @@ import { useAppState } from '../../context/AppStateContext.jsx';
 import { getState } from '../../state/appStore.mjs';
 import { taskOnScreen } from '../../state/pageHistory.mjs';
 import { getAgentChat } from '../../utils/agentChat.js';
+import { apiJson } from '../../utils/apiFetch.js';
 import { getPortalRoot } from '../../utils/portalRoot.js';
 import { showToast } from '../../utils/toast.js';
 import { discussionText } from '../../utils/topicDiscussion.mjs';
@@ -26,6 +27,10 @@ const WHY = {
 const READ_WITHIN_MS = 10000;
 const SLOW_AFTER_MS = 20000;
 const UNOPENED_AFTER_MS = 6000;
+
+const NOTED_WITHIN_MS = 1500;
+/** What a conversation is opened for. It opens all the same if FlowBoard does not take the note. */
+const noteTopic = ({ sessionKey }, project, topic) => apiJson('/api/session-context', { method: 'PUT', body: { sessionKey, project, topic }, timeoutMs: NOTED_WITHIN_MS }).catch(() => {});
 
 const addressOf = (project, topicId) => `/api/projects/${project}/design/${encodeURIComponent(topicId)}`;
 
@@ -146,6 +151,8 @@ export default function DiscussTopic({ project, topicId, stamp }) {
       if (waited()) end();
       return;
     }
+    // The view beside this chat shows the topic from the start, before any task (T-577-2).
+    await noteTopic(conversation, project, topicId);
     if (late.current === mine) {
       setDialog({ why: 'unopened', conversation });
       return;

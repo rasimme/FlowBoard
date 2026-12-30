@@ -86,6 +86,7 @@ export const ALLOW_RULES = Object.freeze([
   ['GET', `${T}/(?:checkpoints|comments|events)`],
   // Global writes
   ['PUT', '/api/status'],
+  ['PUT', '/api/session-context'],
   ['PUT', '/api/settings/github-token'],
   ['DELETE', '/api/settings/github-token'],
   ['POST', '/api/snippets/apply'],

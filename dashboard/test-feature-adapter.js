@@ -83,10 +83,6 @@ function recordingFetch(routes) {
   };
 }
 
-function projectRow(name, review = 0, blocked = 0) {
-  return { name, status: 'active', taskCounts: { review, blocked, open: 0, 'in-progress': 0, done: 0, backlog: 0, archived: 0 } };
-}
-
 async function requestShapeTests() {
   const { createFlowBoardAdapter } = await import(ADAPTER_URL);
 
@@ -732,7 +728,7 @@ async function httpTests() {
     await api('POST', '/projects', { name: OTHER_PROJECT, displayName: 'Quiet', description: 'No attention needed.' });
     const review = await api('POST', `/projects/${PROJECT}/tasks`, { title: 'Approve this result', priority: 'high' });
     const blocked = await api('POST', `/projects/${PROJECT}/tasks`, { title: 'Cannot continue', priority: 'medium' });
-    const calm = await api('POST', `/projects/${OTHER_PROJECT}/tasks`, { title: 'Ordinary work', priority: 'low' });
+    await api('POST', `/projects/${OTHER_PROJECT}/tasks`, { title: 'Ordinary work', priority: 'low' });
     const reviewId = review.body?.task?.id;
     const blockedId = blocked.body?.task?.id;
     await api('PUT', `/projects/${PROJECT}/tasks/${reviewId}`, { status: 'review' });

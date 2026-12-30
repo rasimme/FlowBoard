@@ -1,24 +1,25 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { ChevronDown, ChevronRight, Images, Maximize2 } from 'lucide-react';
 import Button from '../Button.jsx';
 import MarkdownPreview from '../MarkdownPreview.jsx';
-import { lacksScreenshot, NO_SCREENSHOT } from '../design/Comparison.jsx';
 import { ImageDialog, useNear } from '../design/TopicImage.jsx';
 import { ApprovalDialog, OffDialog, useApprovalState } from '../design/Approval.jsx';
-import { ASSUMED, ASSUMED_THEN, PointDialog, problemTitle, useAnswer, useLeftAnswers, useReread, useSettled } from '../design/Points.jsx';
+import { ASSUMED, ASSUMED_THEN, PointDialog, standOf, useAnswer, useLeftAnswers } from '../design/Points.jsx';
 import { PrototypeDialog, REPLACED } from '../design/TopicPrototype.jsx';
 import { useWaiting } from '../design/Waiting.jsx';
-import { StageCompare, useCompared } from './StageCompare.jsx';
+import { comparedSaid, StageCompare, useCompared } from './StageCompare.jsx';
 import { useAppState } from '../../context/AppStateContext.jsx';
 import { useDashboard } from '../../context/DashboardContext.jsx';
 import { someUnread, useDesignData, useDesignStamp } from '../../hooks/useDesignData.js';
+import { useAnswering } from '../../hooks/useAnswering.js';
 import { useDesignImage } from '../../hooks/useDesignImage.js';
 import { useImageSize } from '../../hooks/useImageSize.js';
 import { useLastVisit } from '../../hooks/useLastVisit.js';
-import { answerId, answerOf, closeAnswer, isOutdated, onAnswers, openAnswer, sendAnswer, showAnswer, typeAnswer } from '../../utils/designAnswers.mjs';
-import { limitOf, reportedBy } from '../../utils/designPoints.mjs';
-import { aboutSeen, acceptOf, allSeen, alsoSeen, answerText, designListUrl, inPlain, leftSaid, newsSaid, placeAmong, savedSaid, shapeOf, stageOf, statementOf, tapOf, textSeen } from '../../utils/designStage.mjs';
+import { asked, useScrolls } from '../../hooks/useScrolls.js';
+import { STEADY_MS, useSteady } from '../../hooks/useSteady.js';
+import { answerId, answerOf, closeAnswer, openAnswer, sendAnswer, showAnswer, typeAnswer } from '../../utils/designAnswers.mjs';
+import { aboutSeen, acceptOf, answerText, designListUrl, inPlain, leftSaid, newsSaid, placeAmong, shapeOf, stageOf, statementOf, tapOf, textSeen } from '../../utils/designStage.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
 import { approveTopic } from '../../utils/approvalRequests.mjs';
 import { approvalInShort, approvalOf, approvedSaid, IS_OFF, LOOKS_GOOD } from '../../utils/topicApproval.mjs';
@@ -32,141 +33,16 @@ import '../../../styles/design-stage.css';
  */
 
 const KINDS = { question: 'Question', deviation: 'Built differently', assumption: 'Agents assumed' };
-const STEADY_MS = 500;
-const KEPT_MS = 100; // what was in sight as long as this was painted
 const UNKNOWN_MS = 1000; // so long the card waits for the shape of its image
-const FADED = 14; // pixels at the end of a part that goes on below, see `is-cut`
 const LONG = 300; // characters: such a text may have to scroll, also with the keyboard
 const LONG_TITLE = 60; // characters: smaller, so that more of the rest is in sight
 const ON_NOTE = 160; // characters that can be read on the note of an assumption
 
 const openTask = id => window.openTaskDetail?.(id, { focus: true });
 
-/**
- * False for a moment after something else came to this place. A second tap was meant for what
- * stood there before.
- */
-function useSteady(key) {
-  const [steady, setSteady] = useState(null);
-  useEffect(() => {
-    const timer = setTimeout(() => setSteady(key), STEADY_MS);
-    return () => clearTimeout(timer);
-  }, [key]);
-  return steady === key;
-}
-
 const Main = ({ className = '', ...props }) => <Button className={`ds-button is-main ${className}`} {...props} />;
 const Other = props => <Button className="ds-button design-outline" variant="secondary" {...props} />;
 
-// What has to be read of the text of the card before one tap saves, see aboutSeen.
-const asked = { 'data-asked': '' };
-const isAsked = part => part.hasAttribute('data-asked') && Boolean(part.textContent.trim());
-const toTop = node => [node, ...node.children].forEach((part) => { part.scrollTop = 0; });
-/** The words that make it another text. What else stands there, such as a hint, comes and goes. */
-const wordsOf = (node) => {
-  const parts = [...node.children].filter(isAsked);
-  return (parts.length ? parts : [node]).map(({ textContent }) => textContent).join('\n');
-};
-
-/**
- * A part of the card that may have to scroll: `[ref, measured, measure]`. `measured` is null until it was
- * measured, then `{ high, full, read, below, above }`: how high its place is, how high all of it,
- * whether somebody scrolled to its end, and whether there is more below, or above. `parts` says the same of
- * each of its entries, for thenSeen and aboutSeen: one that is folded stays as it was. With `past`, what
- * somebody scrolls past counts as well, however large the steps are. While a dialog lies over it (`away`),
- * nothing is kept for later.
- * `measure('step')` forgets what was read: it was laid out in another way, maybe one nobody saw. What
- * was on screen before stays read. `measure('layout')` forgets that too. Whoever was in the middle of
- * what has to be read begins at its top then: at its end nothing would say what is missing. It begins anew with
- * another text, and with another `id`.
- */
-function useScrolls(id, { past = false, away = false } = {}) {
-  const [node, ref] = useState(null);
-  const [measured, setMeasured] = useState(null);
-  const about = useRef(null);
-  about.current ??= { said: null, read: false, parts: new Map(), kept: new WeakMap() };
-  const keeping = useRef(null);
-  const jumped = useRef(false); // the focus went to something further down, and nobody scrolled there
-  useEffect(() => () => clearTimeout(keeping.current), []);
-  const measure = useCallback((why) => {
-    if (!node) return setMeasured(null);
-    if (why === 'step' || why === 'layout') about.current = { ...about.current, read: false, parts: new Map() };
-    if (why === 'layout') about.current.kept = new WeakMap();
-    const { parts: before, kept } = about.current;
-    const { clientHeight: high, scrollTop } = node;
-    // On a phone nothing is cut, though a place for a finger may be larger than its line.
-    const full = getComputedStyle(node).overflowY === 'visible' ? high : node.scrollHeight;
-    const below = full - high - scrollTop > 1;
-    const above = scrollTop > 1;
-    if (scrollTop > 0 && !below && !jumped.current) about.current.read = true;
-    const { top } = node.getBoundingClientRect();
-    const end = below ? high - FADED : high;
-    const look = (part) => {
-      const had = before.get(part);
-      const box = part.getBoundingClientRect();
-      if (!box.height) return had || (isAsked(part) ? { asked: true, high: 0, full: 0, seen: [], read: false } : null);
-      // A long text on a phone scrolls in a place of its own.
-      const own = part.scrollHeight > part.clientHeight + 1 && getComputedStyle(part).overflowY !== 'visible';
-      const all = own ? part.scrollHeight : box.height;
-      const at = own ? [part.scrollTop, part.scrollTop + part.clientHeight] : [top - box.top, top + end - box.top];
-      const same = had?.full === all; // laid out as before
-      // Not only when a scroll is heard: the card can be drawn anew before that.
-      const [from, to] = past && same && !jumped.current ? [Math.min(had.at[0], at[0]), Math.max(had.at[1], at[1])] : at;
-      const seen = alsoSeen(same ? had.seen : [], all, from, to);
-      const read = Boolean(had?.read) || kept.get(part) === part.textContent || allSeen(seen, all);
-      // Nobody scrolls in what was not painted.
-      if (past && same && read && !had.read && at[0] !== had.at[0]) kept.set(part, part.textContent);
-      return { asked: isAsked(part), high: own ? part.clientHeight : high, full: all, seen, read, at, lost: past && !same && !read && at[0] > 1 };
-    };
-    const parts = new Map([...node.children].map(part => [part, look(part)]));
-    if ([...parts.values()].some(part => part?.asked && part.lost)) {
-      toTop(node);
-      return measure('step');
-    }
-    about.current.parts = parts;
-    clearTimeout(keeping.current);
-    if (!away) keeping.current = setTimeout(() => parts.forEach((found, part) => { if (found?.read) kept.set(part, part.textContent); }), KEPT_MS);
-    const now = { high, full, read: about.current.read, below, above, parts: [...parts.values()].map(part => part && { ...part, at: undefined, lost: undefined }) };
-    return setMeasured(old => (JSON.stringify(old) === JSON.stringify(now) ? old : now));
-  }, [node, past, away]);
-  // Before it is painted, so that nobody sees or presses what counts for the text before.
-  useLayoutEffect(() => {
-    const said = node && `${id} ${wordsOf(node)}`;
-    if (said === about.current.said) return;
-    about.current = { said, read: false, parts: new Map(), kept: new WeakMap() };
-    if (node) toTop(node);
-    measure();
-  });
-  useEffect(() => {
-    if (!node) return undefined;
-    const observer = new ResizeObserver(measure);
-    // Its entries as well: they can get higher while their place stays as it is.
-    const observe = () => [node, ...node.children].forEach(part => observer.observe(part));
-    const parts = new MutationObserver(observe);
-    observe();
-    parts.observe(node, { childList: true });
-    const listen = { passive: true, capture: true }; // also to an entry that scrolls itself
-    node.addEventListener('scroll', measure, listen);
-    let frame = 0;
-    const jump = ({ target }) => {
-      if (target === node || isAsked(target)) return;
-      jumped.current = true;
-      cancelAnimationFrame(frame);
-      // The scroll it causes is heard before the second frame.
-      frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => { jumped.current = false; }); });
-    };
-    node.addEventListener('focusin', jump);
-    return () => {
-      cancelAnimationFrame(frame);
-      jumped.current = false;
-      node.removeEventListener('focusin', jump);
-      observer.disconnect();
-      parts.disconnect();
-      node.removeEventListener('scroll', measure, listen);
-    };
-  }, [node, measure]);
-  return [ref, measured, measure];
-}
 const scrolling = ([ref, measured], className) => ({ ref, className: `${className}${measured?.below ? ' is-cut' : ''}${measured?.above ? ' is-under' : ''}`, tabIndex: measured && measured.full > measured.high + 1 ? 0 : undefined });
 
 /** Says that there is more, and leads there. With the keyboard the part itself scrolls. */
@@ -381,15 +257,7 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
     else unsure.current = open;
   }, [form]);
 
-  const begun = Boolean(form.text.trim());
-  const outdated = isOutdated(form, point);
-  // Only the dialog can say all of it, and what can be done.
-  const elsewhere = !sending && (open.length > 0 || begun);
-  const own = type === 'assumption' ? 'a decision' : 'an answer';
-  let trouble = null;
-  if (!sending && problem) trouble = [problemTitle(problem.type), problem.message?.replace(/\.$/, '')].filter(Boolean).join('. ');
-  else if (!sending && outdated) trouble = problemTitle('outdated');
-  else if (elsewhere) trouble = `You have begun ${own}. It is not saved yet`;
+  const { begun, elsewhere, trouble } = standOf(form, point);
   // The button that was pressed is gone, and the focus with it.
   useEffect(() => {
     if (problem && document.activeElement === document.body) problemRef.current?.focus({ preventScroll: true });
@@ -463,7 +331,7 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
       </>
     );
   } else {
-    const { accept, reopen, working, deviation: { note: report, task } } = point;
+    const { accept, reopen, working, deviation: { note: report } } = point;
     const { mode, shot, hints, images: { chosen, opened }, whole, uncovered, more: others } = compared;
     const updateOf = text => acceptOf(point, form.images, { chosen, opened }, { whole, covered: Boolean(shot) && !uncovered, hints: hints.length > 0, text, measured: measuredOf(0) });
     // Never with the field for the other answer, as long as nothing is written in it.
@@ -475,16 +343,7 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
       openAnswer(project, point, 'reopen');
       onOpen(true);
     };
-    const said = [
-      // Not where the images have no room, see useRoom.
-      mode === 'pair' && whole && !uncovered && !editing && 'Drag the handle all the way to the left to see all of what was built.',
-      mode === 'pair' && whole === false && 'You see only the top of the images. Show them large to see the rest.',
-      ...hints,
-      lacksScreenshot(point) && NO_SCREENSHOT,
-      limitOf(point),
-      reopen && working && `${task.sharesId ? 'The task' : task.id} is open again already.`,
-      reportedBy(point.deviation),
-    ].filter(Boolean);
+    const said = comparedSaid(point, compared, editing);
     without = { words: 'Compare images', onClick: press(look) };
     if (mode !== 'none') compare = <StageCompare project={project} point={point} compared={compared} editing={editing} />;
     content = (
@@ -629,68 +488,24 @@ function Stage({ project, editing, name }) {
   const left = useLeftAnswers(project, waiting.isThere);
   const stage = useMemo(() => stageOf(data), [data]);
 
-  // What was settled is in the list until that is read again.
-  const [settled, setSettled] = useState({ data: null, ids: [] });
-  const items = settled.data === data ? stage.items.filter(({ id }) => !settled.ids.includes(id)) : stage.items;
+  const titleRef = useRef(null);
+  const [approving, setApproving] = useState(null); // `{ id, dialog }`, a topic: `look` or `off`
+  const { onScreen, saved, setSaved, settle, isSettled, dialog, inField, openDialog, closeDialog, opener, onSent } = useAnswering({ project, data, reload, titleRef, onClose: () => setApproving(null) });
+  const items = stage.items.filter(({ id }) => !isSettled(id));
   const [chosen, setChosen] = useState(null);
   const { item, place, next } = placeAmong(items, chosen);
   // It stays while somebody looks at it, also if something comes before it.
   useEffect(() => { if (item) setChosen(item.id); }, [item?.id]);
 
-  const [saved, setSaved] = useState(null); // what was just settled here: { point, text }
-  const [dialog, setDialog] = useState(null); // the point whose dialog is open
-  const [inField, setInField] = useState(false); // it was opened to write in its field
-  const opener = useRef(null);
-  // An answer that was only put in the field, and that nobody has changed or sent, was not begun:
-  // it goes with the dialog, however that is left.
-  const filled = useRef(null);
-  useEffect(() => onAnswers(() => {
-    // Whoever changed it has written, also if it says the same again later.
-    if (filled.current && answerOf(filled.current.id).text !== filled.current.text) filled.current = null;
-  }), []);
-  useEffect(() => (dialog ? () => {
-    if (!filled.current) return;
-    const { id, text } = filled.current;
-    filled.current = null;
-    const form = answerOf(id);
-    if (form.text === text && !form.sending && !form.open.length && !form.problem) closeAnswer(id);
-  } : undefined), [dialog]);
-  const openDialog = (write = false, text = null) => {
-    opener.current = document.activeElement;
-    filled.current = text === null ? null : { id: answerId(project, item), text };
-    setDialog(item);
-    setInField(write);
-  };
-  // A dialog that begins in its field does not know where somebody came from.
-  const closeDialog = useCallback(() => {
-    setDialog(null);
-    setApproving(null);
-    setTimeout(() => {
-      if (document.activeElement === document.body) (opener.current?.closest('.ds button') ? opener.current : titleRef.current)?.focus({ preventScroll: true });
-    }, 0);
-  }, []);
+  onScreen.current = item;
+
   const [large, setLarge] = useState(null); // the image that is shown large
   const [running, setRunning] = useState(null); // the prototype that is open
-  const [approving, setApproving] = useState(null); // `{ id, dialog }`, a topic: `look` or `off`
   const [paged, setPaged] = useState(false);
-  const sent = useRef(null);
   const root = useRef(null);
-  const titleRef = useRef(null);
   const savedRef = useRef(null);
   const toTitle = useRef(false);
   const steady = useSteady(saved ? `${saved.point.id} saved` : item && `${item.id} ${item.basis}`); // another text of the same point is something else
-
-  useSettled(project, (topic, key) => {
-    const id = `${topic} ${key}`;
-    if (!answerOf(answerId(project, { topic, key })).problem) {
-      setSettled(before => ({ data, ids: before.data === data ? [...before.ids, id] : [id] }));
-      const point = [item, dialog].find(shown => shown && `${shown.topic} ${shown.key}` === id);
-      const request = sent.current?.id === answerId(project, { topic, key }) ? sent.current : null;
-      if (point) setSaved({ point, text: savedSaid(point, request) });
-    }
-    reload();
-  });
-  useReread(project, reload);
 
   // The buttons are gone after an answer, and the focus with them. Whoever is elsewhere by now stays there.
   useEffect(() => {
@@ -708,7 +523,6 @@ function Stage({ project, editing, name }) {
     setChosen(next);
     setPaged(true);
   };
-  const onSent = useCallback((request) => { sent.current = request; }, []);
   const toTopic = (...where) => showTopic(project, ...where);
   // As it is now, while its dialog is open.
   const approved = approving && data?.topics.find(({ id }) => id === approving.id);
@@ -717,10 +531,8 @@ function Stage({ project, editing, name }) {
     setApproving({ id: item.topic, dialog: dialogOf });
   };
   const onApproved = (topic, answer) => {
-    const id = `${topic.id} approval`;
     setApproving(null);
-    setSettled(before => ({ data, ids: before.data === data ? [...before.ids, id] : [id] }));
-    setSaved({ point: { id, topic: topic.id, topicTitle: topic.title, about: topic.title, revision: topic.revision }, text: approvedSaid(topic.title, answer) });
+    settle({ id: `${topic.id} approval`, topic: topic.id, topicTitle: topic.title, about: topic.title, revision: topic.revision }, approvedSaid(topic.title, answer));
   };
   const topics = () => openDesign();
 
@@ -755,7 +567,7 @@ function Stage({ project, editing, name }) {
     content = <Approve {...card} key={item.id} id={`${item.id} ${item.basis}`} pager={pager} topic={item.entry} steady={steady} onApproved={answer => onApproved(item.entry, answer)} onLook={() => openApproval('look')} onOff={() => openApproval('off')} away={Boolean(approving)} onTitle={() => toTopic(item.topic)} />;
   } else if (stage.kind === 'waiting') {
     const element = { question: item.target, assumption: 'assumptions', deviation: item.deviation?.element || null }[item.type];
-    content = <Point {...card} pager={pager} point={item} steady={steady} onSent={onSent} onOpen={openDialog} away={Boolean(dialog)} onShowImage={setLarge} onTitle={() => toTopic(item.topic, element)} />;
+    content = <Point {...card} pager={pager} point={item} steady={steady} onSent={onSent} onOpen={(...how) => openDialog(item, ...how)} away={Boolean(dialog)} onShowImage={setLarge} onTitle={() => toTopic(item.topic, element)} />;
   } else if (stage.kind === 'news') {
     content = <News {...card} pager={pager} news={item} topic={data.topics.find(({ id }) => id === item.topic)} onOpen={() => toTopic(item.topic)} onShowImage={setLarge} />;
   } else if (stage.kind === 'prototype') {

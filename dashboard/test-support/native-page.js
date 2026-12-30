@@ -21,6 +21,11 @@
  * calls `sent`. Meanwhile the browser answers no question of a test about the page that is
  * being left. A script in it hears with `fetch('/asked')` that the browser wants the chat,
  * and says with `fetch('/noted')` that it is done.
+ *
+ * `/beside?agent=…&session=…` is a chat with what the plugin has beside it (T-577-2): the sign above
+ * the conversation, and the side panel, closed at first, `width` pixels wide. `hostBeside` is what a
+ * test does as the host: `open`, `close`, `present`, `go` to another conversation, and `events`
+ * for what the plugin reports. With `old` it is a host that cannot open a panel for a plugin.
  */
 
 const assert = require('node:assert/strict');
@@ -47,6 +52,10 @@ const SHARED = '--accent-2:#14b8a6;--accent-2-subtle:#14b8a61a;--radius-sm:6px;-
   + '--duration-fast:.15s;--duration-normal:.2s;--duration-slow:.35s;--ease-out:cubic-bezier(.16,1,.3,1);'
   + '--shadow-sm:0 1px 2px #0002;--shadow-md:0 4px 12px #0002;--shadow-lg:0 12px 28px #0003;';
 const THEMES = {
+  // One somebody made: nothing of it is like the two others.
+  own: '--bg:#1b1026;--bg-accent:#24163a;--bg-elevated:#2c1b45;--bg-hover:#3a2459;--card:#26173a;--secondary:#26173a;--text:#d9c8f0;'
+    + '--text-strong:#fff7e8;--muted:#b9a3d6;--border:#3a2757;--border-strong:#5b3f86;--accent:#ffb000;--accent-hover:#ffc13d;--accent-subtle:#ffb0001a;'
+    + '--ok:#7ee787;--ok-subtle:#7ee78714;--warn:#ffb86b;--warn-subtle:#ffb86b14;--danger:#ff9aa2;--danger-subtle:#ff9aa214;--info:#8be9fd;--info-subtle:#8be9fd14;--card-highlight:#ffffff0a;',
   dark: '--bg:#0e1015;--bg-accent:#13151b;--bg-elevated:#191c24;--bg-hover:#1f2330;--card:#161920;--secondary:#161920;--text:#bcbcc0;'
     + '--text-strong:#f4f4f5;--muted:#8b8b94;--border:#1e2028;--border-strong:#2e3040;--accent:#ff5c5c;--accent-hover:#ff7070;--accent-subtle:#ff5c5c1a;'
     + '--ok:#22c55e;--ok-subtle:#22c55e14;--warn:#f59e0b;--warn-subtle:#f59e0b14;--danger:#f87171;--danger-subtle:#f8717114;--info:#60a5fa;--info-subtle:#60a5fa14;--card-highlight:#ffffff0a;',
@@ -84,7 +93,7 @@ async function pageHost(dir, dashboard, { headers = null } = {}) {
     },
   });
   const html = theme => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<style>:root{${SHARED}${THEMES[theme] || THEMES.dark}color-scheme:${theme === 'light' ? 'light' : 'dark'}}body{margin:0;background:var(--bg);font:14px system-ui,sans-serif}</style>
+<style>:root{${SHARED}${THEMES[theme] || THEMES.dark}color-scheme:${theme === 'light' ? 'light' : 'dark'}}body{margin:0;background:var(--bg);font:14px ${theme === 'own' ? 'Georgia,serif' : 'system-ui,sans-serif'}}</style>
 <link rel="stylesheet" href="/index.css">
 <div id="page" style="height:100vh;display:flex;flex-direction:column"></div>
 <script type="module" src="/host.js"></script>`;
@@ -134,6 +143,58 @@ window.hostPage = {
 };
 plugin.activate(host);
 window.hostPage.mount();`;
+  const beside = theme => html(theme).replace(/<div id="page"[^]*$/, `<style>
+#app{display:flex;height:100vh;color:var(--text)}#chat{flex:1;min-width:0;display:flex;flex-direction:column}
+#head{height:52px;flex:none;display:flex;align-items:center;padding:0 20px;border-bottom:1px solid var(--border);color:var(--text-strong);font-weight:600}
+#sign{display:contents}#log{flex:1}#chat textarea{margin:0 60px 26px;height:52px;border:1px solid var(--border-strong);border-radius:14px;background:var(--card)}
+#side{flex:none;display:flex;flex-direction:column;border-left:1px solid var(--border);min-width:0}#side[hidden]{display:none}
+#tabs{height:52px;flex:none;display:flex;align-items:center;padding:0 14px;border-bottom:1px solid var(--border)}#panel{display:flex;flex:1;min-height:0;container-type:inline-size}
+@media (max-width:760px){#side{position:fixed;inset:0;width:auto!important;background:var(--bg)}}</style>
+<div id="app"><div id="chat"><div id="head">Workshop</div><div id="sign"></div><div id="log"></div><textarea aria-label="Message"></textarea></div>
+<div id="side" hidden><div id="tabs">FlowBoard</div><div id="panel"></div></div></div>
+<script type="module" src="/beside.js"></script>`);
+  const besideScript = `import plugin from '/index.js';
+const search = new URLSearchParams(location.search);
+let session = { agentId: search.get('agent') || undefined, sessionKey: search.get('session') || undefined };
+const [panels, signs, listeners, watchers] = [{}, {}, new Map(), new Set()];
+const add = (map) => (it) => { map[it.id] = it; return () => { delete map[it.id]; }; };
+const side = document.getElementById('side');
+side.style.width = (search.get('width') || 470) + 'px';
+const connection = { connected: true, canWrite: true };
+const seen = window.hostBeside = { asked: [], focus: [], opened: [], panels, signs, connection };
+const host = {
+  pluginId: 'flowboard', basePath: '', connection, signal: new AbortController().signal,
+  request: async (method, params) => {
+    if (!connection.connected) throw new Error('gateway not connected');
+    if (method === 'plugins.sessionAction') { seen.focus.push(params.payload?.project ?? null); return { ok: true, result: { ok: true } }; }
+    if (method === 'flowboard.ui.identity') return {};
+    seen.asked.push([params.method || 'GET', params.path]);
+    return (await fetch('/gateway', { method: 'POST', body: JSON.stringify({ method, params }) })).json();
+  },
+  onEvent: (name, listener) => { listeners.set(listener, name); return () => listeners.delete(listener); },
+  subscribe: (listener) => { watchers.add(listener); return () => watchers.delete(listener); },
+  ui: {
+    registerNavigation: add({}), registerPage: add({}), registerPanel: add(panels), registerAccessory: add(signs),
+    ...(search.has('old') ? {} : { openPanel: (id, about) => { seen.opened.push([id, about]); seen.open(); } }),
+  },
+  navigation: { openPage: ({ id, params }) => { seen.page = [id, params]; } },
+};
+const signal = new AbortController().signal;
+const context = presented => ({ host, signal, presented, props: { ...session } });
+let [panel, sign, isShown] = [null, null, true];
+const place = id => document.getElementById(id);
+Object.assign(seen, {
+  open() { if (panel) return; side.hidden = false; panel = panels.task.mount(place('panel'), context(isShown)); },
+  close() { panel?.dispose(); panel = null; side.hidden = true; },
+  present(presented) { isShown = presented; panel?.update(context(presented)); sign?.update(context(presented)); },
+  go(next) { session = next; panel?.update(context(isShown)); sign?.update(context(isShown)); },
+  tell: (event, payload = {}) => listeners.forEach((name, listener) => { if (name.endsWith(event)) listener(payload); }),
+  connect(connected) { connection.connected = connected; watchers.forEach(listener => listener()); },
+});
+const stop = plugin.activate(host);
+seen.stop = stop;
+sign = signs.waiting?.mount(place('sign'), context(true));
+document.body.dataset.ready = 'true';`;
   const chat = `const url = new URL(location.href);
 const field = document.querySelector('textarea');
 field.value = url.searchParams.get('draft') || '';
@@ -179,6 +240,8 @@ document.body.dataset.ready = 'true';`;
       });
       return;
     }
+    if (req.url === '/beside.js') return send('text/javascript', besideScript);
+    if (req.url.startsWith('/beside?')) return send('text/html', beside(new URL(req.url, 'http://host').searchParams.get('theme')));
     if (req.url === '/host.js') return send('text/javascript', script);
     if (req.url.startsWith('/?') || req.url === '/') return send('text/html', html(new URL(req.url, 'http://host').searchParams.get('theme')));
     res.writeHead(404);

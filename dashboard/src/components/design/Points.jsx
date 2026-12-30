@@ -42,7 +42,7 @@ export function useReread(project, done) {
 
 // Whatever is typed becomes a decision, also a question back (T-543-22).
 const AS_DECISION = 'Your text is entered as a decision as it is. To ask something back, use the chat with your agent.';
-const FIELDS = {
+export const FIELDS = {
   answer: { label: 'Your answer', send: 'Save answer', about: 'Agents need this decision. They read it in the topic the next time they work with it.', hint: AS_DECISION },
   decide: { label: 'What is decided', send: 'Save decision', hint: `It takes the place of the assumption. ${AS_DECISION}` },
   reopen: { label: 'Reason', hint: 'Whoever works on the task next reads this.' },
@@ -62,6 +62,22 @@ const PROBLEMS = {
 
 /** What is said of an answer that did not go through, in a few words; null if there is nothing. */
 export const problemTitle = type => PROBLEMS[type]?.[0] || null;
+
+/**
+ * How it stands with the answer to a point, for a place without room for its form: `begun` is
+ * whether something is written, `elsewhere` whether only the dialog can say all of it, and what
+ * can be done, `trouble` what is to be said about it, or null.
+ */
+export function standOf(form, point) {
+  const { sending, open, problem } = form;
+  const begun = Boolean(form.text.trim());
+  const elsewhere = !sending && (open.length > 0 || begun);
+  let trouble = null;
+  if (!sending && problem) trouble = [problemTitle(problem.type), problem.message?.replace(/\.$/, '')].filter(Boolean).join('. ');
+  else if (!sending && isOutdated(form, point)) trouble = problemTitle('outdated');
+  else if (elsewhere) trouble = `You have begun ${point.type === 'assumption' ? 'a decision' : 'an answer'}. It is not saved yet`;
+  return { begun, elsewhere, trouble };
+}
 
 /** `earlier` names the answers nobody knows the outcome of, and says what the button does with them. */
 function Problem({ problem, earlier = [], typed, action }) {

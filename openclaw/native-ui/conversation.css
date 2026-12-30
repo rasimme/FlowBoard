@@ -1,0 +1,117 @@
+/* The view beside a chat and the sign above it (D-005, T-577-2). Measures and weight are those of
+   the images in the topic; colors and the font come from the theme of OpenClaw. Every rule is
+   scoped by scripts/build-native-ui.mjs, those for a root of their own name it. */
+
+/* What holds a panel in OpenClaw is a flex row: without a width of its own the view has none. */
+.fb-native-root.fb-native-view { flex: 1 1 100%; width: 100%; min-width: 0; height: 100%; overflow: hidden; }
+.fb-native-root.fb-native-sign { display: flex; flex: none; justify-content: flex-end; height: auto; padding: 8px 14px 0; overflow: visible; }
+.fb-native-root.fb-native-sign:empty { display: none; }
+.fb-native-root.fb-native-overlay { position: static; height: 0; overflow: visible; }
+
+.fbc { container-type: inline-size; height: 100%; font-size: 14px; line-height: 1.45; color: var(--text); -webkit-font-smoothing: antialiased; }
+.fbc :is(p, h3, h4, ul) { margin: 0; padding: 0; }
+.fbc button { font-family: inherit; }
+/* Wider than this a line is too long to read; then the space stays at the sides. */
+.fbc-screen { box-sizing: border-box; display: flex; flex-direction: column; gap: 18px; height: 100%; padding: 18px max(18px, calc((100cqw - 640px) / 2)); overflow-y: auto; scrollbar-width: thin; overflow-wrap: anywhere; }
+.fbc-screen > * { flex: none; }
+.fbc :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.fbc-screen:focus-visible { outline-offset: -2px; }
+.fbc :is(h3, .fbc-text, .fbc-trouble):focus { outline: none; }
+
+.fbc-crumbs { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fbc-mono { font-family: var(--mono, ui-monospace, monospace); font-size: 11px; color: var(--muted); }
+.fbc button.fbc-mono { font-family: var(--mono, ui-monospace, monospace); }
+.fbc-link { padding: 0; border: 0; background: none; font-size: 12.5px; text-align: left; color: var(--muted); cursor: pointer; }
+.fbc-link:hover { color: var(--text-strong); text-decoration: underline; text-underline-offset: 3px; }
+.fbc-crumbs .fbc-link { min-width: 0; font-size: 11px; }
+
+.fbc-status { display: flex; align-items: center; gap: 7px; min-height: 18px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.fbc-status.is-waits { color: var(--warn); }
+.fbc-status.is-works { color: var(--info); }
+.fbc-status.is-done { color: var(--ok); }
+.fbc-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.fbc-pager { display: flex; margin-left: auto; margin-block: -5px; }
+.fbc-pager button { display: grid; place-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
+.fbc-pager button:hover { background: var(--bg-hover); color: var(--text-strong); }
+
+.fbc h3 { font-size: 18px; font-weight: 600; line-height: 1.3; color: var(--text-strong); text-wrap: pretty; }
+.fbc h4 { font-size: 12.5px; font-weight: 400; color: var(--muted); }
+.fbc strong { font-weight: 600; color: var(--text-strong); }
+.fbc :is(.fbc-quiet, .fbc-text) { font-size: 12.5px; color: var(--muted); }
+.fbc .fbc-text .md-content { font-size: inherit; line-height: inherit; color: inherit; }
+.fbc .fbc-text .md-content > :last-child { margin-bottom: 0; }
+.fbc .fbc-text :is(pre, pre code) { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fbc .fbc-text.is-strong { font-size: 14px; color: var(--text-strong); }
+.fbc .fbc-text.is-lines { white-space: pre-line; }
+.fbc .fbc-trouble { font-size: 12.5px; color: var(--warn); }
+
+/* Its place is there before the image is. From the top: a screen is known by its beginning. */
+.fbc-picture { display: grid; box-sizing: border-box; aspect-ratio: 444 / 266; max-height: 360px; width: 100%; overflow: hidden; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--card); font-size: 12.5px; color: var(--muted); }
+.fbc-picture > span { place-self: center; }
+.fbc-picture button { display: block; width: 100%; height: 100%; min-height: 0; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.fbc-picture button:focus-visible { outline-offset: -3px; }
+.fbc-picture img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.fbc-picture.is-high img { object-fit: contain; }
+/* Design and result on top of each other, as high as their shape needs. */
+.ds-picture.fbc-compare { flex: none; box-sizing: border-box; height: clamp(150px, calc((100cqw - 36px) / var(--shape, 1.67)), 460px); min-height: 0; border: 1px solid var(--border-strong); border-radius: 10px; }
+
+.fbc-bar { height: 5px; overflow: hidden; border-radius: 9px; background: var(--bg-hover); }
+.fbc-bar i { display: block; height: 100%; border-radius: inherit; background: var(--info); transition: width var(--duration-slow, .35s); }
+.fbc-bar.is-done i { background: var(--ok); }
+.fbc-progress { display: flex; flex-direction: column; gap: 8px; }
+
+/* `.fbc-report` is a box with a line above its text, or only the text. */
+.fbc-report { padding: 10px 13px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--card); white-space: pre-line; color: var(--text-strong); }
+.fbc div.fbc-report { white-space: normal; }
+.fbc div.fbc-report > :last-child { margin-top: 3px; white-space: pre-line; }
+.fbc p.fbc-report { padding: 10px 13px; }
+.fbc-quiet + p.fbc-report { margin-top: -10px; }
+
+.fbc-choice { display: block; width: 100%; padding: 10px 13px; border: 1px solid var(--border-strong); border-radius: 10px; background: none; font-size: 14px; line-height: 1.45; text-align: left; color: var(--text); cursor: pointer; }
+.fbc-choice.is-best { border-color: color-mix(in srgb, var(--muted) 70%, var(--border-strong)); background: var(--card); }
+.fbc-choice:hover { border-color: var(--muted); background: var(--bg-hover); }
+.fbc-choice > * { display: block; }
+.fbc-choice em { font-style: normal; color: var(--text); }
+/* The answers belong together. */
+.fbc-choice + :is(.fbc-choice, .fbc-own) { margin-top: -4px; }
+.fbc-own { align-self: flex-start; }
+.fbc-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.fbc-button { min-height: 38px; padding: 9px 13px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--card); font-size: 13px; font-weight: 600; line-height: 1.35; text-align: center; color: var(--text-strong); cursor: pointer; }
+.fbc-row > .fbc-button { flex: 1 1 130px; }
+.fbc-button:hover { background: var(--bg-hover); }
+.fbc-button.is-main { border-color: var(--text-strong); background: var(--text-strong); color: var(--bg); }
+.fbc-button.is-main:hover { border-color: var(--text); background: var(--text); }
+.fbc :is(.fbc-button, .fbc-choice, .fbc-own)[aria-disabled] { cursor: default; opacity: .6; }
+
+.fbc-section { display: flex; flex-direction: column; gap: 10px; padding-top: 16px; border-top: 1px solid var(--border); }
+.fbc-section ul { display: flex; flex-direction: column; gap: 10px; list-style: none; }
+.fbc-task { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 0; border: 0; background: none; font-size: 14px; line-height: 1.45; text-align: left; color: var(--text); cursor: pointer; }
+.fbc-task .fbc-mono { flex: none; }
+.fbc-task:hover { color: var(--text-strong); text-decoration: underline; text-underline-offset: 3px; }
+.fbc-topic { display: flex; align-items: center; gap: 12px; width: 100%; padding: 0; border: 0; background: none; font-size: 14px; text-align: left; cursor: pointer; }
+.fbc-topic > :last-child { min-width: 0; }
+.fbc-topic > :last-child > * { display: block; }
+.fbc-topic:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+.fbc-thumb { flex: none; box-sizing: border-box; width: 104px; height: 70px; overflow: hidden; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--card); }
+.fbc-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+
+.fbc-calm { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: auto; padding: 24px 12px; text-align: center; font-size: 13px; color: var(--muted); }
+.fbc .fbc-calm h3 { font-size: 15px; }
+.fbc-calm .fbc-button { margin-top: 6px; }
+
+.fbc-sign { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; border: 1px solid var(--border-strong); border-radius: 99px; background: var(--card); font-family: inherit; font-size: 12.5px; line-height: 1.45; white-space: nowrap; color: var(--text-strong); }
+button.fbc-sign { cursor: pointer; }
+button.fbc-sign:hover { background: var(--bg-hover); }
+button.fbc-sign:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.fbc-sign .fbc-dot { background: var(--muted); }
+.fbc-sign.is-waits .fbc-dot { background: var(--warn); }
+
+/* Fingers need room. */
+@media (pointer: coarse) {
+  .fbc-button { min-height: 44px; }
+  .fbc-pager button { width: 44px; height: 44px; margin-block: -8px; }
+  .fbc-choice { min-height: 44px; }
+  .fbc-link, .fbc-task { position: relative; }
+  .fbc :is(.fbc-link, .fbc-task)::after { content: ''; position: absolute; inset: -12px -6px; }
+  .fbc-task::after { inset: -5px -6px; }
+}

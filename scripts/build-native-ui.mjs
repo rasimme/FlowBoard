@@ -94,6 +94,7 @@ async function buildCss() {
     await fs.readFile(path.join(dash, 'styles', 'design.css'), 'utf8'),
     await fs.readFile(path.join(dash, 'styles', 'design-stage.css'), 'utf8'),
     tailwind,
+    await fs.readFile(path.join(rootDir, 'openclaw', 'native-ui', 'conversation.css'), 'utf8'),
   ];
   const scoped = (await postcss([scopePlugin]).process(sheets.join('\n'), { from: undefined })).css;
   return `${scoped}
@@ -101,19 +102,6 @@ ${SCOPE}{position:relative;height:100%;min-height:0;overflow:hidden;color:var(--
 ${INSIDE} .app{height:100%}
 ${INSIDE} .tab-bar{background:transparent}
 @media not all and (max-width:900px){${INSIDE} .sidebar{background:transparent}}
-${SCOPE}.fb-native-view{height:100%;overflow:auto;font-size:13px}
-${INSIDE}.fb-native-view>.ov-widget{height:100%;box-sizing:border-box}
-${INSIDE} .fb-view-scroll{overflow:auto;display:flex;flex-direction:column;gap:10px}
-${INSIDE} .fb-view-label{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:2px 0 4px}
-${INSIDE} .fb-view-project{font-size:10px;color:var(--muted);white-space:nowrap}
-${INSIDE} .fb-view-panel{display:flex;flex-direction:column;gap:10px;padding:14px;box-sizing:border-box}
-${INSIDE} .fb-view-head,${INSIDE} .fb-view-actions,${INSIDE} .fb-view-tabs{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
-${INSIDE} .fb-view-title{margin:0;font-size:15px;font-weight:600;color:var(--text-strong)}
-${INSIDE} .fb-view-text{max-height:220px;overflow:auto;font-size:12px}
-${INSIDE} .fb-view-notice{font-size:11px;color:var(--muted)}
-${INSIDE} .fb-view-feed{display:flex;flex-direction:column;gap:8px}
-${INSIDE} .fb-view-comment{display:flex;gap:6px;align-items:flex-end}
-${INSIDE} .fb-view-comment textarea{flex:1;resize:vertical;padding:6px 8px;border:1px solid var(--border);border-radius:var(--radius-sm);font:inherit}
 `;
 }
 
