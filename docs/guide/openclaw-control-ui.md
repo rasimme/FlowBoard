@@ -200,9 +200,10 @@ in the conversation that started the subagent. Tasks for which no conversation i
 known, such as those of an agent that sends no session key, are shown in every
 conversation of that agent in the project.
 
-**If you used the "Needs me" widget:** it is gone since this version. OpenClaw
-leaves a widget that was pinned on a dashboard in its place, without content.
-Remove it there with its menu. What waits across projects is on the overview of
+**If you used the "Needs me" widget:** it is gone since this version. A widget
+that was pinned to a dashboard stays there, and OpenClaw shows "Widget from
+disabled plugin flowboard" in its place. The plugin is not disabled; select
+**Delete** in the widget. What waits across projects is on the overview of
 the FlowBoard page and in the project list.
 
 ## Checkpoints without reminders
