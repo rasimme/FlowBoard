@@ -947,6 +947,14 @@
       "doc": "api/tasks.md"
     },
     {
+      "method": "GET",
+      "path": "/api/session-tasks",
+      "description": "Project and tasks of one conversation of an agent, and apart from them the agent's tasks without a noted conversation (T-577). Query: agentId, optional sessionKey. Read only; the answer does not repeat the key.",
+      "auth": "user",
+      "group": "tasks",
+      "doc": "api/tasks.md"
+    },
+    {
       "method": "POST",
       "path": "/api/workflows/start",
       "auth": "user",

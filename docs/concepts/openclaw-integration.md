@@ -102,12 +102,14 @@ the Gateway attested for that connection.
 The same bundle registers two more views. The **"Needs me" widget** renders the `tasks.needing-me`
 query on a session dashboard; the host shows it only because the backend also registers a Control UI
 descriptor with `surface: "widget"` and the same id, which is how the Gateway advertises the kind
-`flowboard:needs-me` for a connection's scopes. The **task panel** is a session panel: it resolves
-the project from the session's binding (falling back to the agent's), lists the tasks that agent
-holds in progress or in review, and writes comments and approvals through the API passthrough
+`flowboard:needs-me` for a connection's scopes. The **task panel** is a session panel: it reads
+`GET /api/session-tasks` (the project from the session's binding, falling back to the agent's), lists
+this session's tasks in progress or in review and after them the agent's tasks of which no session is
+known, and writes comments and approvals through the API passthrough
 (ADR-0042), so they carry the Gateway-verified operator like every other write. Both open the page
-through `host.navigation.openPage` with `project` / `task` parameters. Claims are per agent, not per
-session, so the panel cannot tell two sessions of one agent apart.
+through `host.navigation.openPage` with `project` / `task` parameters. Claims are per agent; which
+session works on a task is a note beside it
+([ADR-0039](../adr/0039-session-scoped-project-binding.md), T-577).
 
 ### Conversations about a design topic (T-543-14)
 

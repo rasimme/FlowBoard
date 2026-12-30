@@ -430,6 +430,68 @@ was.
 
 ## Lifecycle
 
+### Conversation of a task
+
+One agent can work in several conversations (OpenClaw sessions) at once, and a
+claim belongs to the agent. So that each conversation can tell its own tasks,
+FlowBoard notes beside a task which one works on it (T-577, ADR-0039). It takes
+the optional `sessionKey` of `claim`, `workflows/start`, `checkpoint` and
+`complete`; [`GET /api/session-tasks`](#get-apisession-tasks) reads it. The key
+is context, never authorization: no call is refused or allowed because of it.
+
+| What happens | The noted conversation |
+|---|---|
+| `claim` or `workflows/start` with `sessionKey`, also when it resumes or renews | becomes that one |
+| the same without `sessionKey`, on a task the agent has in progress or claimed | stays |
+| the same without `sessionKey`, a new takeover (the task was open or backlog, or another agent's) | is forgotten |
+| `checkpoint` or `complete` of the task's agent with `sessionKey` | becomes that one |
+| the same without `sessionKey` | stays |
+| `complete`, a parent going to review, a handoff (its source task) | stays, so the conversation can show the review |
+| approve (`done`) | stays stored, but no list shows a finished task |
+| reject, or reopening a task in `review` or `done` | stays: the work returns to the conversation that did it |
+| `release` | is forgotten |
+| the lease expires | stays until somebody else takes the task over |
+| move to another project, re-parent, trash and restore, delete and restore a project | stays with the task |
+
+The follow-on task of a handoff and the subtask of a delegation start without
+one. The key is stored apart from the task: task answers, events, comments, the
+export of a project and its bundle do not contain it, and the request log writes
+`sessionKey=[REDACTED]`. A claim made with `sessionKey` also binds the session to
+the project, and `GET /api/agents` lists those bindings with their keys (ADR-0039).
+
+### `GET /api/session-tasks`
+
+What one conversation of an agent is about. A read only: it binds nothing and is
+no heartbeat.
+
+**Query:** `agentId` (required), `sessionKey` (optional, URL-encoded).
+
+`project` is the session's binding, else the agent's, else `null`, and `binding`
+says which (`session`, `agent`, `null`). `tasks` are the tasks of that project
+noted for this conversation; `unassigned` are the agent's tasks there for which
+no conversation is noted. Both hold `in-progress` tasks first, then `review`,
+newest first, each as complete as in a task list. A task noted for another
+conversation is in neither. Without `sessionKey`, `tasks` is empty. The answer
+does not repeat the key.
+
+```
+GET /api/session-tasks?agentId=main&sessionKey=agent%3Amain%3Amain
+```
+
+```json
+{
+  "ok": true,
+  "agentId": "main",
+  "project": "demo",
+  "binding": "session",
+  "tasks": [{ "id": "T-12", "title": "Retry uploads", "status": "in-progress", "agent": "main" }],
+  "unassigned": []
+}
+```
+
+**400** `agentId` is missing or invalid, or `sessionKey` is longer than 256
+characters or has control characters.
+
 ### `POST /api/projects/:name/tasks/:id/claim`
 
 Claim a task. Optimistic-concurrency via lease. Successful claims automatically
@@ -437,7 +499,7 @@ transition the task to `in-progress`; no additional `PUT` is required.
 
 **Body:** `{"agent": "<id>", "lease"?: <minutes>, "sessionKey"?: "<key>"}`
 
-With `sessionKey`, a successful claim binds that session to the project (ADR-0039) and the response adds `sessionBinding: {sessionKey, activeProject, binding: "session", changed}`. An invalid key is a **400** and nothing is claimed.
+With `sessionKey`, a successful claim binds that session to the project (ADR-0039) and the response adds `sessionBinding: {sessionKey, activeProject, binding: "session", changed}`. An invalid key is a **400** and nothing is claimed. FlowBoard also notes the session as the [conversation of the task](#conversation-of-a-task).
 
 **Response 200:** `{"ok": true, "task": {<task with claim fields populated>}, "assignment": {<see Assignment>}}`. The task holds on to the version of its design topic from then on, see [Design reference](#design-reference). A refused claim changes nothing.
 **409** `ALREADY_CLAIMED` — another agent holds an unexpired lease, also if the task was moved back to `open` or `backlog` meanwhile (T-547).

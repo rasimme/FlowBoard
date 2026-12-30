@@ -164,6 +164,36 @@ if it changes the project. Bindings, their resolution and the API stay as they a
 and without a reported binding there is still no line. Installing this version
 changes the context once.
 
+## Amendment: a takeover notes its conversation (T-577)
+
+Two conversations of one agent in the same project saw the same tasks, because a
+claim names the agent only. FlowBoard now notes beside a task which session works
+on it, from the optional `sessionKey` of `claim`, `workflows/start`, `checkpoint`
+and `complete`. This replaces the sentence of the T-520 amendment that a claim
+does not record its session.
+
+- **Claims still belong to the agent** (ADR-0043). The note decides no
+  permission, lease or routing: it is what a conversation is shown. Every
+  session of the agent may work on the task, and whoever does it with its key
+  moves the note there.
+- **It is not part of the task.** It has its own table in the cache database
+  (`flowboard_task_sessions`, one row per task, keyed by the task's ULID), and no
+  event. So task answers, events, exports and bundles cannot carry the key, moves
+  and restores need no extra step, start-up reads nothing more, and an earlier
+  version of FlowBoard starts with the same database and ignores the table. Like
+  the bindings it cannot be rebuilt from the events.
+- **It lasts as long as the takeover, and the review after it.** A release or a
+  new takeover forgets it; review, approval, rejection and reopening do not. The
+  cases are listed under
+  [Conversation of a task](../reference/api/tasks.md#conversation-of-a-task).
+- **One narrow read**, `GET /api/session-tasks`, answers for an agent and a
+  session with their project, their tasks and, apart from them, the agent's tasks
+  without a note. It does not repeat the key, and the request log redacts
+  `sessionKey` from query strings, also on `/api/status`.
+- The commit checkpoint of the plugin leaves `sessionKey` out in a subagent run,
+  so that an automatic step does not take a task from the conversation that holds
+  it. A subagent that claims a task itself is that task's conversation.
+
 ## See also
 
 - [ADR-0001](0001-live-inject-bootstrap.md) — live-injected bootstrap from the canonical row

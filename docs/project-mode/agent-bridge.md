@@ -37,9 +37,9 @@ The protocol is **soft and global**: a convention enforced by the API, not a sch
 1. **Start or resume work**
    `POST /api/workflows/start` with `{ agent, project, lease?, resumePolicy?, sessionKey? }`.
    This resumes your in-progress task or claims the next eligible open/backlog task. A task of yours that got subtasks is handled as a held parent (below). `alternates` names other eligible tasks briefly (`id`, `title`, `status`, `priority`); read one with `GET …/tasks/:id`.
-   OpenClaw agents send this run's `sessionKey`: a start that holds a task binds that session to the project, so no separate activation is needed. Agents without a session key omit it.
+   OpenClaw agents send this run's `sessionKey` when they take a task over, with `start` or `claim`: it binds that session to the project, so no separate activation is needed, and FlowBoard notes it as the conversation that works on the task. Agents without a session key omit it.
 2. **Checkpoint progress**
-   `POST /api/projects/:name/tasks/:id/checkpoint` with `{ agent, message, progress? }`.
+   `POST /api/projects/:name/tasks/:id/checkpoint` with `{ agent, message, progress?, sessionKey? }`. From another conversation, a checkpoint or `complete` with its `sessionKey` moves the task there.
 3. **Finish or transfer**
    `POST /api/projects/:name/tasks/:id/complete` sends the task to review, where it waits for the user (Approval, below). To create follow-on or child work see Hand over and delegate.
 

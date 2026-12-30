@@ -177,13 +177,15 @@ its `dashboard` tool, using the plugin widget kind `flowboard:needs-me`:
 ```
 
 **Task panel.** In a session's side panel, choose **FlowBoard task**. The
-panel shows the tasks the session's agent has claimed — in progress or in
-review — in the project the session is bound to (or the agent's project when
-the session has no binding of its own). It shows the task's description and
+panel shows the tasks this session works on — in progress or in review — in the
+project the session is bound to (or the agent's project when the session has no
+binding of its own). It shows the task's description and
 latest comments and checkpoints, takes a comment, approves a task in review,
-and **Open in FlowBoard** opens the task on the page. FlowBoard claims belong
-to an agent rather than to one session, so two sessions of the same agent in
-the same project show the same tasks.
+and **Open in FlowBoard** opens the task on the page. A task belongs to the
+session that took it over, or that last recorded a checkpoint on it or
+completed it, so two sessions of the same agent show their own tasks. Tasks of
+the agent for which no session is known, such as ones claimed by an agent that
+sends no session key, are listed after them in each.
 
 ## Checkpoints without reminders
 

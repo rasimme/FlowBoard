@@ -152,6 +152,10 @@ function textsStayTrue() {
     says('design', /POST (?:…|\/api\/projects\/:name)\/tasks\/:id\/deviation\/screenshots/),
     says('design', /`?assignment\.parent\.design`?/));
 
+  guard('taking a task over, with start or claim, sends the session key; checkpoint and complete take it too',
+    saysInBlock('agent-bridge', /sessionKey/, /take a task over/i, /start or claim/),
+    saysInBlock('agent-bridge', /checkpoint/i, /\bcomplete\b/, /sessionKey/, /moves the task/i));
+
   guard('release: back to open or backlog',
     says('agent-bridge', /releas/i, /\bopen\b/, /backlog/),
     claims([/releas/i, /\bready\b/i, /task/i]).length === 0);
