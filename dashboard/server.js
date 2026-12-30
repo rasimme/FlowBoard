@@ -3752,6 +3752,11 @@ app.put('/api/projects/:name/tasks/:id', taskDesign(req => hzlService.getTask(re
 
     const response = { ok: true, task: taskWithSpecStatus(req.params.name, finalTask), ...req.taskDesign.answer() };
     if (parentUpdated) response.parentUpdated = parentUpdated;
+    // T-576: also without the last open task its topic is built.
+    if (updates.status === 'archived' && !['review', 'done', 'archived'].includes(prevStatus)) {
+      const checksDue = designTopics.checksDue(req.params.name, updatedTask);
+      if (checksDue.length) response.checksDue = checksDue;
+    }
     try {
       const r = getTaskReminder(updatedTask, 'status-change', updates.status, prevStatus);
       if (r) response.reminder = r;

@@ -298,7 +298,8 @@ nobody has compared the result with the whole of it since: `[{ "topic", "version
 "message" }]`. `message` says in words what to do, and `url` is the address for
 [the outcome](design.md#post-apiprojectsnamedesigntopicidcheck). Mostly it is one entry;
 with the last subtask the topic of the main task can be another one. The field is missing
-if nothing is due, also if the result came with `scope: "topic"`.
+if nothing is due, also if the result came with `scope: "topic"`. The answer to `PUT` has it
+as well if the last open task of a topic was archived instead of completed.
 
 **`deviates` puts a question to the user on the task**, like any other
 [open question](projects.md#get-apiprojectsnamequestions), and the answer has

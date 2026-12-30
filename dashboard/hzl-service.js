@@ -1381,12 +1381,12 @@ function _rememberWorkflowOp(key, result) {
 const _visibleDesign = task => designReferences.visibleReference(task.design, task.parentId && _cache.get(`${task._project}:${task.parentId}`));
 
 /** What the tasks of a project say about its design topics, see design-state.js. */
-const _workedAt = designState.createWorkTimes(() => _eventsDb);
+const _workTimes = designState.createWorkTimes(() => _eventsDb);
 function designStandings(project) {
   return designState.standings([..._cache.values()].filter(t => t._project === project).map((t) => {
-    const { id, title, status, parentId, trashedAt, designCheck } = t;
+    const { _ulid: key, id, title, status, parentId, trashedAt, designCheck } = t;
     const design = _visibleDesign(t);
-    return { id, title, status, parentId, trashedAt, designCheck, design, blocked: t.workState === 'blocked', workedAt: design && !trashedAt ? _workedAt(t) : null };
+    return { key, id, title, status, parentId, trashedAt, designCheck, design, blocked: t.workState === 'blocked', ...(design && !trashedAt ? _workTimes(t) : {}) };
   }));
 }
 

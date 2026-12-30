@@ -103,7 +103,24 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
     }
   }
 
-  const approvals = createDesignApprovals({ reader, versions, reviews, projectFound, standingsOf, deviationsOf: taskDeviations, feedback, tasks: approvalTasks });
+  /**
+   * `(topic, a, b) =>` are these two versions the same for a comparison or an approval? They
+   * are with the same text, and also if nothing but accepted deviations lies between them,
+   * unless another deviation from the topic still waits.
+   */
+  function sameTextIn(project) {
+    const waits = new Set(taskDeviations(project).map(({ topic }) => topic));
+    return (topic, a, b) => {
+      try {
+        return versions.sameText(project, topic, a, b, { accepted: !waits.has(topic) });
+      } catch (error) {
+        if (error.code !== 'VERSIONS_UNAVAILABLE') throw error;
+        return false; // then only the numbers count
+      }
+    };
+  }
+
+  const approvals = createDesignApprovals({ reader, versions, reviews, projectFound, standingsOf, sameTextIn, deviationsOf: taskDeviations, feedback, tasks: approvalTasks });
   const plans = createDesignPlans({ reader, versions, projectFound, tasks: planTasks, limits: limits?.plans, ...planOptions });
 
   // Tasks and checks as they are when the request comes in: a version that is
@@ -111,14 +128,7 @@ function registerDesignRoutes(app, { projectsDir, isProjectVisible, resolveFile,
   async function withStandings(project, read) {
     const known = standingsOf(project);
     const found = await read();
-    await addStandings([found].flat(), known, (...asked) => {
-      try {
-        return versions.sameText(project, ...asked);
-      } catch (error) {
-        if (error.code !== 'VERSIONS_UNAVAILABLE') throw error;
-        return false; // then only the numbers count
-      }
-    });
+    await addStandings([found].flat(), known, sameTextIn(project));
     return found;
   }
 

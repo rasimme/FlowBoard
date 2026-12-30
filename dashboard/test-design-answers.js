@@ -756,7 +756,7 @@ async function confirming() {
       }
       assert.equal(text(), whole, 'nothing is entered twice');
     });
-    await check('decided differently, answered, or accepted as built: a new version each time, and no longer checked', async () => {
+    await check('decided differently, answered, or accepted as built: a new version each time; only the last one leaves the topic checked', async () => {
       const { question } = await deviate();
       const page = await topic();
       const answers = [{ kind: 'decide', target: page.assumptions[0].id, text: 'Cards are red.' }, { kind: 'answer', target: 'who-may-extend-a-loan', text: 'A volunteer.' }, { kind: 'accept', target: question }];
@@ -767,7 +767,8 @@ async function confirming() {
         await act(now, 'complete', { design: { result: 'matches', version, scope: 'topic', note: 'test 3' } });
         assert.equal((await topic()).state, 'checked');
         assert.equal((await settle(answer)).version, version += 1, answer.kind);
-        assert.deepEqual([(await topic()).version, (await topic()).state], [version, 'changed'], answer.kind);
+        // What was built counts now, so there is nothing to compare anew (T-576).
+        assert.deepEqual([(await topic()).version, (await topic()).state], [version, answer.kind === 'accept' ? 'checked' : 'changed'], answer.kind);
       }
     });
   });

@@ -62,6 +62,9 @@ async function withProject(fn, { from = null } = {}) {
             const { revision, work } = await app.topic(id);
             return api('POST', `${t.url}/approval`, { expectedRevision: revision, tasks: work.review.map(task => task.id), actor: 'human', ...body });
           },
+          // As a page sends it: what was looked at, and what was known of the work then.
+          look: async () => { const { revision, work } = await app.topic(id); return { expectedRevision: revision, tasks: work.review.map(task => task.id), expectedWork: work.seen }; },
+          link: taskId => app.put(taskId, { design: { topic: id } }),
           withdraw: (body = { actor: 'human' }) => api('POST', `${t.url}/approval/withdraw`, body),
           rework: body => api('POST', `${t.url}/answers`, { kind: 'rework', ...body }),
           write: async (content, more = {}) => ok('PUT', t.url, { content, expectedRevision: (await app.topic(id)).revision, ...more }),
@@ -116,6 +119,35 @@ async function states() {
     assert.deepEqual(work.review.map(({ id }) => id), ['T-1', 'T-6']);
     assert.deepEqual(work.open, [{ id: 'T-2', title: 'Task 2', status: 'review', blocked: true }, { id: 'T-3', title: 'Task 3', status: 'in-progress', blocked: false }]);
     assert.deepEqual(work.sendBack.map(({ id }) => id), ['T-2', 'T-4', 'T-1'], 'the last one first, no main task, none that is put away with it');
+  });
+  await check('a main task goes along only if each of its parts is over or goes along, too', () => {
+    const work = (left, ...parts) => workOf({ tasks: tasks(['review', null, { hasSubtasks: true, left }], ...parts) });
+    assert.deepEqual(work([], ['done', '1']).review.map(({ id }) => id), ['T-1']);
+    assert.deepEqual(work(['T-2'], ['review', '1']).review.map(({ id }) => id), ['T-1', 'T-2']);
+    for (const [left, ...parts] of [[['T-2'], ['review', '1', { blocked: true }]], [['T-9']]]) {
+      const { review, open } = work(left, ...parts);
+      assert.deepEqual([review, open[0]], [[], { id: 'T-1', title: 'Task 1', status: 'review', blocked: false, left }], 'blocked, or a task of another topic');
+    }
+  });
+  await check('one that was archived unfinished is named apart, cannot go back to work, and counts for the last time', () => {
+    const work = workOf({ tasks: tasks(['done', '3'], ['archived', '1', { droppedAt: '7' }], ['archived', '5']) });
+    assert.deepEqual([work.dropped, work.sendBack.map(({ id }) => id), work.workedAt], [[{ id: 'T-2', title: 'Task 2' }], ['T-3', 'T-1'], '7']);
+    assert.equal(workOf({ tasks: tasks(['done', null]) }).workedAt, null, 'nobody knows');
+  });
+  await check('what an approval is about is another thing after work or a comparison, not after an approval', () => {
+    const seen = (list, more) => workOf({ tasks: tasks(...list), lastCheck: look('5'), ...more }).seen;
+    const before = seen([['review', '3'], ['backlog', '2']]);
+    assert.equal(seen([['done', '3'], ['backlog', '2']]), before, 'approved');
+    for (const other of [seen([['review', '4'], ['backlog', '2']]), seen([['review', '3'], ['in-progress', '6']]), seen([['review', '3', { blocked: true }], ['backlog', '2']]), seen([['review', '3']]),
+      seen([['review', '3'], ['archived', '2', { droppedAt: '6' }]]), seen([['review', '3'], ['backlog', '2']], { lastCheck: look('6') }), seen([['review', '3'], ['backlog', '2']], { lastCheck: look('5', 2, { result: 'deviates' }) })]) assert.notEqual(other, before);
+  });
+  await check('a task that was linked since is new to the topic until it is over, however old it is', () => {
+    for (const [field, kind, reached] of [['lastCheck', 'check', 'checked'], ['approval', 'approval', 'done']]) {
+      const linked = (status, there) => state({ [field]: look('5'), seen: { [kind]: there }, tasks: tasks(['done', '4', { key: 'a' }], [status, '1', { key: 'b' }]) });
+      assert.deepEqual(['backlog', 'open', 'in-progress', 'review', 'done', 'archived'].map(status => linked(status, ['a'])), ['building', 'building', 'building', 'built', reached, reached], field);
+      assert.equal(linked('backlog', ['a', 'b']), reached, 'it was there');
+      assert.equal(linked('backlog', null), reached, 'not noted by an earlier build');
+    }
   });
 }
 
@@ -356,6 +388,154 @@ async function approving() {
       await refused(409, 'TOPIC_REVISION_CONFLICT');
       assert.deepEqual(await statuses([a.id]), ['review']);
     });
+    // What somebody saw, and what happened before they pressed the button (M1).
+    for (const [name, happens, ends] of [
+      ['another comparison says that it deviates', t => t.check({ result: 'deviates', note: 'Red.' }), 'checked'],
+      ['a task was rejected and finished anew', async (t, a) => {
+        await ok('POST', `/projects/p/tasks/${a.id}/reject`, { actor: 'human', reason: 'Not yet.' });
+        await act(a.id, 'claim');
+        await act(a.id, 'complete');
+      }, 'built'],
+      ['another task of the topic was begun', async (t) => { const { id } = await t.task('Late'); await act(id, 'claim'); }, 'building'],
+    ]) {
+      await check(`nothing is approved if ${name} since`, async () => {
+        const t = await fresh();
+        const [a, b] = [await t.built('A'), await t.built('B')];
+        await t.check();
+        const request = await t.look();
+        await happens(t, a);
+        const { status: code, body } = await t.approve(request);
+        assert.deepEqual([code, body.code], [409, 'APPROVAL_CHANGED']);
+        assert.match(body.error, /somebody has worked on a task or compared the result\. Nothing was approved/);
+        const now = await t.read();
+        assert.deepEqual([body.work, await statuses([a.id, b.id]), now.approval, now.state], [now.work, ['review', 'review'], null, ends]);
+        assert.equal((await t.approve(await t.look())).status, 200, 'after another look it works');
+      });
+    }
+    await check('without expectedWork a request is taken as before, and one that is no text is refused', async () => {
+      const t = await fresh();
+      const { id } = await t.built('A');
+      await t.check();
+      const { expectedWork, ...earlier } = await t.look();
+      assert.deepEqual([(await t.approve({ ...earlier, expectedWork: 7 })).body.code, await status(id)], ['APPROVAL_INVALID', 'review']);
+      await t.check();
+      assert.notEqual((await t.look()).expectedWork, expectedWork);
+      assert.deepEqual([(await t.approve(earlier)).status, await t.state()], [200, 'done']);
+    });
+    await check('a task of another topic is named as such', async () => {
+      const [t, u] = [await fresh(), await fresh()];
+      const [mine, other, back] = [await t.built('A'), await u.built('B'), await t.built('C')];
+      const refused = async more => (await t.approve({ tasks: [mine.id, back.id, ...more] })).body;
+      assert.match((await refused([other.id])).error, new RegExp(`: ${other.id} does not belong to ${t.id}\\. Nothing`));
+      await put(back.id, { trashedAt: new Date().toISOString() });
+      assert.match((await refused([other.id, 'T-999'])).error, new RegExp(`${back.id} cannot be approved any more, and ${other.id}, T-999 do not belong to ${t.id}`));
+      assert.deepEqual(await statuses([mine.id, other.id]), ['review', 'review']);
+    });
+    await check('a main task stays in review with a part that is blocked or belongs to another topic', async () => {
+      for (const apart of ['blocked', 'elsewhere']) {
+        const [t, u] = [await fresh(), await fresh()];
+        const { parent, subtasks: [one, two] } = await ok('POST', '/projects/p/tasks', { parent: { title: 'P', status: 'open', design: { topic: t.id } }, subtasks: [{ title: 'S', status: 'open' }, { title: 'T', status: 'open', ...(apart === 'elsewhere' && { design: { topic: u.id } }) }] });
+        for (const { id } of [one, two]) { await act(id, 'claim'); await act(id, 'complete'); }
+        if (apart === 'blocked') await put(two.id, { workState: 'blocked', workStateDetails: { reason: 'Waits.' } });
+        assert.deepEqual((await t.read()).work.open.find(({ id }) => id === parent.id), { id: parent.id, title: 'P', status: 'review', blocked: false, left: [two.id] }, apart);
+        const { body } = await t.approve(await t.look());
+        assert.deepEqual([body.approved, await statuses([parent.id, two.id])], [[one.id], ['review', 'review']], apart);
+        assert.ok(says(body.warnings, new RegExp(`${parent.id} \\(waits for ${two.id}\\)`)), `${body.warnings}`);
+        if (apart === 'blocked') await put(two.id, { workState: 'working' });
+        await act(two.id, 'approve', { actor: 'user' });
+        assert.deepEqual((await t.approve(await t.look())).body.approved, [parent.id], 'once the part is over it goes along');
+      }
+    });
+    await check('putting a task away that nobody finished is no work: the topic stays checked, and done', async () => {
+      const t = await fresh();
+      const [built, never, later] = [await t.built('Built'), await t.task('Never', { status: 'backlog' }), await t.task('Later', { status: 'backlog' })];
+      await t.check();
+      await put(never.id, { status: 'archived' });
+      assert.equal(await t.state(), 'checked');
+      const { work } = await t.read();
+      assert.deepEqual([work.dropped, work.sendBack], [[{ id: never.id, title: 'Never' }], [{ id: built.id, title: 'Built' }]], 'it is named, and is nothing to send back');
+      await t.approve();
+      await put(later.id, { status: 'archived' });
+      assert.equal(await t.state(), 'done');
+      await put(built.id, { status: 'archived' });
+      assert.deepEqual([await t.state(), (await t.read()).work.dropped.length, (await t.read()).work.sendBack[0].id], ['done', 2, built.id], 'a finished one in the archive can go back');
+      // One that somebody began after that is work, also if it is put away.
+      const begun = await t.task('Begun');
+      await act(begun.id, 'claim');
+      await put(begun.id, { status: 'archived' });
+      assert.equal(await t.state(), 'built');
+    });
+    await check('without the last open task the topic is built as well, and whoever puts that away hears it', async () => {
+      const t = await fresh();
+      const [built, open] = [await t.built('Built'), await t.task('Open')];
+      const before = Date.now();
+      const { checksDue } = await ok('PUT', `/projects/p/tasks/${open.id}`, { status: 'archived' });
+      assert.deepEqual([checksDue.map(({ topic, version }) => [topic, version]), await t.state()], [[[t.id, 1]], 'built']);
+      assert.ok(Date.parse((await t.read()).work.workedAt) >= before, 'and it is built since then only');
+      await act(built.id, 'approve', { actor: 'user' });
+      assert.ok(!('checksDue' in await ok('PUT', `/projects/p/tasks/${built.id}`, { status: 'archived' })), 'not with one that was finished');
+      const u = await fresh();
+      await u.built('Built');
+      const last = await u.task('Open');
+      await u.approve();
+      assert.ok(!('checksDue' in await ok('PUT', `/projects/p/tasks/${last.id}`, { status: 'archived' })), 'nor in a topic that is done');
+    });
+    await check('an older task that is linked after the approval makes the topic “building” again; a finished one does not', async () => {
+      const t = await fresh();
+      const old = async (title, more) => (await ok('POST', '/projects/p/tasks', { title, status: 'backlog', ...more })).task.id;
+      const [backlog, review, done, main] = [await old('Old'), await old('In review'), await old('Finished'), await old('Main')];
+      const part = await old('Part', { parentId: main });
+      for (const id of [review, done]) { await act(id, 'claim'); await act(id, 'complete'); }
+      await act(done, 'approve', { actor: 'user' });
+      await t.built('A');
+      await t.check();
+      await t.approve();
+      await t.link(done);
+      assert.equal(await t.state(), 'done', 'it was approved before');
+      await t.link(backlog);
+      assert.equal(await t.state(), 'building');
+      await put(backlog, { design: null });
+      assert.equal(await t.state(), 'done', 'as if it had never been there');
+      await t.link(main);
+      assert.deepEqual([await t.state(), (await t.read()).work.open.map(({ id }) => id)], ['building', [main, part]], 'with its parts');
+      await put(main, { design: null });
+      await t.link(review);
+      assert.equal(await t.state(), 'built', 'nobody has compared or approved that');
+      assert.deepEqual([(await t.approve(await t.look())).body.approved, await t.state()], [[review], 'done']);
+    });
+    await check('what the user took as built is no change to compare or approve anew; anything beside it is', async () => {
+      const accept = async (t, target) => ok('POST', `${t.url}/answers`, { kind: 'accept', target, expectedRevision: (await t.read()).revision });
+      const deviating = async (t, title) => { const { id } = await t.task(title); await act(id, 'claim'); return (await act(id, 'complete', { design: { result: 'deviates', version: (await t.read()).version, note: `${title} is red.` } })).question.id; };
+      const t = await fresh();
+      const [one, two] = [await deviating(t, 'One'), await deviating(t, 'Two')];
+      const { body: { question: { id: whole } } } = await t.check({ result: 'deviates', note: 'No date.' });
+      const states = [await t.state()];
+      for (const target of [one, two, whole]) { await accept(t, target); states.push(await t.state()); }
+      assert.deepEqual([states, (await t.read()).version], [['checked', 'changed', 'changed', 'checked'], 4], 'only once none of them is open');
+      assert.equal((await t.approve(await t.look())).body.approval.compared, true);
+
+      // The same after the approval, which leaves deviations open.
+      const u = await fresh();
+      const [red, blue] = [await deviating(u, 'Red'), await deviating(u, 'Blue')];
+      await u.approve();
+      assert.equal(await u.state(), 'done');
+      await accept(u, red);
+      assert.equal(await u.state(), 'changed');
+      await accept(u, blue);
+      assert.deepEqual([await u.state(), (await u.read()).approval.version, (await u.read()).version], ['done', 1, 3]);
+      await u.write((await u.read()).content.replace('One.', 'One and a half.'));
+      assert.equal(await u.state(), 'changed', 'another change of the content');
+      await u.write((await u.read()).content.replace('One and a half.', 'One.'));
+      assert.equal(await u.state(), 'done', 'taken back');
+
+      // Another change before the acceptance counts, too.
+      const v = await fresh();
+      const green = await deviating(v, 'Green');
+      await v.check();
+      await v.write((await v.read()).content.replace('One.', 'Two.'));
+      await accept(v, green);
+      assert.equal(await v.state(), 'changed');
+    });
     await check('who approves follows the rules for approving a task', async () => {
       const t = await fresh();
       const { id } = await t.built('A');
@@ -428,7 +608,7 @@ async function approving() {
       const t = await fresh();
       const [a, b, c] = [await t.built('A'), await t.built('B'), await t.built('C')];
       const { revision, work } = await t.read();
-      const request = { expectedRevision: revision, tasks: work.review.map(({ id }) => id) };
+      const request = { expectedRevision: revision, tasks: work.review.map(({ id }) => id), expectedWork: work.seen };
       const [{ task_id: row }] = app.rows(`SELECT task_id FROM events WHERE type = 'task_updated' AND json_extract(data, '$.new_value.flowboard.id') = '${b.id}' LIMIT 1`);
       app.sql(`CREATE TRIGGER refuse BEFORE INSERT ON events WHEN NEW.task_id = '${row}' BEGIN SELECT RAISE(ABORT, 'refused'); END`);
       try {

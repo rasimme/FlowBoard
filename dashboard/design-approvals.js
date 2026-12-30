@@ -5,8 +5,9 @@
  * the user approves it. Neither opens a task or needs a new one.
  *
  * An approval also approves the tasks of the topic in review, one after the other as
- * `POST …/tasks/:id/approve` does. The request names them, so nothing is approved that
- * nobody has seen. They cannot be written in one step with the approval of the topic, so
+ * `POST …/tasks/:id/approve` does. The request names them, and says with `expectedWork` what
+ * was known of the work and the comparison, so nothing is approved that nobody has seen.
+ * They cannot be written in one step with the approval of the topic, so
  * that comes last: until all of it is done the topic is not done, and the same request
  * goes on where it stopped.
  *
@@ -27,6 +28,8 @@ const isObject = value => value !== null && typeof value === 'object' && !Array.
 const namesOf = tasks => tasks.map(({ id }) => id).join(', ');
 const countOf = (number, one) => `${number} ${one}${number === 1 ? '' : 's'}`;
 
+const openSaidOf = ({ status, blocked, left = [] }) => (blocked ? 'blocked' : left.length ? `waits for ${left.join(', ')}` : status);
+
 /** Who approves, by the rules for approving a task. */
 function actorOf(principal, actor) {
   const invalid = nameError('actor', actor);
@@ -43,6 +46,7 @@ function actorOf(principal, actor) {
  * @param {object} deps.reviews from createDesignReviews
  * @param {(project: string) => boolean} deps.projectFound
  * @param {(project: string) => Map} deps.standingsOf with the reviews, see design-state.js
+ * @param {(project: string) => (topic: string, a: number, b: number) => boolean} deps.sameTextIn see design-routes.js
  * @param {(project: string) => object[]} deps.deviationsOf those nobody has answered
  * @param {() => object} deps.feedback from createDesignFeedback, which needs the topics first
  * @param {object} deps.tasks
@@ -50,10 +54,10 @@ function actorOf(principal, actor) {
  * @param {(project: string, id: string, by: object) => void} deps.tasks.approve
  * @param {() => number} [deps.now] for tests
  */
-function createDesignApprovals({ reader, versions, reviews, projectFound, standingsOf, deviationsOf, feedback, tasks, now = Date.now }) {
-  const sameTextOf = (project, topic) => (a, b) => {
-    try { return versions.sameText(project, topic, a, b); } catch { return false; } // then only the numbers count
-  };
+function createDesignApprovals({ reader, versions, reviews, projectFound, standingsOf, sameTextIn, deviationsOf, feedback, tasks, now = Date.now }) {
+  const sameTextOf = (project, topic) => { const same = sameTextIn(project); return (a, b) => same(topic, a, b); };
+  // What a comparison or an approval is about, for later.
+  const keysOf = ({ tasks: all }) => all.map(({ key }) => key);
 
   /** The topic as it is right now, for whoever acts on it at once. Synchronous. */
   function lookAt(project, topicId) {
@@ -107,10 +111,11 @@ function createDesignApprovals({ reader, versions, reviews, projectFound, standi
   async function approve(project, topicIdAsWritten, body, principal) {
     const given = isObject(body) ? body : {};
     const by = actorOf(principal, given.actor);
-    const { expectedRevision, tasks: seen } = given;
+    const { expectedRevision, expectedWork, tasks: seen } = given;
     if (!Array.isArray(seen) || seen.length > TASKS_AT_MOST || seen.some(id => typeof id !== 'string')) {
       throw refusal(400, 'APPROVAL_INVALID', 'tasks is required: the ids of the tasks in review that are approved with the topic, as work.review of the topic has them. Send [] if there are none');
     }
+    if (expectedWork !== undefined && typeof expectedWork !== 'string') throw refusal(400, 'APPROVAL_INVALID', 'expectedWork must be work.seen of the topic as it was looked at');
     const id = await idOf(topicIdAsWritten);
     const described = await reader.getTopic(project, id);
 
@@ -128,17 +133,24 @@ function createDesignApprovals({ reader, versions, reviews, projectFound, standi
     const unseen = work.review.filter(task => !seen.includes(task.id));
     // One that was approved meanwhile, such as by the first try of this request, is fine.
     const gone = seen.filter(task => !inReview.has(task) && !['done', 'archived'].includes(statusOf.get(task)));
-    if (unseen.length || gone.length) {
-      const said = [unseen.length && `${namesOf(unseen)} came to review`, gone.length && `${gone.join(', ')} cannot be approved any more`].filter(Boolean).join(', and ');
-      throw refusal(409, 'APPROVAL_CHANGED', `The tasks have changed since: ${said}. Nothing was approved; look at the topic again`, { work });
-    }
+    // One in the trash was a task of the topic; what is none was never looked at here.
+    const isForeign = task => !statusOf.has(task) && tasks.get(project, task)?.design?.topic !== id;
+    const [foreign, left] = [gone.filter(isForeign), gone.filter(task => !isForeign(task))];
+    const said = [
+      unseen.length && `${namesOf(unseen)} came to review`,
+      left.length && `${left.join(', ')} cannot be approved any more`,
+      foreign.length && `${foreign.join(', ')} ${foreign.length === 1 ? 'does' : 'do'} not belong to ${id}`,
+    ].filter(Boolean);
+    // Somebody finished a task anew, began another one, or compared the result again.
+    if (!said.length && expectedWork !== undefined && expectedWork !== work.seen) said.push('somebody has worked on a task or compared the result');
+    if (said.length) throw refusal(409, 'APPROVAL_CHANGED', `The topic is not as it was looked at: ${said.join(', and ')}. Nothing was approved; look at it again`, { work });
 
     const open = openOn(project, described);
     const waiting = openSaid(open);
     const warnings = [
       !counts.compared && !(state === 'done' && standing.approval.compared) && `Nobody had compared the result with version ${version} of ${id}. The approval says so.`,
       waiting && `Still open on ${id}: ${waiting}. The approval answers none of it.`,
-      work.open.length && `Not approved, because ${work.open.length === 1 ? 'it is' : 'they are'} not finished or blocked: ${work.open.map(task => `${task.id} (${task.blocked ? 'blocked' : task.status})`).join(', ')}.`,
+      work.open.length && `Not approved, because ${work.open.length === 1 ? 'it is' : 'they are'} not finished, blocked or have a part that is: ${work.open.map(task => `${task.id} (${openSaidOf(task)})`).join(', ')}.`,
     ].filter(Boolean);
     const answer = { ok: true, id, version, open, warnings };
     if (state === 'done' && !work.review.length) return { ...answer, approval: standing.approval, approved: [], repeated: true };
@@ -146,7 +158,7 @@ function createDesignApprovals({ reader, versions, reviews, projectFound, standi
     const approved = approveTasks(project, id, topic, by);
     const approval = { version, by, at: new Date(now()).toISOString(), compared: counts.compared };
     try {
-      reviews.add({ project, topic: id, kind: 'approval', version, compared: approval.compared, author: by, at: approval.at });
+      reviews.add({ project, topic: id, kind: 'approval', version, compared: approval.compared, author: by, at: approval.at, tasks: keysOf(standing) });
     } catch (error) {
       if (error.code !== 'VERSIONS_UNAVAILABLE') throw error;
       throw refusal(503, 'APPROVAL_NOT_FINISHED', `${approved.length ? `Approved: ${approved.join(', ')}. ` : ''}The approval of the topic itself was not saved. Send the request again`, { approved, left: [] });
@@ -207,7 +219,7 @@ function createDesignApprovals({ reader, versions, reviews, projectFound, standi
       // One question about the whole topic at a time, on whatever task it is.
       earlier: () => deviationsOf(project).filter(deviation => deviation.topic === id && deviation.scope === 'topic')
         .map(({ id: question, task, version: compared }) => ({ id: question, task: task.id, design: { project, topic: id, version: compared, scope: 'topic' } })),
-      keep: () => reviews.addWithin({ project, topic: id, kind: 'check', version, result, author: identity.id, note: read.note, at }),
+      keep: () => reviews.addWithin({ project, topic: id, kind: 'check', version, result, author: identity.id, note: read.note, at, tasks: keysOf(current.standing) }),
     });
     if (written.failed) throw refusal(503, 'CHECK_NOT_SAVED', 'The comparison was not saved. Send the request again');
     const { state, work, standing } = lookAt(project, id);

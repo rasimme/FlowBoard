@@ -308,11 +308,20 @@ function createDesignVersions({ getDb, taskReferences = NO_TASK_REFERENCES, now 
     /**
      * Do two stored versions have the same text? After a crash there can be one
      * version too many, and the one after it has the text of the one before.
+     * With `accepted`, a version that only took in what was built counts as the one before
+     * it: the user has looked at the difference and decided it (T-576).
      */
-    sameText(project, topicId, a, b) {
+    sameText(project, topicId, a, b, { accepted = false } = {}) {
       return withDb(false, db => {
-        const found = rows(db, 'SELECT revision FROM design_versions WHERE project = ? AND topic = ? AND version IN (?, ?)', project, topicId, a, b);
-        return found.length === 2 && found[0].revision === found[1].revision;
+        const found = rows(db, 'SELECT version, revision FROM design_versions WHERE project = ? AND topic = ? AND version BETWEEN ? AND ? ORDER BY version', project, topicId, a, b);
+        if (found[0]?.version !== a || found.at(-1).version !== b) return false;
+        // Only an accepted deviation is noted under its question, see design-answers.js. The
+        // version is missing if the process ended before it was noted.
+        const taken = new Set(accepted ? rows(db, `SELECT v.version FROM design_answers a JOIN design_versions v ON v.project = a.project AND v.topic = a.topic
+          AND (v.version = a.version OR (a.version IS NULL AND v.revision = a.after)) WHERE a.project = ? AND a.topic = ? AND a.request LIKE 'question:%'`, project, topicId).map(({ version }) => version) : []);
+        const same = new Set([found[0].revision]);
+        found.forEach(({ version, revision }, i) => { if (taken.has(version) && same.has(found[i - 1]?.revision)) same.add(revision); });
+        return same.has(found.at(-1).revision);
       });
     },
 

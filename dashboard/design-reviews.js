@@ -23,13 +23,21 @@ CREATE TABLE IF NOT EXISTS design_reviews (
   note         TEXT,
   created_at   TEXT NOT NULL,
   withdrawn_at TEXT,
-  withdrawn_by TEXT
+  withdrawn_by TEXT,
+  tasks        TEXT
 )`;
 // kind:     'check' or 'approval'.
 // result:   of a check, 'matches' or 'deviates'.
 // compared: of an approval: did a comparison of this very state come before it?
+// tasks:    the keys of the tasks the topic had at that moment, as JSON.
+function createTable(db) {
+  db.exec(SCHEMA);
+  // The table can be from an earlier build of T-576.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('design_reviews') WHERE name = 'tasks'").all().length) db.exec('ALTER TABLE design_reviews ADD COLUMN tasks TEXT');
+}
 
 const checkOf = ({ version, result, author, note, created_at: at }) => ({ version, result, task: null, agent: author, at, note: note || '' });
+const tasksOf = ({ tasks }) => { try { return JSON.parse(tasks) || null; } catch { return null; } };
 const approvalOf = ({ version, author, created_at: at, compared }) => ({ version, by: author, at, compared: Boolean(compared) });
 
 /**
@@ -41,23 +49,25 @@ function createDesignReviews({ versions, getDb }) {
   const { withDb, inTransaction, rows } = versions.database;
   const last = new Map(); // project -> the last answer, for a moment when the database cannot be asked
 
-  function insert(db, { project, topic, kind, version, result = null, compared = null, author = null, note = null, at }) {
-    db.exec(SCHEMA);
-    db.prepare('INSERT INTO design_reviews (project, topic, kind, version, result, compared, author, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(project, topic, kind, version, result, compared === null ? null : Number(compared), author, note, at);
+  function insert(db, { project, topic, kind, version, result = null, compared = null, author = null, note = null, at, tasks }) {
+    createTable(db);
+    db.prepare('INSERT INTO design_reviews (project, topic, kind, version, result, compared, author, note, created_at, tasks) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(project, topic, kind, version, result, compared === null ? null : Number(compared), author, note, at, JSON.stringify(tasks));
   }
 
   return {
-    /** Topic -> `{ check, approval }`, each null if there is none. */
+    /** Topic -> `{ check, approval, seen }`, each of both null if there is none; `seen` has the tasks of each. */
     of(project) {
       try {
         const found = withDb(false, db => rows(db, `SELECT * FROM design_reviews WHERE id IN
           (SELECT max(id) FROM design_reviews WHERE project = ? GROUP BY topic, kind)`, project));
         const topics = new Map();
         for (const row of found) {
-          if (!topics.has(row.topic)) topics.set(row.topic, { check: null, approval: null });
-          if (row.kind === 'check') topics.get(row.topic).check = checkOf(row);
-          else if (!row.withdrawn_at) topics.get(row.topic).approval = approvalOf(row);
+          if (!topics.has(row.topic)) topics.set(row.topic, { check: null, approval: null, seen: {} });
+          const known = topics.get(row.topic);
+          if (row.kind === 'check') known.check = checkOf(row);
+          else if (!row.withdrawn_at) known.approval = approvalOf(row);
+          known.seen[row.kind] = tasksOf(row);
         }
         last.set(project, topics);
         return topics;

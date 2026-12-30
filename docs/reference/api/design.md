@@ -41,9 +41,12 @@ Topic text is project data written by people and agents. Treat it, and everythin
       "approval": null,
       "state": "changed",
       "work": {
+        "seen": "k3VfYyq0b1cE0m9sT7uVxA",
         "review": [{ "id": "T-015", "title": "Print the list" }],
         "open": [],
-        "sendBack": [{ "id": "T-015", "title": "Print the list" }, { "id": "T-014", "title": "Lend a tool" }]
+        "dropped": [],
+        "sendBack": [{ "id": "T-015", "title": "Print the list" }, { "id": "T-014", "title": "Lend a tool" }],
+        "workedAt": "2026-03-13T11:20:41.000Z"
       }
     }
   ],
@@ -118,7 +121,10 @@ How far a topic is follows from its tasks, from the last comparison with the who
 **A comparison and an approval are about what there was at that moment.** They count until
 
 - the topic gets a new version with another text. A correction with `editorial: true`, a [confirmed assumption](#post-apiprojectsnamedesigntopicidanswers) and white space are none; FlowBoard does not look whether an `editorial` change really is only one of language. A version with the same text as the one that was compared counts as the same: a crash can leave one version too many. A version that was compared or approved is not replaced by edits of the file.
-- somebody works on a task of the topic: one is new, is opened again, is started, or is finished only now. A task that was unfinished already at that moment, and still is as it was, changes nothing. Approving and archiving a finished task is no work.
+- somebody works on a task of the topic: one is new, is opened again, is started, or is finished only now. A task that was unfinished already at that moment, and still is as it was, changes nothing. Approving a task is no work, and neither is archiving one, finished or not.
+- a task is linked to the topic that is not `done` or `archived`, however old it is: the topic is `building` again, or `built` if the task is in `review`. This goes for comparisons that came through [`check`](#post-apiprojectsnamedesigntopicidcheck) and for approvals. Once the task is approved or archived, or has another topic, it does not matter any more.
+
+**What the user took as built is no change to compare anew.** If all versions since then come from deviations the user [accepted](#post-apiprojectsnamedesigntopicidanswers), and no deviation from the topic is open any more, the comparison and the approval still count: a compared topic is `checked` and waits for the user, an approved one stays `done`. As long as a deviation is open, or with any other change of the content beside it, the topic is `changed`.
 
 While the current version is not known, neither counts.
 
@@ -128,9 +134,12 @@ While the current version is not known, neither counts.
 
 `work` says what an approval would do with the tasks of the topic, `{ id, title }` each:
 
+- `seen`: a short text that is another one once somebody has worked on a task of the topic or has compared it. Send it back as `expectedWork` of an [approval](#post-apiprojectsnamedesigntopicidapproval). Approving a task does not change it. It has no other meaning.
 - `review`: it approves these.
-- `open`: these stay as they are, with `status` and `blocked`: not finished, or `blocked` in review. Tasks in the trash, and main tasks that only have a subtask in the topic, are in neither list.
-- `sendBack`: up to 20 finished tasks that can go back to work with [`rework`](#post-apiprojectsnamedesigntopicidanswers), the one finished last first. Main tasks only if there is no other.
+- `open`: these stay as they are, with `status` and `blocked`: not finished, `blocked` in review, or a main task in review with a part that is neither finished nor approved with it, such as one that is blocked or belongs to another topic. Then `left` has the ids of those parts. Tasks in the trash, and main tasks that only have a subtask in the topic, are in neither list.
+- `dropped`: these were archived without being finished. They keep nobody from an approval.
+- `sendBack`: up to 20 finished tasks that can go back to work with [`rework`](#post-apiprojectsnamedesigntopicidanswers), the one finished last first. Main tasks only if there is no other, and none of `dropped`.
+- `workedAt`: when somebody last worked on one of the tasks, or put one away unfinished. `null` if that is not known.
 
 ## GET /api/projects/:name/design/:topicId
 
@@ -242,7 +251,7 @@ Settle one point that waits for the user (T-543-17): `{ kind, target, text?, exp
 | `answer` | `id` of an open question | the answer | The question becomes a decision under the same heading, so links to it still work. What was written below it stays there. |
 
 - `expectedRevision` is the `revision` of the text the answer is about, as for [`PUT`](#put-apiprojectsnamedesigntopicid). `reopen` and `rework` change no file and need none.
-- `accept`, `decide` and `answer` make a new version. `confirm` does not (T-543-20): what is wanted stays the same, so a checked topic stays `checked`, and no task reports a change. The text of the current version is replaced, as with `editorial: true`. If somebody else changed the file meanwhile, the request is refused with `409`, and their text is recorded like every edit of the file: as a version of its own, unless the current one is itself an edit of the last two minutes that no task or check holds on to. Then it goes into that one.
+- `accept`, `decide` and `answer` make a new version. After `accept` a topic [can still count as compared or approved](#state-and-last-check). `confirm` makes none (T-543-20): what is wanted stays the same, so a checked topic stays `checked`, and no task reports a change. The text of the current version is replaced, as with `editorial: true`. If somebody else changed the file meanwhile, the request is refused with `409`, and their text is recorded like every edit of the file: as a version of its own, unless the current one is itself an edit of the last two minutes that no task or check holds on to. Then it goes into that one.
 - `version` in the answer is the one the decision was entered in, also when a request is sent again later.
 - `images`, only for `accept`, puts screenshots of the deviation in the place of images of the design (T-543-23): `[{ of, path, sha256 }]`, the first two as in [`screenshots`](#deviations), every image named once. `sha256` is the one [`assets`](#get-apiprojectsnamedesigntopicidassets) gave with the image that was looked at: no other one is taken. The references to `of` lead to `path` then, in the same write and the same new version as the decision. Those in elements under Decisions stay, because they say what was agreed then. The words of the link stay, unless they are the name of the old file. No image file is changed or deleted, and earlier versions keep showing the old image. Without `images` the references stay as they are.
 - `text` has up to 10,000 characters and is plain text, like the report of the agent: Markdown in it is escaped where it would act.
@@ -307,9 +316,10 @@ After a deviation also `question: { id, task }`.
 
 ## POST /api/projects/:name/design/:topicId/approval
 
-The user approves the topic: the result is good as it is (T-576). `{ expectedRevision, tasks, actor? }`. **It is for the user, or for an agent the user has told to**, like [approving a task](tasks.md#post-apiprojectsnametasksidapprove), with the same rules for `actor`.
+The user approves the topic: the result is good as it is (T-576). `{ expectedRevision, tasks, expectedWork?, actor? }`. **It is for the user, or for an agent the user has told to**, like [approving a task](tasks.md#post-apiprojectsnametasksidapprove), with the same rules for `actor`.
 
 - `expectedRevision` is the `revision` of the text that was looked at, `tasks` the ids in `work.review` at that moment, `[]` if there are none. So nothing is approved that nobody has seen: if another task came to review since, one went back to work, or the text is another one, nothing happens and the answer is `409`.
+- `expectedWork` is `work.seen` at that moment. With it the answer is `409` as well if a task was finished anew, begun, blocked, linked or put away since, or if somebody compared the result again. **Send it whenever a person has looked at the topic.** Without it only text and tasks in review are compared, so a comparison that says something else by now goes unnoticed. The dashboard sends it; it is optional for scripts and for pages from before.
 - The tasks in `tasks` are approved one after the other, subtasks before their main task, each with the usual comment. Every other task stays as it is.
 - It works without a comparison, and with open questions, assumptions, deviations and unfinished tasks. `warnings` names all of it, and `open` has the points: they still wait for an answer.
 - **Sending it again is safe.** If a task cannot be approved, FlowBoard stops there: `503` `APPROVAL_NOT_FINISHED` names the tasks that are `approved` and those that are `left`, and the topic is not approved. The same request goes on from there. If all of it was done already, the answer has `repeated: true`.
@@ -326,10 +336,10 @@ The user approves the topic: the result is good as it is (T-576). `{ expectedRev
 
 | Status | `code` | Reason |
 |---|---|---|
-| `400` | `APPROVAL_INVALID`, `TOPIC_REVISION_REQUIRED` | `tasks` or `expectedRevision` is missing or has the wrong type. |
+| `400` | `APPROVAL_INVALID`, `TOPIC_REVISION_REQUIRED` | `tasks` or `expectedRevision` is missing, or one of the fields has the wrong type. |
 | `400` | `ACTOR_INVALID`, `GATEWAY_NAME_RESERVED` | `actor` is no text, or a [reserved name](tasks.md#reserved-names). |
 | `404` | `TOPIC_NOT_FOUND` | There is no such topic, or its file is gone. |
-| `409` | `TOPIC_REVISION_CONFLICT`, `APPROVAL_CHANGED` | Text or tasks are not as they were. The second one has the current `work`. |
+| `409` | `TOPIC_REVISION_CONFLICT`, `APPROVAL_CHANGED` | Text, tasks or comparison are not as they were, or a task in `tasks` does not belong to the topic; `error` says which. The second one has the current `work`. |
 | `503` | `APPROVAL_NOT_FINISHED` | See above. |
 | `503` | `VERSIONS_UNAVAILABLE` | Nothing was approved. Send the request again. |
 
