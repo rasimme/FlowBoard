@@ -24,7 +24,7 @@ function TopicCard({ topic, counts, onOpen }) {
       <div className="design-card-head">
         {/* The button covers the card, see .design-card-open::after. */}
         <button type="button" className={`design-card-open${goal ? '' : ' is-goal'}`} onClick={() => onOpen(id)}>{title}</button>
-        <StateMark state={state}>{stateLabel(state)}</StateMark>
+        <StateMark state={state}>{stateLabel(state, topic)}</StateMark>
       </div>
       {goal && (
         <div className="design-card-goal">

@@ -14,7 +14,8 @@
  * `stage` and `publish` write its images. Images are handled one at a time, and
  * other requests are answered in between.
  *
- * The results of design checks and the texts of earlier versions do not travel. So an
+ * The results of design checks, the approvals of topics and the texts of earlier versions do not
+ * travel: they are about this project and its tasks. The export and the preview say so. So an
  * open deviation stays behind; its screenshots lie in design/assets/ and come along as
  * images of the topic, which the export says (T-543-23).
  */
@@ -156,9 +157,10 @@ function settledTasks({ tasks, designTopics }) {
  * @param {object} options.reader from createDesignReader
  * @param {object} options.images from createDesignImages
  * @param {(project: string) => object[]} [options.deviations] see design-deviations.js
+ * @param {(project: string) => Map} [options.standingsOf] see design-state.js
  * @param {object} [options.limits] overrides for tests: interpretMs, bundleBytes
  */
-function createBundleDesign({ projectsDir, reader, images, deviations = () => [], limits = {} }) {
+function createBundleDesign({ projectsDir, reader, images, deviations = () => [], standingsOf = () => new Map(), limits = {} }) {
   const limit = { interpretMs: INTERPRET_MS, bundleBytes: RAW_BODY_LIMIT, ...limits };
   let rules = null;
   const ready = async () => {
@@ -444,6 +446,15 @@ function createBundleDesign({ projectsDir, reader, images, deviations = () => []
         }];
       }
 
+      // T-576: whoever imports this would look for them in vain.
+      const looked = [...topics.keys()].filter((id) => { const { lastCheck, approval } = standingsOf(projectName).get(id) || {}; return lastCheck || approval; }).length;
+      if (looked) {
+        bundle.manifest.warnings = [...(bundle.manifest.warnings || []), {
+          code: 'DESIGN_REVIEWS_LEFT_OUT',
+          message: `The last comparison or approval of ${looked} design ${looked === 1 ? 'topic' : 'topics'} stays in this project. Where the bundle is imported, ${looked === 1 ? 'it starts' : 'they start'} without.`,
+        }];
+      }
+
       const left = omitted.list();
       if (taken.length || left.length) bundle.designImages = { images: taken.sort((a, b) => byCodePoint(a.path, b.path)), omitted: left };
       // First, so that the dialogs show it without being asked for more.
@@ -556,7 +567,7 @@ function createBundleDesign({ projectsDir, reader, images, deviations = () => []
             imageBytes: accepted.reduce((sum, { image, size }) => (coming.has(image) ? sum + size : sum), 0),
             omitted: all.list(),
             warnings,
-            notIncluded: ['earlier-versions', 'check-results'],
+            notIncluded: ['earlier-versions', 'check-results', 'approvals'],
           };
         },
       };

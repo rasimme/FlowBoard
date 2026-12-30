@@ -90,7 +90,7 @@ const WIDGET_TYPES = {
   },
   'design-stage': {
     label: 'Design',
-    description: 'Needs you: the one thing of the design that matters most now — a question, a deviation, an assumption, else what is new or the latest prototype.',
+    description: 'Needs you: the one thing of the design that matters most now — a question, a deviation, an assumption, a topic to approve, else what is new or the latest prototype.',
     defaultSize: { w: 8, h: 3 },
     minSize: { w: 4, h: 3 },
     props: {},

@@ -100,7 +100,8 @@ export const ALLOW_RULES = Object.freeze([
   ['POST', `${P}/(?:restore|export|tasks|files/(?:context|design)|overview/ops)`],
   ['POST', `${P}/specs/${SEG}`],
   ['POST', `${P}/design`],
-  ['POST', `${P}/design/${SEG}/(?:answers|assets|plans)`],
+  // Not `check`: an agent compares, and it does not come through the page (T-576).
+  ['POST', `${P}/design/${SEG}/(?:answers|assets|plans|approval|approval/withdraw)`],
   ['POST', `${P}/design/${SEG}/plans/${SEG}/(?:revise|confirm)`],
   ['DELETE', `${P}/design/${SEG}/plans/${SEG}`],
   ['PUT', `${P}/design/${SEG}`],

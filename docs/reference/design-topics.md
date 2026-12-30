@@ -2,7 +2,7 @@
 
 A design topic is a Markdown file that says what should be true in the end. The [concept](../concepts/design-topics.md) explains why topics exist and what they are not. This page describes the file.
 
-> **State:** FlowBoard reads topics as this page says: the [design endpoints](api/design.md) return their text, elements, relations and notices. They also create and change topics, keep every version, and say from the tasks how far a topic is. The dashboard [shows them](../guide/how-to/read-design-topics.md) under Design.
+> **State:** FlowBoard reads topics as this page says: the [design endpoints](api/design.md) return their text, elements, relations and notices. They also create and change topics, keep every version, and say how far a topic is: from its tasks, from the comparison with the whole of it, and from your approval. The dashboard [shows them](../guide/how-to/read-design-topics.md) under Design.
 
 A complete example lies next to this page: [`D-002-loans.md`](design-topic-example/design/D-002-loans.md) uses everything described here, [`D-001-members.md`](design-topic-example/design/D-001-members.md) is a short topic it links to.
 
@@ -84,7 +84,7 @@ Every section is optional. The names are fixed and English, whatever language th
 - Questions and assumptions are for the person who decides, see [below](#questions-and-assumptions).
 - Only headings under Open questions count as questions. A sentence such as "None at the moment." is plain text.
 - Images decide the look, text decides behavior and limits.
-- A topic says nothing about progress: no status, no task list, no check marks. That comes from the tasks.
+- A topic says nothing about progress: no status, no task list, no check marks, no approval. That comes from the tasks, and FlowBoard keeps [what was compared and approved](api/design.md#state-and-last-check) beside the versions.
 
 Any other section is kept and shown, with a notice. Its elements are of kind `other`.
 
@@ -349,8 +349,9 @@ FlowBoard numbers the texts of a topic: 1, 2, 3 and so on. A number is never use
 
 - A new version comes from every change of the content, through the API or directly in the file. An edit of the file is noticed when the topic is read next; what was in the file in between and was never read is not kept.
 - White space alone is no change. It is saved, and the version stays.
-- Edits of the file within two minutes are one version. Not if the version before them is used by a task or a check, was written through the API, or is the first one: then they make a new one.
+- Edits of the file within two minutes are one version. Not if the version before them is used by a task, was compared or approved, was written through the API, or is the first one: then they make a new one.
 - A correction of language can be saved as `editorial`: it replaces the text of the current version. So does an assumption that is confirmed as it stands. Deciding differently, answering a question and accepting a deviation make a new version.
+- A new version overtakes a comparison and an approval: the topic shows that it has changed since. White space, an `editorial` correction and a confirmed assumption do not.
 - Versions belong to the number. They stay when the file is renamed or deleted, and a file with that number continues them. A deleted project gets them back when it is restored; a new project starts without any.
 
 The file stays the source. FlowBoard keeps the earlier texts in its database, and if they cannot be reached, topics are read without a version, with a notice.

@@ -94,14 +94,15 @@ export const topicsOf = points => [...new Set(points.map(({ topic, topicTitle })
 
 /**
  * How many of each kind wait, in words: "1 deviation from the design, 2 questions", empty if
- * nothing does. `left` is the number of answers that were typed and are not settled.
+ * nothing does. `approvals` are topics that wait for theirs (T-576), `left` is the number of answers that were typed and are not settled.
  */
-export function waitingSentence({ needs, assumed, left = 0 }) {
+export function waitingSentence({ needs, approvals = [], assumed, left = 0 }) {
   const deviations = needs.filter(({ type }) => type === 'deviation').length;
   return [
     [left, 'answer not settled', 'answers not settled'],
     [deviations, 'deviation from the design', 'deviations from the design'],
     [needs.length - deviations, 'question'],
+    [approvals.length, 'topic to approve', 'topics to approve'],
     [assumed.length, 'assumption to confirm', 'assumptions to confirm'],
   ].filter(([number]) => number > 0).map(words => countOf(...words).replace(' ', '\u00a0')).join(', '); // a number stays with its word
 }
@@ -197,6 +198,7 @@ function answerNamed({ kind, text = '', images = [] }, { deviation }, opened, al
   if (kind === 'answer') return words;
   if (kind === 'decide') return `“Decide differently” with ${words}`;
   if (kind === 'reopen') return `“Keep design” with the reason ${words}`;
+  if (kind === 'rework') return `“Something is off”: ${words}`;
   if (kind === 'confirm') return '“Confirm”';
   if (images.length) {
     const known = [...deviation?.screenshots || [], ...all.flatMap(other => other.images || [])];

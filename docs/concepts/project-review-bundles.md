@@ -49,8 +49,8 @@ reference would look outdated.
 
 Nothing goes missing silently. The bundle lists every image and file a topic needs
 that is not in it, with the reason, and the import preview works the same list out
-for bundles that have none. Earlier texts of a topic and the results of checks stay
-with the installation they were made in, and both dialogs say so.
+for bundles that have none. Earlier texts of a topic, the results of checks and
+approvals stay with the installation they were made in, and both dialogs say so.
 
 The sections are optional on purpose: the format version stays `1`, and a bundle of
 a project without topics has the same content as before, also if the project has a

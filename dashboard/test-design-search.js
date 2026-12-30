@@ -231,6 +231,7 @@ async function whole({ api, projectsDir }) {
       const done = await api('POST', `/projects/library/tasks/${id}/complete`, { agent: 'tester', design: { result: 'matches', scope: 'topic', version: claimed.body.task.design.version, note: 'Compared.' } });
       assert.equal(done.status, 200);
     }), true);
+    assert.equal(await moves(() => api('PUT', `/projects/library/tasks/${id}`, { title: 'Read before it is approved' })), true, 'an approval of the topic names it (T-576)');
   });
 }
 

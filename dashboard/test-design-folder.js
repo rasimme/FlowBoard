@@ -405,7 +405,7 @@ async function moving() {
       before = await told(ctx, 'moved', 'D-001');
       assert.deepEqual(before.versions.map(({ shown }) => shown.map(([file, replaced, status]) => [file, replaced, status])),
         [[['design-assets/D-001/old.png', false, 200]], [['loans/screens/new.png', false, 200]]]);
-      assert.deepEqual([before.state, before.lastCheck.version, before.tasks.length], ['changed', 1, 2]);
+      assert.deepEqual([before.state, before.lastCheck.version, before.tasks.length], ['building', 1, 2], 'the change is being built');
     }, { prefix: 'flowboard-design-folder-', keepTemp: true });
     const between = (from, to) => {
       const project = path.join(kept, 'projects/moved');

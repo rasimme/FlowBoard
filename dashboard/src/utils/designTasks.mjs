@@ -2,7 +2,7 @@
 // numbers. Pure, without a browser. Which topic a task has, the version it holds
 // on to and the result of its check come from the server as they are (`design`
 // and `designCheck` of a task); nothing of it is ever read from a topic's file.
-import { countOf, dateOf } from './designTopics.mjs';
+import { countOf, dateOf, isApprovalLast } from './designTopics.mjs';
 
 export const TASK_STATUS = {
   backlog: 'Backlog',
@@ -14,12 +14,13 @@ export const TASK_STATUS = {
 };
 
 /**
- * `done`, `active` or `open`, and `archived` for a task that was put away in
- * whatever status: nothing says whether it was ever done.
+ * `done`, `review`, `active` or `open`, and `archived` for a task that was put away in
+ * whatever status: nothing says whether it was ever done. A task in review is built and
+ * waits for the user, so it does not look like one somebody works on (T-576).
  */
 export function progressOf({ status }) {
-  if (status === 'done' || status === 'archived') return status;
-  return status === 'in-progress' || status === 'review' ? 'active' : 'open';
+  if (status === 'done' || status === 'archived' || status === 'review') return status;
+  return status === 'in-progress' ? 'active' : 'open';
 }
 
 const STATUS_ORDER = ['in-progress', 'review', 'open', 'backlog', 'done', 'archived'];
@@ -32,18 +33,18 @@ export function tasksOfTopic(tasks, topic) {
     .sort((a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) || byNumber.compare(a.id, b.id));
 }
 
-const isUnfinished = task => ['active', 'open'].includes(progressOf(task));
+const isUnfinished = task => ['review', 'active', 'open'].includes(progressOf(task));
 
 /** Is the task still to be done, and has it an earlier version of its topic than `current`? */
 export const isBehind = (task, current) => isUnfinished(task) && isEarlier(task.design, current);
 
-/** Topic → `{ done, active, open, total }` without archived tasks, for a list of many topics. */
+/** Topic → `{ done, review, active, open, total }` without archived tasks, for a list of many topics. */
 export function countsByTopic(tasks) {
   const topics = new Map();
   for (const task of tasks) {
     const topic = task.design?.topic;
     if (!topic || task.trashedAt) continue;
-    if (!topics.has(topic)) topics.set(topic, { done: 0, active: 0, open: 0, total: 0 });
+    if (!topics.has(topic)) topics.set(topic, { done: 0, review: 0, active: 0, open: 0, total: 0 });
     const counts = topics.get(topic);
     if (progressOf(task) === 'archived') continue; // a topic with nothing else has a total of 0
     counts[progressOf(task)] += 1;
@@ -56,8 +57,8 @@ export function countsByTopic(tasks) {
 export const MARKED_ONE_BY_ONE = 12;
 
 /** What the marks beside a topic mean, `{ text, spoken }`; `spoken` is complete. */
-export function countSentence({ done, active, open, total }) {
-  const parts = [`${done} done`, `${active} in progress`, `${open} open`].join(', ');
+export function countSentence({ done, review = 0, active, open, total }) {
+  const parts = [`${done} done`, review > 0 && `${review} in review`, `${active} in progress`, `${open} open`].filter(Boolean).join(', ');
   const all = countOf(total, 'task');
   if (total > MARKED_ONE_BY_ONE) return { text: `${all}: ${parts}`, spoken: '' };
   return { text: done === total ? all : `${done} of ${all}`, spoken: `: ${parts}` };
@@ -151,11 +152,14 @@ export function designNotice(task, { current = null, waits = false, gone = false
 }
 
 /**
- * The version a topic can be compared with on its page: the one that was checked
+ * The version a topic can be compared with on its page: the one that was checked, or approved,
  * last, if the text is another one by now. A report that nothing was compared is
  * no check.
  */
-export function lastChecked({ lastCheck, state, version, currentVersion = version }) {
-  if (!lastCheck || lastCheck.result === 'unchecked' || state === 'checked') return null;
+export function lastChecked(topic) {
+  const { lastCheck, approval, state, version, currentVersion = version } = topic;
+  if (state === 'checked' || state === 'done') return null;
+  if (isApprovalLast(topic)) return isEarlier(approval, currentVersion) ? approval.version : null;
+  if (!lastCheck || lastCheck.result === 'unchecked') return null;
   return isEarlier(lastCheck, currentVersion) ? lastCheck.version : null;
 }

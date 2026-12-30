@@ -100,14 +100,20 @@ check('states, versions and dates in words', () => {
   assert.deepEqual([stateLabel('draft'), stateSentence({ state: 'draft', version: 1 })], ['No tasks linked', 'No tasks linked'], 'nothing says that it is unfinished')
   assert.equal(stateSentence({ state: 'changed', lastCheck: { version: 3 }, version: 4 }), 'Version 3 checked, version 4 open')
   assert.equal(stateSentence({ state: 'changed', lastCheck: { version: null }, version: 4 }), 'Changed since last check')
-  assert.equal(stateSentence({ state: 'checked', lastCheck: { version: 4 }, version: 4 }), 'Checked')
+  assert.equal(stateSentence({ state: 'checked', lastCheck: { version: 4 }, version: 4 }), 'Checked, waiting for you')
+  assert.deepEqual([stateLabel('built'), stateLabel('done')], ['Built, not checked', 'Done'])
+  // What somebody said last about the text is what the change came after (T-576).
+  const approved = { state: 'changed', version: 4, approval: { version: 3 } }
+  assert.deepEqual([stateLabel('changed', approved), stateSentence(approved)], ['Changed since approval', 'Version 3 approved, version 4 open'])
+  const comparedLater = { ...approved, approval: { version: 2 }, lastCheck: { version: 3, result: 'matches' } }
+  assert.deepEqual([stateLabel('changed', comparedLater), stateSentence(comparedLater)], ['Changed since last check', 'Version 3 checked, version 4 open'])
   assert.match(dateOf('2026-03-14T12:00:00.000Z'), /^14 Mar 2026$/)
   assert.deepEqual([dateOf(null), dateOf('nonsense')], ['', ''])
   assert.deepEqual([countOf(1, 'open question'), countOf(2, 'open question')], ['1 open question', '2 open questions'])
 })
 check('topics that need a look come first, otherwise the order stays', () => {
-  const topics = [['D-001', 'checked'], ['D-002', 'draft'], ['D-003', undefined], ['D-004', 'changed'], ['D-005', 'building'], ['D-006', 'changed']].map(([id, state]) => ({ id, state }))
-  assert.deepEqual(sortTopics(topics).map(topic => topic.id), ['D-004', 'D-006', 'D-005', 'D-002', 'D-001', 'D-003'])
+  const topics = [['D-001', 'checked'], ['D-002', 'draft'], ['D-003', undefined], ['D-004', 'changed'], ['D-005', 'building'], ['D-006', 'changed'], ['D-007', 'done'], ['D-008', 'built']].map(([id, state]) => ({ id, state }))
+  assert.deepEqual(sortTopics(topics).map(topic => topic.id), ['D-001', 'D-004', 'D-006', 'D-008', 'D-005', 'D-002', 'D-007', 'D-003'])
   assert.equal(topics[0].id, 'D-001', 'the given list stays')
 })
 check('a notice is split from its line; an image nobody looked at yet is known', () => {

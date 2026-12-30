@@ -5,6 +5,7 @@ import Button from '../Button.jsx';
 import MarkdownPreview from '../MarkdownPreview.jsx';
 import { lacksScreenshot, NO_SCREENSHOT } from '../design/Comparison.jsx';
 import { ImageDialog, useNear } from '../design/TopicImage.jsx';
+import { ApprovalDialog, OffDialog, useApprovalState } from '../design/Approval.jsx';
 import { ASSUMED, ASSUMED_THEN, PointDialog, problemTitle, useAnswer, useLeftAnswers, useReread, useSettled } from '../design/Points.jsx';
 import { PrototypeDialog, REPLACED } from '../design/TopicPrototype.jsx';
 import { useWaiting } from '../design/Waiting.jsx';
@@ -17,8 +18,10 @@ import { useImageSize } from '../../hooks/useImageSize.js';
 import { useLastVisit } from '../../hooks/useLastVisit.js';
 import { answerId, answerOf, closeAnswer, isOutdated, onAnswers, openAnswer, sendAnswer, showAnswer, typeAnswer } from '../../utils/designAnswers.mjs';
 import { limitOf, reportedBy } from '../../utils/designPoints.mjs';
-import { acceptOf, allSeen, alsoSeen, answerText, designListUrl, inPlain, leftSaid, newsSaid, placeAmong, savedSaid, shapeOf, stageOf, statementOf, tapOf, textSeen } from '../../utils/designStage.mjs';
+import { aboutSeen, acceptOf, allSeen, alsoSeen, answerText, designListUrl, inPlain, leftSaid, newsSaid, placeAmong, savedSaid, shapeOf, stageOf, statementOf, tapOf, textSeen } from '../../utils/designStage.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
+import { approveTopic } from '../../utils/approvalRequests.mjs';
+import { approvalInShort, approvalOf, approvedSaid, IS_OFF, LOOKS_GOOD } from '../../utils/topicApproval.mjs';
 import '../../../styles/design.css';
 import '../../../styles/design-stage.css';
 
@@ -548,6 +551,51 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
   );
 }
 
+/**
+ * T-576: a topic that was compared as a whole and waits for its approval. One tap approves it
+ * once everything was in sight that goes with it; until then the button leads to a dialog that
+ * has room for that. `onLook` opens it, `onOff` the one for what is wrong.
+ */
+function Approve({ project, topic, steady, onApproved, onLook, onOff, editing, ...card }) {
+  const said = approvalOf(topic);
+  const { sending, problem } = useApprovalState(project, topic.id);
+  const problemRef = useRef(null);
+  useEffect(() => {
+    if (problem && document.activeElement === document.body) problemRef.current?.focus({ preventScroll: true });
+  }, [problem]);
+  const waits = { 'aria-disabled': sending ? true : undefined };
+  const press = fn => () => { if (steady && !sending) fn(); };
+  const approve = async () => {
+    const answer = await approveTopic(project, topic);
+    if (answer) onApproved(answer);
+  };
+  const sentences = approvalInShort(said);
+  return (
+    <Card
+      {...card}
+      project={project}
+      editing={editing}
+      tone="waits"
+      kind={said.head}
+      of={topic.title}
+      title="Does the result look good?"
+      trouble={problem && <p className="ds-trouble" role="alert" ref={problemRef} tabIndex={-1}>{problem.title}. {problem.text}</p>}
+      actions={(text) => {
+        const seen = aboutSeen(text);
+        return (
+          <>
+            <Main {...waits} onClick={press(seen ? approve : onLook)}>{sending === 'approve' ? 'Saving…' : `${LOOKS_GOOD}${seen ? '' : '…'}`}</Main>
+            {said.sendBack.length > 0 && <Other {...waits} onClick={press(onOff)}>{IS_OFF}</Other>}
+          </>
+        );
+      }}
+    >
+      {sentences.map(sentence => <p key={sentence} {...asked}>{sentence}</p>)}
+      {said.note && <p className="ds-report" {...asked}>{said.note}</p>}
+    </Card>
+  );
+}
+
 /** A topic with news. Which parts changed says the comparison of its versions. */
 function News({ project, news, topic, onOpen, onShowImage, ...card }) {
   const { topic: id, from, to, isNew, goal } = news;
@@ -618,12 +666,14 @@ function Stage({ project, editing, name }) {
   // A dialog that begins in its field does not know where somebody came from.
   const closeDialog = useCallback(() => {
     setDialog(null);
+    setApproving(null);
     setTimeout(() => {
       if (document.activeElement === document.body) (opener.current?.closest('.ds button') ? opener.current : titleRef.current)?.focus({ preventScroll: true });
     }, 0);
   }, []);
   const [large, setLarge] = useState(null); // the image that is shown large
   const [running, setRunning] = useState(null); // the prototype that is open
+  const [approving, setApproving] = useState(null); // `{ id, dialog }`, a topic: `look` or `off`
   const [paged, setPaged] = useState(false);
   const sent = useRef(null);
   const root = useRef(null);
@@ -662,6 +712,18 @@ function Stage({ project, editing, name }) {
   };
   const onSent = useCallback((request) => { sent.current = request; }, []);
   const toTopic = (...where) => showTopic(project, ...where);
+  // As it is now, while its dialog is open.
+  const approved = approving && data?.topics.find(({ id }) => id === approving.id);
+  const openApproval = (dialogOf) => {
+    opener.current = document.activeElement;
+    setApproving({ id: item.topic, dialog: dialogOf });
+  };
+  const onApproved = (topic, answer) => {
+    const id = `${topic.id} approval`;
+    setApproving(null);
+    setSettled(before => ({ data, ids: before.data === data ? [...before.ids, id] : [id] }));
+    setSaved({ point: { id, topic: topic.id, topicTitle: topic.title, about: topic.title, revision: topic.revision }, text: approvedSaid(topic.title, answer) });
+  };
   const topics = () => openDesign();
 
   const known = !stage.unread.length && !stage.problem && !left.length;
@@ -691,6 +753,8 @@ function Stage({ project, editing, name }) {
   } else if (stage.kind && !item) {
     // Everything known was settled here. What comes after it says the next answer.
     content = <Card {...card} kind={name} title={error ? 'What comes next cannot be loaded' : 'Loading…'} actions={error && <Other onClick={reload}>Try again</Other>} />;
+  } else if (item?.type === 'approval') {
+    content = <Approve {...card} key={item.id} id={`${item.id} ${item.basis}`} pager={pager} topic={item.entry} steady={steady} onApproved={answer => onApproved(item.entry, answer)} onLook={() => openApproval('look')} onOff={() => openApproval('off')} away={Boolean(approving)} onTitle={() => toTopic(item.topic)} />;
   } else if (stage.kind === 'waiting') {
     const element = { question: item.target, assumption: 'assumptions', deviation: item.deviation?.element || null }[item.type];
     content = <Point {...card} pager={pager} point={item} steady={steady} onSent={onSent} onOpen={openDialog} away={Boolean(dialog)} onShowImage={setLarge} onTitle={() => toTopic(item.topic, element)} />;
@@ -731,6 +795,17 @@ function Stage({ project, editing, name }) {
           onClose={closeDialog}
         />
       )}
+      {approved && approving.dialog === 'look' && (
+        <ApprovalDialog
+          project={project}
+          topic={approved}
+          onOff={() => setApproving({ ...approving, dialog: 'off' })}
+          onApproved={answer => onApproved(approved, answer)}
+          onOpenTopic={() => { setApproving(null); toTopic(approved.id); }}
+          onClose={closeDialog}
+        />
+      )}
+      {approved && approving.dialog === 'off' && <OffDialog project={project} topic={approved} onClose={closeDialog} />}
       {large && <ImageDialog project={project} topic={large.topic} image={{ ...large, name: large.title }} onClose={() => setLarge(null)} />}
       {running && <PrototypeDialog project={project} topic={running.topic} prototype={running} onClose={() => setRunning(null)} />}
     </div>

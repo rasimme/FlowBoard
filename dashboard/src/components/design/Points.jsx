@@ -46,6 +46,7 @@ const FIELDS = {
   answer: { label: 'Your answer', send: 'Save answer', about: 'Agents need this decision. They read it in the topic the next time they work with it.', hint: AS_DECISION },
   decide: { label: 'What is decided', send: 'Save decision', hint: `It takes the place of the assumption. ${AS_DECISION}` },
   reopen: { label: 'Reason', hint: 'Whoever works on the task next reads this.' },
+  rework: { label: 'What is off', send: 'Send back to work', hint: 'Whoever works on the task next reads this. It changes nothing in the topic.' },
 };
 
 const PROBLEMS = {

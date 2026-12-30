@@ -11,20 +11,34 @@ export const SECTION_ORDER = ['Why', 'Screens', 'Behavior', 'Parts', 'What goes 
 /** Longer texts are shown as they are: rendering them could stall the page. */
 export const MAX_RENDERED = 100 * 1000;
 
+// In the order in which they need somebody (T-576).
 const STATES = {
+  checked: 'Checked, waiting for you',
   changed: 'Changed since last check',
+  built: 'Built, not checked',
   building: 'Building',
   draft: 'No tasks linked', // not "draft": it may have been built long ago
-  checked: 'Checked',
+  done: 'Done',
 };
 const STATE_ORDER = Object.keys(STATES);
 
-export const stateLabel = state => STATES[state] || 'State not known';
+/** Was an approval the last thing somebody said about the text of a topic, and not a comparison? */
+export const isApprovalLast = ({ approval, lastCheck } = {}) => Boolean(approval) && !(lastCheck?.result !== 'unchecked' && lastCheck?.version > approval.version);
+
+/** `topic` is there to tell what a change came after. */
+export function stateLabel(state, topic) {
+  if (state === 'changed' && isApprovalLast(topic)) return 'Changed since approval';
+  return STATES[state] || 'State not known';
+}
 
 /** The state on the page of a topic, where there is room for the versions. */
-export function stateSentence({ state, lastCheck, version }) {
-  if (state === 'changed' && lastCheck?.version && version) return `Version ${lastCheck.version} checked, version ${version} open`;
-  return stateLabel(state);
+export function stateSentence(topic) {
+  const { state, lastCheck, approval, version } = topic;
+  if (state === 'changed' && version) {
+    if (isApprovalLast(topic)) return `Version ${approval.version} approved, version ${version} open`;
+    if (lastCheck?.version) return `Version ${lastCheck.version} checked, version ${version} open`;
+  }
+  return stateLabel(state, topic);
 }
 
 /** What needs attention first; otherwise by number, as the API lists them. */

@@ -51,8 +51,10 @@ function loadAgain(project, point, path) {
 export function tryImageAgain(project, point, path) {
   loadAgain(project, point, path);
   notify();
-  rereads.forEach(listener => listener(project, point.topic));
+  rereadTopic(project, point.topic);
 }
+/** A topic has to be read again wherever it is shown, though none of its points was settled. */
+export const rereadTopic = (project, topic) => rereads.forEach(listener => listener(project, topic));
 /** Hears `(project, topic)` when a topic has to be read again, though nothing was settled. */
 export function onReread(listener) {
   rereads.add(listener);
@@ -163,7 +165,7 @@ export const dropAnswer = id => change(id, NOTHING);
 /** Give up on the requests nobody knows the outcome of. What was typed stays. */
 export const startOver = id => change(id, { open: [], problem: null });
 
-const WITH_TEXT = new Set(['reopen', 'decide', 'answer']);
+const WITH_TEXT = new Set(['reopen', 'rework', 'decide', 'answer']);
 
 const GONE = new Set(['POINT_SETTLED', 'POINT_NOT_FOUND', 'TOPIC_NOT_FOUND']);
 // What FlowBoard says itself when it failed and has written nothing. Any other failure
@@ -175,7 +177,7 @@ const LOOKED = new Set(['NOT_ENTERED', 'SCREENSHOT_NOT_USABLE', 'TOPIC_REVISION_
   'ENTRY_NOT_POSSIBLE', 'TOPIC_WRITE_FAILED', 'TASK_NOT_REOPENED', 'TASK_NOT_REOPENABLE', 'POINT_ENTERED']);
 // Without the question on the task FlowBoard does not look in the topic any more.
 const saysNoEntry = (kind, code) => LOOKED.has(code) || (code === 'POINT_SETTLED' && kind === 'reopen')
-  || (code === 'POINT_NOT_FOUND' && kind !== 'accept' && kind !== 'reopen');
+  || (code === 'POINT_NOT_FOUND' && !['accept', 'reopen'].includes(kind));
 
 /**
  * What an answer that is no success means: `{ problem, over }`. `over` says that this
@@ -198,7 +200,7 @@ function problemOf(status, body, kind, again) {
 /** What to say about a success, also to somebody who is elsewhere by now. */
 function told(project, { about }, { kind, task, reopened, decision, images = [] }, other) {
   const where = getCurrentProject() === project ? '' : ` in ${project}`;
-  if (kind === 'reopen') {
+  if (kind === 'reopen' || kind === 'rework') {
     const name = task && !/\.dup_/.test(task.id) ? task.id : 'The task';
     return reopened === false ? `${name}${where} was open already. It has your reason now.` : `${name}${where} is open again, with your reason.`;
   }
@@ -239,7 +241,7 @@ async function send(project, point, request, { ask = false } = {}) {
     change(id, typedSince ? { ...NOTHING, kind: before.kind, text, savedBefore: true } : NOTHING);
     // Accepted before with other images, such as in another window: those count.
     const other = body.kind === 'accept' && body.repeated && inOrder(body.images) !== inOrder(request.images);
-    showToast(`${told(project, { about }, body, other)}${typedSince ? ' What you typed since was not saved.' : ''}`, other || (body.kind !== 'reopen' && !body.decision) ? 'warn' : 'success');
+    showToast(`${told(project, { about }, body, other)}${typedSince ? ' What you typed since was not saved.' : ''}`, other || (!['reopen', 'rework'].includes(body.kind) && !body.decision) ? 'warn' : 'success');
     if (getCurrentProject() === project) refreshTasks(project);
     refresh();
     return true;

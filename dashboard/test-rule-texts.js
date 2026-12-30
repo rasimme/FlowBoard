@@ -100,6 +100,7 @@ function textsStayTrue() {
     saysInBlock('tasks-api', /\/approve/, onlyWhen, user, /your own|own work/i),
     says('agent-bridge', /adminOverride/, onlyWhen, user),
     says('tasks-api', /adminOverride/, onlyWhen, user),
+    says('design', /never approve a topic/i, /unless the user/i),
     claims([/approver need not|may approve (your|its|their) own/i]).length === 0);
 
   guard('trash: emptying it is final and needs the user, trashing a parent keeps its subtasks',

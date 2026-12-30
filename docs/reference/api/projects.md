@@ -262,10 +262,11 @@ one is inherited again after the import. Two optional sections hold the rest:
 | `NOT_IN_BUNDLE` | A Markdown file a topic refers to, such as a spec no task links; `manifest.warnings` can say more. In a preview also an image, if the bundle does not say why it is missing. |
 
 A `path` that looks like a credential is given as `[redacted]`. The texts of
-earlier versions and the results of design checks are never in a bundle, not in its
-history either; what a person answered to such a result stays as a comment. The
+earlier versions, the results of design checks and the approvals of topics are never in
+a bundle, not in its history either; what a person answered to such a result stays as a comment. The
 screenshots of an open deviation come along as images of the topic, without the
-deviation; `manifest.warnings` says so with `DESIGN_DEVIATIONS_LEFT_OUT`. If the
+deviation; `manifest.warnings` says so with `DESIGN_DEVIATIONS_LEFT_OUT`, and with
+`DESIGN_REVIEWS_LEFT_OUT` how many topics were compared as a whole or approved here. If the
 version of a topic is not known at the moment, `manifest.warnings` names the topic
 with `DESIGN_VERSION_UNKNOWN`. Reading the topics for an export records a new text
 as a version, like every other read. A topic that is changed on disk at that very
