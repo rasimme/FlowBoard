@@ -4,10 +4,9 @@
  * The native Control UI is the React dashboard; it reads and writes FlowBoard
  * through the Gateway API passthrough (ADR-0042), not through per-operation
  * contract calls. What remains here is the part that benefits from the host's
- * typed transport: the "needs me" query behind the dashboard widget, the
- * focus hint for the change poll, and the change events themselves. The host
- * validates every input and output against these schemas and enforces
- * `operator.read` on queries and `operator.write` on actions. See ADR-0040.
+ * typed transport: the focus hint for the change poll and the change events
+ * themselves. The host validates every input and output against these schemas
+ * and enforces `operator.write` on actions. See ADR-0040.
  *
  * Schemas are plain JSON Schema object literals rather than TypeBox builders.
  * The host normalizes JSON Schema for TypeBox before compiling a validator,
@@ -17,18 +16,6 @@
  */
 import { defineFeatureContract } from 'openclaw/plugin-sdk/feature-contract';
 
-/**
- * Why a task is on the operator's plate. `review` is FlowBoard's approve gate
- * (a human decides), `blocked` is the canonical work state (ADR-0031), and
- * `stuck` is the live stall detection behind `GET /api/tasks/stuck` — stale
- * checkpoints, expired leases, routed-but-unclaimed work, a due re-check, or
- * an explicit `waiting` state.
- */
-export const NEEDS_ME_REASONS = ['review', 'blocked', 'stuck'];
-
-export const MAX_PROJECTS = 200;
-/** Hard ceiling on one "needing me" answer — a widget, not a board. */
-export const MAX_NEEDS_ME = 100;
 /** `tasks-changed.ids` is a hint; a bigger diff is sent without ids at all. */
 export const MAX_CHANGED_IDS = 50;
 
@@ -41,56 +28,10 @@ const object = (properties, required = []) => ({
 
 const EMPTY_INPUT = object({});
 const projectName = { type: 'string', minLength: 1, maxLength: 64 };
-const nullableString = (maxLength) => ({
-  anyOf: [{ type: 'string', minLength: 1, maxLength }, { type: 'null' }],
-});
 
 export const contract = defineFeatureContract({
   pluginId: 'flowboard',
   operations: {
-    // Operation ids are lower-case by host rule (`^[a-z][a-z0-9._-]{0,127}$`
-    // in the SDK's `defineFeatureContract`), so this is `needing-me`, not
-    // `needingMe`.
-    'tasks.needing-me': {
-      kind: 'query',
-      description:
-        'List the tasks waiting on the operator: the review lane plus blocked and stalled work, across projects or in one project.',
-      input: object(
-        {
-          project: projectName,
-          limit: { type: 'integer', minimum: 1, maximum: MAX_NEEDS_ME },
-        },
-        [],
-      ),
-      output: object(
-        {
-          items: {
-            type: 'array',
-            maxItems: MAX_NEEDS_ME,
-            items: object(
-              {
-                project: { type: 'string', maxLength: 64 },
-                id: { type: 'string', maxLength: 64 },
-                title: { type: 'string', maxLength: 256 },
-                status: { type: 'string', maxLength: 32 },
-                workState: { type: 'string', maxLength: 32 },
-                reason: { type: 'string', enum: NEEDS_ME_REASONS },
-                agent: nullableString(64),
-                /** One short line of evidence, already bounded by the adapter. */
-                note: nullableString(120),
-              },
-              ['project', 'id', 'title', 'status', 'workState', 'reason', 'agent', 'note'],
-            ),
-          },
-          /** True when the limit or a scan bound cut the answer short. */
-          truncated: { type: 'boolean' },
-          /** How many projects were read for the review lane. */
-          scannedProjects: { type: 'integer', minimum: 0, maximum: MAX_PROJECTS },
-        },
-        ['items', 'truncated', 'scannedProjects'],
-      ),
-    },
-
     'ui.focus': {
       kind: 'action',
       description:

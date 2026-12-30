@@ -19,19 +19,17 @@
  *     is re-emitted with it. Everything used here is public plugin SDK.
  *
  *  2. A feature operation runs on the plugin session-action transport, whose
- *     handler context only receives `client: { connId, scopes }`
- *     (agent-harness-runtime-*.d.ts:4704-4714, plugin-host-hooks-*.mjs:113-123)
- *     — not the authenticated operator profile. The verified profile is
- *     therefore captured once per connection through the narrow
- *     `flowboard.ui.identity` Gateway method, which *does* receive the
- *     host-attested client, and looked up by `connId` afterwards. The browser
- *     never supplies the identity; it only triggers the capture. See ADR-0040.
+ *     handler context only receives `client: { connId, scopes }`, not the
+ *     authenticated operator profile. So nothing that writes to FlowBoard is a
+ *     feature operation: the raw Gateway methods below receive the host-attested
+ *     client itself, and the browser never supplies an identity. See ADR-0040.
  */
 import { defineFeaturePlugin } from 'openclaw/plugin-sdk/feature-plugin';
 import { buildJsonPluginConfigSchema, definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { getToolPluginMetadata, toolPluginMetadataSymbol } from 'openclaw/plugin-sdk/tool-plugin';
 
-import { createFlowBoardAdapter, noteRefusal, toFeatureError, withRefusalEnvelopes } from './adapter.js';
+import { createFlowBoardAdapter } from './adapter.js';
+import { noteSubagentParents } from './subagent-parents.js';
 import { registerTaskDiscipline } from './task-discipline.js';
 import {
   createChangePoller,
@@ -49,51 +47,33 @@ import { PLUGIN_FRAME_PATH, serveFrame } from '../dashboard/prototype-frame.mjs'
 export { createChangePoller, createFocusRegistry, POLL_INTERVAL_MS, TASK_POLL_INTERVAL_MS };
 
 /**
- * Per-connection registry of Control UI clients and their Gateway-verified
- * operator identities.
- *
- * Two facts live here, and only one of them comes from the browser's request:
- *
- *  - **Presence.** A connection that called `flowboard.ui.identity` has a
- *    FlowBoard UI open. That is what gates the background poll below, so an
- *    idle Gateway does nothing at all.
- *  - **Profile.** The host-attested `authenticatedUserProfile` of that same
- *    connection, or null when there is none (a CLI or token-only client).
- *    Only `flowboard.ui.identity` writes it, and only from the host-supplied
- *    `client` object, so a browser cannot inject a profile it does not own.
+ * The Control UI connections that have a FlowBoard view, known because they called
+ * `flowboard.ui.identity`. That is what gates the background poll below, so an idle
+ * Gateway does nothing at all.
  */
-function createPrincipalRegistry(onPresenceChange) {
-  const byConnection = new Map();
+function createPresence(onChange) {
+  const connections = new Set();
   const notify = () => {
     try {
-      onPresenceChange?.(byConnection.size);
+      onChange?.();
     } catch {
       /* presence is a hint for the poller; never fail a request over it */
     }
   };
   return {
-    remember(connId, principal) {
+    remember(connId) {
       if (!connId) return;
-      byConnection.delete(connId);
-      byConnection.set(connId, principal || null);
-      while (byConnection.size > MAX_TRACKED_CONNECTIONS) {
-        const oldest = byConnection.keys().next();
-        if (oldest.done) break;
-        byConnection.delete(oldest.value);
-      }
+      connections.delete(connId);
+      connections.add(connId);
+      if (connections.size > MAX_TRACKED_CONNECTIONS) connections.delete(connections.values().next().value);
       notify();
     },
     forget(connId) {
-      if (connId && byConnection.delete(connId)) notify();
+      if (connId && connections.delete(connId)) notify();
     },
-    has(connId) {
-      return Boolean(connId && byConnection.has(connId));
-    },
-    get(connId) {
-      return (connId && byConnection.get(connId)) || null;
-    },
+    has: (connId) => Boolean(connId && connections.has(connId)),
     get size() {
-      return byConnection.size;
+      return connections.size;
     },
   };
 }
@@ -121,50 +101,6 @@ function optionalString(value) {
 }
 
 /**
- * Compose the effective caller identity for one operation.
- *
- * The profile half is server-attested (captured per connection). `agentId` and
- * `sessionKey` are descriptive routing context: FlowBoard records them, it
- * never authorizes on them (ADR-0033, ADR-0003).
- */
-function resolveCallerPrincipal(registry, context, input) {
-  const action = context?.source === 'session-action' ? context.action : null;
-  const connId = optionalString(action?.client?.connId);
-  const bound = registry.get(connId);
-  const scopes = readConnectionScopes(action?.client?.scopes);
-  return {
-    profileId: bound?.profileId ?? null,
-    displayName: bound?.displayName ?? null,
-    scopes: scopes.length ? scopes : readConnectionScopes(bound?.scopes),
-    agentId: optionalString(input?.agentId) || optionalString(action?.agentId),
-    sessionKey: optionalString(input?.sessionKey) || optionalString(action?.sessionKey),
-  };
-}
-
-/**
- * Feature handlers report FlowBoard's own message and code (for example
- * SPECIFY_REQUIRED or NOT_OWNER), never a stack or a body. The mapping lives
- * in the SDK-free adapter so FlowBoard's suite can pin it on every Node.
- *
- * The refusal only reaches the caller because `register` below hands the
- * feature SDK an API whose session actions turn it into the
- * `{ ok: false, error, code }` envelope (T-504, `withRefusalEnvelopes`):
- * the 2026.9.x SDK rethrows it (the Gateway would report nothing but
- * "plugin session action failed"), and the 2026.12.x SDK swallows it as
- * OPERATION_FAILED. `noteRefusal` keeps it for the session action of this
- * call so the envelope can still carry FlowBoard's code (T-536).
- */
-async function guarded(run, context) {
-  try {
-    return await run();
-  } catch (error) {
-    const refusal = toFeatureError(error);
-    noteRefusal(context, refusal);
-    throw refusal;
-  }
-}
-
-/**
  * Build the feature-plugin entry.
  *
  * `baseline` is the hook-only plugin definition from flowboard-plugin.js: its
@@ -179,16 +115,16 @@ export function createFeatureEntry(baseline) {
     setup(api, events) {
       const pluginConfig = api.pluginConfig || {};
       const adapter = createFlowBoardAdapter(pluginConfig);
-      // Declared before the registry so the presence callback can never read
+      // Declared before `presence` so the presence callback can never read
       // it in its temporal dead zone, even if a host calls in during setup.
       let poller = null;
-      const registry = createPrincipalRegistry(() => poller?.wake());
+      const presence = createPresence(() => poller?.wake());
       const focus = createFocusRegistry(() => poller?.wake());
       poller = createChangePoller({
         adapter,
         events,
         logger: api.logger,
-        hasClients: () => registry.size > 0,
+        hasClients: () => presence.size > 0,
         watchedProjects: () => focus.projects(),
       });
 
@@ -199,6 +135,8 @@ export function createFeatureEntry(baseline) {
       // T-521: checkpoint discipline through typed hooks. Nothing here touches
       // the injected project context, so the prompt cache is unaffected.
       registerTaskDiscipline(api, { adapter, config: pluginConfig });
+      // T-577-2: a task of a subagent shows up in the conversation that started it.
+      noteSubagentParents(api, { adapter });
 
       if (adapter.serviceTokenUnresolved()) {
         api.logger?.warn?.(
@@ -214,30 +152,24 @@ export function createFeatureEntry(baseline) {
         );
       }
 
-      // Identity bridge. The Control UI calls this once when its page mounts.
-      // It is deliberately read-only and returns nothing the caller did not
-      // already prove: its purpose is to move the host-attested profile of THIS
-      // connection into the registry the feature handlers read.
+      // The Control UI calls this once per connection. It is deliberately
+      // read-only and returns nothing the caller did not already prove: it says
+      // that a FlowBoard view is there, and answers who is signed in.
       api.registerGatewayMethod(
         'flowboard.ui.identity',
         async (opts) => {
           const client = opts?.client;
           const connId = optionalString(client?.connId);
           const profile = readConnectionProfile(client);
-          // Presence is recorded whether or not this connection has a profile:
-          // a token-only client still has a FlowBoard page open, and that is
-          // what the background poll is gated on. Only the *profile* half is
-          // conditional, and it comes from the host, never from the caller.
-          const known = registry.has(connId);
-          registry.remember(
-            connId,
-            profile ? { ...profile, scopes: readConnectionScopes(client?.connect?.scopes) } : null,
-          );
+          // Also without a profile: a token-only client still has a FlowBoard view
+          // open, and that is what the background poll is gated on.
+          const known = presence.has(connId);
+          presence.remember(connId);
           if (!known) {
             client?.connectionSignal?.addEventListener?.(
               'abort',
               () => {
-                registry.forget(connId);
+                presence.forget(connId);
                 focus.forget(connId);
               },
               { once: true },
@@ -299,16 +231,6 @@ export function createFeatureEntry(baseline) {
         handler: (req, res) => serveFrame(req, res, "'self'"),
       });
 
-      // Native dashboard widget (T-515-6). The browser registers the view; the
-      // host renders it only when this backend descriptor advertises the kind
-      // (`flowboard:needs-me`) for the connection's scopes.
-      api.session?.controls?.registerControlUiDescriptor?.({
-        id: 'needs-me',
-        surface: 'widget',
-        label: 'FlowBoard: needs me',
-        requiredScopes: ['operator.read'],
-      });
-
       // The poll is a long-lived side effect, so it belongs to a service and
       // not to `setup` (the SDK is explicit about that).
       //
@@ -325,10 +247,7 @@ export function createFeatureEntry(baseline) {
         stop: () => poller.stop(),
       });
 
-      const principal = (context, input) => resolveCallerPrincipal(registry, context, input);
       return {
-        'tasks.needing-me': (input, context) => guarded(() => adapter.listNeedingMe(principal(context, input), input), context),
-
         // Not a FlowBoard call at all: it records what this connection is
         // looking at so the poll above watches that board. A caller without a
         // connection (CLI, agent tool) has no page to keep fresh, so it is
@@ -352,7 +271,7 @@ export function createFeatureEntry(baseline) {
     description: baseline.description,
     configSchema,
     register(api) {
-      featureEntry.register(withRefusalEnvelopes(api));
+      featureEntry.register(api);
     },
   });
 

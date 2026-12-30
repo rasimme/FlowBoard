@@ -1,9 +1,9 @@
 /**
  * FlowBoard HTTP adapter for the OpenClaw Gateway facade (T-487-7, ADR-0040).
  *
- * It serves three callers: the "needs me" query, the change poll (project
- * list and board digest) and the API passthrough the native dashboard uses
- * for everything else (ADR-0042).
+ * It serves three callers: the change poll (project list and board digest), the
+ * hooks (task-discipline.js, subagent-parents.js), and the API passthrough the
+ * native dashboard uses for everything else (ADR-0042).
  *
  * The Gateway process talks to the FlowBoard dashboard over loopback HTTP. It
  * authenticates with a shared service credential (`serviceToken` plugin config
@@ -37,21 +37,6 @@ export const DEFAULT_TIMEOUT_MS = 3000;
 
 const MAX_ERROR_MESSAGE = 300;
 const HEADER_MAX = 256;
-const NOTE_MAX = 120;
-
-/**
- * Bounds for one `tasks.needingMe` answer.
- *
- * The blocked/stalled lane is one cross-project call (`GET /api/tasks/stuck`,
- * served from the dashboard's in-memory projection). The review lane has no
- * cross-project endpoint, so it is fetched per project — but only for projects
- * whose `taskCounts.review` is already non-zero in the project list, and never
- * for more than MAX_REVIEW_PROJECTS of them. Worst case is therefore
- * 2 + MAX_REVIEW_PROJECTS loopback calls, independent of board size.
- */
-export const MAX_REVIEW_PROJECTS = 8;
-export const MAX_NEEDS_ME_ITEMS = 100;
-export const DEFAULT_NEEDS_ME_LIMIT = 40;
 
 /** Board bounds — the mirror of openclaw/contract.js, enforced before the wire. */
 export const MAX_TASK_LIST_LIMIT = 500;
@@ -60,226 +45,13 @@ export const MAX_TAGS = 20;
 export const MAX_TAG_LENGTH = 40;
 export const MAX_DETAIL_LENGTH = 200;
 
-/** Errors the host turns into a feature-operation failure, message only. */
+/** What went wrong with a call, with FlowBoard's own message and code where it gave one. */
 export class FlowBoardAdapterError extends Error {
   constructor(message, code = 'flowboard_unavailable') {
     super(message);
     this.name = 'FlowBoardAdapterError';
     this.code = code;
   }
-}
-
-/**
- * The error a feature handler rethrows for an adapter failure.
- *
- * It carries FlowBoard's message and its `code` unchanged — so a client can
- * branch on `SPECIFY_REQUIRED`, `NOT_OWNER` or `NOT_IN_REVIEW` exactly as the
- * dashboard does — and nothing else: no stack from this module, no cause
- * chain, no response body.
- *
- * It is a class of its own, not a plain Error, because the feature SDK does
- * not forward a thrown error's message: `defineFeaturePlugin` turns only its
- * private validation error into a `{ ok: false, code }` result. 2026.9.x
- * rethrows everything else, which the Gateway reports as "plugin session
- * action failed" (verified on 2026.9.6); 2026.12.x reports it as
- * OPERATION_FAILED. The session-action wrapper installed by
- * `withRefusalEnvelopes` recognises exactly this class and answers with the
- * refusal envelope the Gateway does forward. Nothing else may be an instance
- * of it.
- */
-export class FlowBoardFeatureRefusal extends Error {
-  constructor(message, code) {
-    super(message);
-    this.name = 'FlowBoardFeatureRefusal';
-    this.code = code;
-  }
-}
-
-/** Longest refusal text the envelope carries (the Control UI shows 300). */
-export const MAX_REFUSAL_MESSAGE = 300;
-
-/**
- * Map an adapter failure to the refusal the feature layer reports. Anything
- * that is not an adapter error is returned as it is; the host already reports
- * those without their internals.
- */
-export function toFeatureError(error) {
-  if (error instanceof FlowBoardAdapterError) {
-    return new FlowBoardFeatureRefusal(error.message, error.code);
-  }
-  return error;
-}
-
-/**
- * The session-action result for a refusal, or null for anything else.
- *
- * `{ ok: false, error, code }` is the failure shape the Gateway forwards to
- * the caller unchanged (PluginsSessionActionFailureResultSchema). The message
- * is bounded and the code is only passed on when it is a short string.
- */
-export function refusalEnvelope(error) {
-  if (!(error instanceof FlowBoardFeatureRefusal)) return null;
-  const message = typeof error.message === 'string' && error.message ? error.message : 'FlowBoard refused the request';
-  const envelope = { ok: false, error: message.slice(0, MAX_REFUSAL_MESSAGE) };
-  if (typeof error.code === 'string' && error.code) envelope.code = error.code.slice(0, 64);
-  return envelope;
-}
-
-/**
- * Refusals raised while a session action runs, keyed by the host's action
- * object. The feature SDK passes that same object to the operation handler as
- * `context.action`, so the handler can leave its refusal here even when the
- * SDK swallows the thrown error (see wrapSessionActionHandler).
- */
-const pendingRefusals = new WeakMap();
-
-/**
- * Remember a FlowBoard refusal for the session action in `context`. A no-op
- * for anything that is not a refusal or not a session-action call (tool and
- * command callers see the thrown error directly).
- */
-export function noteRefusal(context, error) {
-  if (!(error instanceof FlowBoardFeatureRefusal)) return;
-  const action = context?.source === 'session-action' ? context.action : null;
-  if (action && typeof action === 'object') pendingRefusals.set(action, error);
-}
-
-function takeRefusal(action) {
-  if (!action || typeof action !== 'object') return null;
-  const refusal = pendingRefusals.get(action) ?? null;
-  pendingRefusals.delete(action);
-  return refusal;
-}
-
-/**
- * Wrap one session-action handler so a FlowBoard refusal becomes the failure
- * envelope `{ ok: false, error, code }` on every feature-SDK generation:
- *
- *  - 2026.9.x `defineFeaturePlugin` rethrows anything but its own validation
- *    error, so the refusal arrives here as a thrown error.
- *  - 2026.12.x catches every error itself and answers
- *    `{ ok: false, code: 'OPERATION_FAILED' }`, which drops our code. The
- *    refusal noted for this action (noteRefusal) replaces that failure, but
- *    only when the failure carries the noted refusal's own message.
- *
- * Every other error and every other result passes through untouched; a
- * non-refusal error keeps the host's own, detail-free failure.
- *
- * A handler is never wrapped twice: on 2026.9.x `session.controls` delegates
- * to the host's older registrar on the real API object, not on the view
- * built by withRefusalEnvelopes, so the registration path passes through
- * exactly one wrapper.
- */
-export function wrapSessionActionHandler(handler) {
-  if (typeof handler !== 'function') return handler;
-  return async function flowBoardSessionAction(...args) {
-    const action = args[0];
-    let result;
-    try {
-      result = await handler.apply(this, args);
-    } catch (error) {
-      // Only a refusal thrown by the handler itself is answered; the noted
-      // one is merely cleaned up so it cannot leak into a later call.
-      const envelope = refusalEnvelope(error);
-      takeRefusal(action);
-      if (envelope) return envelope;
-      throw error;
-    }
-    const noted = takeRefusal(action);
-    if (noted && result && typeof result === 'object' && result.ok === false && result.error === noted.message) {
-      return refusalEnvelope(noted);
-    }
-    return result;
-  };
-}
-
-/** A proxy may only answer `key` differently if the target allows it. */
-function canShadow(target, key) {
-  const own = Object.getOwnPropertyDescriptor(target, key);
-  return !own || own.configurable !== false || own.writable !== false;
-}
-
-/** `target` with some keys answered by `overrides`, everything else bound to it. */
-function overlay(target, overrides) {
-  return new Proxy(target, {
-    get(object, key) {
-      if (Object.prototype.hasOwnProperty.call(overrides, key)) return overrides[key];
-      const value = Reflect.get(object, key, object);
-      return typeof value === 'function' ? value.bind(object) : value;
-    },
-  });
-}
-
-/**
- * `controls` with its session-action registrar swapped for `register`. The
- * registrar is recognised by identity (`original`), so the property name is
- * written out only where it is called.
- */
-function controlsView(controls, original, register) {
-  return new Proxy(controls, {
-    get(object, key) {
-      const value = Reflect.get(object, key, object);
-      if (value === original) return register;
-      return typeof value === 'function' ? value.bind(object) : value;
-    },
-  });
-}
-
-/** True unless some own property of `controls` holding `original` is frozen in place. */
-function registrarIsShadowable(controls, original) {
-  return Object.values(Object.getOwnPropertyDescriptors(controls)).every(
-    (descriptor) => descriptor.value !== original || descriptor.configurable !== false || descriptor.writable !== false,
-  );
-}
-
-/**
- * The plugin API as the feature SDK should see it: identical, except that
- * every session action it registers answers a FlowBoard refusal with
- * `{ ok: false, error, code }`.
- *
- * Session actions are registered through `api.session.controls`, the only
- * registrar OpenClaw 2026.12 offers. Hosts that have it (checked on the
- * 2026.9.6 build pin and on 2026.12) get a wrapped one; on 2026.9.x it
- * delegates to the host's older registrar on the real API object, not on this
- * view, so a handler is wrapped exactly once.
- *
- * The 2026.9.x feature SDK's `defineFeaturePlugin` reads `registerSessionAction`
- * at the API root (`feature-plugin.ts`). We answer that read with the
- * `session.controls` registrar, so 9.x keeps the refusal codes and FlowBoard
- * never reaches the host's root registrar itself; 2026.12.x calls
- * `session.controls` directly. The root override is the single place the
- * name appears off `controls` (a guard in test-plugin-entry-compat.js pins it)
- * and is only installed on a host whose API actually has that root key.
- *
- * A refusal is thrown before any output exists, so no output schema ever sees
- * the envelope; the Gateway validates it only against the generic failure
- * shape, which it matches.
- *
- * Everything else is the real API: other members are read from it and its
- * methods are bound to it, so `api.id`, `api.pluginConfig`, `api.logger` and
- * the host's own registration wrappers behave exactly as before. A host
- * without `session.controls`, or one whose API cannot be shadowed along that
- * path, gets its API unchanged — refusals then read as the host's generic
- * failure, nothing breaks.
- */
-export function withRefusalEnvelopes(api) {
-  const session = api && typeof api === 'object' ? api.session : null;
-  const controls = session && typeof session === 'object' ? session.controls : null;
-  if (!controls || typeof controls !== 'object') return api;
-  if (typeof controls.registerSessionAction !== 'function') return api;
-  const original = controls.registerSessionAction;
-  if (!canShadow(api, 'session') || !canShadow(session, 'controls') || !registrarIsShadowable(controls, original)) {
-    return api;
-  }
-  const register = (action, ...rest) =>
-    controls.registerSessionAction(
-      action && typeof action === 'object' ? { ...action, handler: wrapSessionActionHandler(action.handler) } : action,
-      ...rest,
-    );
-  const rootOverrides = { session: overlay(session, { controls: controlsView(controls, original, register) }) };
-  // 9.x SDK: defineFeaturePlugin reads the registrar at the API root; answer with the controls registrar.
-  if (Reflect.has(api, 'registerSessionAction') && canShadow(api, 'registerSessionAction')) rootOverrides.registerSessionAction = register;
-  return overlay(api, rootOverrides);
 }
 
 function boundedHeaderValue(value) {
@@ -327,91 +99,12 @@ function shortMessage(value, fallback) {
   return (text || fallback).slice(0, MAX_ERROR_MESSAGE);
 }
 
-function boundedNote(value) {
-  if (typeof value !== 'string') return null;
-  const cleaned = value.replace(/\s+/g, ' ').trim();
-  return cleaned ? cleaned.slice(0, NOTE_MAX) : null;
-}
-
 function nonNegativeInt(value) {
   return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
 }
 
 function optionalAgent(value) {
   return typeof value === 'string' && value ? value.slice(0, 64) : null;
-}
-
-/**
- * Turn one `GET /api/tasks/stuck` entry into a "needing me" row.
- *
- * FlowBoard's stall detection is the authority on *why* something is stuck
- * (hzl-service `getStuckTasks`): `blocked`/`waiting` come from the canonical
- * work state, `stale`/`expired`/`routed-unclaimed`/`check-again` from lease
- * and checkpoint evidence. Only the blocked state is its own lane here; the
- * rest share the `stuck` reason with the evidence in `note`.
- */
-export function stuckEntryToItem(entry) {
-  const id = typeof entry?.taskId === 'string' && entry.taskId ? entry.taskId : entry?.id;
-  const project = typeof entry?.project === 'string' ? entry.project : '';
-  if (typeof id !== 'string' || !id || !project) return null;
-  const reason = entry?.reason;
-  const details = entry?.workStateDetails || {};
-  let note = null;
-  if (reason === 'blocked' || reason === 'waiting') {
-    const who = boundedNote(details.waitingFor || details.responsible);
-    note = boundedNote(details.reason) || (who ? `waiting for ${who}` : null);
-    if (!note && reason === 'waiting') note = 'waiting';
-  } else if (reason === 'stale') {
-    note = `no checkpoint for ${nonNegativeInt(entry.staleMinutes)} min`;
-  } else if (reason === 'expired') {
-    note = `lease expired ${nonNegativeInt(entry.expiredMinutes)} min ago`;
-  } else if (reason === 'routed-unclaimed') {
-    const routed = optionalAgent(entry.routedAgent);
-    note = routed ? `routed to ${routed}, never claimed` : 'routed but never claimed';
-  } else if (reason === 'check-again') {
-    note = 'scheduled re-check is due';
-  }
-  return {
-    project: project.slice(0, 64),
-    id: id.slice(0, 64),
-    title: String(entry?.title ?? '').slice(0, 256),
-    status: String(entry?.status ?? 'unknown').slice(0, 32),
-    workState: String(entry?.workState ?? 'working').slice(0, 32),
-    reason: reason === 'blocked' ? 'blocked' : 'stuck',
-    agent: optionalAgent(entry?.agent),
-    note: boundedNote(note),
-  };
-}
-
-/** A task the human still has to approve. The review lane is the inbox. */
-export function reviewTaskToItem(project, task) {
-  const id = typeof task?.id === 'string' ? task.id : '';
-  if (!id) return null;
-  return {
-    project: String(project).slice(0, 64),
-    id: id.slice(0, 64),
-    title: String(task?.title ?? '').slice(0, 256),
-    status: 'review',
-    workState: String(task?.workState ?? 'working').slice(0, 32),
-    reason: 'review',
-    agent: optionalAgent(task?.agent),
-    note: null,
-  };
-}
-
-/**
- * Order the answer the way the operator reads it: approvals first (they are a
- * decision only a human can make), then blocked, then stalled work, each
- * oldest-project-first by name so the list does not reshuffle between polls.
- */
-export function sortNeedsMe(items) {
-  const rank = { review: 0, blocked: 1, stuck: 2 };
-  return [...items].sort((a, b) => {
-    const byReason = (rank[a.reason] ?? 9) - (rank[b.reason] ?? 9);
-    if (byReason !== 0) return byReason;
-    const byProject = a.project.localeCompare(b.project);
-    return byProject !== 0 ? byProject : a.id.localeCompare(b.id);
-  });
 }
 
 /* ------------------------------------------------------------------ board */
@@ -699,6 +392,10 @@ export function createFlowBoardAdapter(pluginConfig = {}, options = {}) {
         body: { agent, message, ...(sessionKey ? { sessionKey } : {}) },
       });
     },
+    /** T-577-2: the conversation `parentSessionKey` started the one of a subagent. */
+    async noteParent(sessionKey, parentSessionKey) {
+      return call('PUT', '/api/session-context', { body: { sessionKey, parentSessionKey } });
+    },
     async listStuck() {
       const payload = await call('GET', '/api/tasks/stuck');
       return payload.stuck && typeof payload.stuck === 'object' ? payload.stuck : {};
@@ -715,66 +412,6 @@ export function createFlowBoardAdapter(pluginConfig = {}, options = {}) {
           blocked: nonNegativeInt(project?.taskCounts?.blocked),
         },
       }));
-    },
-
-    /**
-     * Everything waiting on the human, in one bounded answer.
-     *
-     * Two sources, deliberately: the review lane is FlowBoard's approve gate
-     * (a status), the blocked/stalled lane is its stall detection (a live
-     * projection). Merging them here — instead of in the browser — keeps the
-     * definition of "needs me" server-side and identical for every client.
-     */
-    async listNeedingMe(principal, { project, limit } = {}) {
-      const max = Math.min(
-        Math.max(Number.isFinite(limit) ? Math.floor(limit) : DEFAULT_NEEDS_ME_LIMIT, 1),
-        MAX_NEEDS_ME_ITEMS,
-      );
-      const projects = await this.listProjects(principal);
-      const inScope = project ? projects.filter((entry) => entry.name === project) : projects;
-      if (project && inScope.length === 0) {
-        throw new FlowBoardAdapterError(`Unknown project: ${project}`, 'flowboard_unknown_project');
-      }
-      const names = new Set(inScope.map((entry) => entry.name));
-
-      // Lane 1 — blocked and stalled, one call for the whole board.
-      let attention = [];
-      try {
-        const stuck = await call('GET', '/api/tasks/stuck', { principal });
-        const combined = Array.isArray(stuck?.stuck?.combined) ? stuck.stuck.combined : [];
-        attention = combined
-          .map(stuckEntryToItem)
-          .filter((item) => item && names.has(item.project));
-      } catch (error) {
-        // Stall detection is best-effort: the approve gate must still render.
-        if (!(error instanceof FlowBoardAdapterError)) throw error;
-      }
-
-      // Lane 2 — the review inbox, only where the project list already says
-      // there is something to approve.
-      const reviewProjects = inScope
-        .filter((entry) => entry.counts.review > 0)
-        .sort((a, b) => b.counts.review - a.counts.review || a.name.localeCompare(b.name));
-      const scanned = reviewProjects.slice(0, MAX_REVIEW_PROJECTS);
-      const reviewLists = await Promise.all(
-        scanned.map(async (entry) => {
-          // Deliberately not `listTasks`: that projection is the `tasks.list`
-          // contract shape and drops `workState`, which this lane displays.
-          const payload = await call('GET', `/api/projects/${encodeURIComponent(entry.name)}/tasks?status=review`, {
-            principal,
-          });
-          // A trashed task keeps its status; it is still not waiting on anyone.
-          const rows = Array.isArray(payload.tasks) ? payload.tasks.filter((task) => !task?.trashedAt) : [];
-          return rows.map((task) => reviewTaskToItem(entry.name, task)).filter(Boolean);
-        }),
-      );
-
-      const all = sortNeedsMe([...reviewLists.flat(), ...attention]);
-      return {
-        items: all.slice(0, max),
-        truncated: all.length > max || reviewProjects.length > scanned.length,
-        scannedProjects: scanned.length,
-      };
     },
 
     /**

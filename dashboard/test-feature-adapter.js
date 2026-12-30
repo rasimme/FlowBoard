@@ -4,19 +4,14 @@
  * The Gateway adapter and the change poll (T-487-8, T-498; cut down with the
  * contract in T-515-7).
  *
- * `openclaw/adapter.js` turns the remaining feature query and the change
- * poll's reads into FlowBoard HTTP calls. What is worth asserting here:
+ * `openclaw/adapter.js` turns the change poll's reads and what the hooks report
+ * into FlowBoard HTTP calls. What is worth asserting here:
  *
- *   1. **`tasks.needing-me` is FlowBoard's own answer, merged.** The review
- *      lane comes from the task API, the blocked/stalled lane from FlowBoard's
- *      stall detection (`GET /api/tasks/stuck`), and the merge is bounded: the
- *      per-project review fetch happens only where the project list already
- *      reports work in review, and never for more than MAX_REVIEW_PROJECTS.
- *   2. **The board projection is FlowBoard's answer, narrowed.** The task
+ *   1. **The board projection is FlowBoard's answer, narrowed.** The task
  *      list feeds the change poll's digest, so its bounds and ordering are
  *      what decides which cards an event names.
- *   3. **Refusals keep FlowBoard's message and code.**
- *   4. **The poll costs nothing when nobody is looking.** The board lane only
+ *   2. **Refusals keep FlowBoard's message and code.**
+ *   3. **The poll costs nothing when nobody is looking.** The board lane only
  *      runs for focused projects and only while a client is registered; a
  *      regression there is a quiet one, because it looks exactly like a
  *      working poll.
@@ -93,7 +88,7 @@ function projectRow(name, review = 0, blocked = 0) {
 }
 
 async function requestShapeTests() {
-  const { createFlowBoardAdapter, MAX_REVIEW_PROJECTS, stuckEntryToItem, sortNeedsMe } = await import(ADAPTER_URL);
+  const { createFlowBoardAdapter } = await import(ADAPTER_URL);
 
   section('serviceToken — resolved string vs unresolved SecretRef (T-508)');
   {
@@ -179,144 +174,47 @@ async function requestShapeTests() {
     await redirecting.close();
   }
 
-  section('tasks.needing-me — bounded merge');
+  section('who started a subagent (T-577-2)');
   {
-    const projects = [projectRow('alpha', 2, 1), projectRow('beta', 0, 0), projectRow('gamma', 1, 0)];
-    const recorder = recordingFetch({
-      'GET /api/projects': { ok: true, projects },
-      'GET /api/tasks/stuck': {
-        ok: true,
-        stuck: {
-          combined: [
-            { project: 'alpha', taskId: 'T-050', title: 'Blocked work', status: 'open', workState: 'blocked', reason: 'blocked', agent: null, workStateDetails: { reason: 'waiting on review bundle' } },
-            { project: 'beta', taskId: 'T-060', title: 'Stalled work', status: 'in-progress', workState: 'working', reason: 'stale', agent: 'codex', staleMinutes: 42 },
-            { project: 'deleted', taskId: 'T-070', title: 'Gone', status: 'open', workState: 'blocked', reason: 'blocked' },
-          ],
-        },
-      },
-      'GET *': (url) => ({
-        ok: true,
-        tasks: [{ id: `R-${url.pathname.split('/')[3]}`, title: 'Approve me', status: 'review', agent: 'main', workState: 'working' }],
-      }),
-    });
-    const adapter = createFlowBoardAdapter({ dashboardBaseUrl: 'http://127.0.0.1:1' }, { fetch: recorder.fetch });
-    const result = await adapter.listNeedingMe(null, {});
+    const { createParentNotes, noteSubagentParents, RETRY_AFTER_MS } = await import(pathToFileURL(path.resolve(__dirname, '..', 'openclaw', 'subagent-parents.js')).href);
+    const [CHILD, PARENT] = ['agent:a:subagent:made-up', 'agent:a:dashboard:made-up'];
+    const event = { childSessionKey: CHILD, agentId: 'a' };
+    const settled = () => new Promise((resolve) => setImmediate(resolve));
 
-    await check('only projects that already report a review are fetched', () => {
-      const taskCalls = recorder.calls.filter((call) => call.pathname.endsWith('/tasks'));
-      assert.deepEqual(taskCalls.map((call) => call.pathname), ['/api/projects/alpha/tasks', '/api/projects/gamma/tasks']);
-      assert.equal(taskCalls.every((call) => call.search.get('status') === 'review'), true);
+    await check('the hook reports both conversations to FlowBoard', async () => {
+      const recorder = recordingFetch({ 'PUT /api/session-context': { ok: true } });
+      const adapter = createFlowBoardAdapter({ dashboardBaseUrl: 'http://127.0.0.1:1' }, { fetch: recorder.fetch });
+      const hooks = {};
+      assert.equal(noteSubagentParents({ on: (name, handler) => { hooks[name] = handler; } }, { adapter }), true);
+      assert.equal(hooks.subagent_spawned(event, { requesterSessionKey: PARENT }), undefined, 'the start does not wait for it');
+      await settled();
+      assert.deepEqual(recorder.calls.map(({ body }) => body), [{ sessionKey: CHILD, parentSessionKey: PARENT }]);
     });
-
-    await check('the answer merges both lanes', () => {
-      assert.deepEqual(result.items.map((item) => `${item.reason}:${item.project}/${item.id}`), [
-        'review:alpha/R-alpha',
-        'review:gamma/R-gamma',
-        'blocked:alpha/T-050',
-        'stuck:beta/T-060',
-      ]);
-      assert.equal(result.scannedProjects, 2);
-      assert.equal(result.truncated, false);
+    await check('without both of them nothing is sent', async () => {
+      const sent = [];
+      const hook = createParentNotes({ adapter: { noteParent: async (...keys) => { sent.push(keys); } } });
+      for (const [spawned, ctx] of [[event, {}], [event, undefined], [{}, { requesterSessionKey: PARENT }], [undefined, undefined], [event, { requesterSessionKey: CHILD }], [event, { requesterSessionKey: ' ' }]]) hook(spawned, ctx);
+      await settled();
+      assert.deepEqual(sent, []);
     });
-
-    await check('stall evidence becomes one readable note', () => {
-      const byId = Object.fromEntries(result.items.map((item) => [item.id, item]));
-      assert.equal(byId['T-050'].note, 'waiting on review bundle');
-      assert.equal(byId['T-060'].note, 'no checkpoint for 42 min');
-      assert.equal(byId['T-060'].agent, 'codex');
+    await check('a dashboard that does not answer is asked again a few times, one that refuses is not', async () => {
+      for (const [code, waits] of [['flowboard_unavailable', [...RETRY_AFTER_MS]], ['flowboard_rejected', []]]) {
+        const waited = [];
+        let calls = 0;
+        const hook = createParentNotes({
+          adapter: { noteParent: async () => { calls += 1; throw Object.assign(new Error('no'), { code }); } },
+          later: (fn, ms) => { waited.push(ms); fn(); },
+        });
+        hook(event, { requesterSessionKey: PARENT });
+        for (let i = 0; i < 10; i += 1) await settled();
+        assert.deepEqual([waited, calls], [waits, waits.length + 1], code);
+      }
     });
-
-    await check('a stuck entry for a project outside the scope is dropped', () => {
-      assert.equal(result.items.some((item) => item.project === 'deleted'), false);
+    await check('a host without the hook goes on without it', () => {
+      assert.equal(noteSubagentParents({}, {}), false);
+      assert.equal(noteSubagentParents({ on: () => { throw new Error('unknown hook'); } }, {}), false);
     });
   }
-
-  await check('a project filter narrows both lanes to that project', async () => {
-    const recorder = recordingFetch({
-      'GET /api/projects': { ok: true, projects: [projectRow('alpha', 1, 0), projectRow('beta', 1, 0)] },
-      'GET /api/tasks/stuck': { ok: true, stuck: { combined: [{ project: 'beta', taskId: 'T-9', title: 'x', status: 'open', workState: 'blocked', reason: 'blocked' }] } },
-      'GET *': { ok: true, tasks: [{ id: 'T-1', title: 'Approve me', status: 'review' }] },
-    });
-    const adapter = createFlowBoardAdapter({ dashboardBaseUrl: 'http://127.0.0.1:1' }, { fetch: recorder.fetch });
-    const result = await adapter.listNeedingMe(null, { project: 'alpha' });
-    assert.deepEqual(result.items.map((item) => item.project), ['alpha']);
-    assert.equal(recorder.calls.filter((call) => call.pathname.endsWith('/tasks')).length, 1);
-  });
-
-  await check('an unknown project is an error, not a silently empty rail', async () => {
-    const recorder = recordingFetch({ 'GET /api/projects': { ok: true, projects: [projectRow('alpha')] } });
-    const adapter = createFlowBoardAdapter({ dashboardBaseUrl: 'http://127.0.0.1:1' }, { fetch: recorder.fetch });
-    await assert.rejects(() => adapter.listNeedingMe(null, { project: 'ghost' }), /Unknown project: ghost/);
-  });
-
-  await check('the review scan is capped and says so', async () => {
-    const many = Array.from({ length: MAX_REVIEW_PROJECTS + 3 }, (_, index) => projectRow(`p${index}`, 1, 0));
-    const recorder = recordingFetch({
-      'GET /api/projects': { ok: true, projects: many },
-      'GET /api/tasks/stuck': { ok: true, stuck: { combined: [] } },
-      'GET *': (url) => ({ ok: true, tasks: [{ id: `T-${url.pathname.split('/')[3]}`, title: 'x', status: 'review' }] }),
-    });
-    const adapter = createFlowBoardAdapter({ dashboardBaseUrl: 'http://127.0.0.1:1' }, { fetch: recorder.fetch });
-    const result = await adapter.listNeedingMe(null, {});
-    assert.equal(result.scannedProjects, MAX_REVIEW_PROJECTS);
-    assert.equal(result.items.length, MAX_REVIEW_PROJECTS);
-    assert.equal(result.truncated, true);
-  });
-
-  await check('the limit bounds the answer and is itself bounded', async () => {
-    const recorder = recordingFetch({
-      'GET /api/projects': { ok: true, projects: [projectRow('alpha', 3, 0)] },
-      'GET /api/tasks/stuck': { ok: true, stuck: { combined: [] } },
-      'GET *': { ok: true, tasks: [{ id: 'T-1', title: 'a', status: 'review' }, { id: 'T-2', title: 'b', status: 'review' }, { id: 'T-3', title: 'c', status: 'review' }] },
-    });
-    const adapter = createFlowBoardAdapter({ dashboardBaseUrl: 'http://127.0.0.1:1' }, { fetch: recorder.fetch });
-    const limited = await adapter.listNeedingMe(null, { limit: 2 });
-    assert.equal(limited.items.length, 2);
-    assert.equal(limited.truncated, true);
-    const unbounded = await adapter.listNeedingMe(null, { limit: 10_000 });
-    assert.equal(unbounded.items.length, 3);
-  });
-
-  await check('stall detection being down still renders the approve gate', async () => {
-    const recorder = recordingFetch({
-      'GET /api/projects': { ok: true, projects: [projectRow('alpha', 1, 0)] },
-      'GET *': { ok: true, tasks: [{ id: 'T-1', title: 'a', status: 'review' }] },
-    });
-    // The stuck route answers with an empty object rather than the expected
-    // shape; the merge must treat that as "no stall data", not as a failure.
-    const adapter = createFlowBoardAdapter({ dashboardBaseUrl: 'http://127.0.0.1:1' }, { fetch: recorder.fetch });
-    const result = await adapter.listNeedingMe(null, {});
-    assert.deepEqual(result.items.map((item) => item.reason), ['review']);
-  });
-
-  await check('a stuck entry without a project or id is not rendered', () => {
-    assert.equal(stuckEntryToItem({ taskId: 'T-1' }), null);
-    assert.equal(stuckEntryToItem({ project: 'alpha' }), null);
-    assert.equal(stuckEntryToItem(null), null);
-  });
-
-  await check('lane order is approvals, then blocked, then stalled', () => {
-    const sorted = sortNeedsMe([
-      { reason: 'stuck', project: 'b', id: 'T-3' },
-      { reason: 'blocked', project: 'a', id: 'T-2' },
-      { reason: 'review', project: 'c', id: 'T-1' },
-    ]);
-    assert.deepEqual(sorted.map((item) => item.reason), ['review', 'blocked', 'stuck']);
-  });
-
-  await check('every note is bounded and single-line', () => {
-    const item = stuckEntryToItem({
-      project: 'alpha',
-      taskId: 'T-1',
-      title: 'x',
-      status: 'open',
-      workState: 'blocked',
-      reason: 'blocked',
-      workStateDetails: { reason: `line one\nline two ${'y'.repeat(400)}` },
-    });
-    assert.equal(item.note.includes('\n'), false);
-    assert.equal(item.note.length <= 120, true);
-  });
 }
 
 
@@ -370,8 +268,6 @@ const CARD_FIELDS = [
 async function boardShapeTests() {
   const {
     createFlowBoardAdapter, compareTasks, projectStuckIndicator, projectTask,
-    toFeatureError, FlowBoardAdapterError, FlowBoardFeatureRefusal,
-    MAX_REFUSAL_MESSAGE, refusalEnvelope, wrapSessionActionHandler, withRefusalEnvelopes, noteRefusal,
   } = await import(ADAPTER_URL);
 
   const adapterFor = (routes) => {
@@ -513,220 +409,7 @@ async function boardShapeTests() {
     assert.deepEqual(tasks.map((task) => task.id), ['T-001']);
   });
 
-  await check('a trashed task in review is not on the operator\'s plate', async () => {
-    const { adapter } = adapterFor({
-      'GET /api/projects': { ok: true, projects: [projectRow('alpha', 2)] },
-      'GET /api/tasks/stuck': { ok: true, stuck: { combined: [] } },
-      'GET /api/projects/alpha/tasks': {
-        ok: true,
-        tasks: [
-          taskRow({ id: 'T-001', status: 'review' }),
-          taskRow({ id: 'T-002', status: 'review', trashedAt: '2026-09-24T10:00:00Z' }),
-        ],
-      },
-    });
-    const { items } = await adapter.listNeedingMe(null, {});
-    assert.deepEqual(items.map((item) => item.id), ['T-001']);
-  });
-
-  section('the guarded error path (T-499)');
-
-  await check("FlowBoard's error code survives the feature error mapping unchanged", () => {
-    for (const code of ['SPECIFY_REQUIRED', 'NOT_OWNER', 'NOT_IN_REVIEW']) {
-      const mapped = toFeatureError(new FlowBoardAdapterError(`refused ${code}`, code));
-      assert.equal(mapped.code, code);
-      assert.equal(mapped.message, `refused ${code}`);
-      assert.equal(mapped instanceof FlowBoardAdapterError, false, 'no adapter internals leak through');
-      assert.equal(mapped instanceof FlowBoardFeatureRefusal, true, 'the refusal is the one class the wrapper answers');
-    }
-    const foreign = new TypeError('boom');
-    assert.equal(toFeatureError(foreign), foreign, 'a non-FlowBoard error is not rewritten');
-  });
-
-  section('refusals reach the native page as an envelope (T-504)');
-
-  await check('a refusal becomes { ok: false, error, code } with the code passed through', () => {
-    for (const [message, code] of [
-      ['Task T-001 is not in review (status: open); cannot approve', 'NOT_IN_REVIEW'],
-      ['Task not found', 'flowboard_not_found'],
-      ['Only the owning agent "worker-one" can change the status of a task it actively holds.', 'NOT_OWNER'],
-    ]) {
-      const envelope = refusalEnvelope(toFeatureError(new FlowBoardAdapterError(message, code)));
-      assert.deepEqual(envelope, { ok: false, error: message, code });
-    }
-  });
-
-  await check('the envelope carries a bounded message and nothing else', () => {
-    const long = new FlowBoardFeatureRefusal('x'.repeat(5000), 'NOT_OWNER');
-    long.body = { secret: 'never' };
-    const envelope = refusalEnvelope(long);
-    assert.equal(envelope.error.length, MAX_REFUSAL_MESSAGE);
-    assert.deepEqual(Object.keys(envelope).sort(), ['code', 'error', 'ok']);
-    assert.deepEqual(refusalEnvelope(new FlowBoardFeatureRefusal('no code')), { ok: false, error: 'no code' });
-  });
-
-  await check('anything that is not a FlowBoard refusal gets no envelope', () => {
-    assert.equal(refusalEnvelope(new Error('internal')), null);
-    assert.equal(refusalEnvelope(Object.assign(new Error('looks alike'), { code: 'NOT_OWNER' })), null);
-    assert.equal(refusalEnvelope(new FlowBoardAdapterError('raw adapter error', 'NOT_OWNER')), null);
-    assert.equal(refusalEnvelope(undefined), null);
-  });
-
-  await check('a wrapped handler answers a refusal and rethrows everything else', async () => {
-    const refused = wrapSessionActionHandler(async () => {
-      throw new FlowBoardFeatureRefusal('Task T-001 is not in review', 'NOT_IN_REVIEW');
-    });
-    assert.deepEqual(await refused({}), { ok: false, error: 'Task T-001 is not in review', code: 'NOT_IN_REVIEW' });
-    const boom = new TypeError('internal detail');
-    const broken = wrapSessionActionHandler(async () => {
-      throw boom;
-    });
-    await assert.rejects(() => broken({}), (error) => error === boom);
-    const fine = wrapSessionActionHandler(async (action) => ({ ok: true, result: action.payload }));
-    assert.deepEqual(await fine({ payload: 7 }), { ok: true, result: 7 });
-    assert.equal(wrapSessionActionHandler(undefined), undefined, 'a missing handler is left for the host to refuse');
-  });
-
-  // The two host shapes FlowBoard's feature layer meets (T-536):
-  //  - 2026.9.x: a root registrar on the api, and `session.controls` that
-  //    delegates to it on the real api object (api-builder, 9.2 to 9.6). Its
-  //    feature SDK reads the registrar from the api root and rethrows any
-  //    error that is not its own validation error.
-  //  - 2026.12.x: only `session.controls`. Its feature SDK registers there and
-  //    answers every other error with `{ ok: false, code: 'OPERATION_FAILED' }`.
-  const ROOT_REGISTRAR = 'registerSessionAction';
-  const host9 = () => {
-    const registered = [];
-    const services = [];
-    const api = {
-      id: 'flowboard',
-      pluginConfig: { dashboardPort: 1 },
-      logger: { warn() {} },
-      [ROOT_REGISTRAR](action) {
-        assert.equal(this, api, 'the host registrar runs on the real api');
-        registered.push(action);
-      },
-      registerService(service) {
-        assert.equal(this, api, 'other methods are bound to the real api');
-        services.push(service);
-      },
-    };
-    api.session = { controls: { registerSessionAction: (...args) => api[ROOT_REGISTRAR](...args) } };
-    return { api, registered, services };
-  };
-  const host12 = () => {
-    const registered = [];
-    const descriptors = [];
-    const api = {
-      id: 'flowboard',
-      pluginConfig: {},
-      session: {
-        controls: {
-          registerSessionAction(action) {
-            assert.equal(this, api.session.controls, 'the registrar runs on the real controls');
-            registered.push(action);
-          },
-          registerControlUiDescriptor: (descriptor) => descriptors.push(descriptor),
-        },
-      },
-    };
-    return { api, registered, descriptors };
-  };
-  // A feature operation the way feature-entry.js writes it: refusals are
-  // noted for the session action, then thrown.
-  const refusingOperation = (code) => async (_input, context) => {
-    const refusal = toFeatureError(new FlowBoardAdapterError(`refused ${code}`, code));
-    noteRefusal(context, refusal);
-    throw refusal;
-  };
-  const sdkHandler9 = (operation) => async (action) => ({
-    ok: true,
-    result: await operation(action.payload, { source: 'session-action', action }),
-  });
-  const sdkHandler12 = (operation) => async (action) => {
-    try {
-      return { ok: true, result: await operation(action.payload, { source: 'session-action', action }) };
-    } catch (error) {
-      return { ok: false, error: String(error?.message ?? error), code: 'OPERATION_FAILED' };
-    }
-  };
-  const actionFor = (handler) => ({ id: 'tasks.needing-me', description: 'Read', requiredScopes: ['operator.read'], handler });
-
-  await check('on a 2026.9.x host the SDK root registrar is routed through session.controls, wrapped once', async () => {
-    const { api, registered, services } = host9();
-    const view = withRefusalEnvelopes(api);
-    assert.notEqual(view, api);
-    assert.equal(view.id, 'flowboard');
-    assert.equal(view.pluginConfig, api.pluginConfig);
-    assert.equal(view.logger, api.logger);
-    const { registerService } = view;
-    registerService({ id: 'svc' });
-    assert.equal(services.length, 1, 'a detached method still reaches the real api');
-
-    for (const code of ['NOT_OWNER', 'SPECIFY_REQUIRED']) {
-      const sdk = sdkHandler9(refusingOperation(code));
-      view[ROOT_REGISTRAR](actionFor(sdk));
-      const entry = registered.at(-1);
-      assert.equal(entry.id, 'tasks.needing-me');
-      assert.deepEqual(entry.requiredScopes, ['operator.read']);
-      assert.notEqual(entry.handler, sdk);
-      assert.deepEqual(await entry.handler({ payload: {} }), { ok: false, error: `refused ${code}`, code });
-    }
-    view.session.controls.registerSessionAction(actionFor(sdkHandler9(refusingOperation('NOT_OWNER'))));
-    assert.deepEqual(await registered.at(-1).handler({ payload: {} }), { ok: false, error: 'refused NOT_OWNER', code: 'NOT_OWNER' });
-    assert.equal(registered.length, 3);
-  });
-
-  await check('on a 2026.12.x host the code survives the SDK OPERATION_FAILED answer', async () => {
-    const { api, registered, descriptors } = host12();
-    const view = withRefusalEnvelopes(api);
-    assert.equal(view[ROOT_REGISTRAR], undefined, 'no root registrar appears where the host has none');
-    view.session.controls.registerControlUiDescriptor({ id: 'needs-me' });
-    assert.equal(descriptors.length, 1, 'other controls stay the real ones');
-    for (const code of ['NOT_OWNER', 'SPECIFY_REQUIRED']) {
-      view.session.controls.registerSessionAction(actionFor(sdkHandler12(refusingOperation(code))));
-      assert.deepEqual(await registered.at(-1).handler({ payload: {} }), { ok: false, error: `refused ${code}`, code });
-    }
-    // Anything that is not a FlowBoard refusal keeps the host's own answer.
-    view.session.controls.registerSessionAction(actionFor(sdkHandler12(async () => {
-      throw new TypeError('internal');
-    })));
-    assert.deepEqual(await registered.at(-1).handler({ payload: {} }), { ok: false, error: 'internal', code: 'OPERATION_FAILED' });
-    view.session.controls.registerSessionAction(actionFor(sdkHandler12(async (input) => input)));
-    assert.deepEqual(await registered.at(-1).handler({ payload: { n: 1 } }), { ok: true, result: { n: 1 } });
-  });
-
-  await check('a noted refusal is used once and only for a failed result', async () => {
-    const action = { payload: {} };
-    noteRefusal({ source: 'session-action', action }, new FlowBoardFeatureRefusal('stale', 'NOT_OWNER'));
-    const ok = wrapSessionActionHandler(async () => ({ ok: true, result: 1 }));
-    assert.deepEqual(await ok(action), { ok: true, result: 1 });
-    const failed = wrapSessionActionHandler(async () => ({ ok: false, error: 'x', code: 'OPERATION_FAILED' }));
-    assert.deepEqual(await failed(action), { ok: false, error: 'x', code: 'OPERATION_FAILED' }, 'consumed by the first call');
-    // A noted refusal only replaces a failure that carries its own message.
-    noteRefusal({ source: 'session-action', action }, new FlowBoardFeatureRefusal('refused', 'NOT_OWNER'));
-    const unrelated = wrapSessionActionHandler(async () => ({ ok: false, error: 'something else', code: 'OPERATION_FAILED' }));
-    assert.deepEqual(await unrelated(action), { ok: false, error: 'something else', code: 'OPERATION_FAILED' });
-    // A thrown non-refusal is rethrown even when a refusal was noted; the note is cleaned up.
-    noteRefusal({ source: 'session-action', action }, new FlowBoardFeatureRefusal('refused', 'NOT_OWNER'));
-    const boom = new TypeError('internal');
-    const throwing = wrapSessionActionHandler(async () => { throw boom; });
-    await assert.rejects(() => throwing(action), (error) => error === boom);
-    assert.deepEqual(await failed(action), { ok: false, error: 'x', code: 'OPERATION_FAILED' }, 'note cleaned up after the throw');
-    noteRefusal({ source: 'tool', action }, new FlowBoardFeatureRefusal('tool', 'NOT_OWNER'));
-    noteRefusal({ source: 'session-action', action }, new Error('not a refusal'));
-    assert.deepEqual(await failed(action), { ok: false, error: 'x', code: 'OPERATION_FAILED' });
-  });
-
-  await check('an api that cannot be shadowed is returned unchanged', () => {
-    assert.equal(withRefusalEnvelopes(null), null);
-    const noActions = { id: 'flowboard' };
-    assert.equal(withRefusalEnvelopes(noActions), noActions, 'a host without session controls is left alone');
-    const rootOnly = { id: 'flowboard', [ROOT_REGISTRAR]() {} };
-    assert.equal(withRefusalEnvelopes(rootOnly), rootOnly, 'the root registrar alone is never used');
-    const frozen = Object.freeze({ id: 'flowboard', session: Object.freeze({ controls: Object.freeze({ registerSessionAction() {} }) }) });
-    assert.equal(withRefusalEnvelopes(frozen), frozen);
-  });
+  section('what FlowBoard refuses keeps its message and code (T-499)');
 
   await check('a 404 without a code of its own is flowboard_not_found', async () => {
     const { adapter } = adapterFor({
@@ -1066,30 +749,6 @@ async function httpTests() {
       assert.equal(fixture.counts.review, 1);
       assert.equal(fixture.counts.blocked, 1);
       assert.equal(projects.find((project) => project.name === OTHER_PROJECT).counts.review, 0);
-    });
-
-    section('HTTP — tasks.needing-me');
-    const needing = await adapter.listNeedingMe(null, {});
-    await check('the review lane and the blocked lane both come back', () => {
-      const byId = Object.fromEntries(needing.items.map((item) => [item.id, item]));
-      assert.equal(byId[reviewId]?.reason, 'review', JSON.stringify(needing.items));
-      assert.equal(byId[blockedId]?.reason, 'blocked');
-      assert.equal(byId[blockedId]?.note, 'waiting for the API key');
-      assert.equal(byId[blockedId]?.workState, 'blocked');
-    });
-    await check('ordinary work is not on the operator\'s plate', () => {
-      const calmId = calm.body?.task?.id;
-      assert.ok(calmId, 'fixture task created');
-      assert.equal(
-        needing.items.some((item) => item.project === OTHER_PROJECT && item.id === calmId),
-        false,
-      );
-      assert.equal(needing.scannedProjects, 1, 'the quiet project was never fetched');
-      assert.equal(needing.truncated, false);
-    });
-    await check('a project filter answers only for that project', async () => {
-      const scoped = await adapter.listNeedingMe(null, { project: OTHER_PROJECT });
-      assert.deepEqual(scoped.items, []);
     });
 
     // ---------------------------------------------------------------------
