@@ -4135,11 +4135,18 @@ const designTopics = registerDesignRoutes(app, {
     deviation: hzlService.designDeviations.find,
     answerTo: hzlService.getAnswer,
     reopen: hzlService.reopenTask,
+    sentBack: hzlService.getSentBack,
     comment: hzlService.addComment,
     isSaved: hzlService.isCommentSaved,
     databases: () => [hzlService.getEventsDb(), hzlService.getCacheDb()],
     parentOf: recalcParentForResponse,
   },
+  // T-576: comparing the result with a whole topic, and approving it.
+  approvalTasks: {
+    get: (project, id) => hzlService.getTask(project, id, { includeArchived: true }),
+    approve: hzlService.approveTask,
+  },
+  feedback: () => designFeedback,
   // T-543-15: planning tasks from a topic.
   principalOf: governance.resolvePrincipal,
   planTasks: {
@@ -5704,7 +5711,10 @@ app.post('/api/projects/:name/tasks/:id/complete', express.json({ limit: COMPLET
     const response = { ok: true, task };
     const parentUpdated = recalcParentForResponse(req.params.name, task.parentId);
     if (parentUpdated) response.parentUpdated = parentUpdated;
-    res.json({ ...withSpecStatus(req.params.name, response), ...designFeedback.record(req.params.name, task.id, feedback) });
+    const reported = designFeedback.record(req.params.name, task.id, feedback);
+    // T-576: was this the last open task of its topic?
+    const checksDue = designTopics.checksDue(req.params.name, task);
+    res.json({ ...withSpecStatus(req.params.name, response), ...reported, ...(checksDue.length ? { checksDue } : {}) });
   } catch (err) {
     const status = httpStatusForError(err);
     res.status(status).json({ error: publicMessage(err), ...(typeof err.code === 'string' ? { code: err.code } : {}) });

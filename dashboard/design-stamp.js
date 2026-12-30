@@ -29,7 +29,7 @@ function stampOf(file) {
 
 /**
  * @param {string} projectDir
- * @param {Map} standings what the tasks say, see `standings` of design-feedback.js
+ * @param {Map} standings what the tasks say, see `standings` of design-state.js
  * @param {object[]} [deviations] that wait for an answer, see design-deviations.js
  * @returns {string|null} null for a project without topics
  */

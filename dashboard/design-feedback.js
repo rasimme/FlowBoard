@@ -80,53 +80,6 @@ function visibleCheck(check, { status, design }) {
   return { topic: design.topic, version: null, result: 'unchecked', scope: 'task', agent: null, at: null };
 }
 
-/**
- * What the tasks of a project say about its topics: topic -> `{ hasTask,
- * lastCheck }`. A task in the trash is no task of the topic any more, but what
- * it found out still counts.
- * @param {Iterable<{ id, design, designCheck, trashedAt }>} tasks
- */
-function standings(tasks) {
-  const topics = new Map();
-  const of = topic => {
-    if (!topics.has(topic)) topics.set(topic, { hasTask: false, lastCheck: null });
-    return topics.get(topic);
-  };
-  for (const { id, design, designCheck: check, trashedAt } of tasks) {
-    if (design && !trashedAt) of(design.topic).hasTask = true;
-    if (check?.scope !== 'topic') continue;
-    const standing = of(check.topic);
-    if (standing.lastCheck && standing.lastCheck.at > check.at) continue;
-    const { version, result, agent, at } = check;
-    standing.lastCheck = { version, result, task: id, agent, at };
-  }
-  return topics;
-}
-
-/**
- * @param {number|null} version the current one, null if it is not known
- * @param {(a: number, b: number) => boolean} sameText of two versions
- */
-function topicState({ hasTask, lastCheck }, version, sameText) {
-  if (!hasTask && !lastCheck) return 'draft';
-  if (lastCheck?.result !== 'matches' || !lastCheck.version || !version || lastCheck.version > version) return 'building';
-  return lastCheck.version === version || sameText(lastCheck.version, version) ? 'checked' : 'changed';
-}
-
-/** Adds `lastCheck` and `state` to topics as the reader describes them. */
-async function addStandings(topics, known, sameText) {
-  let since = Date.now();
-  for (const topic of topics) {
-    const standing = known.get(topic.id) || { hasTask: false, lastCheck: null };
-    topic.lastCheck = standing.lastCheck;
-    topic.state = topicState(standing, topic.currentVersion ?? topic.version, (a, b) => sameText(topic.id, a, b));
-    if (Date.now() - since < 20) continue;
-    await new Promise(resolve => setImmediate(resolve)); // other requests in between
-    since = Date.now();
-  }
-  return topics;
-}
-
 // ---------------------------------------------------------------------------
 // `design` in the body of a completion
 // ---------------------------------------------------------------------------
@@ -197,22 +150,20 @@ function createDesignFeedback({ versions, reader, projectFound, tasks, screensho
       return null;
     }
     if (scope === 'topic') {
-      warn(`The check of a whole topic counts only for the version its task holds on to, ${pinned ? `which is version ${held} of ${topic}` : 'and this one holds on to none'}. ${without} To check version ${version}, ${pinned
-        ? `open the task again, send PUT with design: { "topic": "${topic}", "version": ${version} }, read the topic again, and then complete it`
-        : 'use a task that you claim: that holds on to the current version'}.`);
+      warn(`The check of a whole topic counts only for the version its task holds on to, ${pinned ? `which is version ${held} of ${topic}` : 'and this one holds on to none'}. ${without} For version ${version}, read the topic again, compare the result with it, and send the outcome with POST /api/projects/${encodeURIComponent(project)}/design/${topic}/check. No task has to be opened for that.`);
       return null;
     }
     if (pinned) warn(`This task holds on to version ${held} of ${topic}, but the result is about version ${version} and was saved for that one. The task stays with version ${held}.`);
     return version;
   }
 
-  function settleNote(result, note, warn) {
+  function settleNote(result, note, warn, later = 'Add it as a comment on the task.') {
     let text = '';
     if (typeof note === 'string') text = note.trim();
     else if (note !== undefined && note !== null) warn('design.note must be text; it was not used.');
     if (!text) {
-      if (result === 'matches') warn('design.note is missing: say what shows that the result matches, such as a test or a screenshot. Add it as a comment on the task.');
-      if (result === 'deviates') warn('design.note is missing: say which place of the topic the result deviates from, and how. Add it as a comment on the task.');
+      if (result === 'matches') warn(`design.note is missing: say what shows that the result matches, such as a test or a screenshot. ${later}`);
+      if (result === 'deviates') warn(`design.note is missing: say which place of the topic the result deviates from, and how. ${later}`);
       return '';
     }
     const total = text.length;
@@ -351,14 +302,32 @@ function createDesignFeedback({ versions, reader, projectFound, tasks, screensho
     },
 
     /**
+     * T-576: the same for a comparison with a whole topic that belongs to no completion, for
+     * `record`: `check` is `{ topic, version, result, agent }`, `given` the request.
+     */
+    async readTopicCheck(project, { topic, version, result, agent }, given) {
+      const warnings = [];
+      const warn = text => warnings.push(text.replaceAll('design.', ''));
+      const check = { topic, version, result, scope: 'topic', agent, at: null };
+      const note = settleNote(result, given.note, warn, result === 'matches' ? 'Send the request again with it.' : undefined).replace(NO_TEXT, '\uFFFD');
+      const prepared = shots && result === 'deviates' ? { topic, version, ...await shots.look(project, topic, version, given.screenshots) } : null;
+      const screenshots = settleScreenshots(project, { id: ':id' }, check, given.screenshots, prepared, warn);
+      return { check, element: null, note, warnings, screenshots, missing: result === 'deviates' && !screenshots.length && Boolean(prepared?.hasImages) };
+    },
+
+    /**
      * Write note and question of a task that is completed now, and answer the
      * question about an earlier deviation if the new result settles it. All of it or
      * nothing, so there are never two open ones. Never throws. Returns what the
      * answer to the request says about it.
+     *
+     * T-576: with `keep` it is about a whole topic and no completion. `keep` saves the
+     * result in the same step, `earlier` gives the open questions it can settle, `taskId` is
+     * the task that carries the question, and `failed` says that nothing was saved.
      */
     record(project, taskId, feedback) {
       if (!feedback) return {};
-      const { check, element, note, warnings, screenshots = [], missing = false } = feedback;
+      const { check, element, note, warnings, screenshots = [], missing = false, keep = null, earlier = () => tasks.openDeviations(project, taskId) } = feedback;
       const { result } = check || {};
       if (!check) return { warnings };
       const { agent, ...about } = check;
@@ -371,7 +340,7 @@ function createDesignFeedback({ versions, reader, projectFound, tasks, screensho
       // What an earlier question had to show goes with it, and that is said.
       let before = [];
       try {
-        before = tasks.openDeviations(project, taskId).filter(asked => settles(check, project, asked.design))
+        before = earlier().filter(asked => settles(check, project, asked.design))
           .flatMap(({ id }) => tasks.deviation?.(project, id)?.screenshots || []).filter(({ path }) => !screenshots.some(shot => shot.path === path));
       } catch (error) { console.warn('[design] earlier screenshots not known:', error.message); }
       const later = requestFor(project, taskId);
@@ -382,13 +351,15 @@ function createDesignFeedback({ versions, reader, projectFound, tasks, screensho
       let written = null;
       try {
         inOneStep(tasks.databases(), limit.writeWaitMs, () => {
-          for (const asked of tasks.openDeviations(project, taskId)) {
+          for (const asked of earlier()) {
             if (!settles(check, project, asked.design)) { open.push(asked.design); continue; }
-            written = tasks.comment(project, taskId, {
+            written = tasks.comment(project, asked.task || taskId, {
               kind: 'answer', questionId: asked.id, author: 'system',
-              message: `Outdated: the task was completed again, and its new result is "${result}".`,
+              message: `Outdated: ${keep ? 'the result was compared with the whole topic again, and the outcome' : 'the task was completed again, and its new result'} is "${result}".`,
             }).id;
           }
+          keep?.();
+          if (keep && result !== 'deviates') return; // its note is kept with it
           const spoken = result === 'deviates' || Boolean(note);
           if (!spoken && !changed) return;
           const message = messageOf(feedback, changed);
@@ -402,6 +373,7 @@ function createDesignFeedback({ versions, reader, projectFound, tasks, screensho
         console.warn('[design] result not recorded in the history:', error.message);
         // Two databases are written one after the other, and the first is the one
         // that counts: what is in there is saved, and must not be sent again.
+        if (keep && !isSaved(written)) return { warnings, failed: true };
         if (!isSaved(written)) return { warnings: [...warnings, ...(changed ? [changed] : []), notRecorded(project, taskId, result, note, screenshots)] };
       }
       return {
@@ -486,6 +458,6 @@ function createDesignFeedback({ versions, reader, projectFound, tasks, screensho
 }
 
 module.exports = {
-  BODY_LIMIT, FINISHED, LIMITS, addStandings, createDesignFeedback, currentCheck, noteIn, standings, topicState, visibleCheck,
+  BODY_LIMIT, FINISHED, LIMITS, createDesignFeedback, currentCheck, noteIn, visibleCheck,
   hasOwnParser: req => req.method === 'POST' && COMPLETE.test(req.path),
 };

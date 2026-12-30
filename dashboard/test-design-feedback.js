@@ -17,6 +17,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const Database = require('libsql');
 const feedback = require('./design-feedback.js');
+const designState = require('./design-state.js');
 const { withDesignApp } = require('./test-support/design-app.js');
 const { isolatedEnvironment, withIsolatedDashboard } = require('./test-support/server-harness.js');
 
@@ -125,7 +126,7 @@ async function completing() {
       const { id } = await create('Silent');
       assert.equal((await act(id, 'claim')).task.designCheck, null, 'nothing before it is completed');
       const answer = await complete(id);
-      assert.deepEqual([Object.keys(answer), answer.task.status, answer.warnings.length], [['ok', 'task', 'warnings'], 'review', 1]);
+      assert.deepEqual([Object.keys(answer), answer.task.status, answer.warnings.length], [['ok', 'task', 'warnings', 'checksDue'], 'review', 1]);
       assert.match(answer.warnings[0], /^design is missing, .* unchecked: .* here D-001, .*design: \{ result, version, scope\?, note\? \}/);
       assert.deepEqual((await comments(id)), [], 'nothing is written for it');
       assert.deepEqual(answer.task.designCheck, { topic: 'D-001', version: null, result: 'unchecked', scope: 'task', agent: null, at: null });
@@ -233,8 +234,8 @@ async function versionsNamed() {
       fs.writeFileSync(app.file, LOANS('Never read by anyone.'));
       assert.equal((await app.topic()).version, version, 'edits in a row are one version, so its text is another one now');
       const { task: done, warnings } = await complete(id, { result: 'matches', version, scope: 'topic', note: 'x' });
-      assert.deepEqual([done.designCheck.version, (await app.topic()).state], [null, 'building']);
-      assert.ok(has(warnings, new RegExp(`holds on to, which is version 3 of D-001.*open the task again, send PUT with design: \\{ "topic": "D-001", "version": ${version} \\}, read the topic again`)), `${warnings}`);
+      assert.deepEqual([done.designCheck.version, (await app.topic()).state], [null, 'built']);
+      assert.ok(has(warnings, new RegExp(`holds on to, which is version 3 of D-001.*For version ${version}, read the topic again, .* POST /api/projects/p/design/D-001/check`)), `${warnings}`);
 
       await act(id, 'reject', { actor: 'user', reason: 'x' });
       await act(id, 'claim');
@@ -252,7 +253,7 @@ async function versionsNamed() {
       await complete(parent.subtasks[0].id);
       const unheld = await complete(parent.parent.id, { result: 'matches', version: version + 2, scope: 'topic', note: 'x' });
       assert.equal(unheld.task.designCheck.version, null);
-      assert.ok(has(unheld.warnings, /this one holds on to none.*use a task that you claim/));
+      assert.ok(has(unheld.warnings, /this one holds on to none.*POST \/api\/projects\/p\/design\/D-001\/check/));
     });
     await check('missing: the held one, and the answer says so', async () => {
       const { task: done, warnings } = await finish({ result: 'matches', note: 'x' });
@@ -266,7 +267,7 @@ async function versionsNamed() {
         assert.ok(has(warnings, warning), `${version}: ${warnings}`);
       }
       const { state, lastCheck } = await app.topic();
-      assert.deepEqual([state, lastCheck.version, lastCheck.result], ['building', null, 'matches']);
+      assert.deepEqual([state, lastCheck.version, lastCheck.result], ['built', null, 'matches']);
       assert.equal(await change('Four.'), 7, 'a number that was only named is not reserved');
     });
     await check('a parent nobody claimed holds on to none: missing means none', async () => {
@@ -650,14 +651,15 @@ async function checking() {
       return [one.state, one.lastCheck?.version ?? null];
     };
 
-    await check('draft without task and check, building with a task, also with a finished one that matches', async () => {
+    await check('draft without task and check, building with a task, built once it is finished, also if it matches (T-576)', async () => {
       assert.deepEqual(await both(), ['draft', null]);
       const { id } = await create('Work');
       assert.deepEqual(await both(), ['building', null]);
       await act(id, 'claim');
       await complete(id, { result: 'matches', version: 1, note: 'x' });
+      assert.deepEqual(await both(), ['built', null]);
       await act(id, 'approve', { actor: 'user' });
-      assert.deepEqual(await both(), ['building', null]);
+      assert.deepEqual(await both(), ['built', null]);
     });
     let checkTask;
     await check('it counts from the completion on, for its version', async () => {
@@ -701,21 +703,21 @@ async function checking() {
       assert.equal((await topic()).version, version + 1);
       assert.deepEqual(await both(), ['changed', version]);
     });
-    await check('the last check decides: deviates and unchecked are building, also after one that matched', async () => {
+    await check('the last check decides: one that deviates waits for the user, too, and unchecked is none (T-576)', async () => {
       for (const result of ['deviates', 'unchecked']) {
         await finish(whole('matches'));
         assert.equal((await both())[0], 'checked');
         const { id } = await finish(whole(result));
-        assert.equal((await both())[0], 'building');
+        assert.equal((await both())[0], result === 'deviates' ? 'checked' : 'built');
         assert.equal((await topic()).lastCheck.result, result);
         assert.equal((await app.open(id)).length, result === 'deviates' ? 1 : 0);
       }
     });
-    await check('a check whose task is open again does not count: the one before it does', async () => {
+    await check('a check whose task is open again does not count: the one before it is the last, and the topic is being worked on', async () => {
       const { id: first } = await finish(whole('matches'));
       const { id: second } = await finish(whole('deviates'));
       await act(second, 'reject', { actor: 'user', reason: 'again' });
-      assert.deepEqual([(await topic()).lastCheck.task, (await topic()).state], [first, 'checked']);
+      assert.deepEqual([(await topic()).lastCheck.task, (await topic()).state], [first, 'building']);
     });
     await check('whichever way a task is opened again, its result is gone, and does not come back with the status', async () => {
       const ways = {
@@ -746,7 +748,7 @@ async function checking() {
       const open = await app.topic('D-002');
       await put(second.id, { status: 'archived' });
       const archived = await app.topic('D-002');
-      assert.deepEqual([archived.state, archived.lastCheck], [open.state, null], 'it refers to the topic as before, and is no check');
+      assert.deepEqual([open.state, archived.state, archived.lastCheck], ['building', 'built', null], 'nothing is left to do, and it is no check');
     });
     await check('approved, archived, restored as done, back to review: it stays', async () => {
       const { id } = await finish(whole('matches'));
@@ -914,7 +916,7 @@ async function moving() {
         assert.equal((await app.put(older, { status: 'review' })).designCheck.result, 'unchecked');
         assert.equal((await app.put(switched, { design: { topic: 'D-001' } })).designCheck.result, 'unchecked');
         const { lastCheck, state } = await app.topic();
-        assert.deepEqual([lastCheck.task, state], [id, 'checked']);
+        assert.deepEqual([lastCheck.task, state], [id, 'building'], 'the other one is open');
         await app.act(older, 'reject', { actor: 'user', reason: 'x' });
         await app.act(older, 'claim');
         assert.equal((await app.complete(older, { result: 'matches', version: 1, note: 'x' })).task.designCheck.result, 'matches', 'a new result counts');
@@ -938,18 +940,21 @@ async function moving() {
 
 async function many() {
   console.log('# 7. many topics and tasks');
-  const { standings, addStandings, topicState } = feedback;
+  const { standings, addStandings, topicState } = designState;
   await check('the state of a topic, case by case', () => {
-    const state = (version, result, checked, { hasTask = true, same = false } = {}) => topicState({ hasTask, lastCheck: result && { result, version: checked } }, version, () => same);
+    const state = (version, result, checked, { hasTask = true, same = false, status = 'open' } = {}) => topicState({ hasTask, tasks: hasTask ? [{ id: 'T-1', status, since: 'a' }] : [], lastCheck: result && { result, version: checked, at: 'b' } }, version, () => same);
     assert.equal(state(1, null, null, { hasTask: false }), 'draft');
     assert.equal(state(1, null), 'building');
     assert.equal(state(2, 'matches', 2, { hasTask: false }), 'checked');
     assert.equal(state(2, 'matches', 1), 'changed');
     assert.equal(state(3, 'matches', 1, { same: true }), 'checked');
-    for (const result of ['deviates', 'unchecked']) assert.equal(state(2, result, 2), 'building');
+    assert.equal(state(2, 'deviates', 2), 'checked', 'compared all the same');
+    assert.equal(state(2, 'unchecked', 2), 'building');
     assert.equal(state(null, 'matches', 2), 'building', 'nobody knows which version is the current one');
     assert.equal(state(2, 'matches', null), 'building');
     assert.equal(state(1, 'matches', 2, { same: true }), 'building', 'a version above the one that is shown');
+    for (const status of ['review', 'done', 'archived']) assert.equal(state(1, null, null, { status }), 'built');
+    for (const status of ['backlog', 'open', 'in-progress']) assert.equal(state(1, null, null, { status }), 'building');
   });
   await check('tasks are read before the topics, and versions that cannot be compared count by their numbers', async () => {
     const order = [];

@@ -16,6 +16,10 @@
  * Decisions keep the images they have. The request says by checksum which image was on
  * screen, and no other one is taken.
  *
+ * T-576: the user can also say that something is off without anybody having asked (`rework`).
+ * That is a deviation the user reports and settles in one step: a finished task of the topic
+ * goes back to work with what they said, as if an agent had reported it.
+ *
  * Sending a task back changes no file. The task is opened first and the answer with
  * the reason written after it, without anything in between. Should only the second
  * fail, the question stays open, so nobody loses sight of it.
@@ -26,6 +30,7 @@ const { inOneStep } = require('./design-assignment.js');
 const { oneLine } = require('./design-handoff.js');
 const { refusal, topicPath } = require('./design-files.js');
 const { nameReference } = require('./design-references.js');
+const { FINISHED } = require('./design-feedback.js');
 const { TOO_LARGE, TOPIC_MAX_BYTES } = require('./design-writer.js');
 
 const TEXT_MAX = 10000;
@@ -40,6 +45,7 @@ const LIMITS = Object.freeze({
 const KINDS = Object.freeze({
   accept: { onTask: true, text: false },
   reopen: { onTask: true, text: true },
+  rework: { onTask: false, text: true },
   confirm: { onTask: false, text: false, editorial: true },
   decide: { onTask: false, text: true },
   answer: { onTask: false, text: true },
@@ -87,6 +93,8 @@ const invalid = (code, message) => refusal(400, code, message);
  * @param {(id: number) => object|null} deps.tasks.answerTo
  * @param {(project: string, id: string) => object} deps.tasks.get
  * @param {(project: string, id: string) => object} deps.tasks.reopen
+ * @param {(project: string, id: string) => object|null} deps.tasks.sentBack the last reason a
+ *   task was sent back with, until it is completed again
  * @param {(project: string, id: string, comment: object) => object} deps.tasks.comment
  * @param {(id: number) => boolean} deps.tasks.isSaved
  * @param {() => object[]} deps.tasks.databases
@@ -258,10 +266,12 @@ function createDesignAnswers({ reader, versions, writer, screenshots, tasks, now
     throw refusal(404, 'POINT_NOT_FOUND', 'There is no such open deviation from this topic');
   }
 
-  function answerOnTask(project, { id: questionId, task }, message, design) {
+  // `question` is asked in the same step, for an answer to something nobody had asked.
+  function answerOnTask(project, { id, task, question = null }, message, design) {
     let written = null;
     try {
       inOneStep(tasks.databases(), limit.writeWaitMs, () => {
+        const questionId = question ? tasks.comment(project, task.id, { kind: 'question', author: 'human', ...question }).id : id;
         written = tasks.comment(project, task.id, { kind: 'answer', questionId, author: 'human', message, design }).id;
       });
     } catch (error) {
@@ -335,12 +345,39 @@ function createDesignAnswers({ reader, versions, writer, screenshots, tasks, now
     }
     const { deviation } = settled();
     if (!deviation) return { repeated: true, warnings: [] };
-    const { task, finished, keptClosed, version } = deviation;
+    const { task, keptClosed } = deviation;
     if (keptClosed) {
       throw refusal(409, 'TASK_NOT_REOPENABLE', keptClosed === 'trash'
         ? `${task.id} is in the trash. Restore it first, or accept what it built`
         : `${task.id} is archived together with its parent task. Restore that first, or accept what it built`);
     }
+    return sendBack(project, topicId, deviation, text);
+  }
+
+  /** T-576: `target` is a finished task of the topic. What is wrong with the result was never asked. */
+  async function rework(project, topicId, { target, text, ask }) {
+    const { version } = await read(project, topicId);
+    const task = tasks.get(project, target);
+    if (!task || task.design?.topic !== topicId) throw refusal(404, 'POINT_NOT_FOUND', `${target} is no task of ${topicId}`);
+    const before = tasks.sentBack(project, target);
+    if (before && !before.project && before.topic === topicId && before.reason === text) return { repeated: true, warnings: [] };
+    const finished = FINISHED.has(task.status);
+    if (ask) throw notEntered(finished ? undefined : `What you wrote is not saved, but ${target} is open already`);
+    const parent = task.parentId && tasks.get(project, task.parentId);
+    if (task.trashedAt || (task.status === 'archived' && parent?.status === 'archived')) {
+      throw refusal(409, 'TASK_NOT_REOPENABLE', `${target} is ${task.trashedAt ? 'in the trash' : 'archived together with its main task'}. Choose another task, or restore it first`);
+    }
+    return sendBack(project, topicId, {
+      task, finished, version,
+      question: {
+        message: `The user looked at the result of the whole topic (${nameReference({ topic: topicId, version })}), and something is off.`,
+        design: { project, topic: topicId, version, result: 'deviates', scope: 'topic', at: new Date(now()).toISOString() },
+      },
+    }, text);
+  }
+
+  function sendBack(project, topicId, deviation, text) {
+    const { task, finished, version } = deviation;
     const about = nameReference({ topic: topicId, version });
     const message = `The design stays as it is (${about}).${finished ? ` This task goes back to work (${task.status} -> in-progress).` : ''}\n\nReason: ${text}`;
     if (finished) {
@@ -371,7 +408,7 @@ function createDesignAnswers({ reader, versions, writer, screenshots, tasks, now
     if (!Object.hasOwn(KINDS, kind ?? '')) throw invalid('ANSWER_INVALID', `kind must be one of ${Object.keys(KINDS).join(', ')}`);
     const { onTask, text: needsText } = KINDS[kind];
     if (onTask ? !(Number.isSafeInteger(target) && target > 0) : typeof target !== 'string' || !target) {
-      throw invalid('ANSWER_INVALID', onTask ? 'target must be the id of a deviation, a number' : 'target must be the id of a question or an assumption');
+      throw invalid('ANSWER_INVALID', onTask ? 'target must be the id of a deviation, a number' : `target must be the id of ${kind === 'rework' ? 'a task of the topic' : 'a question or an assumption'}`);
     }
     if (typeof ask !== 'boolean') throw invalid('ANSWER_INVALID', 'ask must be true or false');
     if (images !== null && !areImages(images)) throw invalid('ANSWER_INVALID', `images must be a list of up to ${IMAGES_MAX} { of, path, sha256 }: the image of the design, each named once, the screenshot that takes its place, and the checksum GET …/assets gave for the one that was looked at`);
@@ -381,7 +418,7 @@ function createDesignAnswers({ reader, versions, writer, screenshots, tasks, now
       return { kind, target, expectedRevision, ask, images: inOrder(images || []), seen: seenOf(images || []) };
     }
     const { saysSomething } = await entries();
-    if (!saysSomething(text)) throw invalid('ANSWER_TEXT_REQUIRED', `text is required: ${kind === 'reopen' ? 'the reason, for whoever works on the task next' : 'what was decided'}`);
+    if (!saysSomething(text)) throw invalid('ANSWER_TEXT_REQUIRED', `text is required: ${{ reopen: 'the reason, for whoever works on the task next', rework: 'what is off, for whoever works on the task next' }[kind] || 'what was decided'}`);
     if (text.length > TEXT_MAX) throw invalid('ANSWER_TOO_LONG', `text is longer than ${TEXT_MAX} characters`);
     return { kind, target, text: text.trim(), expectedRevision, ask };
   }
@@ -396,6 +433,7 @@ function createDesignAnswers({ reader, versions, writer, screenshots, tasks, now
         const done = { ok: true, id: topicId, kind };
         if (kind === 'accept') return { ...done, ...await accept(project, topicId, wanted) };
         if (kind === 'reopen') return { ...done, ...await reopen(project, topicId, wanted) };
+        if (kind === 'rework') return { ...done, ...await rework(project, topicId, wanted) };
         const request = crypto.createHash('sha256').update(JSON.stringify([kind, target, text ?? null, expectedRevision ?? null])).digest('hex');
         return { ...done, ...said(await enter(project, topicId, request, { kind, target, text }, wanted)) };
       });
