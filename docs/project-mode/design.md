@@ -3,7 +3,7 @@
 ## Purpose
 A topic says what should be true, tasks what is next. File: `design/D-<number>-<name>.md`, id `D-001`.
 
-Never required: work without a topic is normal.
+Never required: work without one is normal.
 
 ## Read
 - **Before you start a task that refers to or names a topic, also in its spec or parent**, or the user names one.
@@ -17,7 +17,7 @@ Never required: work without a topic is normal.
 ## Refer to it from a task
 - Create a task with `design: { topic: "D-001" }` or `PUT` it. `element` names a part. It is not the spec link.
 - A subtask without one has its parent's (`inheritedFrom`). `null` removes its own.
-- Unknown ones are not stored, the task is saved anyway.
+- Unknown ones are not stored, the task is anyway.
 
 ## Questions and assumptions
 - **Settle first what you can.** Only what the user has to decide is a question: goal, behavior, look, cost, risk. Technical details go in task, spec or ADR. An assumption is what the user would notice in the result.
@@ -35,7 +35,7 @@ Never required: work without a topic is normal.
 - Every change is a new version, `editorial: true` none: only for language, same meaning.
 - An assumption the user expressly confirms: `POST …/design/<id>/answers` with `{ kind: "confirm", target: <its id>, expectedRevision }` makes none.
 - New image: `POST …/design/<id>/assets` with `{ filename, contentBase64 }`, then refer to `path`. From a `.pen`: one per frame, below it ``- source: `file`, page, frame, `id`, date``.
-- HTML prototype, only your own: same with `/prototypes`, own element, first image is preview. Too large: link the original.
+- HTML prototype, only your own, self-contained: same with `/prototypes`, own element, first image is preview. Too large: add images, link the original.
 - New topic, only if the user wants it: `POST …/design` with `title`, `goal`.
 
 ## Check
@@ -45,11 +45,11 @@ Before you complete, read it again and compare your result with every point it t
 
 A deviation does not stop you: complete. It becomes a question to the user, do not post it again. **If it is about the look, add a screenshot**, uploaded and cropped like the design image, as `screenshots: [{ path, of, note }]` in `design`: `of` the design image's path, `note` what differs and why. Later: `POST …/tasks/:id/deviation/screenshots` with `{ agent, screenshots }`.
 
-**A fresh agent also checks larger or visual work**, not only its builder. If you cannot start one, say so in the result.
+**A fresh agent also checks larger or visual work**, not only its builder. Cannot start one: say so in the result.
 
 **`checksDue` in the answer: the topic is built. Compare the result with all of it now**: `POST …/design/<id>/check` with `{ agent, result, version, note }`.
 
-No result replaces the user's approval. **Never approve a topic unless the user tells you to**: `POST …/design/<id>/approval` with `{ expectedRevision, tasks, actor }`.
+No result replaces the user's approval. **Never approve a topic unless the user tells you to**: `POST …/design/<id>/approval` with `{ expectedRevision, tasks, expectedWork, actor }`.
 
 ## Format
 ```markdown

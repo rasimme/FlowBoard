@@ -8,7 +8,7 @@
   - **Looks good**, on the page of the topic and on the widget **Design**, approves the topic and its tasks in review. They are named before. Tasks that are open, in progress, blocked or in the trash are never approved, and neither is a main task with a part that is not finished.
   - **Something is off** sends a task back to work with your words.
   - Only what you have seen is approved. If a task or the comparison changed since, nothing is, and you see how it is now.
-  - You can approve without a comparison; then that is said. If nobody compares a topic for half an hour after it was built, it waits for you all the same.
+  - You can approve without a comparison; then that is said. If nobody compares a topic for half an hour after it was built, it waits for you all the same, unless none of its tasks was ever finished.
   - You can take the approval back. That changes no task.
   - **What overtakes it:** a change of the content, new work, and an open task that is linked later. A correction of the language, a confirmed assumption and archiving a task do not.
   - **Changed rule:** a deviation you accept yourself (**Update design**) needs no new comparison. Once none is open and nothing else was changed, a checked topic stays checked and an approved one stays done. Before, every acceptance made it **Changed since last check**.

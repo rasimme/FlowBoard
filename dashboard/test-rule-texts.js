@@ -101,6 +101,7 @@ function textsStayTrue() {
     says('agent-bridge', /adminOverride/, onlyWhen, user),
     says('tasks-api', /adminOverride/, onlyWhen, user),
     says('design', /never approve a topic/i, /unless the user/i),
+    saysInBlock('design', /\/approval/, /expectedRevision/, /expectedWork/),
     claims([/approver need not|may approve (your|its|their) own/i]).length === 0);
 
   guard('trash: emptying it is final and needs the user, trashing a parent keeps its subtasks',
@@ -147,7 +148,7 @@ function textsStayTrue() {
     says('design', /Text and images count/i),
     says('design', /HTML prototype/i, /only a link/i),
     says('design', /single places/i, never, /read it whole/i),
-    saysInBlock('design', /HTML prototype/i, /\/prototypes/, /first image/i, /preview/i, /too large/i, /link the original/i),
+    saysInBlock('design', /HTML prototype/i, /self-contained/i, /\/prototypes/, /first image/i, /preview/i, /too large/i, /add images/i, /link the original/i),
     !/GET[^`]*\/prototypes/.test(read(rulePath('design'))));
   // T-543-25: a .pen file has megabytes as well, and a topic is about single frames of it.
   guard('design: of a .pen file only the named frame is read, and the image counts',

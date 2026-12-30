@@ -65,11 +65,21 @@ await check('what is built and nobody compares is the last thing to approve afte
   const at = (minutes, ...more) => ids(waitingHere(here, { topics: [builtAgo('D-001', minutes), ...more] }, NOW))
   assert.deepEqual(at(29), ['task T-8'])
   assert.deepEqual(at(30), ['task T-8', 'D-001 approval'])
-  assert.deepEqual(at(30, topic('D-002', { openQuestions: [question('q')] }), builtAgo('D-003', 90)), ['task T-8', 'D-002 question:q', 'D-001 approval', 'D-003 approval'], 'behind the rest of the project, its own topic first')
+  assert.deepEqual(at(30, topic('D-002', { openQuestions: [question('q')] }), builtAgo('D-003', 90)), ['task T-8', 'D-002 question:q', 'D-001 approval'], 'behind the rest of the project; that of another topic waits on the overview')
   const alone = view({ tasks: here.tasks.slice(0, 1) })
   const sign = (minutes, more) => signOf(frontOf(alone, { topics: [builtAgo('D-001', minutes, more)] }, NOW)).text
   assert.deepEqual([sign(29), sign(30)], ['FlowBoard', 'FlowBoard · 1 waiting'])
+  assert.deepEqual([frontOf(alone, { topics: [builtAgo('D-003', 90)] }, NOW).kind, signOf(frontOf(alone, { topics: [builtAgo('D-003', 90)] }, NOW)).text], ['waiting', 'FlowBoard · 1 waiting'], 'only the task in review')
   assert.equal(sign(30, { news: { isNew: true, to: 1, at: '2026-01-01' } }), 'FlowBoard · 1 waiting', 'news, which come first on the overview, do not hide it')
+})
+await check('topics nobody compares do not hide the task somebody works on; what somebody asks does', () => {
+  const works = view({ tasks: [task('T-7', about('D-001'))] })
+  const old = ['D-001', 'D-002', 'D-003'].map(id => builtAgo(id, 5000))
+  const front = more => frontOf(works, { topics: [...old, ...more] }, NOW)
+  assert.deepEqual([front([]).kind, front([]).task?.id, signOf(front([])).text], ['building', 'T-7', 'FlowBoard'])
+  const asked = front([topic('D-004', { openQuestions: [question('q')] })])
+  assert.deepEqual([asked.kind, ids(asked.items)], ['waiting', ['D-004 question:q', 'D-001 approval']])
+  assert.deepEqual([frontOf(view(), { topics: old }, NOW).kind, ids(frontOf(view({ topic: 'D-002' }), { topics: old }, NOW).items)], ['quiet', ['D-002 approval']], 'without a task only that of the conversation')
 })
 await check('a task that is stuck until somebody decides counts in the sign while it is in front', () => {
   const stuck = (over, more = {}) => signOf(frontOf(view({ tasks: [task('T-1', over)], ...more }), { topics: [] }, NOW)).text

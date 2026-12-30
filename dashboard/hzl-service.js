@@ -1502,7 +1502,12 @@ function workflowStart(project, opts = {}) {
   // with its next subtask, or itself, a sent-back one before an idle one. A
   // paused, waiting or blocked one does not keep the agent from the next task.
   const allWorking = [...sentBack, ...claimedParents].filter(t => t.workState === 'working').sort(byPlace);
-  const working = allWorking.filter(t => places.get(t.id) === places.get(allWorking[0].id));
+  // One without a part to go on with comes after one that has some, but not after that of
+  // another conversation: its own parts can be with its subagents.
+  const isFree = t => ['open', 'backlog'].includes(t.status) && t.workState !== 'blocked' && (!t.routedAgent || t.routedAgent === agent) && !_heldByOther(t, agent);
+  const [first] = allWorking;
+  const next = allWorking.find(parent => (places.get(parent.id) < 2 || places.get(first.id) === 2) && tasks.some(t => t.parentId === parent.id && isFree(t))) || first;
+  const working = allWorking.filter(t => places.get(t.id) === places.get(next.id));
 
   // A task without subtasks comes before such a parent, unless the parent is closer to this conversation.
   const ownWork = orderedResume.find(t => !isParent(t));

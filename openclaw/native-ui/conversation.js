@@ -41,8 +41,9 @@ function tasksToApprove({ tasks = [], unassigned = [], families = [] }, topics) 
 /**
  * All that waits for the user in this conversation and its project, in this order: what is about
  * the topics and tasks of the conversation, then the rest of the project. Within both it is the
- * order of the overview: questions, deviations, assumptions, topics to approve. Topics nobody
- * compares at the time `now` are the last of all.
+ * order of the overview: questions, deviations, assumptions, topics to approve. A topic nobody
+ * compares at the time `now` is the last of all, and only one of the conversation is here: those
+ * of the rest of the project wait on the overview and in the tab "Design".
  */
 export function waitingHere(view, design, now) {
   const own = ownTopics(view);
@@ -53,7 +54,6 @@ export function waitingHere(view, design, now) {
     ...tasksToApprove(view || {}, design?.topics || []),
     ...of(false, false),
     ...of(true, true),
-    ...of(false, true),
   ];
 }
 
@@ -71,11 +71,13 @@ export function waitingHere(view, design, now) {
 export function frontOf(view, design, now) {
   if (!view) return { kind: 'loading', items: [] };
   if (!view.project) return { kind: 'no-project', items: [] };
-  const items = waitingHere(view, design, now);
-  if (items.length) return { kind: 'waiting', items };
+  const waiting = waitingHere(view, design, now);
   const working = [...(view.tasks || []), ...(view.unassigned || [])].filter(({ status }) => status === 'in-progress');
   // The work is in the part: a main task is in progress because of it.
   const [task, ...others] = working.filter(({ id }) => !view.families?.find(family => family.id === id)?.parts.some(part => part.id !== id && working.some(other => other.id === part.id)));
+  // A topic nobody compares does not hide the work that goes on here.
+  const items = task && waiting.every(({ late }) => late) ? [] : waiting;
+  if (items.length) return { kind: 'waiting', items };
   if (task) return { kind: 'building', items, task, others };
   const topic = design?.topics?.find(({ id }) => id === view.topic);
   return topic ? { kind: 'topic', items, topic } : { kind: 'quiet', items };

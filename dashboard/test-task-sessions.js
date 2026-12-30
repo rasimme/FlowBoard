@@ -319,6 +319,21 @@ async function startsWithAKey(server) {
   await act(f, parts[1], 'claim', { sessionKey: `agent:worker:subagent:part-${MARK}` });
   same((await start(f, { sessionKey: TWO })).resumed?.id, main, 'or gets the main task itself while a subagent has the last part');
   same((await start(f)).resumed.id, elsewhere, 'without a key a task without parts comes first, as before');
+
+  // Its main task has no part left for it: one that has some comes first, but not that of another conversation.
+  const g = await fresh('main-tasks');
+  const mainWith = async (title, key, holder) => {
+    const id = await add(g, title);
+    await act(g, id, 'claim', key ? { sessionKey: key } : {});
+    const part = await add(g, `${title}, part`, { parentId: id });
+    if (holder) await act(g, part, 'claim', { agent: holder });
+    return { id, part };
+  };
+  const mine = await mainWith('Mine', TWO, 'helper');
+  await mainWith('Theirs', ONE);
+  same((await start(g, { sessionKey: TWO })).resumed?.id, mine.id, 'it takes no part of a main task of another conversation');
+  const free = await mainWith('Nobody\'s', null);
+  same((await start(g, { sessionKey: TWO })).claimed?.id, free.part, 'a main task of no conversation with a free part comes before its own without one');
 }
 
 async function movesAndRestart(server) {

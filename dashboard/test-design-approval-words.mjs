@@ -110,6 +110,8 @@ await check('one that is built and that nobody compares waits after half an hour
   assert.deepEqual([0, 29, 30, 5000].map(minutes => waits(builtAgo(minutes))), [0, 0, 1, 1])
   assert.deepEqual([waits(builtAgo(0), now + LEFT_ALONE_MS - 1), waits(builtAgo(0), now + LEFT_ALONE_MS)], [0, 1], 'the time goes on')
   assert.equal(waits(topic('built')), 1, 'nobody knows since when: long ago')
+  const only = more => waits(builtAgo(90, { work: { review: [], open: [], sendBack: [], dropped: [task('T-6')], ...more } }))
+  assert.deepEqual([only({}), only({ sendBack: [task('T-1')] }), only({ review: [task('T-1')] })], [0, 1, 1], 'not if every task was archived without being finished')
   for (const state of ['building', 'changed', 'done', 'draft']) assert.equal(waits(builtAgo(90, { state })), 0, state)
   const topics = [builtAgo(40, { id: 'D-001' }), builtAgo(90, { id: 'D-002' }), topic('checked', { id: 'D-003', lastCheck: matches })]
   const found = approvalsIn({ topics }, now)

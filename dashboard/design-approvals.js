@@ -239,7 +239,8 @@ function createDesignApprovals({ reader, versions, reviews, projectFound, standi
       return topics.flatMap((topic) => {
         const { topic: file, state: text, version } = reader.lookNow(project, topic, { patient: false });
         const standing = file && !text.why && standingsOf(project).get(topic);
-        if (!standing || topicState(standing, version, sameTextOf(project, topic)) !== 'built') return [];
+        // Without a task that was finished there is no result to compare.
+        if (!standing || standing.tasks.every(({ droppedAt }) => droppedAt) || topicState(standing, version, sameTextOf(project, topic)) !== 'built') return [];
         const url = `/api/projects/${encodeURIComponent(project)}/design/${topic}/check`;
         return [{
           topic, version, url,

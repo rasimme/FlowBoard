@@ -479,6 +479,9 @@ async function approving() {
       const last = await u.task('Open');
       await u.approve();
       assert.ok(!('checksDue' in await ok('PUT', `/projects/p/tasks/${last.id}`, { status: 'archived' })), 'nor in a topic that is done');
+      const v = await fresh();
+      const never = await v.task('Never begun');
+      assert.ok(!('checksDue' in await ok('PUT', `/projects/p/tasks/${never.id}`, { status: 'archived' })), 'nor if nothing was built');
     });
     await check('an older task that is linked after the approval makes the topic “building” again; a finished one does not', async () => {
       const t = await fresh();

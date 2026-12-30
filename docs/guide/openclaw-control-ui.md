@@ -184,9 +184,11 @@ Task, topic and project open on the FlowBoard page with a click.
 
 A task that refers to a topic is approved with the topic. As long as somebody
 works on that topic, or its result is compared next, its tasks in review do not
-ask for you one by one. If nobody has compared or gone on with a topic for half an
-hour since it was built, it is offered for approval as the last thing that waits,
-and the view says that nobody has compared it.
+ask for you one by one. If nobody has compared or gone on with a topic of this
+conversation for half an hour since it was built, it is offered for approval as the
+last thing that waits, and the view says that nobody has compared it. It never hides
+a task the agent works on, and such topics of the rest of the project wait on the
+overview and in the tab **Design** only.
 
 If a task or the comparison changes while you press **Looks good**, nothing is
 approved. The view says so and shows how it is now.

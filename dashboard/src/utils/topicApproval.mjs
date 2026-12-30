@@ -121,8 +121,10 @@ export function approvedSaid(title, { approved = [], repeated = false } = {}) {
 
 /** So long an agent has to compare what is built, before the user is asked without that. */
 export const LEFT_ALONE_MS = 30 * 60 * 1000;
+/** Is there a result at all? Not if every task was archived without being finished. */
+const isAnyBuilt = ({ review, sendBack, dropped = [] }) => review.length > 0 || sendBack.length > 0 || !dropped.length;
 /** All of it is built, and since then nobody has compared it or gone on with it. If nobody knows since when, it was long ago. */
-const isLeftAlone = ({ state, work }, now) => state === 'built' && !(now - Date.parse(work?.workedAt) < LEFT_ALONE_MS);
+const isLeftAlone = ({ state, work }, now) => state === 'built' && isAnyBuilt(work) && !(now - Date.parse(work?.workedAt) < LEFT_ALONE_MS);
 
 /**
  * The topics of a project that wait for their approval at the time `now`: first those that were
