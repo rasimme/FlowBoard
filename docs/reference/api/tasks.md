@@ -529,8 +529,11 @@ subagent is started, and the FlowBoard page when a conversation about a topic is
 What is left out stays as it was noted. The answer is `{ "ok": true }`.
 
 **400** a key is missing, longer than 256 characters or has control characters, a
-conversation is named as its own starter, `topic` is no topic id, or there is
-nothing to note. **404** the project does not exist.
+`parentSessionKey` comes with a `sessionKey` that is not one of a subagent or an ACP
+run (`agent:<id>:subagent:…`, `agent:<id>:acp:…`), a conversation is named as its own
+starter, also over others in between, `topic` is no topic id, or there is nothing to
+note. **404** the project does not exist, or does not have the topic. Nothing is noted
+then.
 
 ### `POST /api/projects/:name/tasks/:id/claim`
 
@@ -820,6 +823,8 @@ Start picks, in this order:
 2. while a parent of the agent (held or sent back) has `workState` `working`: its next eligible subtask by priority, creation date and number (`claim_next`), else the parent itself (`resume`);
 3. otherwise: the next eligible task (`claim_next`);
 4. with nothing eligible: such a parent, also a paused one or one moved back to `open` or `backlog` (`resume`); else `none`.
+
+**With `sessionKey`**, the tasks in 1 and 2 are taken by conversation first (T-577): those [noted for this one](#conversation-of-a-task), then those without a conversation, then those of another conversation of the same agent. Within each group the order is as above, so a `working` parent of this conversation comes before a running task of another one. **A conversation without a task of its own still takes over the running task of the agent**, also from another conversation: FlowBoard cannot tell a new conversation that carries on from one that works beside it. To begin something else beside it, `claim` that task. Without `sessionKey` the order is the one above, whatever is noted.
 
 A returned parent is not claimed anew: owner and status stay, and a claim that is still set gets a fresh lease. `alternates` then names the other eligible tasks too. An agent with nothing to do on a parent sets `workState: paused` on it, and start moves on; it does not complete a parent while subtasks are open. A task that another agent holds with an unexpired lease is neither handed out nor named, whatever its status (T-547); below a held parent that goes for an expired one, too.
 

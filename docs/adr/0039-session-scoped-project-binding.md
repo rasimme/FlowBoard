@@ -176,6 +176,10 @@ does not record its session.
   permission, lease or routing: it is what a conversation is shown. Every
   session of the agent may work on the task, and whoever does it with its key
   moves the note there.
+- **`workflows/start` with a key looks at it for the order only**: the tasks of this
+  conversation first, then those without one, then those of the agent's other
+  conversations. A conversation without a task still gets the running one of the agent,
+  because a new conversation that carries on looks the same as one that works beside it.
 - **It is not part of the task.** It has its own table in the cache database
   (`flowboard_task_sessions`, one row per task, keyed by the task's ULID), and no
   event. So task answers, events, exports and bundles cannot carry the key, moves
@@ -214,7 +218,8 @@ The OpenClaw plugin does for every `subagent_spawned`, the FlowBoard page for
   of the agent, for this read only (`binding: "topic"`). It activates nothing and
   changes no injected context.
 - It is context like the rest: anybody who can write to the dashboard can write it,
-  and it decides about nothing but what is shown. Notes nobody refers to go after
+  and it decides about nothing but what is shown. Only the key of a subagent or an ACP
+  run can have a starter, circles are refused, and so is a topic the project does not have. Notes nobody refers to go after
   90 days.
 
 ## See also

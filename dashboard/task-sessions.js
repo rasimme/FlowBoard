@@ -129,6 +129,13 @@ function lineOf(sessionKey, conversation) {
   return line;
 }
 
+/** Why `parent` cannot have started the conversation `sessionKey`, or null. */
+function parentProblem(sessionKey, parent) {
+  if (!STARTED_BY_ANOTHER.test(sessionKey)) return 'Only the conversation of a subagent or an ACP run has one that started it (sessionKey such as agent:<id>:subagent:<id>)';
+  if (lineOf(parent, notes().conversation).includes(sessionKey)) return 'parentSessionKey was started from this conversation itself; that would be a circle';
+  return null;
+}
+
 const latest = task => String(task.lastCheckpointAt || task.claimedAt || '');
 
 /** The task `id` is a part of, or itself if it has parts: `{ id, title, topic, parts }`, or null. */
@@ -195,6 +202,7 @@ module.exports = {
   forget,
   claimed,
   noteConversation,
+  parentProblem,
   notes,
   conversationView,
 };

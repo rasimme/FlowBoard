@@ -281,6 +281,46 @@ async function workflows(server) {
   same(await where(followOn), 'two', 'until it is claimed');
 }
 
+async function startsWithAKey(server) {
+  const { add, act, where, fresh, call } = client(server);
+  const start = (project, body = {}) => call('POST', '/workflows/start', { agent: AGENT, project, ...body });
+
+  console.log('# 8b. start with a key: its own tasks, then those of no conversation, then the others');
+  const q = await fresh('two-starts');
+  // The one of the other conversation is the more important one, so it would come first.
+  const important = await add(q, 'Important', { priority: 'high' });
+  const minor = await add(q, 'Minor', { priority: 'low' });
+  await act(q, important, 'claim', { sessionKey: ONE });
+  await act(q, minor, 'claim', { sessionKey: TWO });
+  const again = await start(q, { sessionKey: TWO });
+  same([again.resumed.id, again.alternates.map(t => t.id)], [minor, [important]], 'a conversation continues its own task, though the other one is more important');
+  same([await where(important), await where(minor)], ['one', 'two'], 'and the other conversation keeps its own');
+  same((await start(q)).resumed.id, important, 'without a key it is the more important one, as before');
+  same([await where(important), await where(minor)], ['one', 'two'], 'which stays where it was');
+  const nobodys = await add(q, 'Nobody\'s', { priority: 'low' });
+  await act(q, nobodys, 'claim');
+  const THREE = `agent:worker:three-${MARK}`;
+  same((await start(q, { sessionKey: THREE })).resumed.id, nobodys, 'one without a task gets that of no conversation before one of another');
+  await act(q, nobodys, 'complete');
+  same((await start(q, { sessionKey: THREE })).resumed.id, important, 'and if there is no other, it takes over the running one');
+  same(await where(important), null, 'which is its own then');
+
+  // A main task of its own comes before the running task of another conversation, too.
+  const f = await fresh('own-main-task');
+  const main = await add(f, 'Main');
+  await act(f, main, 'claim', { sessionKey: TWO });
+  const parts = [await add(f, 'Part one', { parentId: main }), await add(f, 'Part two', { parentId: main })];
+  const elsewhere = await add(f, 'Elsewhere', { priority: 'high' });
+  await act(f, elsewhere, 'claim', { sessionKey: ONE });
+  const next = await start(f, { sessionKey: TWO });
+  same([next.mode, next.claimed?.id], ['claim_next', parts[0]], 'it goes on with the next part of its main task');
+  same(await where(elsewhere), 'one', 'and takes nothing from the other one');
+  await act(f, parts[0], 'complete');
+  await act(f, parts[1], 'claim', { sessionKey: `agent:worker:subagent:part-${MARK}` });
+  same((await start(f, { sessionKey: TWO })).resumed?.id, main, 'or gets the main task itself while a subagent has the last part');
+  same((await start(f)).resumed.id, elsewhere, 'without a key a task without parts comes first, as before');
+}
+
 async function movesAndRestart(server) {
   const { add, act, put, view, fresh, call, tasksUrl } = client(server);
 
@@ -366,10 +406,24 @@ async function context(server) {
   same((await view(ONE)).tasks[0].lastReport.text, 'Halfway', 'with the last report of the agent, not the word of a person');
   ok(!JSON.stringify(await view(ONE)).includes(MARK), 'and still without a key');
 
-  same((await say({ sessionKey: TWO, project: p, topic: 'D-7' })).status, 200, 'the topic a conversation is opened for is noted');
-  same([(await view(TWO)).topic, (await view(TWO)).binding], ['D-007', 'topic'], 'and read with its project');
-  await say({ sessionKey: TWO, parentSessionKey: ONE });
-  same((await view(TWO)).topic, 'D-007', 'what is not said again stays');
+  await call('POST', `/projects/${p}/design`, { title: 'Loans' });
+  same((await say({ sessionKey: TWO, project: p, topic: 'D-1' })).status, 200, 'the topic a conversation is opened for is noted');
+  same([(await view(TWO)).topic, (await view(TWO)).binding], ['D-001', 'topic'], 'and read with its project');
+  same((await say({ sessionKey: TWO, project: p, topic: 'D-999' })).status, 404, 'a topic the project does not have is refused');
+  same((await view(TWO)).topic, 'D-001', 'and the one from before stays');
+  const TALKS = `agent:worker:subagent:talks-${MARK}`;
+  await say({ sessionKey: TALKS, project: p, topic: 'D-1' });
+  await say({ sessionKey: TALKS, parentSessionKey: ONE });
+  same((await view(TALKS)).topic, 'D-001', 'what is not said again stays');
+
+  // Only a conversation somebody else can start has a starter, and nobody started themselves.
+  const ACP = `agent:other:acp:made-up-${MARK}`;
+  const GRANDCHILD = `agent:helper:subagent:child:subagent:grandchild-${MARK}`;
+  same([(await say({ sessionKey: TWO, parentSessionKey: ONE })).status, (await say({ sessionKey: ACP, parentSessionKey: ONE })).status], [400, 200], 'a starter is noted for a subagent and for ACP, not for a conversation of its own');
+  same((await say({ sessionKey: GRANDCHILD, parentSessionKey: CHILD })).status, 200, 'also for the subagent of a subagent');
+  const circle = await say({ sessionKey: CHILD, parentSessionKey: GRANDCHILD });
+  ok(circle.status === 400 && /circle/.test(circle.body.error) && !circle.body.error.includes(MARK), 'a circle is refused, without a key in the answer');
+  same((await view(ONE)).tasks.map(t => t.id), [task], 'and the task stays where it belongs');
   for (const [body, status] of [[{}, 400], [{ sessionKey: TWO }, 400], [{ sessionKey: TWO, parentSessionKey: TWO }, 400], [{ sessionKey: TWO, parentSessionKey: 'x'.repeat(257) }, 400],
     [{ sessionKey: TWO, project: p, topic: 'nope' }, 400], [{ sessionKey: TWO, project: p }, 400], [{ sessionKey: TWO, project: 'not-there', topic: 'D-1' }, 404]]) {
     same((await say(body)).status, status, `refused: ${JSON.stringify(body).slice(0, 60)}`);
@@ -421,6 +475,7 @@ async function afterRestart() {
   await withIsolatedDashboard(async server => {
     await takingOver(server);
     await workflows(server);
+    await startsWithAKey(server);
     await movesAndRestart(server);
     await hiddenKey(server);
     await context(server);

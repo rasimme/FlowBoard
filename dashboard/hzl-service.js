@@ -1466,6 +1466,17 @@ function workflowStart(project, opts = {}) {
     if (resumePolicy === 'first') return String(a.claimedAt || a.lastCheckpointAt || '').localeCompare(String(b.claimedAt || b.lastCheckpointAt || ''));
     return _taskSortPriority(a, b);
   });
+  // The tasks of this conversation come first, those of another one last (T-577). Without a
+  // key every task has the same place.
+  const { noteOf } = taskSessions.notes();
+  const placeOf = (t) => {
+    const note = sessionKey ? noteOf(_fbToUlid.get(`${project}:${t.id}`)) : null;
+    if (!note || note.agent !== agent) return 1;
+    return note.session === sessionKey ? 0 : 2;
+  };
+  const places = new Map(orderedResume.map(t => [t.id, placeOf(t)]));
+  const byPlace = (a, b) => places.get(a.id) - places.get(b.id);
+  orderedResume.sort(byPlace);
 
   const sentBack = orderedResume.filter(t => isParent(t) && !t.claimedAt);
   const claimedParents = orderedResume.filter(t => isParent(t) && t.claimedAt);
@@ -1487,8 +1498,15 @@ function workflowStart(project, opts = {}) {
     [...orderedResume.filter(t => t.id !== task.id), ...others],
   );
 
+  // Running work comes first: a parent in work state "working" is continued
+  // with its next subtask, or itself, a sent-back one before an idle one. A
+  // paused, waiting or blocked one does not keep the agent from the next task.
+  const allWorking = [...sentBack, ...claimedParents].filter(t => t.workState === 'working').sort(byPlace);
+  const working = allWorking.filter(t => places.get(t.id) === places.get(allWorking[0].id));
+
+  // A task without subtasks comes before such a parent, unless the parent is closer to this conversation.
   const ownWork = orderedResume.find(t => !isParent(t));
-  if (ownWork) return resume(ownWork);
+  if (ownWork && !(working.length && byPlace(working[0], ownWork) < 0)) return resume(ownWork);
 
   const heldIds = new Set(heldParents.map(t => t.id));
   const candidates = tasks
@@ -1501,10 +1519,6 @@ function workflowStart(project, opts = {}) {
     .filter(t => !(heldIds.has(t.parentId) && t.claimedAt && t.agent !== agent))
     .sort(_taskSortPriority);
 
-  // Running work comes first: a parent in work state "working" is continued
-  // with its next subtask, or itself, a sent-back one before an idle one. A
-  // paused, waiting or blocked one does not keep the agent from the next task.
-  const working = [...sentBack, ...claimedParents].filter(t => t.workState === 'working');
   const queue = working.length
     ? working.flatMap(parent => candidates.filter(t => t.parentId === parent.id))
     : candidates;

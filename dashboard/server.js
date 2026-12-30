@@ -6301,7 +6301,14 @@ app.get('/api/tasks/notifiable-stuck', (req, res) => {
 });
 
 // T-577: the tasks of one conversation, see task-sessions.js.
-registerTaskSessionRoutes(app, { fbMeta, hzlService, enrichTasks, projectExists, designStamp: project => designTopics.stamp(project) });
+registerTaskSessionRoutes(app, {
+  fbMeta, hzlService, enrichTasks, projectExists,
+  designStamp: project => designTopics.stamp(project),
+  topicFound: (project, id) => designTopics.reader.locate(project, id).then(() => true, (error) => {
+    if (error.code === 'TOPIC_NOT_FOUND') return false;
+    throw error;
+  }),
+});
 
 // POST /api/workflows/start — resume current agent work or claim next eligible task
 app.post('/api/workflows/start', async (req, res) => {

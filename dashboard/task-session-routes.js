@@ -24,7 +24,7 @@ function lastReport(task, { getCheckpoints, getComments }) {
   return said ? { text: said.message, at: said.timestamp } : null;
 }
 
-function registerTaskSessionRoutes(app, { fbMeta, hzlService, enrichTasks, projectExists, designStamp = () => null }) {
+function registerTaskSessionRoutes(app, { fbMeta, hzlService, enrichTasks, projectExists, designStamp = () => null, topicFound = async () => true }) {
   const readKey = (value, name, where) => {
     const session = fbMeta.validateSessionKey(value);
     return session.ok ? session : { error: `${session.error.replace('sessionKey', name)} (${where})` };
@@ -72,6 +72,8 @@ function registerTaskSessionRoutes(app, { fbMeta, hzlService, enrichTasks, proje
       const parent = readKey(parentSessionKey, 'parentSessionKey', 'in request body');
       if (parent.error) return res.status(400).json({ error: parent.error });
       if (parent.key === session.key) return res.status(400).json({ error: 'A conversation cannot be started by itself' });
+      const refused = taskSessions.parentProblem(session.key, parent.key);
+      if (refused) return res.status(400).json({ error: refused });
       known.parent = parent.key;
     }
     if (project !== undefined || topic !== undefined) {
@@ -79,6 +81,7 @@ function registerTaskSessionRoutes(app, { fbMeta, hzlService, enrichTasks, proje
       const id = typeof topic === 'string' ? normalizeTopicId(topic) : null;
       if (!id) return res.status(400).json({ error: 'topic must be the id of a design topic, such as D-002' });
       if (typeof project !== 'string' || !projectExists(project)) return res.status(404).json({ error: 'Project not found' });
+      if (!await topicFound(project, id)) return res.status(404).json({ error: `The project has no design topic ${id}` });
       Object.assign(known, { project, topic: id });
     }
     if (!known.parent && !known.topic) return res.status(400).json({ error: 'Say parentSessionKey, or project and topic' });
