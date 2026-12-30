@@ -92,7 +92,6 @@ const rulesApi = require('./rules-api.js');
 const snippetsDoctor = require('./snippets-doctor.js');
 const agentIdentity = require('./agent-identity.js');
 const claimGate = require('./claim-gate.js');
-const { redactSessionKey } = require('./task-sessions.js');
 const { registerTaskSessionRoutes } = require('./task-session-routes.js');
 const { projectFile } = require('./project-file.js');
 const { publicMessage } = require('./public-error.js');
@@ -646,7 +645,7 @@ installPrivacyFilter();
 // S-15: Request logger — only in development or when explicitly enabled
 if (process.env.LOG_REQUESTS === 'true' || process.env.DEBUG || process.env.NODE_ENV !== 'production') {
   app.use('/api/', (req, res, next) => {
-    console.log(`[REQ] ${req.method} ${redactSessionKey(req.originalUrl)} ip=${req.ip} cf-ray=${req.headers['cf-ray'] || 'none'}`);
+    console.log(`[REQ] ${req.method} ${req.originalUrl} ip=${req.ip} cf-ray=${req.headers['cf-ray'] || 'none'}`);
     next();
   });
 }

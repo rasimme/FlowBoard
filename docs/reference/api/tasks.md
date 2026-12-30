@@ -455,8 +455,8 @@ is context, never authorization: no call is refused or allowed because of it.
 
 The follow-on task of a handoff and the subtask of a delegation start without
 one. The key is stored apart from the task: task answers, events, comments, the
-export of a project and its bundle do not contain it, and the request log writes
-`sessionKey=[REDACTED]`. A claim made with `sessionKey` also binds the session to
+export of a project and its bundle do not contain it, and the request log
+redacts it in query strings. A claim made with `sessionKey` also binds the session to
 the project, and `GET /api/agents` lists those bindings with their keys (ADR-0039).
 
 ### `GET /api/session-tasks`

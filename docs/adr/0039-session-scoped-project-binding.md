@@ -188,8 +188,8 @@ does not record its session.
   [Conversation of a task](../reference/api/tasks.md#conversation-of-a-task).
 - **One narrow read**, `GET /api/session-tasks`, answers for an agent and a
   session with their project, their tasks and, apart from them, the agent's tasks
-  without a note. It does not repeat the key, and the request log redacts
-  `sessionKey` from query strings, also on `/api/status`.
+  without a note. It does not repeat the key. In request lines of the log, the
+  existing log filter redacts it.
 - The commit checkpoint of the plugin leaves `sessionKey` out in a subagent run,
   so that an automatic step does not take a task from the conversation that holds
   it. A subagent that claims a task itself is that task's conversation.

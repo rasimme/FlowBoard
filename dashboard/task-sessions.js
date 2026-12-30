@@ -108,11 +108,6 @@ function conversationView({ agentId, sessionKey = null }, { resolveProject, list
   return view;
 }
 
-/** For the request log: the value of `sessionKey` in a query string is not written. */
-function redactSessionKey(url) {
-  return String(url).replace(/([?&]sessionKey=)[^&#]*/gi, '$1[REDACTED]');
-}
-
 module.exports = {
   init,
   note,
@@ -120,5 +115,4 @@ module.exports = {
   claimed,
   sessionsOfAgent,
   conversationView,
-  redactSessionKey,
 };

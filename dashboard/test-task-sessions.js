@@ -64,10 +64,6 @@ function pureFunction() {
   });
   same([nowhere.project, nowhere.binding, nowhere.tasks, nowhere.unassigned], [null, null, [], []], 'without a project the lists are empty');
 
-  console.log('# 2. the request log');
-  same(taskSessions.redactSessionKey('/api/session-tasks?agentId=a&sessionKey=agent%3Aa%3Amain&x=1'),
-    '/api/session-tasks?agentId=a&sessionKey=[REDACTED]&x=1', 'the value is replaced');
-  same(taskSessions.redactSessionKey('/api/status?sessionkey=s1'), '/api/status?sessionkey=[REDACTED]', 'whatever the case of the name');
 }
 
 // The calls of one running dashboard.
@@ -106,7 +102,7 @@ function client({ api }) {
 async function takingOver(server) {
   const { add, act, put, view, where, fresh, call, tasksUrl } = client(server);
 
-  console.log('# 3. two conversations of one agent');
+  console.log('# 2. two conversations of one agent');
   const p = await fresh('two-talks');
   const first = await add(p, 'First');
   const second = await add(p, 'Second');
@@ -125,7 +121,7 @@ async function takingOver(server) {
   same((await server.api('GET', '/session-tasks')).status, 400, 'agentId is required');
   same((await server.api('GET', `/session-tasks?agentId=${AGENT}&sessionKey=${'x'.repeat(257)}`)).status, 400, 'a bad key is refused');
 
-  console.log('# 4. checkpoint and complete move a task');
+  console.log('# 3. checkpoint and complete move a task');
   await act(p, first, 'checkpoint', { message: 'no key' });
   same(await where(first), 'one', 'a checkpoint without a key keeps the conversation');
   await act(p, first, 'checkpoint', { message: 'from the other', sessionKey: TWO });
@@ -139,7 +135,7 @@ async function takingOver(server) {
   await act(p, second, 'checkpoint', { message: 'closing', sessionKey: ONE });
   same(await where(second), 'one', 'a closing checkpoint moves a task in review');
 
-  console.log('# 5. approve, reject and reopen');
+  console.log('# 4. approve, reject and reopen');
   await call('POST', `${tasksUrl(p)}/${first}/approve`, { actor: 'human' });
   same(await where(first), null, 'approved work is listed nowhere');
   await put(p, first, { status: 'in-progress', adminOverride: true, reason: 'again' });
@@ -151,7 +147,7 @@ async function takingOver(server) {
   await act(p, second, 'claim', { sessionKey: TWO });
   same(await where(second), 'two', 'claiming it again with a key moves it');
 
-  console.log('# 6. release and a new takeover');
+  console.log('# 5. release and a new takeover');
   const r = await fresh('released');
   const given = await add(r, 'Given up');
   await act(r, given, 'claim', { sessionKey: ONE });
@@ -176,7 +172,7 @@ async function workflows(server) {
   const { add, act, put, where, fresh, call, tasksUrl } = client(server);
   const start = (project, body = {}) => call('POST', '/workflows/start', { agent: AGENT, project, ...body });
 
-  console.log('# 7. workflows/start');
+  console.log('# 6. workflows/start');
   const p = await fresh('started');
   const task = await add(p, 'Started');
   same((await start(p, { sessionKey: ONE })).claimed.id, task, 'start claims');
@@ -186,7 +182,7 @@ async function workflows(server) {
   same((await start(p, { sessionKey: TWO })).resumed.id, task, 'a start from another conversation resumes');
   same(await where(task), 'two', 'and moves the task there');
 
-  console.log('# 8. expired lease and another agent');
+  console.log('# 7. expired lease and another agent');
   // The server reads the lease of a claim from the database.
   const cache = new DatabaseSync(server.cacheDbPath, { timeout: 5000 });
   const expire = () => cache.prepare("UPDATE tasks_current SET lease_until = '2000-01-01T00:00:00.000Z' WHERE claimed_at IS NOT NULL AND project = ?").run(p);
@@ -202,7 +198,7 @@ async function workflows(server) {
   same(await where(task), 'unassigned', 'taken back without a key: not the conversation of before');
   cache.close();
 
-  console.log('# 9. parents, handoff and delegate');
+  console.log('# 8. parents, handoff and delegate');
   const h = await fresh('family');
   const parent = await add(h, 'Parent');
   await act(h, parent, 'claim', { sessionKey: ONE });
@@ -230,7 +226,7 @@ async function workflows(server) {
 async function movesAndRestart(server) {
   const { add, act, put, view, fresh, call, tasksUrl } = client(server);
 
-  console.log('# 10. move, re-parent, trash, deleted project');
+  console.log('# 9. move, re-parent, trash, deleted project');
   const from = await fresh('from-here');
   const to = await fresh('to-there');
   const task = await add(from, 'Travels');
@@ -260,7 +256,7 @@ async function movesAndRestart(server) {
 async function hiddenKey(server) {
   const { add, act, view, fresh, call, tasksUrl } = client(server);
 
-  console.log('# 11. where the key is not');
+  console.log('# 10. where the key is not');
   const p = await fresh('secret');
   const task = await add(p, 'Quiet');
   await act(p, task, 'claim', { sessionKey: ONE });
@@ -294,7 +290,7 @@ function noteRows(cacheDbPath, where = '1') {
 }
 
 async function afterRestart() {
-  console.log('# 12. restart and emptying the trash');
+  console.log('# 11. restart and emptying the trash');
   const keep = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'fb-task-sessions-'));
   try {
     let task;
