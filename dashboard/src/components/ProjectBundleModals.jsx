@@ -259,7 +259,7 @@ function ScopeLists({ includeHistory, hasDesign = false, hasTopics = hasDesign }
     'Agents, claims, leases, routing and notifications',
     'Sessions, audit logs and credentials',
     'Executable, hidden and backup files',
-    ...(hasDesign ? ['Results of design checks', 'Texts of earlier versions of design topics'] : []),
+    ...(hasDesign ? ['Results of design checks, and which topics were approved', 'Texts of earlier versions of design topics'] : []),
   ];
   return (
     <div className="grid gap-4 border-t border-solid border-border pt-3 sm:grid-cols-2" data-testid="bundle-scope">

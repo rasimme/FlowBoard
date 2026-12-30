@@ -3,6 +3,7 @@
 // tab "Design"; only the order is another one here.
 import { imagesProblem, imagesSaid, openedImages, waitingIn } from './designPoints.mjs';
 import { countOf, dateOf } from './designTopics.mjs';
+import { approvalsIn } from './topicApproval.mjs';
 
 /** The address of the design list. With the time of the last visit it says what is new since then. */
 export const designListUrl = (project, visit = null) => `/api/projects/${project}/design${Number.isNaN(Date.parse(visit)) ? '' : `?since=${encodeURIComponent(visit)}`}`;
@@ -32,7 +33,8 @@ const prototypesOf = topic => (topic.prototypes || []).filter(({ problem }) => !
  * What the stage shows: `{ kind, items, unread, problem }`.
  *
  *   kind     `waiting`: `items` are all questions, then the deviations, then the assumptions, as
- *            points of designPoints.mjs. Else `news`: the topics with news, the newest first.
+ *            points of designPoints.mjs, and last the topics that wait for their approval, as
+ *            approvalsIn of topicApproval.mjs has them: what is open comes before that. Else `news`: the topics with news, the newest first.
  *            Else `prototype`: only the newest one, with its preview image if there is one.
  *            Else null, without items.
  *   unread   `[{ id, title }]`, the topics that could not be read. Something may wait there, so
@@ -45,7 +47,7 @@ export function stageOf(data) {
   const topics = data?.topics || [];
   const { needs, assumed } = waitingIn(data || {});
   const ofType = wanted => needs.filter(({ type }) => type === wanted);
-  const waiting = [...ofType('question'), ...ofType('deviation'), ...assumed].map(point => ({ ...point, id: `${point.topic} ${point.key}` }));
+  const waiting = [...ofType('question'), ...ofType('deviation'), ...assumed, ...approvalsIn(data || {})].map(point => ({ ...point, id: `${point.topic} ${point.key}` }));
   const news = topics.filter(topic => topic.news && topic.interpreted).map(newsOf).sort(newestFirst('at'));
   const prototype = topics.flatMap(prototypesOf).sort(newestFirst('since')).slice(0, 1);
   const [kind, items] = [['waiting', waiting], ['news', news], ['prototype', prototype]].find(([, found]) => found.length) || [null, []];

@@ -41,10 +41,10 @@ check('what goes with the topic of a task: the one its subtasks have from it, an
   assert.equal(isOnlyCheck(own, [own, checked('T-2', 'D-001')]), false)
   for (const other of [checked('T-1', 'D-001', { scope: 'task' }), checked('T-1', 'D-001', { result: 'deviates' }), task('T-1', 'open', 'D-001'), task('T-1', 'open')]) assert.equal(isOnlyCheck(other, [other]), false)
 })
-check('done, in progress and open are counted for each topic', () => {
+check('done, in review, in progress and open are counted for each topic', () => {
   const counts = countsByTopic(tasks)
-  assert.deepEqual(counts.get('D-001'), { done: 1, active: 2, open: 2, total: 5 }, 'nothing says whether an archived task was done')
-  assert.deepEqual(counts.get('D-002'), { done: 0, active: 0, open: 1, total: 1 })
+  assert.deepEqual(counts.get('D-001'), { done: 1, review: 1, active: 1, open: 2, total: 5 }, 'nothing says whether an archived task was done')
+  assert.deepEqual(counts.get('D-002'), { done: 0, review: 0, active: 0, open: 1, total: 1 })
   assert.equal(counts.size, 2)
 })
 check('an archived task is neither done nor behind, and a topic with nothing else has no tasks to count', () => {
@@ -60,6 +60,7 @@ check('an older version is never called the current one', () => {
 })
 check('the numbers are complete in words, for few and for many', () => {
   assert.deepEqual(countSentence({ done: 3, active: 1, open: 1, total: 5 }), { text: '3 of 5 tasks', spoken: ': 3 done, 1 in progress, 1 open' })
+  assert.deepEqual(countSentence({ done: 1, review: 2, active: 0, open: 0, total: 3 }), { text: '1 of 3 tasks', spoken: ': 1 done, 2 in review, 0 in progress, 0 open' }, 'built, and nobody works on it (T-576)')
   assert.equal(countSentence({ done: 1, active: 0, open: 0, total: 1 }).text, '1 task')
   assert.deepEqual(countSentence({ done: 30, active: 4, open: 16, total: 50 }), { text: '50 tasks: 30 done, 4 in progress, 16 open', spoken: '' })
 })
@@ -136,6 +137,8 @@ check('a topic is compared with the version that was checked last, never with on
   assert.equal(lastChecked({ ...topic, state: 'building', lastCheck: { result: 'unchecked', version: 3 } }), null)
   assert.equal(lastChecked({ ...topic, lastCheck: { result: 'matches', version: null } }), null)
   assert.equal(lastChecked({ ...topic, state: 'checked' }), null, 'another number with the same text')
+  assert.equal(lastChecked({ ...topic, state: 'done' }), null)
+  assert.equal(lastChecked({ ...topic, version: 6, approval: { version: 5 } }), 5, 'or approved')
   assert.equal(lastChecked({ ...topic, version: 3, currentVersion: 5 }), 3)
   assert.equal(lastChecked({ ...topic, version: 3 }), null)
   assert.equal(lastChecked({ ...topic, lastCheck: null }), null)

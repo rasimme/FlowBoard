@@ -267,12 +267,12 @@ Whoever completes a task with a design topic says whether the result matches it
   complete it with `design`. A task with subtasks cannot be claimed again and needs no
   claim: `PUT`, then `complete`. A second `complete` alone is refused.
 - `version` is the version the result was compared with.
-- `scope` is `task` (default), or `topic` for the check of the whole topic. That is a
-  task of its own that refers to the topic; see `lastCheck` and `state` of a
-  [topic](design.md#state-and-last-check). It counts only for the version the task
-  holds on to (`pinned`), because the text of any other one can be replaced by edits
-  of the file in a row. To check a newer version: `PUT` with `design.version`, read
-  the topic again, then complete.
+- `scope` is `task` (default), or `topic` if the result was compared with the whole
+  topic; see `lastCheck` and `state` of a [topic](design.md#state-and-last-check). It
+  counts only for the version the task holds on to (`pinned`), because the text of any
+  other one can be replaced by edits of the file in a row. For another version, or
+  without completing a task, use
+  [`check`](design.md#post-apiprojectsnamedesigntopicidcheck).
 - `note` is the evidence, or what deviates and where. It becomes a comment on the
   task, with every line quoted. After 4,000 characters it is cut.
 - `screenshots` show what was built where the result `deviates` in its look, see
@@ -292,6 +292,13 @@ user. The answer to a body with `design` has `warnings`, empty if all is well:
 | A `version` that does not exist, is no number, or cannot be checked at the moment | Saved with `version: null`, which counts for no version |
 
 A body of up to 8 MB is read, so that a long note is cut and not refused.
+
+**`checksDue`** (T-576) is in the answer if this was the last open task of a topic, and
+nobody has compared the result with the whole of it since: `[{ "topic", "version", "url",
+"message" }]`. `message` says in words what to do, and `url` is the address for
+[the outcome](design.md#post-apiprojectsnamedesigntopicidcheck). Mostly it is one entry;
+with the last subtask the topic of the main task can be another one. The field is missing
+if nothing is due, also if the result came with `scope: "topic"`.
 
 **`deviates` puts a question to the user on the task**, like any other
 [open question](projects.md#get-apiprojectsnamequestions), and the answer has
@@ -521,7 +528,7 @@ Release a claim. The task returns to the status it had before the first claim (`
 Transition the task to `review` (work done, awaiting acceptance). For subtasks, the parent's status is recalculated.
 
 **Body:** `{"agent": "<id>", "sessionKey"?: "<key>", "design"?: {"result": "matches", "version": 3, "note": "<evidence>"}}`
-**Response 200:** `{"ok": true, "task": {<task in review>}}`, with `design` also `warnings` and, after a deviation, `question`. See [Design result](#design-result).
+**Response 200:** `{"ok": true, "task": {<task in review>}}`, with `design` also `warnings` and, after a deviation, `question`. `checksDue` if a whole design topic is to be compared now. See [Design result](#design-result).
 **409** `NOT_CLAIMED` — the caller holds no claim on the task (see [Claim required](#claim-required-for-checkpoint-and-complete)).
 **403** `AGENT_REQUIRED` or `NOT_OWNER` (another agent holds a live claim).
 **404** if the task doesn't exist.

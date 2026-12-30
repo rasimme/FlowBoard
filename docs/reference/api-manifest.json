@@ -206,7 +206,31 @@
       "path": "/api/projects/:name/design/:topicId/answers",
       "auth": "user",
       "group": "design",
-      "description": "Settle one point that waits for the user: accept a deviation or send its task back, confirm an assumption or decide otherwise, answer an open question. Sending it again enters nothing twice.",
+      "description": "Settle one point that waits for the user: accept a deviation or send its task back, confirm an assumption or decide otherwise, answer an open question, or send a finished task back because something is off. Sending it again enters nothing twice.",
+      "doc": "api/design.md"
+    },
+    {
+      "method": "POST",
+      "path": "/api/projects/:name/design/:topicId/check",
+      "auth": "user",
+      "group": "design",
+      "description": "An agent enters how the result compares with the whole topic, without opening a task: matches, or deviates as a question to the user.",
+      "doc": "api/design.md"
+    },
+    {
+      "method": "POST",
+      "path": "/api/projects/:name/design/:topicId/approval",
+      "auth": "user",
+      "group": "design",
+      "description": "The user approves a design topic, and with it the tasks of it in review that the request names. Sending it again goes on where it stopped.",
+      "doc": "api/design.md"
+    },
+    {
+      "method": "POST",
+      "path": "/api/projects/:name/design/:topicId/approval/withdraw",
+      "auth": "user",
+      "group": "design",
+      "description": "Take the approval of a design topic back. No task changes.",
       "doc": "api/design.md"
     },
     {

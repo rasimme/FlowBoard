@@ -11,21 +11,24 @@ The state of a topic:
 | State | Meaning |
 |---|---|
 | No tasks linked | No task refers to the topic. That says nothing about whether it is built already. |
-| Building | Tasks refer to it, and nobody has checked the result against the whole topic yet. |
-| Checked | The result was compared with the whole topic as it is now. |
-| Changed since last check | The topic was changed after that. |
+| Building | Tasks refer to it, and at least one is not finished. |
+| Built, not checked | All its tasks are finished or in review. Nobody has compared the result with the whole topic yet. |
+| Checked, waiting for you | An agent has compared the result with the whole topic. Now [you say](#finish-a-topic) whether it is good. |
+| Done | You have approved it. |
+| Changed since last check, Changed since approval | The topic was changed after that. |
 
-Marks on the card say how the work stands: one for each task that refers to the topic, done, in progress or open, and a bar with the numbers if there are many. Tasks in review count as in progress until they are approved, archived tasks do not count. The marks are explained above the cards as soon as a card has some.
+Marks on the card say how the work stands: one for each task that refers to the topic, done, in review, in progress or open, and a bar with the numbers if there are many. Archived tasks do not count. The marks are explained above the cards as soon as a card has some.
 
 The line at the end says how many open tasks are without a topic. That is fine for small fixes, and there is nothing to do about it. **Show tasks** shows them on the board; **Back to Design** leads back.
 
-The state comes from tasks, never from the file. Finished tasks alone do not make a topic checked. Topics that changed since the last check come first.
+The state comes from tasks, comparisons and your approval, never from the file. Finished tasks alone do not make a topic checked. Topics that wait for you come first, then those that changed.
 
 ## Settle what waits for you
 
 Beside the cards stands what waits for you in all topics. On a phone it stands below them, and a line above the cards, **Waiting for you**, says how much there is of each kind. Tap it to get there. If nothing waits, it says so. It also names how many topics could not be read, because something may wait there.
 
 - **Needs you**: results that deviate from the design, the newest first, and open questions.
+- **Topics to approve**: they stand under **Needs you** as well. Select one to [finish it](#finish-a-topic) on its page.
 - **Assumed by agents**: what agents assumed to keep going, until you confirm it or decide differently.
 
 Each entry names its topic. Select it to answer it there. The page of a topic has the same answers: deviations in a box beside the text, questions and assumptions where they stand. A deviation can also be answered [from its task](#the-topic-of-a-task).
@@ -56,6 +59,20 @@ Every decision is dated and stands under Decisions in the file. FlowBoard change
 
 The widget **Agent Questions** on the overview shows deviations too, and leads to the topic to settle them.
 
+## Finish a topic
+
+When the last task of a topic is completed, FlowBoard asks the agent to compare the result with the whole topic, for larger or visible work through a fresh agent. The outcome stands on the page of the topic, below its goal, and the topic waits for you. It also shows up on the [overview](../reference/widget-catalog.md#design), after everything else that waits.
+
+- **Looks good** approves the topic: it is **Done**, and its tasks in review are approved with it. The page names these tasks before you select it. Tasks that are open, in progress, blocked or in the trash are never approved with it, and neither is a main task that only has a subtask in this topic. They are named too, if there are some.
+- **Something is off** asks what is wrong, in your words. A finished task goes back to work with them, and the topic is **Building** again. The task that was finished last is chosen; you can take another one. After that the topic is compared anew.
+- **Take approval back** is there as long as the topic is done. It changes no task: what was approved with it stays approved.
+
+You can approve a topic without a comparison. Then it says so, before and after. Open questions, deviations and assumptions do not stop you either: they are named, and still wait for your answer afterwards. While somebody works on a task of the topic there is nothing to approve; if tasks are only left for later, you can.
+
+An approval counts for what you have seen. If the content of the topic changes, it says **Changed since approval**, and **Compare with version …** shows what is new. If a new task comes, or one goes back to work, the topic is **Building** again. A correction of the language, and an assumption you only confirm, change nothing.
+
+If tasks or topic change while you are looking, nothing is approved, and you see how it is now. If not all of it could be done, FlowBoard says which tasks are approved, and that the topic is not: select **Looks good** again to go on. The same helps if the connection is lost: nothing is approved twice.
+
 ## The page
 
 The page has a fixed order, whatever the order in the file: Why, Screens, Behavior, Parts, What goes away, Limits, Decisions, Assumptions, Open questions, then sections FlowBoard does not know. What is not written is left out, except on the page of a topic [without tasks](#start-a-topic).
@@ -66,7 +83,7 @@ The page has a fixed order, whatever the order in the file: Why, Screens, Behavi
 - An image marked **Prototype** opens a clickable draft, see [below](#try-a-prototype).
 - A line **source** below an image says which frame of which `.pen` file it shows, and from when. The image counts; FlowBoard does not notice when the file changes.
 - Markdown files of the project, in `design/`, `context/` and `specs/`, open under Files, with a way back. FlowBoard cannot show other HTML files, `.pen` files and places in the code: copy their path and open them in the program they belong to.
-- Below the goal are state, version and the date of the version. **Open file** shows the topic under Files, where you can [edit it](browse-and-edit-files.md#edit).
+- Below the goal are state, version and the date of the version, and then what there is to say about [finishing the topic](#finish-a-topic). **Open file** shows the topic under Files, where you can [edit it](browse-and-edit-files.md#edit).
 
 ## Try a prototype
 
@@ -114,7 +131,7 @@ The menu at the end of the line has **Change topic**. It gives the task another 
 
 ## See what changed
 
-**See changes** in a task leads from its version to the current one, **Compare with version …** on the page of a topic from the version that was checked last. Both show each part that changed: what was removed, what was added, with the words that differ, and of an image the old one beside the new one. If the file of the old image was replaced meanwhile, FlowBoard says so instead of showing the wrong one.
+**See changes** in a task leads from its version to the current one, **Compare with version …** on the page of a topic from the version that was checked or approved last. Both show each part that changed: what was removed, what was added, with the words that differ, and of an image the old one beside the new one. If the file of the old image was replaced meanwhile, FlowBoard says so instead of showing the wrong one.
 
 A correction of the language that leaves the meaning as it is needs no new version: tick [**Only wording**](browse-and-edit-files.md#only-wording-correct-the-language-of-a-design-topic) when you save the file under Files.
 

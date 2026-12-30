@@ -27,9 +27,13 @@ function stampOf(file) {
   return stat ? `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}` : 'missing';
 }
 
+// The title of a task is said only where an approval takes it along (T-576); others change
+// nothing a topic shows.
+const told = ([topic, { tasks = [], ...standing }]) => [topic, standing, tasks.map(({ title, ...task }) => (task.status === 'review' ? { title, ...task } : task))];
+
 /**
  * @param {string} projectDir
- * @param {Map} standings what the tasks say, see `standings` of design-feedback.js
+ * @param {Map} standings what the tasks say, see `standings` of design-state.js
  * @param {object[]} [deviations] that wait for an answer, see design-deviations.js
  * @returns {string|null} null for a project without topics
  */
@@ -64,7 +68,7 @@ function designStamp(projectDir, standings, deviations = []) {
   for (const area of ['context', 'specs']) {
     walk(area, namesIn(projectDir, area), (name, entry) => (!entry.isDirectory() && /\.md$/i.test(entry.name) ? name : null));
   }
-  return crypto.createHash('sha256').update(JSON.stringify([parts.sort(), [...standings], deviations])).digest('base64url').slice(0, 16);
+  return crypto.createHash('sha256').update(JSON.stringify([parts.sort(), [...standings].map(told), deviations])).digest('base64url').slice(0, 16);
 }
 
 module.exports = { MAX_ENTRIES, designStamp, stampOf };

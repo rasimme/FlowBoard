@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ChevronRight } from 'lucide-react';
 import { ageOf, waitingIn, waitingSentence } from '../../utils/designPoints.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
+import { approvalsIn, OFF_KEY } from '../../utils/topicApproval.mjs';
 import { LeftAnswers, OfTopic, PointDialog, useLeftAnswers, useReread, useSettled } from './Points.jsx';
 
 const AT_FIRST = 5;
@@ -14,16 +15,18 @@ const MORE = 100;
  */
 export function useWaiting(project, data) {
   const { needs, assumed } = useMemo(() => waitingIn(data || {}), [data]);
+  const approvals = useMemo(() => approvalsIn(data || {}), [data]);
   const isThere = useCallback((topic, key) => {
     const found = (data?.topics || []).find(({ id }) => id === topic);
     if (!data || (found && !found.interpreted)) return null;
+    if (found && key === OFF_KEY) return true;
     return [...needs, ...assumed].some(point => point.topic === topic && point.key === key);
   }, [data, needs, assumed]);
   const left = useLeftAnswers(project, isThere).length;
   const unreadCount = (data?.topics || []).filter(({ interpreted }) => !interpreted).length;
   const unread = unreadCount ? ` ${countOf(unreadCount, 'topic')} could not be read.` : '';
   const nothing = unread ? `Nothing known is waiting.${unread}` : 'Nothing is waiting for you.';
-  return { needs, assumed, isThere, left, sentence: waitingSentence({ needs, assumed, left }), nothing, unread };
+  return { needs, approvals, assumed, isThere, left, sentence: waitingSentence({ needs, approvals, assumed, left }), nothing, unread };
 }
 
 /** On a narrow window the topics come first: this says above them what waits, and leads there. */
@@ -54,7 +57,7 @@ function Row({ title, points, age, onOpen, ...rest }) {
  * narrow window, below it: "Needs you" and "Assumed by agents". `waiting` is from useWaiting.
  */
 export default function Waiting({ project, waiting, onChanged, onOpenTopic, onOpenTask }) {
-  const { needs, assumed, isThere, sentence, nothing, unread } = waiting;
+  const { needs, approvals, assumed, isThere, sentence, nothing, unread } = waiting;
   const [shown, setShown] = useState(AT_FIRST);
   const [chosen, setChosen] = useState(null);
   const headingRef = useRef(null);
@@ -73,7 +76,7 @@ export default function Waiting({ project, waiting, onChanged, onOpenTopic, onOp
     if (chosen || !(settledHere.current || isHere) || document.activeElement !== document.body) return;
     settledHere.current = false;
     headingRef.current.focus({ preventScroll: true });
-  }, [needs, assumed, sentence, chosen]);
+  }, [needs, approvals, assumed, sentence, chosen]);
 
   const left = needs.length - shown;
   return (
@@ -83,7 +86,14 @@ export default function Waiting({ project, waiting, onChanged, onOpenTopic, onOp
         <h2 ref={headingRef} tabIndex={-1}>Needs you</h2>
         {needs.length > 0 && <p className="design-hint">Agents need your decision on these. Select one to see what an answer does.{unread}</p>}
         <LeftAnswers project={project} isThere={isThere} heading="h3" />
-        {!needs.length && <p className="design-hint">{sentence ? `No deviations and no questions${unread ? ` known.${unread}` : '.'}` : nothing}</p>}
+        {approvals.length > 0 && (
+          <ul className="design-waiting-list is-approvals">
+            {approvals.map(({ topic, topicTitle, about }) => (
+              <Row key={topic} data-waiting="approval" aria-haspopup={undefined} title={about} points={[{ topic, topicTitle }]} onOpen={() => onOpenTopic(topic)} />
+            ))}
+          </ul>
+        )}
+        {!needs.length && !approvals.length && <p className="design-hint">{sentence ? `No deviations and no questions${unread ? ` known.${unread}` : '.'}` : nothing}</p>}
         {needs.length > 0 && (
           <ul className="design-waiting-list">
             {needs.slice(0, shown).map(point => (

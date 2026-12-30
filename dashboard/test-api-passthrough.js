@@ -46,6 +46,7 @@ const EXCLUDED = new Map([
   ['GET /api/projects/:name/rules/:section', 'agent context'],
   ['GET /api/projects/:name/tasks/:id/handoff', 'agent context'],
   ['POST /api/projects/:name/sessions', 'agent session log'],
+  ['POST /api/projects/:name/design/:topicId/check', 'agents compare the result with a topic; the dashboard only shows the outcome'],
   ['POST /api/projects/:name/design/:topicId/prototypes', 'agents upload prototypes; the dashboard only shows them'],
   ['POST /api/projects/:name/tasks/:id/deviation/screenshots', 'agents add screenshots of what they built; the dashboard only shows them'],
   ['PUT /api/projects/:name/specs/:taskId', 'agent spec update; the dashboard editor writes through the file API'],
@@ -161,6 +162,13 @@ async function allowListTests() {
     for (const method of ['PUT', 'DELETE']) assert.equal(verdict({ method, path: answers }, true).code, 'GATEWAY_PATH_NOT_ALLOWED', method);
     assert.equal(verdict({ path: answers }, false).code, 'GATEWAY_PATH_NOT_ALLOWED');
     assert.equal(verdict({ method: 'POST', path: `${answers}/1` }, true).code, 'GATEWAY_PATH_NOT_ALLOWED');
+  });
+  await check('a topic can be approved, and that taken back (T-576)', () => {
+    // Comparing is for agents, which come another way.
+    for (const path of ['approval', 'approval/withdraw']) assert.equal(verdict({ method: 'POST', path: `/api/projects/demo/design/D-002/${path}`, body: '{}' }, true).ok, true, path);
+    for (const [method, path] of [['POST', 'check'], ['POST', 'approval/x'], ['DELETE', 'approval'], ['PUT', 'approval'], ['GET', 'approval']]) {
+      assert.equal(verdict({ method, path: `/api/projects/demo/design/D-002/${path}` }, method !== 'GET').code, 'GATEWAY_PATH_NOT_ALLOWED', `${method} ${path}`);
+    }
   });
   await check('tasks can be planned from a topic, step by step, and nothing beside that (T-543-15)', () => {
     const [plans, plan] = ['/api/projects/demo/design/D-002/plans', '/api/projects/demo/design/D-002/plans/0a1b2c3d-1111-4222-8333-444455556666'];

@@ -385,7 +385,7 @@ async function travelling() {
       const { design, counts, manifestWarnings } = await ok(preview(ctx, bundle));
       assert.deepEqual(design.topics, [{ id: 'D-001', file: 'design/D-001-loans.md', version: 3 }, { id: 'D-002', file: 'design/D-002-members.md', version: 1 }]);
       assert.deepEqual([design.images, design.omitted, counts.designImages], [3, [], 3]);
-      assert.deepEqual(design.notIncluded, ['earlier-versions', 'check-results']);
+      assert.deepEqual(design.notIncluded, ['earlier-versions', 'check-results', 'approvals']);
       assert.deepEqual(design.warnings.map(({ code }) => code), ['DESIGN_EARLIER_VERSION']);
       assert.match(design.warnings[0].message, /D-001 \(1, 2\)/);
       assert.deepEqual(manifestWarnings, [], 'the note for previous releases is not shown by this one');

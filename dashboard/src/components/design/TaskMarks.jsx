@@ -1,6 +1,6 @@
 import { countSentence, MARKED_ONE_BY_ONE } from '../../utils/designTasks.mjs';
 
-const KINDS = ['done', 'active', 'open'];
+const KINDS = ['done', 'review', 'active', 'open'];
 
 export const Mark = ({ progress }) => <i className={`design-mark is-${progress}`} aria-hidden="true" />;
 
@@ -9,13 +9,14 @@ export function MarkLegend() {
   return (
     <ul className="design-legend" aria-label="Marks of tasks">
       <li><Mark progress="done" /> done</li>
+      <li><Mark progress="review" /> in review</li>
       <li><Mark progress="active" /> in progress</li>
       <li><Mark progress="open" /> open</li>
     </ul>
   );
 }
 
-/** How many tasks of a topic are done, in progress and open: a mark for each, or a bar for many. */
+/** How many tasks of a topic are done, in review, in progress and open: a mark for each, or a bar for many. */
 export default function TaskMarks({ counts }) {
   const { text, spoken } = countSentence(counts);
   return (

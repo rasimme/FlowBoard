@@ -7,10 +7,12 @@ import { useAppState } from '../../context/AppStateContext.jsx';
 import { useDesignData } from '../../hooks/useDesignData.js';
 import { leaveScroll, useScrollMemory } from '../../hooks/useScrollMemory.js';
 import { copyText } from '../../utils/clipboard.js';
-import { copyablePath, dateOf, fileAction, isPending, pageSections, projectPath, readNotice, slug, stateSentence, withExplanations } from '../../utils/designTopics.mjs';
+import { copyablePath, dateOf, fileAction, isApprovalLast, isPending, pageSections, projectPath, readNotice, slug, stateSentence, withExplanations } from '../../utils/designTopics.mjs';
 import { pointsOf, pointsWithoutFile } from '../../utils/designPoints.mjs';
 import { lastChecked, tasksOfTopic } from '../../utils/designTasks.mjs';
 import { showToast } from '../../utils/toast.js';
+import { OFF_KEY } from '../../utils/topicApproval.mjs';
+import { ApprovalPanel } from './Approval.jsx';
 import ChangesDialog from './ChangesDialog.jsx';
 import DiscussTopic from './DiscussTopic.jsx';
 import KeepPlace from './KeepPlace.jsx';
@@ -52,8 +54,13 @@ function Notices({ warnings }) {
   );
 }
 
-/** What was found when a version was checked, for the comparison with it. */
-function checkedNote({ version, result, task, agent, at }) {
+/** What was found when a version was checked, or approved, for the comparison with it. */
+function checkedNote(topic) {
+  if (isApprovalLast(topic)) {
+    const { version, at } = topic.approval;
+    return `Version ${version} was approved${dateOf(at) && ` on ${dateOf(at)}`}. What is listed here came after that.`;
+  }
+  const { version, result, task, agent, at } = topic.lastCheck;
   const by = [agent && `by ${agent}`, dateOf(at) && `on ${dateOf(at)}`, task && `with ${task}`].filter(Boolean).join(' ');
   return `Version ${version} was checked last${by && `, ${by}`}. The result ${result === 'matches' ? 'matched it' : 'deviated from it'}. What is listed here was not checked yet.`;
 }
@@ -168,7 +175,7 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
   // T-543-17: what waits for an answer. An earlier text has nothing to settle.
   const points = useMemo(() => (topic?.file && topic.currentVersion === undefined ? pointsOf(topic) : null), [topic]);
   const byKey = useMemo(() => new Map(points ? [...points.questions, ...points.assumptions, ...points.deviations].map(point => [point.key, point]) : []), [points]);
-  const isThere = useCallback((id, key) => (id === topicId && points && topic.interpreted ? byKey.has(key) : null), [topicId, points, topic, byKey]);
+  const isThere = useCallback((id, key) => (id === topicId && points && topic.interpreted ? key === OFF_KEY || byKey.has(key) : null), [topicId, points, topic, byKey]);
   const settledIn = useRef(null);
   useSettled(project, (id, key) => {
     if (id !== topicId) return;
@@ -289,6 +296,7 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
               </div>
             )}
           </header>
+          <ApprovalPanel project={project} topic={topic} />
           <div className="design-columns">
             <div className="design-sheet">
               {!topic.interpreted && <PlainText content={topic.content} />}
@@ -321,7 +329,7 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
           from={checked}
           to={latest}
           current={loading || error ? null : latest}
-          about={checkedNote(topic.lastCheck)}
+          about={checkedNote(topic)}
           stamp={stamp}
           onClose={() => setComparing(false)}
         />

@@ -1,13 +1,13 @@
 # Design Topics
 
 ## Purpose
-A topic says what should be true in the end, tasks what to do next. File: `design/D-<number>-<name>.md`, id `D-001`.
+A topic says what should be true, tasks what to do next. File: `design/D-<number>-<name>.md`, id `D-001`.
 
 Never required: work without a topic is normal.
 
 ## Read
 - **Before you start a task that refers to or names a topic, also in its spec or parent**, or the user names one.
-- Claim, start and handoff deliver it in `assignment.design`, the parent's in `assignment.parent.design`: `content`, images in `screens`. A note has the address of what is left out. Fetch one only named yourself.
+- Claim, start and handoff deliver it in `assignment.design`, the parent's in `assignment.parent.design`: `content`, images in `screens`. A note has the address of what is left out. Fetch one only named.
 - **Claim and start hold on to the version they deliver.** `changes`: first what changed since planning, later what is newer, not yours until you move on purpose with `design.version`.
 - `GET /api/projects/:name/design` lists topics, `GET …/design/<id>` one, `GET …/design/<id>/assets?path=<path>` an image.
 - **Text and images count. An HTML prototype or `.pen` file is only a link**: search single places or the frame at `source`, never read it whole. If it differs, the image counts: ask. Missing: say so.
@@ -17,7 +17,7 @@ Never required: work without a topic is normal.
 ## Refer to it from a task
 - Create a task with `design: { topic: "D-001" }` or `PUT` it. `element` names a part. It is not the spec link.
 - A subtask without one has its parent's (`inheritedFrom`). `null` removes its own.
-- Unknown ones are not stored, the task is saved anyway: `warnings`.
+- Unknown ones are not stored, the task is saved anyway.
 
 ## Questions and assumptions
 - **Settle first what you can.** Only what the user has to decide is a question: goal, behavior, look, cost, risk. Technical details go in task, spec or ADR. An assumption is what the user would notice in the result.
@@ -30,24 +30,26 @@ Never required: work without a topic is normal.
 - Change a topic when the user decides or asks. Exception: own assumptions and questions. **Never change it to fit your result.**
 - What the user decides, also from the chat, goes under Decisions with date and name. In the same write remove what it settles and adjust the rest.
 - What the user settles in FlowBoard only adds the decision. **Before you work with a topic, look for decisions its sections do not follow yet and adjust those, never the decision, unless it is a question: answer it in the chat and make it an open question again, with background.**
-- What you assume goes under Assumptions with date and `agentId`, never under Decisions. No status or task lists. Keep headings: links use them.
-- Write with `PUT …/design/<id>` and `{ content, expectedRevision }`: whole text and `revision` you read. On `409` read and edit again.
+- What you assume goes under Assumptions with date and `agentId`, never under Decisions. No status, no tasks. Keep headings: links use them.
+- Write with `PUT …/design/<id>` and `{ content, expectedRevision }`: whole text, `revision` you read. On `409` read and edit again.
 - Every change makes a new version, `editorial: true` none: only for language, same meaning.
 - An assumption the user expressly confirms: `POST …/design/<id>/answers` with `{ kind: "confirm", target: <its id>, expectedRevision }` makes none.
 - New image: `POST …/design/<id>/assets` with `{ filename, contentBase64 }`, then refer to `path`. From a `.pen`: one per frame, below it ``- source: `file`, page, frame, `id`, date``.
-- Self-contained HTML prototype, only your own: same with `/prototypes`, in its own element, first image is its preview. Too large: link the original, add images.
-- New topic, only if the user wants it: `POST …/design` with `title` and `goal`.
+- HTML prototype, only your own: same with `/prototypes`, own element, first image is preview. Too large: link the original.
+- New topic, only if the user wants it: `POST …/design` with `title`, `goal`.
 
 ## Check
-Before you complete, read it again and compare your result with every point the task touches. Send `design: { result, version, note }` with `complete`: `version` compared, `matches` with evidence in `note`, `deviates` with the difference, `unchecked` with reason.
+Before you complete, read it again and compare your result with every point it touches. Send `design: { result, version, note }` with `complete`: `matches` with evidence in `note`, `deviates` with the difference, `unchecked` with reason.
 
-`note` holds 4,000, your last checkpoint 256 characters, a comment more: `POST …/tasks/:id/comment`. See `warnings`.
+`note` holds 4,000, a checkpoint 256 characters, a comment more: `POST …/tasks/:id/comment`. See `warnings`.
 
-A deviation does not stop you from completing. It becomes a question to the user, do not post it again. **If it is about the look, add a screenshot of the result**, cropped like the design image. Upload it, add `screenshots: [{ path, of, note }]` to `design`: `of` the design image's path, `note` what differs and why. Later: `POST …/tasks/:id/deviation/screenshots` with `{ agent, screenshots }`.
+A deviation does not stop you: complete. It becomes a question to the user, do not post it again. **If it is about the look, add a screenshot**, uploaded and cropped like the design image, as `screenshots: [{ path, of, note }]` in `design`: `of` the design image's path, `note` what differs and why. Later: `POST …/tasks/:id/deviation/screenshots` with `{ agent, screenshots }`.
 
 **A fresh agent also checks larger or visual work**, not only its builder. If you cannot start one, say so in the result.
 
-No result replaces the user's approval. Finished tasks do not mean the topic was checked: that is a task with `scope: "topic"`, for the version it holds: `PUT` a newer one first.
+**`checksDue` in the answer: the topic is built. Compare the result with all of it now**: `POST …/design/<id>/check` with `{ agent, result, version, note }`.
+
+No result replaces the user's approval. **Never approve a topic unless the user tells you to**: `POST …/design/<id>/approval` with `{ expectedRevision, tasks, actor }`.
 
 ## Format
 ```markdown
@@ -80,4 +82,4 @@ Nobody can.
 Recommended: Members.
 ```
 
-Section names are fixed and optional. Third-level headings are elements and occur once. `- label: [Name](#element)` relates it to another one, `D-001#element` across topics: one link per item, nothing after it. Images too, not as `![…](…)`, paths relative to `design/`. More: FlowBoard's `docs/reference/design-topics.md`.
+Section names are fixed and optional. Third-level headings are elements and occur once. `- label: [Name](#element)` relates it to another one, `D-001#element` across topics: one link per item, nothing after it. Images too, not as `![…](…)`, paths relative to `design/`. More: `docs/reference/design-topics.md`.

@@ -109,7 +109,9 @@ async function run(state) {
     await complete('source', ids.unasked, { result: 'deviates', version: 1, note: note('unasked') });
     app.sql('DROP TRIGGER refuse');
 
-    assert.equal((await app.topic('source')).state, 'checked');
+    // The last task was finished after the check of the whole topic (T-576).
+    const { state: how, lastCheck } = await app.topic('source');
+    assert.deepEqual([how, lastCheck.task, lastCheck.result], ['built', ids.whole, 'matches']);
     assert.deepEqual((await app.questions('source')).map(q => q.taskId).sort(), [ids.matches, ids.open].sort());
 
     const bundles = {
@@ -174,7 +176,7 @@ async function run(state) {
     const imported = async () => {
       for (const name of TARGETS) {
         const [topic, entry] = [await app.topic(name), await app.listed(name)];
-        assert.deepEqual([topic.state, topic.lastCheck, entry.state, entry.lastCheck], ['building', null, 'building', null], name);
+        assert.deepEqual([topic.state, topic.lastCheck, entry.state, entry.lastCheck], ['built', null, 'built', null], name);
         assert.deepEqual((await app.tasks(name)).map(t => [t.design.version, t.designCheck.result, t.designCheck.at]), Object.keys(ids).map(() => [1, 'unchecked', null]), name);
       }
       assert.deepEqual((await app.questions('with-history')).map(q => [q.taskId, q.message, q.design]), [[ids.matches, 'Which color?', undefined]]);
@@ -187,7 +189,7 @@ async function run(state) {
       await new Promise(resolve => setTimeout(resolve, 300));
       await imported();
       for (const id of Object.values(ids)) assert.deepEqual((await app.comments('with-history', id)).map(visible), expected[id], id);
-      assert.equal((await app.topic('source')).state, 'checked', 'the source keeps its check');
+      assert.equal((await app.topic('source')).lastCheck.task, ids.whole, 'the source keeps its check');
     });
     await check('a new deviation in an imported project is one question', async () => {
       for (const name of TARGETS) {
@@ -213,7 +215,7 @@ async function run(state) {
       // The text of the checked version once more, as after a crash.
       await ok('PUT', `/projects/${name}/design/${TOPIC}`, { content: text('One.'), expectedRevision: (await app.topic(name)).revision });
       assert.deepEqual([(await app.topic(name)).version, (await app.topic(name)).state], [3, 'checked']);
-      assert.equal((await app.topic('without-history')).state, 'building');
+      assert.equal((await app.topic('without-history')).state, 'built');
     });
   }, { prefix: 'flowboard-bundle-feedback-', prepare: paths => fs.cpSync(state, paths.tempRoot, { recursive: true }) });
 }

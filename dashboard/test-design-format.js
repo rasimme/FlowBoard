@@ -185,7 +185,7 @@ async function served({ api }) {
   ok(says(asking, /settles a question/, /show the result/, /enter no decision without consent/, /nobody there/i, /recommendation below it/), 'what a test settled is confirmed before it is a decision (T-543-22)');
   const manifest = JSON.parse(read('docs/reference/api-manifest.json')).endpoints.map(e => `${e.method} ${e.path}`);
   const named = [...rule.matchAll(/`(GET|POST|PUT|DELETE) (\/api\/projects\/:name\/design[^`]*)`/g)].map(m => `${m[1]} ${m[2].replace('<id>', ':topicId').split('?')[0]}`);
-  ok(new Set(named).size === 8 && named.every(endpoint => manifest.includes(endpoint)), `it names the design endpoints that exist (${named.join(', ')})`);
+  ok(new Set(named).size === 10 && named.every(endpoint => manifest.includes(endpoint)), `it names the design endpoints that exist (${named.join(', ')})`);
   const refer = part(rule, 'Refer to it from a task');
   ok(/`design: \{ topic: "D-001" \}`/.test(refer) && says(refer, /not the spec link/) && says(refer, /not stored/, /saved anyway/) && says(refer, /inheritedFrom/),
     'it says how a task refers to a topic, and that a mistake there blocks nothing');
@@ -194,8 +194,9 @@ async function served({ api }) {
     && says(reading, /not yours until/i, /on purpose/i) && says(reading, /do not switch silently/i, /checkpoint/) && !/does not hand topics out/i.test(rule), 'it says that the topic comes with the assignment, what is held, and that nobody switches silently');
   const checking = part(rule, 'Check');
   ok(/`design: \{ result, version, note \}`/.test(checking) && says(checking, /before you complete/i, /read it again/, /compare/) && says(checking, /evidence/, /note/) && says(checking, /warnings/), 'before completing: read again, compare, and send the result with evidence');
-  ok(says(checking, /no result replaces/i, /approval/) && says(checking, /do not post it again/) && says(checking, /finished tasks do not mean/i, /scope: "topic"/, /for the version it holds/, /PUT a newer one first/),
-    'a result is no approval, a deviation is asked once, and the whole topic is a check of its own');
+  ok(says(checking, /no result replaces/i, /approval/) && says(checking, /do not post it again/) && says(checking, /checksDue/, /topic is built/, /compare/i, /all of it now/, /POST \/api\/projects\/:name\/design\/<id>\/check/, /\{ agent, result, version, note \}/),
+    'a result is no approval, a deviation is asked once, and once a topic is built it is compared as a whole without being asked (T-576)');
+  ok(says(checking, /never approve a topic/i, /unless the user tells you/, /POST \/api\/projects\/:name\/design\/<id>\/approval/, /\{ expectedRevision, tasks, actor \}/), 'only the user approves a topic (T-576)');
   ok(says(checking, /about the look/, /screenshot/, /cropped like the design image/, /screenshots: \[\{ path, of, note \}\]/, /design image's path/, /what differs and why/, /POST \/api\/projects\/:name\/tasks\/:id\/deviation\/screenshots/),
     'a deviation in the look comes with a screenshot, also later (T-543-23)');
   ok(says(checking, /fresh agent/, /larger or visual work/, /not only its builder/, /cannot start one, say so in the result/), 'larger or visual work is also checked by a fresh agent, or it is said that it was not (T-543-23)');

@@ -11,6 +11,7 @@ const { isHtml } = require('./design-prototypes.js');
 const { completionField, completionNotes, sentBackSection, topicSection } = require('./design-handoff.js');
 const { createDeviations } = require('./design-deviations.js');
 const designFeedback = require('./design-feedback.js');
+const designState = require('./design-state.js');
 const {
   DEFAULT_WORK_STATE,
   normalizeStoredWorkState,
@@ -1379,10 +1380,14 @@ function _rememberWorkflowOp(key, result) {
 // The reference of a cached task: its own or that of its parent.
 const _visibleDesign = task => designReferences.visibleReference(task.design, task.parentId && _cache.get(`${task._project}:${task.parentId}`));
 
-/** What the tasks of a project say about its design topics, see `standings`. */
+/** What the tasks of a project say about its design topics, see design-state.js. */
+const _workedAt = designState.createWorkTimes(() => _eventsDb);
 function designStandings(project) {
-  return designFeedback.standings([..._cache.values()].filter(t => t._project === project)
-    .map(t => ({ id: t.id, trashedAt: t.trashedAt, designCheck: t.designCheck, design: _visibleDesign(t) })));
+  return designState.standings([..._cache.values()].filter(t => t._project === project).map((t) => {
+    const { id, title, status, parentId, trashedAt, designCheck } = t;
+    const design = _visibleDesign(t);
+    return { id, title, status, parentId, trashedAt, designCheck, design, blocked: t.workState === 'blocked', workedAt: design && !trashedAt ? _workedAt(t) : null };
+  }));
 }
 
 function _publicTask(t) {
