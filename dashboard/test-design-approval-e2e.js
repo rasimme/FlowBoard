@@ -233,6 +233,73 @@ function flow(d, at, make, { phone }) {
       assert.ok(!(await d.text(PANEL)).includes('meanwhile'));
       await d.has(PANEL, 'Nobody had compared the result with the whole topic before that.');
     }),
+    () => step(`${at}: a comparison or work since then approves nothing, and page and overview show how it is now, with the reason`, async () => {
+      const cases = [
+        ['Checked, waiting for you', 'checked', 'it differs.', s => s.check({ result: 'deviates', note: 'Late loans are orange.' })],
+        ['Built, not checked', 'built', 'does not count any more', async (s) => {
+          await s.ok('POST', `/projects/${s.name}/tasks/${s.ids[0]}/reject`, { actor: 'human', reason: 'Not yet.' });
+          await s.claim(s.ids[0]);
+          await s.complete(s.ids[0]);
+        }],
+        ['Building', 'refused', '', async (s) => { await s.claim(await s.task('Late')); }],
+      ];
+      for (const [state, panel, words, happens] of cases) {
+        for (const where of ['page', 'overview']) {
+          const s = await make({ check: true });
+          if (where === 'page') await open(s); else await overview(s);
+          // It has all happened when the press arrives, and nothing of it was on screen before.
+          d.answer = (request, url) => {
+            if (!isApproval(url)) return false;
+            d.answer = null;
+            happens(s).finally(() => request.continue());
+            return true;
+          };
+          if (where === 'page') {
+            await panelIs('checked');
+            await d.click(PRESS, 'Looks good');
+          } else {
+            const inDialog = (await d.text(TAP)) === 'Looks good…';
+            await d.click(TAP, 'Looks good');
+            if (inDialog) await d.click(`${DIALOG} .design-actions button`, 'Looks good');
+            if (inDialog) { await d.has(DIALOG, 'The topic or its tasks have changed meanwhile'); await page.keyboard.press('Escape'); await noDialog(); }
+          }
+          const at = where === 'page' ? PANEL : STAGE;
+          await d.has(at, 'The topic or its tasks have changed meanwhile');
+          if (where === 'page') {
+            await panelIs(panel);
+            await stateIs(state);
+            await d.has(at, words);
+            await readable(PANEL);
+          } else if (panel === 'checked') await d.has(at, words);
+          else await page.waitForFunction(selector => document.querySelector(`${selector} .ds`).dataset.stage !== 'approval', WAIT, STAGE);
+          assert.deepEqual([await s.statuses(), (await s.topic()).approval], [['review', 'review'], null], `${state}, ${where}`);
+        }
+      }
+    }),
+    () => step(`${at}: a topic nobody compares is asked for on the overview and under Design after half an hour`, async () => {
+      const s = await make();
+      const { identifier } = await page.evaluateOnNewDocument(() => {
+        const real = Date.now;
+        Date.now = () => real() + (sessionStorage.getItem('ahead') ? 31 * 60000 : 0);
+      });
+      try {
+        await d.open({ project: s.name });
+        await page.waitForSelector(`${STAGE} .ds[data-stage="quiet"]`, WAIT);
+        await page.evaluate(() => sessionStorage.setItem('ahead', '1'));
+        await overview(s);
+        await d.has(STAGE, 'Built, not checked');
+        await d.has(STAGE, 'Nobody has compared the result with the whole topic yet.');
+        await d.tab('ideas');
+        await d.click('.design-waiting', '“Loans” is built, but not checked. Does it look good?');
+        await panelIs('built');
+        await d.click(PRESS, 'Looks good');
+        await panelIs('done');
+        assert.equal((await s.topic()).approval.compared, false);
+      } finally {
+        await page.evaluate(() => sessionStorage.removeItem('ahead'));
+        await page.removeScriptToEvaluateOnNewDocument(identifier);
+      }
+    }),
     () => step(`${at}: if it stops halfway or nothing answers, that is said, and another press goes on`, async () => {
       const s = await make({ check: true });
       await open(s);

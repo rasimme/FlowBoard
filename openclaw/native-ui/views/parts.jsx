@@ -16,18 +16,6 @@ export function useConversation(conversation, what, presented) {
   return state;
 }
 
-/** The time, for what says how long ago something was. Without any request. */
-export function useNow(presented) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!presented) return undefined;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 30000);
-    return () => clearInterval(timer);
-  }, [presented]);
-  return now;
-}
-
 /** The first line: the project, and what the view is about, which opens it in FlowBoard. */
 export function Crumbs({ project, id = null, name, onProject, onOpen }) {
   return (

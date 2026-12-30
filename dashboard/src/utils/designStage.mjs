@@ -30,11 +30,22 @@ const prototypesOf = topic => (topic.prototypes || []).filter(({ problem }) => !
 }));
 
 /**
- * What the stage shows: `{ kind, items, unread, problem }`.
+ * Everything of the design that waits for the user at the time `now`: all questions, then the
+ * deviations, then the assumptions, as points of designPoints.mjs, and last the topics that wait
+ * for their approval, as approvalsIn of topicApproval.mjs has them. What is open comes before that.
+ * Every item has an `id` that stays the same while it is there.
+ */
+export function waitingOn(data, now) {
+  const { needs, assumed } = waitingIn(data || {});
+  const ofType = wanted => needs.filter(({ type }) => type === wanted);
+  return [...ofType('question'), ...ofType('deviation'), ...assumed, ...approvalsIn(data || {}, now)].map(point => ({ ...point, id: `${point.topic} ${point.key}` }));
+}
+
+/**
+ * What the stage shows at the time `now`: `{ kind, items, unread, problem }`.
  *
- *   kind     `waiting`: `items` are all questions, then the deviations, then the assumptions, as
- *            points of designPoints.mjs, and last the topics that wait for their approval, as
- *            approvalsIn of topicApproval.mjs has them: what is open comes before that. Else `news`: the topics with news, the newest first.
+ *   kind     `waiting`: `items` are those of waitingOn. If they are only topics nobody compares,
+ *            the news come first. Else `news`: the topics with news, the newest first.
  *            Else `prototype`: only the newest one, with its preview image if there is one.
  *            Else null, without items.
  *   unread   `[{ id, title }]`, the topics that could not be read. Something may wait there, so
@@ -43,14 +54,13 @@ const prototypesOf = topic => (topic.prototypes || []).filter(({ problem }) => !
  *
  * Every item has an `id` that stays the same while it is there.
  */
-export function stageOf(data) {
+export function stageOf(data, now) {
   const topics = data?.topics || [];
-  const { needs, assumed } = waitingIn(data || {});
-  const ofType = wanted => needs.filter(({ type }) => type === wanted);
-  const waiting = [...ofType('question'), ...ofType('deviation'), ...assumed, ...approvalsIn(data || {})].map(point => ({ ...point, id: `${point.topic} ${point.key}` }));
+  const waiting = waitingOn(data, now);
+  const urgent = waiting.some(({ late }) => !late) ? waiting : [];
   const news = topics.filter(topic => topic.news && topic.interpreted).map(newsOf).sort(newestFirst('at'));
   const prototype = topics.flatMap(prototypesOf).sort(newestFirst('since')).slice(0, 1);
-  const [kind, items] = [['waiting', waiting], ['news', news], ['prototype', prototype]].find(([, found]) => found.length) || [null, []];
+  const [kind, items] = [['waiting', urgent], ['news', news], ['waiting', waiting], ['prototype', prototype]].find(([, found]) => found.length) || [null, []];
   return {
     kind, items,
     unread: topics.filter(({ interpreted }) => !interpreted).map(({ id, title }) => ({ id, title })),

@@ -5,8 +5,9 @@
  * designStage.mjs and topicApproval.mjs, as for the tab "Design" and the overview; what is
  * decided here is only which of it belongs to this conversation, and what comes first.
  */
-import { changeName, stageOf } from '../../dashboard/src/utils/designStage.mjs';
+import { changeName, waitingOn } from '../../dashboard/src/utils/designStage.mjs';
 import { isApprovalLast, stateLabel } from '../../dashboard/src/utils/designTopics.mjs';
+import { tasksNamedIn } from '../../dashboard/src/utils/waitsFor.mjs';
 
 const isBlocked = ({ workState }) => workState === 'blocked';
 
@@ -40,16 +41,19 @@ function tasksToApprove({ tasks = [], unassigned = [], families = [] }, topics) 
 /**
  * All that waits for the user in this conversation and its project, in this order: what is about
  * the topics and tasks of the conversation, then the rest of the project. Within both it is the
- * order of the overview: questions, deviations, assumptions, topics to approve.
+ * order of the overview: questions, deviations, assumptions, topics to approve. Topics nobody
+ * compares at the time `now` are the last of all.
  */
-export function waitingHere(view, design) {
+export function waitingHere(view, design, now) {
   const own = ownTopics(view);
-  const stage = stageOf(design);
-  const points = stage.kind === 'waiting' ? stage.items : [];
+  const points = waitingOn(design, now);
+  const of = (isOwn, isLate) => points.filter(({ topic, late = false }) => own.has(topic) === isOwn && late === isLate);
   return [
-    ...points.filter(({ topic }) => own.has(topic)),
+    ...of(true, false),
     ...tasksToApprove(view || {}, design?.topics || []),
-    ...points.filter(({ topic }) => !own.has(topic)),
+    ...of(false, false),
+    ...of(true, true),
+    ...of(false, true),
   ];
 }
 
@@ -64,10 +68,10 @@ export function waitingHere(view, design) {
  *
  * `design` is null while it is not known. Then nobody may say that nothing waits.
  */
-export function frontOf(view, design) {
+export function frontOf(view, design, now) {
   if (!view) return { kind: 'loading', items: [] };
   if (!view.project) return { kind: 'no-project', items: [] };
-  const items = waitingHere(view, design);
+  const items = waitingHere(view, design, now);
   if (items.length) return { kind: 'waiting', items };
   const working = [...(view.tasks || []), ...(view.unassigned || [])].filter(({ status }) => status === 'in-progress');
   // The work is in the part: a main task is in progress because of it.
@@ -156,10 +160,13 @@ export function startOfDay(now) {
   return day.toISOString();
 }
 
+/** Is the agent stuck until somebody decides? Not if it only waits for other tasks. */
+const needsSomebody = task => isBlocked(task) && !tasksNamedIn(task.workStateDetails?.waitingFor).only;
+
 /** What the small sign above the chat says: `{ waits, text, name }`, or null if there is nothing to open. */
 export function signOf(front) {
   if (front.kind === 'loading' || front.kind === 'no-project') return null;
-  const waits = front.items.length;
+  const waits = front.items.length + (front.kind === 'building' && needsSomebody(front.task) ? 1 : 0);
   return {
     waits,
     text: waits ? `FlowBoard · ${waits} waiting` : 'FlowBoard',

@@ -58,12 +58,32 @@ await check('news and prototypes, which the overview shows, wait for nobody', ()
   const design = { topics: [topic('D-001', { news: { isNew: true, to: 1, at: '2026-01-01' }, prototypes: [{ path: 'x.html', title: 'X', since: '2026-01-01' }] })] }
   assert.deepEqual(waitingHere(view(), design), [])
 })
+const NOW = Date.parse('2026-01-01T12:00:00Z')
+const builtAgo = (id, minutes, over = {}) => topic(id, { state: 'built', work: { ...checked(id).work, workedAt: new Date(NOW - minutes * 60000).toISOString() }, ...over })
+await check('what is built and nobody compares is the last thing to approve after half an hour, and the sign counts it', () => {
+  const here = view({ tasks: [task('T-1-1', { status: 'review', ...about('D-001') }), task('T-8', { status: 'review' })] })
+  const at = (minutes, ...more) => ids(waitingHere(here, { topics: [builtAgo('D-001', minutes), ...more] }, NOW))
+  assert.deepEqual(at(29), ['task T-8'])
+  assert.deepEqual(at(30), ['task T-8', 'D-001 approval'])
+  assert.deepEqual(at(30, topic('D-002', { openQuestions: [question('q')] }), builtAgo('D-003', 90)), ['task T-8', 'D-002 question:q', 'D-001 approval', 'D-003 approval'], 'behind the rest of the project, its own topic first')
+  const alone = view({ tasks: here.tasks.slice(0, 1) })
+  const sign = (minutes, more) => signOf(frontOf(alone, { topics: [builtAgo('D-001', minutes, more)] }, NOW)).text
+  assert.deepEqual([sign(29), sign(30)], ['FlowBoard', 'FlowBoard · 1 waiting'])
+  assert.equal(sign(30, { news: { isNew: true, to: 1, at: '2026-01-01' } }), 'FlowBoard · 1 waiting', 'news, which come first on the overview, do not hide it')
+})
+await check('a task that is stuck until somebody decides counts in the sign while it is in front', () => {
+  const stuck = (over, more = {}) => signOf(frontOf(view({ tasks: [task('T-1', over)], ...more }), { topics: [] }, NOW)).text
+  const blocked = waitingFor => ({ workState: 'blocked', workStateDetails: { waitingFor } })
+  assert.deepEqual([stuck(blocked('Ada')), stuck(blocked(null)), stuck({ workState: 'blocked' })], Array(3).fill('FlowBoard · 1 waiting'))
+  assert.deepEqual([stuck(blocked('T-7, T-8')), stuck({ workState: 'waiting', workStateDetails: { waitingFor: 'the build' } }), stuck({ workState: 'paused' }), stuck({})], Array(4).fill('FlowBoard'), 'not for other tasks, and not for something that comes by itself')
+  assert.equal(stuck(blocked('Ada'), { unassigned: [task('T-2', { status: 'review' })] }), 'FlowBoard · 1 waiting', 'behind something else it is not in front')
+})
 await check('a task in review is approved with its topic, and by itself only where nothing else does that', () => {
   const inReview = view({ tasks: [task('T-1', { status: 'review', ...about('D-001') })] })
   const waits = entry => ids(waitingHere(inReview, { topics: entry ? [entry] : [] })).includes('task T-1')
   assert.equal(waits(topic('D-001', { work: { review: [], sendBack: [], open: [{ id: 'T-2', status: 'in-progress' }] } })), false, 'somebody works on the topic')
   assert.equal(waits(topic('D-001', { work: { review: [], sendBack: [], open: [{ id: 'T-2', status: 'open' }] } })), true, 'nobody does')
-  assert.equal(waits(topic('D-001', { state: 'built' })), false, 'the comparison is next')
+  assert.equal(waits(topic('D-001', { state: 'built' })), false, 'the comparison is next, or the topic waits as a whole')
   assert.equal(waits(checked('D-001')), false, 'the topic waits as a whole')
   assert.equal(waits(topic('D-001', { state: 'changed' })), true)
   assert.equal(waits(null), true, 'the topic is not there')

@@ -4,13 +4,15 @@
  */
 import { useMemo } from 'react';
 import { frontOf, signOf } from '../conversation.js';
+import { useNow } from '../../../dashboard/src/hooks/useNow.js';
 import { useConversation } from './parts.jsx';
 
 export default function ConversationSign({ conversation, presented, onOpen }) {
   const { view, design, designProblem } = useConversation(conversation, 'sign', presented);
+  const now = useNow(presented);
   // As long as nobody knows whether something waits, it says nothing.
   const isKnown = Boolean(view && (design || designProblem || !view.project));
-  const sign = useMemo(() => (isKnown ? signOf(frontOf(view, design)) : null), [isKnown, view, design]);
+  const sign = useMemo(() => (isKnown ? signOf(frontOf(view, design, now)) : null), [isKnown, view, design, now]);
   if (!sign) return null;
   const content = <><i className="fbc-dot" aria-hidden="true" /><span aria-hidden="true">{sign.text}</span></>;
   const look = `fbc-sign${sign.waits ? ' is-waits' : ''}`;

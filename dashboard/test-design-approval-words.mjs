@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict'
 import { waitingSentence } from './src/utils/designPoints.mjs'
 import { stageOf } from './src/utils/designStage.mjs'
-import { approvalInShort, approvalOf, approvalsIn, approvedSaid, OFF_KEY, offPoint } from './src/utils/topicApproval.mjs'
+import { approvalInShort, approvalOf, approvalsIn, approvedSaid, LEFT_ALONE_MS, OFF_KEY, offPoint } from './src/utils/topicApproval.mjs'
 
 process.exitCode = 1 // until the end is reached
 
@@ -37,7 +37,14 @@ await check('a compared topic: who compared it, what came out, and which tasks a
     'Looks good also approves 2 tasks in review: “Task T-1” (T-1), “Task T-2” (T-2).',
   ])
   assert.deepEqual(said.request, { expectedRevision: 'r1', tasks: ['T-1', 'T-2'] }, 'exactly what is said')
-  assert.match(all(approvalOf(topic('checked', { lastCheck: { ...matches, result: 'deviates' } }))), /: it differs\./)
+  assert.deepEqual(approvalOf(topic('checked', { lastCheck: matches, work: { ...topic('checked').work, seen: 'w1' } })).request, { expectedRevision: 'r1', tasks: ['T-1', 'T-2'], expectedWork: 'w1' }, 'with what the work looked like')
+  const deviates = { lastCheck: { ...matches, result: 'deviates' } }
+  assert.match(all(approvalOf(topic('checked', { ...deviates, deviations: [{ id: 7, task: { id: 'T-1', title: 'T' } }] }))), /: it differs\./)
+  assert.match(all(approvalOf(topic('checked', deviates))), /: it differed, and you have accepted what was built\./)
+})
+await check('who approved is said, also that nobody said it; of whoever sits at the dashboard there is nothing to say', () => {
+  const by = name => approvalOf(topic('done', { approval: { version: 3, by: name, at, compared: true } })).said[0]
+  assert.deepEqual([by('alice'), by('human'), by(null)], ['Version 3 was approved on 14 Mar 2026 by alice.', 'Version 3 was approved on 14 Mar 2026.', 'Version 3 was approved on 14 Mar 2026, but nobody said by whom.'])
 })
 await check('without a comparison, or after an old one, that is said', () => {
   const never = approvalOf(topic('built'))
@@ -59,6 +66,12 @@ await check('what stays as it is, is named with the reason, and what is open wit
     'Still open on this topic: 1\u00a0question, 1\u00a0assumption to confirm. Your approval does not answer that.',
   ])
   assert.match(all(approvalOf(topic('built', { interpreted: false }))), /cannot say whether something is still open/)
+  const work = { review: [], sendBack: [task('T-1')], open: [task('T-5', { status: 'review', blocked: false, left: ['T-5-1'] })], dropped: [task('T-6')] }
+  assert.deepEqual(approvalInShort(approvalOf(topic('checked', { lastCheck: matches, work }))).slice(3), [
+    '1 task stays as it is: “Task T-5” (T-5), in review, but not all of its parts are finished.',
+    '1 task was archived without being finished.',
+  ])
+  assert.equal(approvalOf(topic('done', { work, approval: { version: 3, by: 'human', at, compared: true } })).droppedSaid, '', 'only before the approval')
 })
 await check('while somebody works there is nothing to approve; with something left for later there is', () => {
   const open = (status, sendBack = [task('T-1')]) => topic('building', { work: { review: [], open: [task('T-3', { status, blocked: false })], sendBack } })
@@ -79,16 +92,38 @@ await check('a change after the approval is said; an earlier text and one withou
 await check('a task whose id is shared is named by its title only', () => {
   assert.match(all(approvalOf(topic('built', { work: { review: [task('T-1.dup_a', { title: 'Lend' })], open: [], sendBack: [] } }))), /1 task in review: “Lend”\./)
 })
-await check('only compared topics wait for the user, last on the stage, and are counted', () => {
+const now = Date.parse('2026-03-20T12:00:00.000Z')
+const builtAgo = (minutes, more = {}) => topic('built', { work: { ...topic('built').work, workedAt: new Date(now - minutes * 60000).toISOString() }, ...more })
+await check('compared topics wait for the user, last on the stage, and are counted', () => {
   const later = { ...matches, at: '2026-03-15T09:00:00.000Z' }
-  const topics = [topic('checked', { id: 'D-002', lastCheck: later }), topic('built', { id: 'D-003' }), topic('done', { id: 'D-004' }), topic('checked', { lastCheck: matches, assumptions: [{ id: 'a', text: 'One.' }] })]
-  assert.deepEqual(approvalsIn({ topics }).map(({ topic: id }) => id), ['D-001', 'D-002'], 'the oldest comparison first')
-  const { kind, items } = stageOf({ topics })
+  const topics = [topic('checked', { id: 'D-002', lastCheck: later }), builtAgo(10, { id: 'D-003' }), topic('done', { id: 'D-004' }), topic('checked', { lastCheck: matches, assumptions: [{ id: 'a', text: 'One.' }] })]
+  assert.deepEqual(approvalsIn({ topics }, now).map(({ topic: id }) => id), ['D-001', 'D-002'], 'the oldest comparison first')
+  const { kind, items } = stageOf({ topics }, now)
   assert.deepEqual([kind, items.map(({ id }) => id)], ['waiting', ['D-001 assumption:a', 'D-001 approval', 'D-002 approval']])
-  assert.equal(waitingSentence({ needs: [], approvals: approvalsIn({ topics }), assumed: [] }), '2\u00a0topics to approve')
+  assert.equal(waitingSentence({ needs: [], approvals: approvalsIn({ topics }, now), assumed: [] }), '2\u00a0topics to approve')
   const [one, other] = [matches, later].map(lastCheck => approvalsIn({ topics: [topic('checked', { lastCheck })] })[0].basis)
   assert.notEqual(one, other, 'another comparison is something else to decide')
   assert.deepEqual(approvalsIn(undefined), [])
+})
+await check('one that is built and that nobody compares waits after half an hour, behind those that were compared', () => {
+  const waits = (entry, at = now) => approvalsIn({ topics: [entry] }, at).length
+  assert.deepEqual([0, 29, 30, 5000].map(minutes => waits(builtAgo(minutes))), [0, 0, 1, 1])
+  assert.deepEqual([waits(builtAgo(0), now + LEFT_ALONE_MS - 1), waits(builtAgo(0), now + LEFT_ALONE_MS)], [0, 1], 'the time goes on')
+  assert.equal(waits(topic('built')), 1, 'nobody knows since when: long ago')
+  for (const state of ['building', 'changed', 'done', 'draft']) assert.equal(waits(builtAgo(90, { state })), 0, state)
+  const topics = [builtAgo(40, { id: 'D-001' }), builtAgo(90, { id: 'D-002' }), topic('checked', { id: 'D-003', lastCheck: matches })]
+  const found = approvalsIn({ topics }, now)
+  assert.deepEqual(found.map(({ topic: id, late }) => [id, late]), [['D-003', false], ['D-002', true], ['D-001', true]])
+  assert.match(found[1].about, /is built, but not checked\. Does it look good\?$/)
+  assert.match(all(approvalOf(found[1].entry)), /^Nobody has compared the result with the whole topic yet\./)
+})
+await check('on the stage it takes the place of nothing that matters more', () => {
+  const news = { isNew: true, from: null, to: 1, at }
+  const left = builtAgo(40, { id: 'D-001' })
+  const show = (...topics) => { const { kind, items } = stageOf({ topics }, now); return [kind, items.map(({ id }) => id)] }
+  assert.deepEqual(show(left, builtAgo(1, { id: 'D-002', openQuestions: [{ id: 'who', text: 'Who?' }] })), ['waiting', ['D-002 question:who', 'D-001 approval']], 'behind what waits')
+  assert.deepEqual(show(left, builtAgo(1, { id: 'D-002', news })), ['news', ['D-002 news']], 'after the news')
+  assert.deepEqual(show(left, builtAgo(1, { id: 'D-002', prototypes: [{ path: 'x.html', title: 'X', since: at, problem: null }] })), ['waiting', ['D-001 approval']], 'before a prototype, which waits for nobody')
 })
 await check('what was done is said, and what is wrong is a point like the others', () => {
   assert.equal(approvedSaid('Loans', { approved: ['T-1'] }), '“Loans” is done. 1 task is approved.')

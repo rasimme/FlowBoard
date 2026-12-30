@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ChevronRight } from 'lucide-react';
+import { useNow } from '../../hooks/useNow.js';
 import { ageOf, waitingIn, waitingSentence } from '../../utils/designPoints.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
 import { approvalsIn, OFF_KEY } from '../../utils/topicApproval.mjs';
@@ -15,7 +16,8 @@ const MORE = 100;
  */
 export function useWaiting(project, data) {
   const { needs, assumed } = useMemo(() => waitingIn(data || {}), [data]);
-  const approvals = useMemo(() => approvalsIn(data || {}), [data]);
+  const now = useNow();
+  const approvals = useMemo(() => approvalsIn(data || {}, now), [data, now]);
   const isThere = useCallback((topic, key) => {
     const found = (data?.topics || []).find(({ id }) => id === topic);
     if (!data || (found && !found.interpreted)) return null;

@@ -15,6 +15,7 @@ import { someUnread, useDesignData, useDesignStamp } from '../../hooks/useDesign
 import { useAnswering } from '../../hooks/useAnswering.js';
 import { useDesignImage } from '../../hooks/useDesignImage.js';
 import { useImageSize } from '../../hooks/useImageSize.js';
+import { useNow } from '../../hooks/useNow.js';
 import { useLastVisit } from '../../hooks/useLastVisit.js';
 import { asked, useScrolls } from '../../hooks/useScrolls.js';
 import { STEADY_MS, useSteady } from '../../hooks/useSteady.js';
@@ -411,7 +412,7 @@ function Point({ project, point, steady, onSent, onOpen, onShowImage, away, edit
 }
 
 /**
- * T-576: a topic that was compared as a whole and waits for its approval. One tap approves it
+ * T-576: a topic that waits for its approval: it was compared as a whole, or nobody does that. One tap approves it
  * once everything was in sight that goes with it; until then the button leads to a dialog that
  * has room for that. `onLook` opens it, `onOff` the one for what is wrong.
  */
@@ -486,11 +487,12 @@ function Stage({ project, editing, name }) {
   useEffect(() => watchDesign(), [watchDesign]);
   const waiting = useWaiting(project, data);
   const left = useLeftAnswers(project, waiting.isThere);
-  const stage = useMemo(() => stageOf(data), [data]);
+  const now = useNow();
+  const stage = useMemo(() => stageOf(data, now), [data, now]);
 
   const titleRef = useRef(null);
   const [approving, setApproving] = useState(null); // `{ id, dialog }`, a topic: `look` or `off`
-  const { onScreen, saved, setSaved, settle, isSettled, dialog, inField, openDialog, closeDialog, opener, onSent } = useAnswering({ project, data, reload, titleRef, onClose: () => setApproving(null) });
+  const { onScreen, saved, setSaved, settle, isSettled, dialog, inField, openDialog, closeDialog, opener, onSent, refusedSaid } = useAnswering({ project, data, reload, titleRef, onClose: () => setApproving(null) });
   const items = stage.items.filter(({ id }) => !isSettled(id));
   const [chosen, setChosen] = useState(null);
   const { item, place, next } = placeAmong(items, chosen);
@@ -541,6 +543,7 @@ function Stage({ project, editing, name }) {
     stage.unread.length > 0 && `${countOf(stage.unread.length, 'topic')} could not be read: ${stage.unread.map(({ title }) => title).join(', ')}. Something may wait there.`,
     stage.problem && `${stage.problem}.`,
     leftSaid(left),
+    refusedSaid(items),
     data && error && `This may be out of date: ${error.message}`,
   ].filter(Boolean);
   const pager = place && !editing

@@ -36,10 +36,12 @@ function TaskList({ said, tasks, status = false }) {
   );
 }
 
+const Problem = ({ problem }) => problem && <Alert variant="warn" title={problem.title}>{problem.text}</Alert>;
+
 /** Everything there is to know, and the buttons. `onOff` leads to the words for what is wrong. */
 function ApprovalForm({ project, topic, said, onOff, onApproved = () => {} }) {
   const { sending, problem } = useApprovalState(project, topic.id);
-  const { canApprove, canWithdraw, note, approves, approvesSaid, stays, staysSaid, open, sendBack } = said;
+  const { canApprove, canWithdraw, note, approves, approvesSaid, stays, staysSaid, droppedSaid, open, sendBack } = said;
   const outline = { className: 'design-outline', variant: 'secondary', size: 'sm', disabled: Boolean(sending) };
   const approve = async () => {
     const answer = await approveTopic(project, topic);
@@ -51,8 +53,9 @@ function ApprovalForm({ project, topic, said, onOff, onApproved = () => {} }) {
       {note && <p className="design-note" tabIndex={note.length > 600 ? 0 : undefined}>{ITS_NOTE} {note}</p>}
       <TaskList said={approvesSaid} tasks={approves} />
       <TaskList said={staysSaid} tasks={stays} status />
+      {droppedSaid && <p>{droppedSaid}</p>}
       {open && <p>{open}</p>}
-      {problem && <Alert variant="warn" title={problem.title}>{problem.text}</Alert>}
+      <Problem problem={problem} />
       <div className="design-actions">
         {canApprove && <Button size="sm" className="design-main" disabled={Boolean(sending)} onClick={approve}>{sending === 'approve' ? 'Saving…' : LOOKS_GOOD}</Button>}
         {(canApprove || canWithdraw) && sendBack.length > 0 && <Button {...outline} aria-haspopup="dialog" onClick={onOff}>{IS_OFF}</Button>}
@@ -97,6 +100,7 @@ export function OffDialog({ project, topic, onClose }) {
 /** On the page of a topic, below its head. Nothing while there is nothing to say. */
 export function ApprovalPanel({ project, topic }) {
   const said = approvalOf(topic);
+  const { problem } = useApprovalState(project, topic.id);
   const [off, setOff] = useState(false);
   const close = useCallback(() => setOff(false), []);
   const ref = useRef(null);
@@ -107,7 +111,10 @@ export function ApprovalPanel({ project, topic }) {
     acted.current = false;
     ref.current?.focus({ preventScroll: true });
   }, [topic]);
-  if (!said) return null;
+  if (!said) {
+    // Somebody went on with the topic while this was approved: that has to be said all the same.
+    return problem && <section ref={ref} tabIndex={-1} className="design-approval" aria-label="Approval" data-approval="refused"><Problem problem={problem} /></section>;
+  }
   return (
     <section ref={ref} tabIndex={-1} className={`design-approval is-${said.state}`} aria-label="Approval" data-approval={said.state} onClick={() => { acted.current = true; }}>
       <h2>{said.title}</h2>
@@ -120,6 +127,7 @@ export function ApprovalPanel({ project, topic }) {
 /** The same as a dialog, where there is no room for all of it, such as on the stage. */
 export function ApprovalDialog({ project, topic, onOff, onApproved, onOpenTopic, onClose }) {
   const said = approvalOf(topic);
+  const { problem } = useApprovalState(project, topic.id);
   return (
     <Modal
       open
@@ -133,7 +141,7 @@ export function ApprovalDialog({ project, topic, onOff, onApproved, onOpenTopic,
       <ScrollArea className="design-points" innerClassName="design-points-inner">
         {said?.canApprove
           ? <ApprovalForm project={project} topic={topic} said={said} onOff={onOff} onApproved={onApproved} />
-          : <p role="status">There is nothing to approve here any more.</p>}
+          : <><p role="status">There is nothing to approve here any more.</p><Problem problem={problem} /></>}
       </ScrollArea>
     </Modal>
   );

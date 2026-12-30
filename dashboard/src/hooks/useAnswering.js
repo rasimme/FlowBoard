@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useReread, useSettled } from '../components/design/Points.jsx';
+import { approvalState, onApprovals } from '../utils/approvalRequests.mjs';
 import { answerId, answerOf, closeAnswer, onAnswers } from '../utils/designAnswers.mjs';
 import { savedSaid } from '../utils/designStage.mjs';
 
@@ -19,6 +20,8 @@ import { savedSaid } from '../utils/designStage.mjs';
  *   openDialog(point, write, text)   `text` was put in its field for them
  *   closeDialog, opener
  *   onSent(request)   hears what is on its way, to say later what was saved
+ *   refusedSaid(items)   why an approval given here was refused, if its topic is not among the
+ *             `items` any more and so cannot say it itself; else null
  */
 export function useAnswering({ project, data, reload, titleRef, onClose }) {
   const onScreen = useRef(null);
@@ -59,7 +62,21 @@ export function useAnswering({ project, data, reload, titleRef, onClose }) {
     }, 0);
   }, []);
 
-  const over = id => setSettled(before => ({ data, ids: before.data === data ? [...before.ids, id] : [id] }));
+  const [refused, setRefused] = useState(null);
+  useEffect(() => onApprovals(() => {
+    const point = onScreen.current;
+    if (point?.type === 'approval' && approvalState(project, point.topic).problem) setRefused(point);
+  }), [project]);
+  const refusedSaid = (items) => {
+    const problem = refused && approvalState(project, refused.topic).problem;
+    if (!problem || items.some(({ type, topic }) => type === 'approval' && topic === refused.topic)) return null;
+    return `“${refused.topicTitle}”: ${problem.title}. ${problem.text}`;
+  };
+
+  const over = (id) => {
+    setRefused(null);
+    setSettled(before => ({ data, ids: before.data === data ? [...before.ids, id] : [id] }));
+  };
   useSettled(project, (topic, key) => {
     const id = `${topic} ${key}`;
     if (!answerOf(answerId(project, { topic, key })).problem) {
@@ -73,7 +90,7 @@ export function useAnswering({ project, data, reload, titleRef, onClose }) {
   useReread(project, reload);
 
   return {
-    onScreen, saved, setSaved, dialog, inField, openDialog, closeDialog, opener,
+    onScreen, saved, setSaved, refusedSaid, dialog, inField, openDialog, closeDialog, opener,
     isSettled: id => settled.data === data && settled.ids.includes(id),
     settle: (point, text) => {
       over(point.id);

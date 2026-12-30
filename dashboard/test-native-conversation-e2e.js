@@ -268,6 +268,79 @@ async function run({ api, page, restart }, base) {
     await d.has('Done', '.fbc-status');
     await d.sign('FlowBoard');
   });
+  // What happens between the look at the view and the arrival of the press, and what is there then.
+  const meanwhile = async (happens, press) => {
+    let done = null;
+    const intercept = (request) => {
+      const isApproval = !done && request.method() === 'POST' && /\/design\/D-001\/approval"/.test(request.postData() || '');
+      if (!isApproval) { request.continue(); return; }
+      done = happens().finally(() => request.continue());
+    };
+    await page.setRequestInterception(true);
+    page.on('request', intercept);
+    try {
+      await press();
+      await page.waitForFunction(() => document.querySelector('.fbc').textContent.includes('have changed meanwhile'), WAIT);
+      await done;
+    } finally {
+      page.off('request', intercept);
+      await page.setRequestInterception(false);
+    }
+  };
+  for (const [name, happens, front, now] of [
+    ['a comparison that differs', p => w.ok('POST', `/projects/${p.name}/design/D-001/check`, { agent: 'reviewer', result: 'deviates', version: 2, note: 'The shelf is red.' }), 'approval', 'it differs.'],
+    ['a part that was finished anew', async (p) => { await w.ok('POST', `/projects/${p.name}/tasks/${p.ids[4]}/reject`, { actor: 'human', reason: 'Not yet.' }); await p.build(p.ids[4]); }, 'topic', 'Built, not checked'],
+    ['another task that runs', async (p) => { await p.claim(await p.task('Print the labels', { design: { topic: 'D-001' } })); }, 'building', 'Print the labels'],
+  ]) {
+    await step(`${name} since then: nothing is approved, that is said, and it shows how it is now`, async () => {
+      const p = await w.finished(`since-${front}`);
+      const before = await Promise.all(p.ids.map(async id => (await p.get(id)).status));
+      await d.open(p.session);
+      await d.front('approval');
+      await meanwhile(() => happens(p), () => d.press('Looks good'));
+      await d.front(front);
+      await d.has(now);
+      await d.has('The topic or its tasks have changed meanwhile. Nothing was approved.');
+      assert.deepEqual([(await p.topic()).approval, await Promise.all(p.ids.map(async id => (await p.get(id)).status))], [null, before]);
+      await d.fits();
+    });
+  }
+  await step('what is built and nobody compares can be approved here after half an hour, and the sign counts it then', async () => {
+    const p = await w.project('left-alone');
+    for (const id of await p.plan()) await p.build(id);
+    const { identifier } = await page.evaluateOnNewDocument(() => {
+      const real = Date.now;
+      window.ahead = 0;
+      Date.now = () => real() + window.ahead;
+    });
+    try {
+      await d.open(p.session);
+      await d.front('topic');
+      await d.sign('FlowBoard');
+      // Half an hour later, when somebody looks at it again.
+      await d.host(() => { window.hostBeside.present(false); window.ahead = 31 * 60000; window.hostBeside.present(true); });
+      await d.front('approval');
+      await d.sign('FlowBoard · 1 waiting');
+      await d.has('Built, not checked', '.fbc-status');
+      await d.has('Nobody has compared the result with the whole topic yet.');
+      await d.fits();
+      await d.press('Looks good');
+      await d.front('saved');
+      assert.deepEqual([(await p.topic()).state, (await p.topic()).approval.compared], ['done', false]);
+      await d.sign('FlowBoard');
+    } finally { await page.removeScriptToEvaluateOnNewDocument(identifier); }
+  });
+  await step('a task that is stuck until somebody decides stands in front, and the sign counts it', async () => {
+    const p = await w.building('stuck');
+    await w.ok('PUT', `/projects/stuck/tasks/${p.ids[2]}`, { workState: 'blocked', workStateDetails: { reason: 'No key for the shed.', waitingFor: 'Ada' } });
+    await d.open(p.session);
+    await d.front('building');
+    await d.has('Waits for Ada');
+    await d.sign('FlowBoard · 1 waiting');
+    await w.ok('PUT', `/projects/stuck/tasks/${p.ids[2]}`, { workState: 'working' });
+    await d.tell('stuck');
+    await d.sign('FlowBoard');
+  });
   await step('“Something is off” sends a task of the topic back with words', async () => {
     const p = await w.finished('off');
     await d.open(p.session);

@@ -16,6 +16,7 @@ import { comparedSaid, StageCompare, useCompared } from '../../../dashboard/src/
 import { PortalProvider } from '../../../dashboard/src/context/PortalContext.jsx';
 import { useAnswering } from '../../../dashboard/src/hooks/useAnswering.js';
 import { useDesignData } from '../../../dashboard/src/hooks/useDesignData.js';
+import { useNow } from '../../../dashboard/src/hooks/useNow.js';
 import { asked, useScrolls } from '../../../dashboard/src/hooks/useScrolls.js';
 import { useSteady } from '../../../dashboard/src/hooks/useSteady.js';
 import { approveTopic } from '../../../dashboard/src/utils/approvalRequests.mjs';
@@ -27,7 +28,7 @@ import { approvalInShort, approvalOf, approvedSaid, IS_OFF, LOOKS_GOOD } from '.
 import { agoSaid, changedParts, familyOf, familyOfTopic, frontOf, nextOf, topicStateSaid, workSaid } from '../conversation.js';
 import { approveTask } from '../task-approval.js';
 import { TaskDialog, TASK_THEN, useTaskState } from './TaskDialog.jsx';
-import { Button, Choice, Crumbs, Picture, Progress, Status, TaskList, TopicRow, useConversation, useNow } from './parts.jsx';
+import { Button, Choice, Crumbs, Picture, Progress, Status, TaskList, TopicRow, useConversation } from './parts.jsx';
 
 const KINDS = { question: 'Question for you', deviation: 'Built differently', assumption: 'Agents assumed' };
 const Markdown = ({ children }) => <MarkdownPreview content={children} links={false} loadImages={false} showHtml />;
@@ -185,7 +186,7 @@ function Point({ project, point, topic, steady, away, crumbs, status, titleRef, 
   );
 }
 
-/** A topic that was compared as a whole. `onLook` opens all there is to know, `onOff` the words for what is wrong. */
+/** A topic that was compared as a whole, or that nobody compares. `onLook` opens all there is to know, `onOff` the words for what is wrong. */
 function Approve({ project, topic, family, steady, away, crumbs, status, titleRef, notices, onApproved, onLook, onOff, onShowImage }) {
   const reading = useScrolls(`approve ${topic.id}`, { past: true, away });
   const said = approvalOf(topic);
@@ -203,7 +204,7 @@ function Approve({ project, topic, family, steady, away, crumbs, status, titleRe
   const seen = aboutSeen(reading[1]);
   const [image] = topic.images || [];
   // Before the buttons what was found, below them what they do.
-  const found = approvalInShort({ ...said, approvesSaid: '', staysSaid: '', open: '' });
+  const found = approvalInShort({ ...said, approvesSaid: '', staysSaid: '', droppedSaid: '', open: '' });
   const does = approvalInShort({ ...said, said: [], note: '' });
   return (
     <Screen kind="approval" reading={reading}>
@@ -312,7 +313,7 @@ export default function ConversationPanel({ conversation, presented, overlay, on
   const { view, design, problem, designProblem } = useConversation(conversation, 'view', presented);
   const now = useNow(presented);
   const project = view?.project || null;
-  const front = useMemo(() => frontOf(view, design), [view, design]);
+  const front = useMemo(() => frontOf(view, design, now), [view, design, now]);
   const waiting = useWaiting(project, design);
   const left = useLeftAnswers(project, waiting.isThere);
 
@@ -324,7 +325,7 @@ export default function ConversationPanel({ conversation, presented, overlay, on
   const [large, setLarge] = useState(null); // the image that is shown large
   const [paged, setPaged] = useState(null); // the way somebody went last, `before` or `next`
   // What was settled comes with the next look, which the conversation takes by itself.
-  const { onScreen, saved, setSaved, settle, isSettled, dialog, inField, openDialog, closeDialog, opener, onSent } = useAnswering({ project, data: design, reload: () => {}, titleRef, onClose: () => setApproving(null) });
+  const { onScreen, saved, setSaved, settle, isSettled, dialog, inField, openDialog, closeDialog, opener, onSent, refusedSaid } = useAnswering({ project, data: design, reload: () => {}, titleRef, onClose: () => setApproving(null) });
   // A task can come back to review while the topics stay as they are.
   const overId = item => (item.type === 'task' ? `${item.id} ${item.basis}` : item.id);
   const items = front.items.filter(item => !isSettled(overId(item)));
@@ -372,6 +373,7 @@ export default function ConversationPanel({ conversation, presented, overlay, on
     unread.length > 0 && `${countOf(unread.length, 'topic')} could not be read: ${unread.map(({ title }) => title).join(', ')}. Something may wait there.`,
     design?.problem?.message && `${design.problem.message}.`,
     leftSaid(left),
+    refusedSaid(items),
     designProblem && !design && `The design topics cannot be read: ${designProblem.message}`,
     ((problem && view) || (designProblem && design)) && `This may be out of date: ${(problem || designProblem).message}`,
   ].filter(Boolean);
