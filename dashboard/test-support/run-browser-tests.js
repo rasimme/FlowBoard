@@ -15,15 +15,17 @@ const path = require('node:path');
 const ROOT = path.resolve(__dirname, '..');
 
 /**
- * Seconds the slow ones took on two cores, only to give the parts about the same length. A test
+ * Seconds the slow ones took in CI, only to give the parts about the same length. A test
  * that is not here counts as a short one and is run all the same.
  */
 const SLOW = {
   'test-task-view-e2e.js': 420, 'test-design-plan-dialog-e2e.js': 370, 'test-design-screenshots-e2e.js': 310,
   'test-files-conflict-e2e.js': 265, 'test-design-question-images-e2e.js': 230, 'test-design-points-e2e.js': 205,
-  'test-design-prototype-isolation-e2e.js': 200, 'test-design-prototype-gestures-e2e.js': 200, 'test-design-reach-e2e.js': 180,
+  'test-design-prototype-isolation-e2e.js': 75, 'test-design-prototype-gestures-e2e.js': 80, 'test-design-reach-e2e.js': 180,
   'test-design-list-e2e.js': 170, 'test-design-new-topic-e2e.js': 140, 'test-design-tasks-e2e.js': 110,
-  'test-design-stage-e2e.js': 165, 'test-design-prototypes-e2e.js': 110, 'test-design-area-e2e.js': 80, 'test-design-deep-text-e2e.js': 65,
+  'test-design-stage-e2e.js': 890, 'test-design-approval-e2e.js': 340, 'test-task-panel-late-answers-e2e.js': 100,
+  'test-native-conversation-e2e.js': 80, 'test-task-panel-unsaved-e2e.js': 70, 'test-dashboard-shell.js': 60, 'test-files-unsaved-e2e.js': 50,
+  'test-design-prototypes-e2e.js': 110, 'test-design-area-e2e.js': 80, 'test-design-deep-text-e2e.js': 65,
 };
 const usesBrowser = file => /require\('(?:\.\/test-support\/(?:browser-harness|prototype-browser)\.js|puppeteer-core)'\)/.test(fs.readFileSync(path.join(ROOT, file), 'utf8'));
 

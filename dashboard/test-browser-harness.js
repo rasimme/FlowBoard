@@ -48,6 +48,8 @@ console.log('  ok - in CI that is a failure');
 for (const file of fs.readdirSync(__dirname).filter(name => /^test-.*\.js$/.test(name) && name !== path.basename(__filename))) {
   const text = fs.readFileSync(path.join(__dirname, file), 'utf8');
   assert.ok(!text.includes('bundleDir()') && !/skip - .*not built/.test(text), `${file} has to give bundleDir its reporter`);
+  // Without a browser a test is left out, also where the plugin is not built.
+  if (text.includes('bundleDir(r)')) assert.ok(text.indexOf('withDashboard(async') > 0 && text.indexOf('withDashboard(async') < text.indexOf('bundleDir(r)'), `${file} has to ask for the build within withDashboard`);
 }
 console.log('  ok - every browser test says it this way');
 

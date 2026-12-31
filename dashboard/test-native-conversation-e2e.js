@@ -600,9 +600,9 @@ async function run({ api, page, restart }, base) {
 }
 
 (async () => {
-  const dir = bundleDir(r);
-  if (!dir) r.done();
   const result = await withDashboard(async (ctx) => {
+    const dir = bundleDir(r);
+    if (!dir) return;
     const host = await pageHost(dir, ctx.base);
     const errors = [];
     ctx.page.on('pageerror', error => errors.push(error.message));

@@ -273,7 +273,8 @@ async function withDashboard(fn, opts = {}) {
   try {
     await waitForServer(base, child);
     const puppeteer = require('puppeteer-core');
-    browser = await puppeteer.launch({ executablePath: BROWSER, headless: 'new', args: ['--no-sandbox'] });
+    // The first start on a computer that has just been set up can take over half a minute.
+    browser = await puppeteer.launch({ executablePath: BROWSER, headless: 'new', args: ['--no-sandbox'], timeout: 120000 });
     const page = await browser.newPage();
     await page.setViewport(opts.viewport || { width: 1400, height: 900 });
     await fn({ api, page, base, ROOT, restart });
