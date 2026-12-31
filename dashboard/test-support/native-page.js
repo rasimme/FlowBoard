@@ -6,7 +6,12 @@
  * `npm run build:plugin` in the repository root; `bundleDir(reporter)` is null without, and
  * has the reporter say what was not tested.
  *
- * `?theme=light` or `?theme=dark` gives the page the colors of a host (T-543-10).
+ * `?theme=light` or `?theme=dark` gives the page the colors of a host (T-543-10), and
+ * `hostPage.wear({ '--accent': … })` changes them while the page is open, as the Control UI does (D-006).
+ *
+ * `?shell=open` puts the page where the Control UI has it, with its rules for that place (D-006):
+ * beside the navigation, with it `closed`, on a `phone`, on one whose head `floats`, or in the
+ * `app` for the Mac. `hostPage.chat()` shows a chat there and keeps the page hidden, as the host does.
  *
  * Its navigation does what the Control UI's does (T-543-11): `openPage` puts the
  * parameters as `p.<name>` in the address, as a new step or in place of the
@@ -64,6 +69,34 @@ const THEMES = {
     + '--ok:#166534;--ok-subtle:#16653414;--warn:#92400e;--warn-subtle:#92400e14;--danger:#b91c1c;--danger-subtle:#b91c1c14;--info:#1d4ed8;--info-subtle:#1d4ed814;--card-highlight:#3c2a1808;',
 };
 
+/**
+ * What OpenClaw 2026.12.20 says about the place of a page, taken from its stylesheet: only the rules
+ * that give room or take it. `.shell-chrome-controls` are its buttons that float over the page.
+ */
+const SHELL = `html,body{height:100%}body{overflow:hidden}
+.shell{--rail-header-height:48px;--shell-nav-width:258px;--shell-controls-width:104px;--shell-chrome-safe-area-left:12px;--shell-topbar-height:0px;
+  height:100vh;display:grid;grid-template-columns:var(--shell-nav-width) minmax(0,1fr);grid-template-rows:var(--shell-topbar-height) auto minmax(0,1fr);
+  grid-template-areas:"nav topbar" "nav notice" "nav content";gap:0;overflow:hidden}
+.shell-nav{grid-area:nav;overflow:hidden}.topbar{grid-area:topbar;z-index:40;overflow:hidden}
+.shell--nav-collapsed{--shell-nav-width:0px;--shell-chrome-safe-area-left:calc(var(--shell-controls-width) + 18px)}
+.shell-chrome-controls{position:fixed;top:8px;left:10px;z-index:45;width:104px;height:32px;display:none}
+.shell--nav-collapsed:not(.shell--mobile-nav) .shell-chrome-controls{display:flex}
+.content{border-inline-start:var(--shell-nav-width) solid transparent;--content-inline-padding:20px;padding:16px var(--content-inline-padding) 32px;min-height:0;
+  grid-area:content/1/content/-1;display:block;overflow:hidden auto}
+.content>:where(:not(:first-child)){margin-top:20px}
+.content--chat{flex-direction:column;display:flex;overflow:hidden}.content--chat{gap:2px;padding-block:0}
+.shell:not(.shell--mobile-nav):not(.shell--settings) .content:not(.content--chat){--page-toolbar-height:52px;--page-toolbar-reserve:0px;
+  :where(html:not(.openclaw-native-macos,.openclaw-native-desktop)) &{--page-toolbar-height:var(--rail-header-height)}}
+.shell--nav-collapsed:not(.shell--mobile-nav):not(.shell--settings) .content:not(.content--chat){--page-toolbar-reserve:calc(var(--shell-chrome-safe-area-left) + var(--shell-attention-width,0px) - var(--content-inline-padding))}
+html.openclaw-native-desktop .shell:not(.shell--mobile-nav) .content:not(.content--chat){padding-top:max(var(--settings-content-block-start-padding,16px),var(--openclaw-native-titlebar-height,52px))}
+.shell--mobile-nav{--shell-topbar-height:58px;--shell-nav-width:0px;grid-template-columns:minmax(0,1fr);grid-template-areas:"topbar" "notice" "content"}
+.shell--mobile-nav .content{--content-inline-padding:4px;padding:4px var(--content-inline-padding) 16px;gap:12px}
+.shell--mobile-nav.shell--floating-header{--shell-topbar-height:0px;--floating-header-clearance:64px;& main.content{padding-top:var(--floating-header-clearance)}}`;
+const SHELLS = {
+  open: 'shell', closed: 'shell shell--nav-collapsed', phone: 'shell shell--mobile-nav shell--nav-collapsed',
+  floats: 'shell shell--mobile-nav shell--floating-header', app: 'shell',
+};
+
 const listen = handler => new Promise(resolve => {
   const server = http.createServer(handler);
   server.listen(0, '127.0.0.1', () => resolve(server));
@@ -92,10 +125,12 @@ async function pageHost(dir, dashboard, { headers = null } = {}) {
       return fetch(url, options);
     },
   });
-  const html = theme => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<style>:root{${SHARED}${THEMES[theme] || THEMES.dark}color-scheme:${theme === 'light' ? 'light' : 'dark'}}body{margin:0;background:var(--bg);font:14px ${theme === 'own' ? 'Georgia,serif' : 'system-ui,sans-serif'}}</style>
+  const html = (theme, shell) => `<!doctype html><html${shell === 'app' ? ' class="openclaw-native-desktop"' : ''}><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+${shell ? `<style>${SHELL}</style>` : ''}<style>:root{${SHARED}${THEMES[theme] || THEMES.dark}color-scheme:${theme === 'light' ? 'light' : 'dark'}}body{margin:0;background:var(--bg);font:14px ${theme === 'own' ? 'Georgia,serif' : 'system-ui,sans-serif'}}</style>
 <link rel="stylesheet" href="/index.css">
-<div id="page" style="height:100vh;display:flex;flex-direction:column"></div>
+${SHELLS[shell] ? `<div class="${SHELLS[shell]}"><nav class="shell-nav"></nav><header class="topbar"></header><div class="shell-chrome-controls"></div>
+<main class="content" tabindex="-1"><openclaw-sidebar-attention style="display:none"></openclaw-sidebar-attention><openclaw-router-outlet><div data-route="plugin" style="display:contents"><div id="page" style="display:contents"></div></div></openclaw-router-outlet></main></div>`
+    : '<div id="page" style="height:100vh;display:flex;flex-direction:column"></div>'}
 <script type="module" src="/host.js"></script>`;
   const script = `import plugin from '/index.js';
 const pages = {};
@@ -138,6 +173,12 @@ window.hostPage = {
   present: presented => view.update({ ...context(), presented }),
   host,
   open: params => host.navigation.openPage({ id: 'flowboard', params }),
+  wear(tokens) { for (const [name, value] of Object.entries(tokens)) document.documentElement.style.setProperty(name, value); },
+  chat(shown = true) {
+    document.querySelector('main.content').classList.toggle('content--chat', shown);
+    document.querySelector('[data-route="plugin"]').style.display = shown ? 'none' : 'contents';
+    view?.update({ ...context(), presented: !shown });
+  },
   leave() { view.dispose(); view = null; },
   mount() { view = pages.flowboard.mount(document.getElementById('page'), context()); },
 };
@@ -243,7 +284,10 @@ document.body.dataset.ready = 'true';`;
     if (req.url === '/beside.js') return send('text/javascript', besideScript);
     if (req.url.startsWith('/beside?')) return send('text/html', beside(new URL(req.url, 'http://host').searchParams.get('theme')));
     if (req.url === '/host.js') return send('text/javascript', script);
-    if (req.url.startsWith('/?') || req.url === '/') return send('text/html', html(new URL(req.url, 'http://host').searchParams.get('theme')));
+    if (req.url.startsWith('/?') || req.url === '/') {
+      const { searchParams } = new URL(req.url, 'http://host');
+      return send('text/html', html(searchParams.get('theme'), searchParams.get('shell')));
+    }
     res.writeHead(404);
     res.end();
   });

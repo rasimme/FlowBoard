@@ -66,7 +66,9 @@ function createIdentityBinder(host) {
 
 function mountPage(container, context, transport, live, host) {
   const root = document.createElement('div');
-  root.className = ROOT_CLASS;
+  // The host may keep a page that is not on screen. Only one that is takes its padding away, see build-native-ui.mjs.
+  const show = ({ presented } = {}) => { root.className = presented === false ? ROOT_CLASS : `${ROOT_CLASS} fb-native-page`; };
+  show(context);
   container.replaceChildren(root);
   const address = createHostAddress((params, options) => host.navigation?.openPage?.({ id: PAGE_ID, params }, options), context);
   setPageAddress(address);
@@ -87,6 +89,7 @@ function mountPage(container, context, transport, live, host) {
   );
   return {
     update(next) {
+      show(next);
       address.update(next);
       chat.update(next);
     },

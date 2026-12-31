@@ -17,7 +17,7 @@ The state of a topic:
 | Done | You have approved it. |
 | Changed since last check, Changed since approval | The topic was changed after that. |
 
-Marks on the card say how the work stands: one for each task that refers to the topic, done, in review, in progress or open, and a bar with the numbers if there are many. Archived tasks do not count. The marks are explained above the cards as soon as a card has some.
+Marks on the card say how the work stands: one for each task that refers to the topic, done, in review, in progress or open, and a bar with the numbers if there are many. A full one is done, a half full one is in review, one with a point is in progress, and an empty one is open. Archived tasks do not count. The marks are explained above the cards as soon as a card has some.
 
 The line at the end says how many open tasks are without a topic. That is fine for small fixes, and there is nothing to do about it. **Show tasks** shows them on the board; **Back to Design** leads back.
 
@@ -166,7 +166,7 @@ You can also ask your agent for a design topic. For new work that needs several 
 
 ## Plan tasks
 
-**Plan tasks** on the page of a topic has an agent compare the topic with its tasks and propose what is missing. It needs OpenClaw, and the agent works without tools: it can only answer. Nothing is created or changed before you confirm.
+**Plan tasks** on the page of a topic (grey while **Looks good** waits for you there, and usable all the same) has an agent compare the topic with its tasks and propose what is missing. It needs OpenClaw, and the agent works without tools: it can only answer. Nothing is created or changed before you confirm.
 
 The proposal lists new tasks and changes to tasks nobody has started. Each row says what the task is about, when it is done, which part of the topic it follows from and where it belongs. A change shows the title and description before and after. Tasks in progress are named below and stay as they are; an agent that is working on one gets what changed when it claims the task again. Notices say what the agent did not get in full, and what of its answer FlowBoard left out.
 

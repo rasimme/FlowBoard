@@ -43,8 +43,8 @@ const INSIDE = `${SCOPE}${SCOPE}`;
 /** Tokens the OpenClaw Control UI theme defines under the same name. */
 export const HOST_TOKENS = new Set([
   '--bg', '--bg-accent', '--bg-elevated', '--bg-hover', '--card', '--secondary', '--text', '--text-strong',
-  '--muted', '--border', '--border-strong', '--accent', '--accent-hover', '--accent-subtle', '--accent-2',
-  '--accent-2-subtle', '--ok', '--ok-subtle', '--warn', '--warn-subtle', '--danger', '--danger-subtle',
+  '--muted', '--border', '--border-strong', '--accent', '--accent-hover', '--accent-subtle',
+  '--ok', '--ok-subtle', '--warn', '--warn-subtle', '--danger', '--danger-subtle',
   '--info', '--info-subtle', '--card-highlight', '--shadow-sm', '--shadow-md', '--shadow-lg', '--radius-sm',
   '--radius-md', '--radius-lg', '--radius-full', '--duration-fast', '--duration-normal', '--duration-slow',
   '--ease-out',
@@ -102,6 +102,12 @@ ${SCOPE}{position:relative;height:100%;min-height:0;overflow:hidden;color:var(--
 ${INSIDE} .app{height:100%}
 ${INSIDE} .tab-bar{background:transparent}
 @media not all and (max-width:900px){${INSIDE} .sidebar{background:transparent}}
+/* The only rule outside of our root: while the FlowBoard page is on screen, the host's place for pages has no
+   padding (D-006). With the navigation closed, the host's buttons float at the top left; it says so with
+   \`--page-toolbar-reserve\`, and then the height of its head stays free. Where a head lies above the page, in its
+   apps and on a phone, the host's own rule for that is stronger (0,3,1 and more against 0,2,1) and stays.
+   A host without \`main.content\` or the two variables keeps its padding, or has none at the top. */
+main.content:where(:not(.content--chat)):has(.fb-native-page){padding:min(999 * max(0px, var(--page-toolbar-reserve, 0px)), var(--page-toolbar-height, 0px)) 0 0;gap:0;>:has(.fb-native-page){margin-top:0}}
 `;
 }
 

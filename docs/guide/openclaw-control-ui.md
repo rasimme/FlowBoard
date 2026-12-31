@@ -116,9 +116,15 @@ The page is the dashboard, so the dashboard's own documentation applies:
 - **No FlowBoard header.** The Control UI already has one. Search moves to the
   tab bar; the project list stays on the left. In a
   narrow window it lies over the page and is closed until you open it.
-- **The theme is OpenClaw's.** Colours, borders and radii come from the
-  Control UI theme. FlowBoard keeps its own colours only where they carry
-  meaning: task status, note colours and charts.
+- **The theme is OpenClaw's.** All colours, borders and radii come from the theme
+  you chose there, light, dark or made by you: main buttons, progress and the
+  status of tasks are in its accent colour, and letters on it stay readable. If you
+  choose another theme, FlowBoard follows at once. Only the colours of agents and of
+  notes on the canvas are its own. In the browser and in Telegram FlowBoard keeps
+  its red.
+- **The page has all the room.** It reaches to the edges of the place OpenClaw has
+  for pages. OpenClaw's own header stays free, and so do its buttons at the top
+  left while its navigation is closed.
 - **Data goes through the Gateway.** The browser never talks to the dashboard
   port. Every request travels over the Control UI's own Gateway connection and
   the Gateway forwards it to your dashboard (see
