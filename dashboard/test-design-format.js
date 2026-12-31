@@ -196,7 +196,7 @@ async function served({ api }) {
   ok(/`design: \{ result, version, note \}`/.test(checking) && says(checking, /before you complete/i, /read it again/, /compare/) && says(checking, /evidence/, /note/) && says(checking, /warnings/), 'before completing: read again, compare, and send the result with evidence');
   ok(says(checking, /no result replaces/i, /approval/) && says(checking, /do not post it again/) && says(checking, /checksDue/, /topic is built/, /compare/i, /all of it now/, /POST \/api\/projects\/:name\/design\/<id>\/check/, /\{ agent, result, version, note \}/),
     'a result is no approval, a deviation is asked once, and once a topic is built it is compared as a whole without being asked (T-576)');
-  ok(says(checking, /never approve a topic/i, /unless the user tells you/, /POST \/api\/projects\/:name\/design\/<id>\/approval/, /\{ expectedRevision, tasks, actor \}/), 'only the user approves a topic (T-576)');
+  ok(says(checking, /never approve a topic/i, /unless the user tells you/, /POST \/api\/projects\/:name\/design\/<id>\/approval/, /\{ expectedRevision, tasks, expectedWork, actor \}/), 'only the user approves a topic (T-576)');
   ok(says(checking, /about the look/, /screenshot/, /cropped like the design image/, /screenshots: \[\{ path, of, note \}\]/, /design image's path/, /what differs and why/, /POST \/api\/projects\/:name\/tasks\/:id\/deviation\/screenshots/),
     'a deviation in the look comes with a screenshot, also later (T-543-23)');
   ok(says(checking, /fresh agent/, /larger or visual work/, /not only its builder/, /cannot start one, say so in the result/), 'larger or visual work is also checked by a fresh agent, or it is said that it was not (T-543-23)');
