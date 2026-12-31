@@ -12,6 +12,12 @@
 :is(.design-view, .design-task, .design-changes, .design-picker, .design-new, .design-discuss, .design-points) [role="alert"] > div > div { opacity: 1; }
 
 .design-view { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+/* On a wide screen all of it stands in the middle (D-006): the list as wide as the five columns of the
+   board (.kanban), a topic as wide as it can be read. `--side` is what is free beside it. Whatever is new
+   here takes it as well, or it stands alone at the left; the canvas has the whole width. */
+.design-view { --page: calc(5 * 340px + 4 * 12px); --side: max(0px, (100% - var(--page)) / 2); }
+.design-view[data-design-view="topic"] { --page: 1240px; }
+.design-bar, .design-crumbs, .design-status, .design-gone, :is(.design-view, .design-body) > [role="alert"] { margin-inline: var(--side); }
 .design-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .design-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; flex-shrink: 0; margin-bottom: 12px; }
 .design-bar { container-type: inline-size; }
@@ -19,7 +25,8 @@
 .design-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .design-actions [aria-busy] { opacity: .6; cursor: default; }
 .design-scroll { flex: 1; min-height: 0; margin-left: -3px; } /* room for focus rings */
-.design-scroll-inner { container-type: inline-size; padding: 3px 14px 28px 3px; }
+/* The scrollbar stays at the edge of the window. 3px is the room for focus rings, 14px that of the scrollbar. */
+.design-scroll-inner { --side: max(0px, (100% - 3px - var(--page)) / 2); container-type: inline-size; padding: 3px max(14px, var(--side)) 28px calc(3px + var(--side)); }
 .design-scroll-inner:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .design-status { padding: 24px 0; color: var(--muted); font-size: 13px; }
 .design-hint { color: var(--muted); font-size: 12.5px; }
@@ -96,7 +103,7 @@
 .design-waiting-list.is-approvals { margin-bottom: 8px; }
 
 /* --- List --- */
-.design-overview { display: grid; grid-template-columns: minmax(0, 1fr) 236px; gap: 24px 28px; align-items: start; max-width: 1760px; }
+.design-overview { display: grid; grid-template-columns: minmax(0, 1fr) 236px; gap: 24px 28px; align-items: start; }
 .design-aside { font-size: 13px; line-height: 1.45; }
 .design-topics-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 4px 16px; margin-bottom: 14px; }
 .design-topics-head p { grid-column: 1 / -1; max-width: 76ch; font-size: 13px; line-height: 1.45; color: var(--muted); }
@@ -232,7 +239,7 @@
 .design-crumbs { display: flex; align-items: center; gap: 6px; flex-shrink: 0; margin-bottom: 8px; font-size: 12.5px; color: var(--muted); }
 .design-crumbs button { display: inline-flex; align-items: center; gap: 4px; padding: 2px 0; border-radius: 3px; cursor: pointer; font-weight: 500; color: var(--text); }
 .design-crumbs button:hover { color: var(--text-strong); }
-.design-topic { max-width: 1240px; font-size: 14px; line-height: 1.55; }
+.design-topic { font-size: 14px; line-height: 1.55; }
 .design-topic .md-content { font-size: inherit; line-height: inherit; overflow-wrap: anywhere; }
 .design-topic .md-content > :last-child { margin-bottom: 0; }
 .design-topic-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 32px; align-items: start; }
