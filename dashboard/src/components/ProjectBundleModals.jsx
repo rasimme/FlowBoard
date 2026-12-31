@@ -930,7 +930,8 @@ export function ImportProjectModal({ open, onClose, onImported, onOpenProject })
         <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
       ) : stage === 'review' ? (
         <>
-          <Button variant="ghost" size="sm" onClick={chooseAnother}>Choose another file</Button>
+          {/* At the left: pressing it has the name checked, the button beside it gets other words, and a click must not miss. */}
+          <Button className="mr-auto" variant="ghost" size="sm" onClick={chooseAnother}>Choose another file</Button>
           <Button size="sm" onClick={submitImport} disabled={!canImport} data-testid="import-submit">{previewing ? <><Spinner size="sm" /> Checking…</> : <><Upload size={13} /> Import as new project</>}</Button>
       </>
       ) : stage === 'progress' ? null : stage === 'failure' ? (

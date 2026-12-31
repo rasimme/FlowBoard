@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **“Choose another file” in the import dialog is not missed any more.** Pressing it while the name was being edited moved it aside, and the click could go nowhere. It stands at the left now and stays there.
 - **One color for what counts (D-006).** Main buttons, progress and the status of a task have the accent color everywhere; before, the parts of a design topic and the view beside a chat had blue, green and white ones of their own, and a bar on the board three.
   - **Status:** steps of the accent, and a form for each: an empty ring is open, one with a point in progress, half full in review, full done. So it can be told without colors, on the board, in the task panel, on design topics and beside a chat.
   - **Blocked** has the lock and the word in the subtasks of the task panel, in the tasks of a design topic and beside a chat as well, not only on the board.

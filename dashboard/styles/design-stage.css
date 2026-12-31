@@ -108,7 +108,7 @@ button.ds-pager:hover { background: var(--bg-hover); }
 
 .ds-actions { display: flex; flex: none; flex-wrap: wrap; gap: 8px; padding-top: 10px; }
 /* Only colors change slowly: a size that did would move what is below or beside it. */
-.ds-button.ds-button { transition-property: color, background-color, border-color, box-shadow, opacity; min-height: 36px; max-width: 100%; padding: 7px 14px; font-size: 13px; line-height: 1.25; overflow-wrap: anywhere; }
+.ds-button.ds-button { transition-property: color, background-color, border-color, box-shadow, opacity; min-height: 36px; max-width: 100%; padding: 7px 14px; font-size: 13px; font-weight: 500; line-height: 1.25; overflow-wrap: anywhere; } /* not bolder: in a narrow card the image gives way to a second line of buttons */
 .ds-button.design-outline { background: transparent; }
 .ds-button.design-outline:hover { background: var(--bg-hover); }
 .ds-button[aria-disabled] { cursor: default; opacity: .6; }

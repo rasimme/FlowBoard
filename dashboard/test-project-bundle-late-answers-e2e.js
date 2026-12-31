@@ -99,8 +99,22 @@ async function walk(browser, view, { base, prefix, api, errors }) {
     await page.waitForFunction(() => document.activeElement?.id === 'import-target', WAIT); // the name is taken
     const held = holdPreview();
     const button = await page.evaluateHandle(() => [...document.querySelectorAll('button')].find(node => node.textContent === 'Choose another file'));
-    await button.click(); // a real one takes the focus from the name, which asks for the preview
-    await answered(await held);
+    // Pressing it takes the focus from the name, which asks for the preview, and it stays below the finger.
+    const place = () => button.evaluate((node) => { const { left, top } = node.getBoundingClientRect(); return [left, top]; });
+    await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running'), WAIT); // the dialog has opened
+    const before = await place();
+    const { x, y, width, height } = await button.boundingBox();
+    await page.mouse.move(x + width / 2, y + height / 2);
+    await page.mouse.down();
+    let request;
+    try {
+      request = await held;
+      await page.waitForFunction(() => document.querySelector('[data-testid="import-submit"]').textContent.includes('Checking'), WAIT);
+      const now = await place();
+      // The sign of the check is a little higher than the icon before it, which moves the row by a pixel or two.
+      assert.ok(now[0] === before[0] && Math.abs(now[1] - before[1]) <= 2, `it moved from ${before} to ${now}`);
+    } finally { await page.mouse.up(); }
+    await answered(request);
     assert.equal(await now(), 'select');
     await pick('other.flowboard.json', `${prefix ? 'page' : 'board'}-other`);
     await stage('review');
