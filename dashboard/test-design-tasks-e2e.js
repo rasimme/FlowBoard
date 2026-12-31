@@ -889,6 +889,18 @@ async function meanwhile(v, view, { name, ids, P, api, create, take, complete, t
     await page.evaluate(() => { window.hurry = null; });
     assert.ok(await page.evaluate(() => window.deadlines) > 0, 'the deadlines of requests are told from the looks');
   });
+  await step(`${view}: a subtask that was taken over does not claim that somebody chose the topic of its parent`, async () => {
+    const about = await topic('Taken over');
+    const parent = await create('Taken over', { topic: about.id });
+    const sub = await create('Taken over with it', null, { parentId: parent });
+    await v.open({ project: name });
+    await v.section(sub);
+    await v.tells(`This topic comes from the parent task ${parent}.`);
+    assert.equal((await take(sub)).design.pinned, true);
+    await v.open({ project: name });
+    await v.section(sub);
+    assert.doesNotMatch(await v.tells(`The parent task ${parent} has the same topic.`), /Chosen for|comes from/);
+  });
   await step(`${view}: a choice that succeeds closes only its own dialog`, async () => {
     const about = await topic('Shared');
     const parent = await create('Shares', { topic: about.id });

@@ -24,9 +24,13 @@ function detailsOf({ task, parentDesign, topic, current, unknown, error, uncheck
   const { design, parentId } = task;
   const gone = error?.code === 'TOPIC_NOT_FOUND';
   const check = checkSentence(task.designCheck, current);
+  // Whoever takes a task over holds its version with a reference of its own. It does not tell any
+  // more whether somebody chose the topic or it came from the parent.
+  const same = parentDesign?.topic === design.topic;
+  const untold = same && design.pinned;
   return [
     design.inheritedFrom && `This topic comes from the parent task ${design.inheritedFrom}.`,
-    !design.inheritedFrom && parentDesign && `Chosen for this task itself. Its parent ${parentId} has ${parentDesign.topic === design.topic ? 'the same topic' : parentDesign.topic}.`,
+    !design.inheritedFrom && parentDesign && `${untold ? 'The' : 'Chosen for this task itself. Its'} parent ${untold ? 'task ' : ''}${parentId} has ${same ? 'the same topic' : parentDesign.topic}.`,
     `${versionSentence(design, current).text}${gone && error.version ? `, last known version ${error.version}` : ''}.`,
     unknown && 'The current version is not known at the moment.',
     check && `${check.text}.${check.by ? ` ${check.by}.` : ''}`,
