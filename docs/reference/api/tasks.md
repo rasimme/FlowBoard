@@ -26,9 +26,11 @@ parent or by a move to another project since the server started, says where it i
 
 **Response 200:** `{"ok": true, "task": {<task>}}`. For a parent task,
 `task.progress` is exactly `{ "done": <number>, "inProgress": <number>,
-"total": <number> }`; it is the live subtask summary. Numeric progress is
-only present on checkpoint events (`POST .../checkpoint`) and is not a task
-progress shape.
+"total": <number> }`; it is the live subtask summary. How far the work is, in
+percent, is `task.checkpointProgress`: the number of the last checkpoint that has
+one (`POST .../checkpoint`), or `null` if none has. It stays through a release, another
+claim and a rejection. The dashboard shows 100 for `review` and `done`, for a parent
+the share of its subtasks that are done, and otherwise this number.
 
 ### `GET /api/projects/:name/exceptions`
 

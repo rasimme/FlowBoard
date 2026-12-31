@@ -6,12 +6,12 @@ import AgentChip from './AgentChip.jsx';
 import {
   activeAgentLeaseHealthLabel,
   activeAgentStatusLabel,
-  activeAgentTaskProgress,
   buildActiveAgentRows,
   getLeaseHealth,
   taskId,
 } from '../utils/activeAgents.js';
 import { getOverlayRoot } from '../utils/portalRoot.js';
+import { taskProgress } from '../utils/taskProgress.mjs';
 
 function formatHandle(agentId) {
   const s = String(agentId || '');
@@ -56,16 +56,14 @@ function formatRelativeTime(value, now = Date.now()) {
 
 /**
  * Lease health visual, shared by the pill (aggregate, dot-only) and every
- * popover row (per-claim, dot + word + mini progress bar). `showLabel` and
- * `showProgress` are independent because the pill never shows either, while
- * the popover row always shows both — this is the single place lease-health
- * color lives (`.active-agents-health--{current|stale|expired}` in
- * dashboard.css), so a row's progress fill automatically matches its dot.
+ * popover row (per-claim, dot + word, and a mini progress bar once progress was
+ * reported) — this is the single place lease-health color lives
+ * (`.active-agents-health--{current|stale|expired}` in dashboard.css).
  */
-function LeaseHealthIndicator({ health, showLabel = false, showProgress = false, progress = 0 }) {
+function LeaseHealthIndicator({ health, row = false, progress = null }) {
   if (!health) return null;
   const text = activeAgentLeaseHealthLabel(health);
-  const rowMetaClass = showProgress ? ' active-agents-task-row__meta' : '';
+  const rowMetaClass = row ? ' active-agents-task-row__meta' : '';
   return (
     <span
       className={`active-agents-health active-agents-health--${health}${rowMetaClass}`}
@@ -76,9 +74,9 @@ function LeaseHealthIndicator({ health, showLabel = false, showProgress = false,
         className="active-agents-health__dot"
         aria-hidden="true"
       />
-      {showLabel && <span className="active-agents-health__label">{text}</span>}
-      {showProgress && (
-        <span className="active-agents-task-row__progress" aria-hidden="true">
+      {row && <span className="active-agents-health__label">{text}</span>}
+      {progress !== null && (
+        <span className="active-agents-task-row__progress" data-progress={progress} aria-hidden="true">
           <span
             className="active-agents-task-row__progress-fill"
             style={{ width: `${progress}%` }}
@@ -95,12 +93,13 @@ function ActiveTaskRow({ task, onOpen, now, staleThresholdMinutes }) {
   const lifecycleStatus = activeAgentStatusLabel(task?.status);
   const health = getLeaseHealth(task, now, { staleThresholdMinutes });
   const healthLabel = activeAgentLeaseHealthLabel(health);
-  const progress = activeAgentTaskProgress(task);
+  const progress = taskProgress(task);
   const checkpoint = checkpointTimestamp(task);
   const checkpointText = formatCheckpoint(checkpoint);
   const timeSource = checkpoint || task?.claimedAt || null;
   const relativeText = formatRelativeTime(timeSource, now);
   const aria = `${id || 'Task'}: ${title}. Status: ${lifecycleStatus}. Lease health: ${healthLabel}.`
+    + (progress === null ? '' : ` Progress: ${progress}%.`)
     + (checkpointText ? ` Last checkpoint: ${checkpointText}.` : '');
 
   return (
@@ -116,7 +115,7 @@ function ActiveTaskRow({ task, onOpen, now, staleThresholdMinutes }) {
       <span className="active-agents-task-row__id">{id || '—'}</span>
       <span className="active-agents-task-row__body">
         <span className="active-agents-task-row__title">{title}</span>
-        <LeaseHealthIndicator health={health} showLabel showProgress progress={progress} />
+        <LeaseHealthIndicator health={health} row progress={progress} />
       </span>
       <span
         className="active-agents-task-row__checkpoint"

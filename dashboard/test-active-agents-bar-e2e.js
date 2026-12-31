@@ -87,8 +87,21 @@ async function waitFor(page, predicate, label, timeout = 8000) {
     await api('POST', `/projects/${PROJECT}/tasks/${fourth}/claim`, { agent: 'agent-b', lease: 30 });
     await api('POST', `/projects/${PROJECT}/tasks/${direct}/claim`, { agent: 'agent-c', lease: 30 });
     await api('POST', `/projects/${PROJECT}/tasks/${first}/checkpoint`, {
-      agent: 'agent-a', message: 'Checkpoint reached',
+      agent: 'agent-a', message: 'Checkpoint reached', progress: 40,
     });
+    // T-580: a main task shows its parts, whatever its own checkpoint says.
+    const parts = [];
+    for (const title of ['Part one', 'Part two', 'Part three', 'Part four']) {
+      parts.push((await api('POST', `/projects/${PROJECT}/tasks`, { title, parentId: fourth, status: 'open' })).body?.task?.id);
+    }
+    await api('PUT', `/projects/${PROJECT}/tasks/${parts[0]}`, { status: 'done' });
+    await api('POST', `/projects/${PROJECT}/tasks/${fourth}/checkpoint`, { agent: 'agent-b', message: 'Half way', progress: 50 });
+    // What the bars of the rows say, by task, and how wide they are.
+    const bars = within => page.$eval(within, el => Object.fromEntries([...el.querySelectorAll('.active-agents-task-row')].map((row) => {
+      const bar = row.querySelector('.active-agents-task-row__progress');
+      const share = bar && bar.firstElementChild.getBoundingClientRect().width / bar.getBoundingClientRect().width;
+      return [row.dataset.taskId, bar ? `${bar.dataset.progress} ${Math.round(share * 100)}` : null];
+    })));
     // Narrow desktop forces enough items past the two-row cap to exercise
     // the overflow surface without changing the mobile breakpoint.
     await page.setViewport({ width: 641, height: 844 });
@@ -119,6 +132,8 @@ async function waitFor(page, predicate, label, timeout = 8000) {
     }));
     r.ok(mobileTaskInfo.rowCount >= 2, 'mobile sheet shows two or more task rows');
     r.ok(mobileTaskInfo.actionable, 'mobile task rows are individually actionable and retain health display');
+    const onPhone = await bars('.active-agents-mobile-sheet__tasks');
+    r.ok(onPhone[first] === '40 40' && onPhone[second] === null, `the phone shows the reported progress, and no bar where none is (${JSON.stringify(onPhone)})`);
     r.ok(!mobileTaskInfo.portaledPopover, 'mobile does not reuse desktop portaled popover');
 
     await page.setViewport({ width: 1280, height: 844 });
@@ -227,6 +242,10 @@ async function waitFor(page, predicate, label, timeout = 8000) {
     r.ok(popupInfo.title.includes('complete accessible title'), 'task title remains available in the row');
     r.ok(popupInfo.firstRowHealthLabel === 'Current', 'popover shows this row\'s own lease health, not just the pill aggregate');
     r.ok(popupInfo.firstRowTitleAttr?.includes('In progress') && popupInfo.checkpoint, 'popover row still carries lifecycle status and checkpoint metadata (now in title/aria-label)');
+    const onDesktop = await bars('.active-agents-popover');
+    r.ok(onDesktop[first] === '40 40' && [second, stale, expired].every(id => onDesktop[id] === null),
+      `a row shows the reported progress, and no bar where none is (${JSON.stringify(onDesktop)})`);
+    r.ok(popupInfo.firstRowTitleAttr.includes('Progress: 40%'), 'the name of the row says the progress too');
     r.ok(popupInfo.lifecycleDots === 0, 'popover keeps lifecycle status textual without lifecycle-colored dots');
     r.ok(popupInfo.parent === 'BODY' && popupInfo.contentOverflow === 'hidden', 'popover is portalled outside the overflowing content surface');
     r.ok(popupInfo.rect.left >= 0
@@ -240,6 +259,16 @@ async function waitFor(page, predicate, label, timeout = 8000) {
     await page.evaluate(() => document.querySelector('.active-agents-task-row')?.click());
     await waitFor(page, () => page.$('[data-detail-panel]'), 'task detail opens');
     r.ok(!(await page.$('.active-agents-popover')), 'task navigation closes the popover');
+    const inPanel = () => page.$eval('[data-detail-panel]', el => el.querySelector('[data-task-progress]')?.dataset.taskProgress ?? null);
+    await waitFor(page, async () => await inPanel() === '40', 'the panel says the same as the row');
+    await api('POST', `/projects/${PROJECT}/tasks/${first}/checkpoint`, { agent: 'agent-a', message: 'Further', progress: 65 });
+    await page.evaluate(project => window.appState._refreshBoard(project), PROJECT);
+    await waitFor(page, async () => await inPanel() === '65', 'the open panel follows the next checkpoint');
+    await page.evaluate(id => window.openTaskDetail(id), second);
+    await waitFor(page, () => page.evaluate(() => document.querySelector('[data-detail-panel] h2')?.textContent === 'Second active task'), 'the other task opens');
+    r.ok(await inPanel() === null, 'the panel shows no progress where none was reported');
+    await page.evaluate(id => window.openTaskDetail(id), fourth);
+    await waitFor(page, async () => await inPanel() === '25', 'the panel of a main task counts its parts');
     // Reload the shell for the keyboard pass; this also exercises that the
     // bar can mount again after the detail surface has taken focus.
     await page.reload({ waitUntil: 'networkidle2' });
@@ -278,6 +307,12 @@ async function waitFor(page, predicate, label, timeout = 8000) {
     await waitFor(page, () => page.evaluate(() => !document.querySelector('.active-agents-popover')), 'popover closes after owner disappears');
     await waitFor(page, () => page.evaluate(() => document.activeElement?.matches('.active-agents-pill[data-agent-id="agent-b"]')), 'focus moves to surviving agent');
     r.ok(await page.evaluate(() => document.activeElement?.matches('.active-agents-pill[data-agent-id="agent-b"]')), 'owner removal moves focus to a surviving agent control');
+    await page.evaluate(() => document.querySelector('.active-agents-pill[data-agent-id="agent-b"]')?.click());
+    await waitFor(page, () => page.$('.active-agents-popover'), 'popover of the other agent');
+    const ofMain = await bars('.active-agents-popover');
+    r.ok(ofMain[fourth] === '25 25' && ofMain[third] === null, `a main task counts its parts (${JSON.stringify(ofMain)})`);
+    await page.keyboard.press('Escape');
+    await waitFor(page, () => page.evaluate(() => !document.querySelector('.active-agents-popover')), 'the popover closes again');
   }, { port: 18866, viewport: { width: 390, height: 844 } });
 
   if (result?.skipped) r.skip(result.reason);

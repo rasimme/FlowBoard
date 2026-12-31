@@ -37,6 +37,7 @@ import {
   buildStuckIndicatorActionRequest,
   normalizeTaskWorkState,
 } from '../utils/workState.js';
+import { taskProgress } from '../utils/taskProgress.mjs';
 import { waitsFor } from '../utils/waitsFor.mjs';
 import { getOverlayRoot, getPortalRoot } from '../utils/portalRoot.js';
 import { shellQuery } from '../utils/shell.js';
@@ -105,26 +106,6 @@ function showClaimLine(task) {
 function showStatusRail(task) {
   if (!task) return false;
   return !task.trashedAt;
-}
-
-function clampProgress(value) {
-  if (typeof value !== 'number' || Number.isNaN(value)) return null;
-  return Math.max(0, Math.min(100, Math.round(value)));
-}
-
-function latestCheckpointProgress(items = []) {
-  for (let i = items.length - 1; i >= 0; i -= 1) {
-    const item = items[i];
-    if (item?.type !== 'checkpoint') continue;
-    const progress = clampProgress(item.progress);
-    if (progress !== null) return progress;
-  }
-  return null;
-}
-
-function taskProgressFor(task, items = []) {
-  if (task?.status === 'review' || task?.status === 'done') return 100;
-  return latestCheckpointProgress(items);
 }
 
 // T-564: a text field has `\n` only, so other line ends are no change.
@@ -454,7 +435,7 @@ export default function DetailPanel() {
         && JSON.stringify(prev.stuckIndicator || null) === JSON.stringify(live.stuckIndicator || null)
         && JSON.stringify(prev.design || null) === JSON.stringify(live.design || null)
         && JSON.stringify(prev.designCheck || null) === JSON.stringify(live.designCheck || null)
-        && prev.agent === live.agent
+        && taskProgress(prev) === taskProgress(live) && prev.agent === live.agent
         && prev.routedAgent === live.routedAgent && prev.title === live.title
         && prev.specFile === live.specFile && prev.completed === live.completed
         && (prev.subtaskIds || []).join(',') === (live.subtaskIds || []).join(',');
@@ -1230,7 +1211,7 @@ export default function DetailPanel() {
     const tb = b.timestamp ? new Date(b.timestamp).getTime() : 0;
     return ta - tb;
   });
-  const taskProgress = taskProgressFor(task, allFeedItems);
+  const progress = taskProgress(task);
   // T-452-1: canonical work state backing the combo chip's state half and
   // the quiet detail line beneath the rail. `working` intentionally carries
   // no visible detail — see WorkStateChip.jsx.
@@ -1413,14 +1394,14 @@ export default function DetailPanel() {
               {workStateDetailText}
             </div>
           )}
-          {taskProgress !== null && (
-            <div className="mt-3 rounded-md border border-border bg-bg-accent px-3 py-2">
+          {progress !== null && (
+            <div data-task-progress={progress} className="mt-3 rounded-md border border-border bg-bg-accent px-3 py-2">
               <div className="flex items-center justify-between gap-3 mb-1.5">
                 <span className="text-[10px] uppercase tracking-wider text-muted font-semibold">Progress</span>
-                <span className="font-mono text-[11px] text-text-strong">{taskProgress}%</span>
+                <span className="font-mono text-[11px] text-text-strong">{progress}%</span>
               </div>
               <div className="h-1.5 rounded-full bg-bg-hover overflow-hidden">
-                <div className="h-full bg-danger" style={{ width: `${taskProgress}%` }} />
+                <div className="h-full bg-danger" style={{ width: `${progress}%` }} />
               </div>
             </div>
           )}

@@ -94,6 +94,7 @@ const _ulidToFb  = new Map(); // ULID → "T-042"
 // ULID → listed id, for a task whose stored id another task of the project
 // holds (T-545). Such an id exists only in memory.
 const _aliasIds = new Map();
+const _reportedProgress = new Map(); // ulid -> percentage of the last checkpoint that has one (T-580)
 // The tasks that shared their stored id with another one at the start.
 let _sharingTasks = new Set();
 
@@ -349,6 +350,7 @@ function _toFbTask(hzlTask, project) {
     lastCheckpointAt: fb.lastCheckpointAt || null,
     staleAfterMinutes: fb.staleAfterMinutes ?? null,
     checkpointCount: fb.checkpointCount || 0,
+    checkpointProgress: _reportedProgress.get(hzlTask.task_id) ?? null,
     // T-130: manual per-column ordering rank (null = unordered → falls back to
     // numeric id sort in the UI). Set by drag-to-reorder within a column.
     order: typeof fb.order === 'number' ? fb.order : null,
@@ -966,6 +968,17 @@ function _takeOverFormerFiles() {
 
 // --- Cache rebuild ---
 
+// T-580: how far the work on a task is, as its last checkpoint with a number says: one
+// query for all tasks. HZL has a progress of its own, but that stays at 100 when a task
+// that was done is opened again.
+function _loadReportedProgress() {
+  _reportedProgress.clear();
+  for (const { task_id: ulid, progress } of _eventsDb.prepare(`SELECT task_id, json_extract(data, '$.progress') AS progress, MAX(id)
+    FROM events WHERE type = 'checkpoint_recorded' AND json_type(data, '$.progress') IN ('integer', 'real') GROUP BY task_id`).all()) {
+    _reportedProgress.set(ulid, progress);
+  }
+}
+
 async function rebuildCache() {
   _cache.clear();
   _workflowOps.clear();
@@ -973,6 +986,7 @@ async function rebuildCache() {
   _ulidToFb.clear();
   _aliasIds.clear();
   _referenceIndex.clear();
+  _loadReportedProgress();
 
   // Every task with its full record (listTasks returns no metadata). T-443:
   // legacy rows are repaired as they enter the read model, so every API
@@ -2032,6 +2046,7 @@ function createTaskRaw(project, opts) {
     leaseUntil: null,
     lastCheckpointAt: null,
     checkpointCount: 0,
+    checkpointProgress: null,
     routedAgent: null,
     order: null,
     creationAudit: opts.creationAudit ? _cloneJson(opts.creationAudit) : null,
@@ -3783,6 +3798,8 @@ function addCheckpoint(project, flowboardId, opts) {
   // Update RAM cache
   cached.lastCheckpointAt = now;
   cached.checkpointCount = meta.flowboard.checkpointCount;
+  if (typeof progress === 'number') _reportedProgress.set(ulid, progress);
+  cached.checkpointProgress = _reportedProgress.get(ulid) ?? null;
   cached.leaseUntil = leaseUntil;
   cached.stuckIndicator = null;
   _forgetRejectedCheckpoint(ulid);
@@ -3965,6 +3982,11 @@ function addImportedCheckpoint(project, flowboardId, opts = {}) {
     author: opts.authorLabel ? String(opts.authorLabel).slice(0, 128) : null,
   });
   _projectionEngine.applyEvent(event);
+  if (typeof opts.progress === 'number') {
+    _reportedProgress.set(ulid, opts.progress);
+    const cached = _cache.get(`${project}:${flowboardId}`);
+    if (cached) cached.checkpointProgress = opts.progress;
+  }
   return { eventRowId: event.rowid, eventId: event.event_id, timestamp: event.timestamp, sourceId: marker.sourceId };
 }
 

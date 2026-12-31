@@ -201,6 +201,8 @@ export function validateTask(task, index = 0, path = '/projects/tasks', project 
     `${at}.staleAfterMinutes to be a positive integer or null`,
   );
   require(isNonNegativeInteger(task.checkpointCount), path, `${at}.checkpointCount to be a non-negative integer`);
+  require(task.checkpointProgress === undefined || isNullableFiniteNumber(task.checkpointProgress), path,
+    `${at}.checkpointProgress to be a finite number or null when present`);
   require(isNullableFiniteNumber(task.order), path, `${at}.order to be a finite number or null`);
   require(isStringArray(task.tags), path, `${at}.tags to be an array of strings`);
   require(typeof task.description === 'string', path, `${at}.description to be a string`);
