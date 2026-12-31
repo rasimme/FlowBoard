@@ -24,7 +24,7 @@ export default function BlockedChip({ count, className = '' }) {
       className={[
         'inline-flex items-center gap-[4px]',
         'px-[8px] py-[2px] rounded-full',
-        'bg-[rgba(100,116,139,0.18)] text-[#94a3b8]',
+        'bg-secondary text-text',
         'text-[10px] font-medium',
         className,
       ].filter(Boolean).join(' ')}

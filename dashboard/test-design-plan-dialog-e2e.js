@@ -192,8 +192,7 @@ function helpers(d, s) {
     },
     readable: async (selector = DIALOG) => {
       await page.waitForFunction(target => document.querySelector(target).getAnimations({ subtree: true }).every(({ effect }) => effect.getTiming().iterations === Infinity), WAIT, selector);
-      const accent = /^(Create|Update|Try again|Plan again|Plan tasks|Show proposal|Copy text|Make a new|Send request|Continue)/; // the shared accent button
-      assert.deepEqual((await contrasts(page, selector)).filter(([ratio, , text]) => ratio < 4.5 && !accent.test(text)), []);
+      assert.deepEqual((await contrasts(page, selector)).filter(([ratio]) => ratio < 4.5), []);
     },
   };
   return h;

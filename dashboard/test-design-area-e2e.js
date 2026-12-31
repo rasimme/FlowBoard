@@ -222,7 +222,7 @@ async function readable(page, view, place, selector) {
   const all = await contrasts(page, selector);
   assert.ok(all.length > 0, `${place}: no text`);
   console.log(`    ${view}, ${place}: ${all.length} texts, contrast at least ${all[0][0]}`);
-  assert.deepEqual(all.filter(([ratio, , text]) => ratio < 4.5 && text !== 'Plan tasks'), [], place); // the shared accent button
+  assert.deepEqual(all.filter(([ratio]) => ratio < 4.5), [], place);
 }
 
 /** List and page, wherever they are mounted. */

@@ -420,7 +420,7 @@ export default function SpecifyStepper({ sessionId, onComplete, onCancel }) {
                             <span className="text-muted">{isSubtask ? '└' : `${topLevelCount}.`}</span>
                             <span className={isSubtask ? '' : 'font-medium'}>{entry.title}</span>
                             {entry.specContent && (
-                              <span className="text-xs text-accent-2 self-center">spec</span>
+                              <span className="text-xs text-muted self-center">spec</span>
                             )}
                           </li>
                         );
@@ -502,7 +502,7 @@ export default function SpecifyStepper({ sessionId, onComplete, onCancel }) {
 
         {isDone && (
           <div className="text-center space-y-4 py-4">
-            <CheckCircle2 className="text-accent-2 mx-auto" size={32} />
+            <CheckCircle2 className="text-accent mx-auto" size={32} />
             <div>
               <p className="text-text m-0">
                 {createdTasks.length > 0

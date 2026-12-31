@@ -8,9 +8,9 @@
  * @example <Button variant="danger" size="sm">Delete</Button>
  */
 const variants = {
-  accent: 'bg-accent text-white hover:bg-accent-hover active:bg-accent-hover',
+  accent: 'bg-accent text-on-accent font-semibold hover:bg-accent-raised active:bg-accent-raised',
   secondary: 'bg-bg-elevated text-text hover:bg-bg-hover',
-  danger: 'bg-danger text-white hover:brightness-110',
+  danger: 'bg-danger text-on-danger hover:brightness-110',
   // Red outline — used for "about-to-confirm" destructive actions like
   // Empty Trash. Border-solid is essential; without it browsers keep
   // their UA-default outset border-style (Tailwind preflight is off).

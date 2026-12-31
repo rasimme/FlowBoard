@@ -49,7 +49,7 @@
     calc(24px + env(safe-area-inset-bottom, 0px))
     calc(16px + env(safe-area-inset-left, 0px));
   background:
-    radial-gradient(circle at 50% 30%, rgba(255, 92, 92, 0.08), transparent 34rem),
+    radial-gradient(circle at 50% 30%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 34rem),
     var(--bg);
 }
 
@@ -73,7 +73,7 @@
   display: grid;
   place-items: center;
   margin-bottom: 2px;
-  border: 1px solid rgba(255, 92, 92, 0.28);
+  border: 1px solid var(--accent-border);
   border-radius: 16px;
   color: var(--accent);
   background: var(--accent-subtle);

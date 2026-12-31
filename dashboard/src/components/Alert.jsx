@@ -3,7 +3,7 @@ import { Info, AlertTriangle, CheckCircle, XCircle, X } from 'lucide-react';
 const variantConfig = {
   info: {
     icon: Info,
-    classes: 'bg-info-subtle text-info border-info',
+    classes: 'bg-bg-elevated text-text border-border-strong',
   },
   warn: {
     icon: AlertTriangle,
@@ -11,7 +11,7 @@ const variantConfig = {
   },
   success: {
     icon: CheckCircle,
-    classes: 'bg-ok-subtle text-ok border-ok',
+    classes: 'bg-bg-elevated text-text border-border-strong',
   },
   error: {
     icon: XCircle,

@@ -5,6 +5,7 @@ import { useAppState } from '../context/AppStateContext.jsx';
 import { useDashboard } from '../context/DashboardContext.jsx';
 import { useNavigation } from '../context/NavigationContext.jsx';
 import Button from './Button.jsx';
+import StatusDot from './StatusDot.jsx';
 import Input from './Input.jsx';
 import Textarea from './Textarea.jsx';
 import Popover from './Popover.jsx';
@@ -1270,7 +1271,7 @@ export default function DetailPanel() {
                 onFocus={(e) => { if (!titleEditor.edit.restored) e.target.select(); }}
                 className="w-full m-0 p-0 text-lg leading-tight text-text-strong font-semibold bg-transparent border-0 border-b-2 border-accent outline-none resize-none overflow-hidden"
               />
-              <div className={`text-xs mt-1 ${editTitle.length >= 120 ? 'text-red-400' : 'text-muted'}`}>
+              <div className={`text-xs mt-1 ${editTitle.length >= 120 ? 'text-danger' : 'text-muted'}`}>
                 {editTitle.length}/128 characters
               </div>
               {isOutdated(titleEditor) && (
@@ -1311,7 +1312,7 @@ export default function DetailPanel() {
                   onClick={(e) => openHeaderPopover(e, 'status')}
                   aria-label="Change status"
                 >
-                  <span className={`inline-block w-2 h-2 rounded-full status-dot-${task.status}`} />
+                  <StatusDot status={task.status} />
                   <span>{STATUS_LABELS[task.status] || task.status}</span>
                   <ChevronDown size={11} />
                 </button>
@@ -1401,7 +1402,7 @@ export default function DetailPanel() {
                 <span className="font-mono text-[11px] text-text-strong">{progress}%</span>
               </div>
               <div className="h-1.5 rounded-full bg-bg-hover overflow-hidden">
-                <div className="h-full bg-danger" style={{ width: `${progress}%` }} />
+                <div className="h-full bg-accent" style={{ width: `${progress}%` }} />
               </div>
             </div>
           )}
@@ -1485,7 +1486,7 @@ export default function DetailPanel() {
                 onClick={() => { handleStatusChange(s); closeHeaderPopover(); }}
               >
                 <span className="flex items-center gap-2">
-                  <span className={`inline-block w-2 h-2 rounded-full status-dot-${s}`} />
+                  <StatusDot status={s} />
                   <span>{s === 'archived' ? 'Archived' : STATUS_LABELS[s]}</span>
                 </span>
               </Popover.Option>
@@ -1573,7 +1574,7 @@ export default function DetailPanel() {
                   <button
                     type="button"
                     onClick={unlessUnsaved(handleRestoreArchive)}
-                    className={`${ICON_BTN_BASE} border-transparent bg-transparent text-muted hover:text-ok hover:bg-ok-subtle`}
+                    className={`${ICON_BTN_BASE} border-transparent bg-transparent text-muted hover:text-text-strong hover:bg-bg-hover`}
                     aria-label="Restore from archive"
                   >
                     <RotateCcw size={14} />
@@ -1803,7 +1804,7 @@ export default function DetailPanel() {
                     key={tag}
                     className={`inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full border text-[11px] font-mono ${
                       tag.startsWith('milestone:')
-                        ? 'border-accent-2 text-accent-2'
+                        ? 'border-border-strong text-text-strong bg-bg-accent'
                         : 'border-border text-text bg-bg-accent'
                     }`}
                   >
@@ -1869,7 +1870,7 @@ export default function DetailPanel() {
                       onClick={unlessUnsaved(() => navigateToTask(sub.id))}
                       className="flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-bg-hover cursor-pointer"
                     >
-                      <span className={`inline-block w-2 h-2 rounded-full status-dot-${sub.status}`} />
+                      <StatusDot status={sub.status} />
                       <span className="font-mono text-[11px] text-muted">{sub.id}</span>
                       <span className="text-sm text-text truncate flex-1">{sub.title}</span>
                       {sub.agent && <AgentChip name={sub.agent} size="xs" variant={isActivelyClaimed(sub) ? 'solid' : 'soft'} title={ownerLabel(sub)} pulse={isActivelyClaimed(sub)} />}
@@ -1941,7 +1942,7 @@ export default function DetailPanel() {
             <button
               onClick={handleSubmitComment}
               disabled={submitting || !comment.trim()}
-              className="w-9 h-9 flex items-center justify-center rounded-lg bg-accent text-white border-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed hover:brightness-110 transition-all shrink-0"
+              className="w-9 h-9 flex items-center justify-center rounded-lg bg-accent text-on-accent border-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed hover:brightness-110 transition-all shrink-0"
             >
               <Send size={16} />
             </button>

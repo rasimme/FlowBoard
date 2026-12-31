@@ -121,7 +121,7 @@ export default function ConnectionLayer({
     <svg className="canvas-svg canvas-svg-underlay" style={{ pointerEvents: 'none' }}>
       <defs>
         <pattern id="cvDotPattern" width="24" height="24" patternUnits="userSpaceOnUse">
-          <circle cx="12" cy="12" r="1" fill="#3a3a45" />
+          <circle cx="12" cy="12" r="1" fill="var(--border-strong)" />
         </pattern>
       </defs>
       <rect width="10000" height="10000" x="-5000" y="-5000" fill="url(#cvDotPattern)" />

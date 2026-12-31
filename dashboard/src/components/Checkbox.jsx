@@ -30,7 +30,7 @@ export default function Checkbox({
         className={[
           'inline-flex items-center justify-center w-4 h-4 rounded-sm border transition-colors duration-fast',
           checked
-            ? 'bg-accent border-accent text-white'
+            ? 'bg-accent border-accent text-on-accent'
             : 'bg-bg-elevated border-border hover:border-border-strong',
         ].join(' ')}
       >

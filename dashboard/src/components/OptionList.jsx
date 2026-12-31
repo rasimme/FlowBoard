@@ -42,7 +42,7 @@ export default function OptionList({
               </span>
               <span className={`text-sm font-medium ${isSelected ? 'text-text-strong' : 'text-text'}`}>
                 {opt.key}: {opt.label}
-                {isRecommended && <span className="ml-2 text-xs font-normal text-accent-2">recommended</span>}
+                {isRecommended && <span className="ml-2 text-xs font-normal text-muted">recommended</span>}
               </span>
             </div>
             {opt.rationale && (

@@ -53,31 +53,33 @@
 }
 
 .design-state { display: inline-flex; align-items: baseline; gap: 6px; font-weight: 500; color: var(--text); }
-.design-state::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
-.design-state.is-building::before { background: var(--status-in-progress); }
-.design-state.is-built::before { background: none; border: 1.5px solid var(--status-review); }
+.design-state::before { content: ''; box-sizing: border-box; flex: none; align-self: center; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+.design-state.is-building::before { border: 1.5px solid var(--accent); background: var(--mark-active); }
+.design-state.is-built::before { border: 1.5px solid var(--accent); background: var(--mark-review); }
 .design-state.is-checked { color: var(--text-strong); font-weight: 600; }
-.design-state.is-checked::before { background: var(--status-review); }
-.design-state.is-done::before { background: var(--ok); }
+/* Waits for the user, as on the overview and beside a chat. */
+.design-state.is-checked::before { background: var(--warn); }
+/* Approved, the only green there is, and a check mark. */
+.design-state.is-done::before { width: 12px; height: 12px; margin-inline: -1px; background: var(--ok); clip-path: var(--mark-approved); }
 .design-state.is-changed { color: var(--warn); }
 .design-state.is-changed::before { background: var(--warn); }
 .design-state.is-draft::before { background: none; border: 1.5px solid var(--muted); }
 
 /* --- Tasks of a topic: one mark each, or a bar --- */
 .design-mark { display: inline-block; flex: none; width: 11px; height: 11px; border: 1.5px solid var(--muted); border-radius: 2.5px; }
-.design-mark.is-done { border-color: var(--text); background: var(--text); }
+.design-mark.is-done { border-color: var(--accent); background: var(--accent); }
 .design-mark.is-archived { border-style: dotted; }
-.design-mark.is-review { border-color: var(--text); background: linear-gradient(135deg, var(--text) 50%, transparent 50%); }
-.design-mark.is-active { border-color: var(--status-in-progress); background: var(--status-in-progress); }
+.design-mark.is-review { border-color: var(--accent); background: var(--mark-review); }
+.design-mark.is-active { border-color: var(--accent); background: var(--mark-active); }
 .design-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; list-style: none; font-size: 12px; color: var(--muted); }
 .design-legend li { display: inline-flex; align-items: center; gap: 6px; }
 .design-marks { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
 .design-marks-row { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .design-marks-bar { display: flex; gap: 2px; width: 96px; height: 9px; }
 .design-marks-bar i { min-width: 3px; flex-basis: 0; border-radius: 2px; box-shadow: inset 0 0 0 1.5px var(--muted); }
-.design-marks-bar .is-done { background: var(--text); box-shadow: none; }
-.design-marks-bar .is-review { background: repeating-linear-gradient(135deg, var(--text) 0 2px, transparent 2px 4px); box-shadow: inset 0 0 0 1px var(--text); }
-.design-marks-bar .is-active { background: var(--status-in-progress); box-shadow: none; }
+.design-marks-bar .is-done { background: var(--accent); box-shadow: none; }
+.design-marks-bar .is-review { background: var(--fill-review); box-shadow: inset 0 0 0 1px var(--accent); }
+.design-marks-bar .is-active { background: var(--fill-active); box-shadow: inset 0 0 0 1px var(--accent); }
 
 /* --- The end of a topic: compared, approved (T-576) --- */
 .design-approval { max-width: 76ch; margin: 0 0 20px; padding: 14px 16px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--card); font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
@@ -87,8 +89,6 @@
 .design-approval-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .design-approval-form ul { display: grid; gap: 2px; margin: 4px 0 0 18px; }
 .design-approval-form .design-actions { margin-top: 4px; }
-.design-main.design-main { background: var(--text-strong); color: var(--bg); }
-.design-main.design-main:hover { background: var(--text); }
 .design-pick { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .design-pick label { font-size: 12.5px; font-weight: 500; color: var(--text-strong); }
 .design-pick select { width: 100%; min-height: 40px; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg); color: var(--text); font: inherit; }
@@ -418,7 +418,7 @@
 .design-task-notice button:focus-visible { outline: none; }
 .design-task-notice button:focus-visible span { outline: 2px solid var(--accent); outline-offset: 2px; }
 .design-task-said { padding: 0 16px 14px; }
-.design-state.is-ok::before { background: var(--ok); }
+.design-state.is-ok::before { background: var(--accent); }
 .design-state.is-warn { color: var(--warn); }
 .design-state.is-warn::before { background: var(--warn); }
 .design-state.is-open { gap: 7px; }
@@ -441,13 +441,13 @@
 .design-diff { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; max-width: 90ch; }
 .design-diff-piece { position: relative; display: block; padding: 5px 12px 5px 28px; border-radius: var(--radius-sm); white-space: pre-wrap; text-decoration: none; color: var(--text); }
 .design-diff-piece.is-before { background: var(--danger-subtle); }
-.design-diff-piece.is-after { background: var(--ok-subtle); }
+.design-diff-piece.is-after { background: color-mix(in srgb, var(--text-strong) 8%, transparent); }
 .design-diff-piece::before { position: absolute; left: 11px; font-weight: 600; color: var(--text-strong); }
 .design-diff-piece.is-before::before { content: '−' / ''; }
 .design-diff-piece.is-after::before { content: '+' / ''; }
 .design-diff-piece mark { border-radius: 3px; color: var(--text-strong); font-weight: 600; background: none; }
 .design-diff-piece.is-before mark { text-decoration: line-through; text-decoration-thickness: 1px; background: color-mix(in srgb, var(--danger) 22%, transparent); }
-.design-diff-piece.is-after mark { background: color-mix(in srgb, var(--ok) 24%, transparent); }
+.design-diff-piece.is-after mark { background: color-mix(in srgb, var(--text-strong) 18%, transparent); }
 .design-diff-piece .design-link { display: block; margin-top: 6px; }
 .design-diff-fold { justify-self: start; padding: 3px 0 3px 28px; border-radius: 3px; cursor: pointer; font-size: 12.5px; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
 .design-diff-fold:hover { color: var(--text-strong); }
@@ -503,7 +503,7 @@
 .design-plan-about .md-content > :last-child { margin-bottom: 0; }
 .design-plan-about strong { font-weight: 500; color: var(--text); }
 .design-plan-about .design-change-word { display: inline-block; margin-right: 2px; line-height: 1.5; }
-.design-plan-about .design-change-word.is-new { border-color: var(--ok); }
+.design-plan-about .design-change-word.is-new { border-color: var(--muted); color: var(--text-strong); }
 .design-plan-notice { font-size: 12.5px; color: var(--warn); }
 .design-plan-done ul { padding-left: 16px; }
 .design-plan-changes { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin-left: 26px; }

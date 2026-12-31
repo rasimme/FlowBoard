@@ -128,7 +128,7 @@ function helpers(d, { prefix, seeded }) {
       // Once nothing fades any more, such as a button that can be used again.
       await page.waitForFunction(target => document.querySelector(target).getAnimations({ subtree: true }).length === 0, WAIT, selector);
       const faint = (await contrasts(page, selector)).filter(([ratio]) => ratio < 4.5);
-      assert.deepEqual(faint.filter(([, , text]) => !['Create topic', 'Copy text', 'Plan tasks'].includes(text)), []); // the shared accent button
+      assert.deepEqual(faint, []);
     },
   };
   return h;

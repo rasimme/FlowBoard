@@ -264,9 +264,9 @@ function ScopeLists({ includeHistory, hasDesign = false, hasTopics = hasDesign }
   return (
     <div className="grid gap-4 border-t border-solid border-border pt-3 sm:grid-cols-2" data-testid="bundle-scope">
       <div>
-        <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.09em] text-ok">Included</div>
+        <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.09em] text-text-strong">Included</div>
         <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-xs leading-5 text-text">
-          {included.map((item) => <li key={item} className="flex items-start gap-1.5"><Check size={13} className="mt-1 shrink-0 text-ok" />{item}</li>)}
+          {included.map((item) => <li key={item} className="flex items-start gap-1.5"><Check size={13} className="mt-1 shrink-0 text-accent" />{item}</li>)}
         </ul>
       </div>
       <div>
@@ -532,7 +532,7 @@ function ImportSteps({ stage }) {
   return (
     <div className="mb-3 flex items-center gap-4 text-[11px]" aria-label="Import steps">
       {steps.map(([key, label], index) => (
-        <span key={key} className={`inline-flex items-center gap-1.5 ${index < activeIndex ? 'text-ok' : index === activeIndex ? 'font-semibold text-text-strong' : 'text-muted'}`}>
+        <span key={key} className={`inline-flex items-center gap-1.5 ${index < activeIndex ? 'text-accent' : index === activeIndex ? 'font-semibold text-text-strong' : 'text-muted'}`}>
           <span className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-solid border-border-strong text-[10px]">{index < activeIndex ? <Check size={11} /> : index + 1}</span>{label}
         </span>
       ))}
@@ -611,7 +611,7 @@ function ImportPreviewSummary({ preview, targetName, onTargetChange, onTargetBlu
         </div>
         <div className="rounded-lg border border-solid border-border bg-bg-elevated p-3">
           <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.09em] text-muted">Compatibility</div>
-          <div className="flex items-center gap-1.5 text-sm font-semibold text-ok"><CheckCircle2 size={15} /> {preview?.format?.status === 'compatible' ? 'Compatible' : 'Needs review'}</div>
+          <div className="flex items-center gap-1.5 text-sm font-semibold text-text-strong"><CheckCircle2 size={15} className="text-accent" /> {preview?.format?.status === 'compatible' ? 'Compatible' : 'Needs review'}</div>
           <div className="mt-1 text-[11px] text-muted">{preview?.format?.identity || 'flowboard.project-bundle'} · v{preview?.format?.version || '1'}</div>
         </div>
       </div>
@@ -1008,7 +1008,7 @@ export function ImportProjectModal({ open, onClose, onImported, onOpenProject })
         )}
         {stage === 'success' && (
           <div className="flex flex-col gap-4" data-testid="import-success">
-            <div className="flex items-start gap-3 rounded-lg border border-solid border-ok bg-ok-subtle p-4"><CheckCircle2 size={20} className="mt-0.5 shrink-0 text-ok" /><div><div className="text-sm font-semibold text-text-strong">{projectName} is ready</div><div className="mt-1 text-xs leading-5 text-muted">No agents were activated. Choose Open project when you are ready to view the imported copy.</div></div></div>
+            <div className="flex items-start gap-3 rounded-lg border border-solid border-border-strong bg-bg-elevated p-4"><CheckCircle2 size={20} className="mt-0.5 shrink-0 text-accent" /><div><div className="text-sm font-semibold text-text-strong">{projectName} is ready</div><div className="mt-1 text-xs leading-5 text-muted">No agents were activated. Choose Open project when you are ready to view the imported copy.</div></div></div>
             <CountGrid counts={importResult?.counts || {}} includeHistory={preview?.options?.includeHistory === true} />
             {importId && <div className="font-mono text-[11px] text-muted">Import ID: {importId}</div>}
           </div>

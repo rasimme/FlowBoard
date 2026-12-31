@@ -27,9 +27,12 @@
 
 .fbc-status { display: flex; align-items: center; gap: 7px; min-height: 18px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
 .fbc-status.is-waits { color: var(--warn); }
-.fbc-status.is-works { color: var(--info); }
-.fbc-status.is-done { color: var(--ok); }
-.fbc-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.fbc-status:is(.is-works, .is-done, .is-approved) { color: var(--text-strong); }
+.fbc-dot { box-sizing: border-box; flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.is-works > .fbc-dot { width: 10px; height: 10px; margin-inline: -1px; border: 1.5px solid var(--accent); background: var(--mark-active); }
+.is-done > .fbc-dot { background: var(--accent); }
+/* Green is only for this. */
+.is-approved > .fbc-dot { width: 12px; height: 12px; margin-inline: -2px; background: var(--ok); clip-path: var(--mark-approved); }
 .fbc-pager { display: flex; margin-left: auto; margin-block: -5px; }
 .fbc-pager button { display: grid; place-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
 .fbc-pager button:hover { background: var(--bg-hover); color: var(--text-strong); }
@@ -56,8 +59,7 @@
 .ds-picture.fbc-compare { flex: none; box-sizing: border-box; height: clamp(150px, calc((100cqw - 36px) / var(--shape, 1.67)), 460px); min-height: 0; border: 1px solid var(--border-strong); border-radius: 10px; }
 
 .fbc-bar { height: 5px; overflow: hidden; border-radius: 9px; background: var(--bg-hover); }
-.fbc-bar i { display: block; height: 100%; border-radius: inherit; background: var(--info); transition: width var(--duration-slow, .35s); }
-.fbc-bar.is-done i { background: var(--ok); }
+.fbc-bar i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width var(--duration-slow, .35s); }
 .fbc-progress { display: flex; flex-direction: column; gap: 8px; }
 
 /* `.fbc-report` is a box with a line above its text, or only the text. */
@@ -79,8 +81,8 @@
 .fbc-button { min-height: 38px; padding: 9px 13px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--card); font-size: 13px; font-weight: 600; line-height: 1.35; text-align: center; color: var(--text-strong); cursor: pointer; }
 .fbc-row > .fbc-button { flex: 1 1 130px; }
 .fbc-button:hover { background: var(--bg-hover); }
-.fbc-button.is-main { border-color: var(--text-strong); background: var(--text-strong); color: var(--bg); }
-.fbc-button.is-main:hover { border-color: var(--text); background: var(--text); }
+.fbc-button.is-main { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.fbc-button.is-main:hover { border-color: var(--accent-raised); background: var(--accent-raised); }
 .fbc :is(.fbc-button, .fbc-choice, .fbc-own)[aria-disabled] { cursor: default; opacity: .6; }
 
 .fbc-section { display: flex; flex-direction: column; gap: 10px; padding-top: 16px; border-top: 1px solid var(--border); }

@@ -22,12 +22,14 @@ export default {
           highlight: 'var(--card-highlight)',
         },
         secondary: 'var(--secondary)',
+        // Letters on a filled surface, readable whatever the theme gives.
+        'on-accent': 'var(--on-accent)',
+        'on-danger': 'var(--on-danger)',
         accent: {
           DEFAULT: 'var(--accent)',
           hover: 'var(--accent-hover)',
+          raised: 'var(--accent-raised)', // a filled surface that is hovered
           subtle: 'var(--accent-subtle)',
-          2: 'var(--accent-2)',
-          '2-subtle': 'var(--accent-2-subtle)',
         },
         text: {
           DEFAULT: 'var(--text)',

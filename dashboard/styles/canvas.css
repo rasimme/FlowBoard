@@ -3,7 +3,7 @@
 
 /* Selection state — white border, no red glow */
 .note.selected {
-  outline: 2px solid #fff;
+  outline: 2px solid var(--text-strong);
   outline-offset: 2px;
 }
 

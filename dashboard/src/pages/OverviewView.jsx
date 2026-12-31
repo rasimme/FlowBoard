@@ -544,7 +544,7 @@ export default function OverviewView() {
                         <span className="flex flex-col gap-0.5 min-w-0">
                           <span className="text-[12.5px] font-medium text-text-strong leading-tight">
                             {w.label}
-                            {onBoard && <span className="ml-1.5 text-[9px] uppercase tracking-wide text-accent-2">on board</span>}
+                            {onBoard && <span className="ml-1.5 text-[9px] uppercase tracking-wide text-accent">on board</span>}
                           </span>
                           <span className="text-[10.5px] text-muted leading-snug overflow-hidden" style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>{w.description}</span>
                         </span>

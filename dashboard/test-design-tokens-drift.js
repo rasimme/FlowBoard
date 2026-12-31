@@ -68,6 +68,45 @@ function collectUsages(file, text) {
   return usages;
 }
 
+// D-006: what docs/design-guidelines.md says under "Colors". A theme of OpenClaw cannot change a
+// fixed color, so there are some only where the tokens are defined, and black for shadows and scrims.
+const FIXED = /#[0-9a-f]{3,8}\b|\b(?:rgb|hsl)a?\([^)]*\)|\b(?:oklch|oklab|lab|lch|hwb)\([^)]*\)|(?<=[\s,(])(?:white|black|red|green|blue|yellow|orange|purple|teal|cyan|magenta|pink|gr[ae]y)(?=[\s,);]|$)/gi;
+const BLACK = /^(?:rgba?\(\s*0[\s,]+0[\s,]+0\s*[,/]|#000[0-9a-e]$)/i; // with something behind it to be seen
+const PAPER = ['.design-prototype-paper', '#fff']; // what a prototype lies on, as in a browser
+// Green says one thing: a design topic was approved. Blue says nothing.
+const APPROVED = /\.design-(?:state|approval|card)\.is-done|\.is-approved/;
+const SYNTAX = /\.json-/;
+const CLASSES = /\b(?:bg|text|border|ring|fill|stroke|accent|from|to)-(?:ok|info|white|(?:red|green|blue|teal|yellow|amber|orange|purple|violet|gray|slate|zinc)-\d{2,3})\b/g;
+
+function fixedColors(styles) {
+  const native = path.join(ROOT, '..', 'openclaw', 'native-ui');
+  const sheets = [...styles, ...[path.join(ROOT, 'src', 'index.css'), path.join(native, 'conversation.css')].map(file => ({ file, text: fs.readFileSync(file, 'utf8') }))];
+  const found = [];
+  for (const { file, text } of sheets) {
+    const plain = text.replace(/\/\*[^]*?\*\//g, comment => comment.replace(/[^\n]/g, ' '))
+      .replace(/mask(?:-image)?:[^;}]*/g, mask => mask.replace(/[^\n]/g, ' ')); // a mask has no color
+    for (const { 1: selector, 2: body, index } of plain.matchAll(/([^{};]+)\{([^{}]*)\}/g)) {
+      if (selector.trim() === ':root') continue;
+      const at = `${path.relative(ROOT, file)}:${plain.slice(0, index + selector.length).split('\n').length} ${selector.trim().replace(/\s+/g, ' ').slice(0, 70)}`;
+      for (const [color] of body.matchAll(FIXED)) {
+        if (!BLACK.test(color) && !(selector.trim() === PAPER[0] && color === PAPER[1])) found.push(`${at}: ${color}`);
+      }
+      for (const [, token] of body.matchAll(/var\(--(ok|info)\b/g)) {
+        if (!SYNTAX.test(selector) && !(token === 'ok' && APPROVED.test(selector))) found.push(`${at}: --${token}`);
+      }
+    }
+  }
+  const sources = [...srcJsFiles(), ...fs.readdirSync(path.join(native, 'views')).map(name => path.join(native, 'views', name))].filter(file => !file.endsWith('theme.js'));
+  for (const file of sources) {
+    const text = fs.readFileSync(file, 'utf8').replace(/\/\*[^]*?\*\/|^\s*\/\/.*$/gm, comment => comment.replace(/[^\n]/g, ' '));
+    for (const hit of [...text.matchAll(CLASSES), ...text.matchAll(/#[0-9a-f]{6}\b|\brgba?\([^)]*\)|var\(--(?:ok|info)\b/gi)]) {
+      if (!BLACK.test(hit[0])) found.push(`${path.relative(ROOT, file)}:${text.slice(0, hit.index).split('\n').length}: ${hit[0]}`);
+    }
+  }
+  for (const hit of found) ok(false, `${hit} is a fixed color, or green or blue: use a token, see docs/design-guidelines.md, "Colors"`);
+  ok(found.length === 0, 'no fixed color outside of the tokens, and green only for an approved design topic');
+}
+
 function run() {
   console.log('# Design token drift');
 
@@ -96,6 +135,8 @@ function run() {
     ok(false, `${u.file}: var(${u.token}) has no fallback and no definition in styles/`);
   }
   ok(undefinedStrict.length === 0, 'every fallback-less var() usage resolves to a defined token');
+
+  fixedColors(styleSources);
 
   if (fail === 0) {
     console.log(`\n✅ All ${pass} checks passed`);

@@ -146,7 +146,7 @@ export function topicSaid({ version, elements, images = [] }) {
 
 /** Where a topic stands, and whether that is good: `{ tone, said }`. */
 export function topicStateSaid(topic) {
-  const tone = { done: 'done', building: 'works', changed: 'waits' }[topic.state] || 'quiet';
+  const tone = { done: 'approved', building: 'works', changed: 'waits' }[topic.state] || 'quiet';
   return { tone: topic.state === 'changed' && isApprovalLast(topic) ? 'quiet' : tone, said: stateLabel(topic.state, topic) };
 }
 

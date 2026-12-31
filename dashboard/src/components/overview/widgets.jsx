@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Clock, Plus, Lightbulb, FileText, FilePlus } from 'lucide-react';
 import AgentChip from '../AgentChip.jsx';
 import ScrollArea from '../ScrollArea.jsx';
+import StatusDot from '../StatusDot.jsx';
 import { useAppState } from '../../context/AppStateContext.jsx';
 import { useDashboard } from '../../context/DashboardContext.jsx';
 import { useNavigation } from '../../context/NavigationContext.jsx';
@@ -206,13 +207,6 @@ export function ActiveAgentsWidget({ widget, editing, onRemove }) {
 }
 
 /* ---------- task-stats ---------- */
-const STATUS_COLORS = {
-  backlog: '#5a5f6a',
-  open: 'var(--status-open)',
-  'in-progress': 'var(--status-in-progress)',
-  review: 'var(--status-review)',
-  done: 'var(--status-done)',
-};
 const STATUS_ORDER = ['backlog', 'open', 'in-progress', 'review', 'done'];
 const STATUS_LABELS = { backlog: 'Backlog', open: 'Open', 'in-progress': 'In Progress', review: 'Review', done: 'Done' };
 
@@ -294,7 +288,7 @@ export function TaskStatsWidget({ widget, editing, onRemove }) {
       <div className="ts-wrap">
         <div className="ov-statbar">
           {STATUS_ORDER.map(s => (
-            <span key={s} style={{ width: (counts[s] / total * 100) + '%', background: STATUS_COLORS[s] }}></span>
+            <span key={s} className={`is-fill-${s}`} style={{ width: (counts[s] / total * 100) + '%' }}></span>
           ))}
         </div>
         <div className="ov-legend">
@@ -303,7 +297,7 @@ export function TaskStatsWidget({ widget, editing, onRemove }) {
               disabled={editing}
               title={editing ? undefined : `Show the ${STATUS_LABELS[s]} column on the board`}
               onClick={editing ? undefined : () => showColumn(s)}>
-              <span className="dot" style={{ background: STATUS_COLORS[s] }}></span>
+              <StatusDot status={s} />
               {STATUS_LABELS[s]} <span className="n">{counts[s]}</span>
             </button>
           ))}

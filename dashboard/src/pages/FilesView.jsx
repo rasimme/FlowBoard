@@ -415,7 +415,7 @@ function FilePreview({
           )}
           {editing && (
             <>
-              <button className="btn btn-ghost btn-sm" onClick={() => handleSave()} disabled={saving} title="Save (Ctrl+S)" style={{ color: 'var(--ok)' }}>
+              <button className="btn btn-ghost btn-sm" onClick={() => handleSave()} disabled={saving} title="Save (Ctrl+S)" style={{ color: 'var(--accent)' }}>
                 <Save size={14} />
               </button>
               <button className="btn btn-ghost btn-sm" onClick={handleCancel} disabled={saving} title="Cancel (Esc)">

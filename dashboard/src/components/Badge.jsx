@@ -8,10 +8,10 @@
 const variants = {
   default: 'bg-bg-elevated text-muted',
   accent: 'bg-accent-subtle text-accent',
-  success: 'bg-ok-subtle text-ok',
+  success: 'bg-accent-subtle text-accent',
   warning: 'bg-warn-subtle text-warn',
   danger: 'bg-danger-subtle text-danger',
-  info: 'bg-info-subtle text-info',
+  info: 'bg-bg-elevated text-text',
 };
 
 export default function Badge({

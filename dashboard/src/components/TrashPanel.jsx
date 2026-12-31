@@ -113,7 +113,7 @@ export default function TrashPanel({ open, project, rows, count, onClose, onRest
                 onClick={() => onRestore?.({ task: t, together })}
                 title={`Restore ${t.id}`}
                 aria-label={`Restore ${t.id}`}
-                className="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg text-muted hover:text-ok hover:bg-ok-subtle bg-transparent cursor-pointer appearance-none outline-none focus-visible:shadow-focus-accent border border-solid border-transparent"
+                className="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg text-muted hover:text-text-strong hover:bg-bg-hover bg-transparent cursor-pointer appearance-none outline-none focus-visible:shadow-focus-accent border border-solid border-transparent"
               >
                 <RotateCcw size={14} />
               </button>

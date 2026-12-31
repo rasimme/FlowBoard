@@ -33,7 +33,7 @@
 .ds-sheet img { display: block; width: 100%; height: auto; pointer-events: none; }
 .ds-tag { position: absolute; bottom: 8px; padding: 3px 9px; border-radius: var(--radius-sm); box-shadow: 0 0 0 1px var(--border-strong); font-size: 12px; font-weight: 600; line-height: 1.4; pointer-events: none; }
 .ds-tag.is-design { left: 8px; background: var(--text-strong); color: var(--bg); }
-.ds-tag.is-built { right: 8px; background: var(--warn); color: var(--bg); }
+.ds-tag.is-built { right: 8px; background: var(--card); color: var(--text-strong); }
 .ds-picture > .ds-tag.is-built { right: auto; left: 8px; }
 .ds-picture > .ds-tag.is-hint { top: 8px; bottom: auto; left: 8px; max-width: calc(100% - 52px); background: var(--card); color: var(--text-strong); }
 .ds-line { position: absolute; inset-block: 0; left: var(--at); width: 2px; margin-left: -1px; background: var(--text-strong); box-shadow: 0 0 0 1px var(--bg); pointer-events: none; }
@@ -57,7 +57,7 @@
 .ov-whead.ds-head { gap: 8px; min-height: 28px; padding: 0; }
 .ds-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .ds-dot.is-waits { background: var(--warn); }
-.ds-dot.is-new { background: var(--ok); }
+.ds-dot.is-new { background: var(--accent); }
 .ds-kind { min-width: 0; overflow: hidden; font-size: 12.5px; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
 .ds-pager { display: inline-flex; flex: none; align-items: center; gap: 2px; margin-left: auto; font-size: 12.5px; font-weight: 500; color: var(--text-strong); }
 .ds-without { flex: none; margin-left: auto; font-size: 12.5px; }
@@ -109,8 +109,6 @@ button.ds-pager:hover { background: var(--bg-hover); }
 .ds-actions { display: flex; flex: none; flex-wrap: wrap; gap: 8px; padding-top: 10px; }
 /* Only colors change slowly: a size that did would move what is below or beside it. */
 .ds-button.ds-button { transition-property: color, background-color, border-color, box-shadow, opacity; min-height: 36px; max-width: 100%; padding: 7px 14px; font-size: 13px; line-height: 1.25; overflow-wrap: anywhere; }
-.ds-button.is-main { background: var(--text-strong); color: var(--bg); }
-.ds-button.is-main:hover { background: var(--text); }
 .ds-button.design-outline { background: transparent; }
 .ds-button.design-outline:hover { background: var(--bg-hover); }
 .ds-button[aria-disabled] { cursor: default; opacity: .6; }

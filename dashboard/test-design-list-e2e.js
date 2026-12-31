@@ -141,8 +141,7 @@ function firstLook(d, view, s, { narrow }) {
     await page.waitForFunction(selector => !document.querySelector(selector), WAIT, DIALOG);
   };
   const readable = async (selector) => {
-    const accent = ['Save answer', 'Plan tasks']; // the shared accent button
-    assert.deepEqual((await contrasts(page, selector)).filter(([ratio, , text]) => ratio < 4.5 && !accent.includes(text)), []);
+    assert.deepEqual((await contrasts(page, selector)).filter(([ratio]) => ratio < 4.5), []);
   };
 
   return [

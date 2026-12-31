@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
+import StatusDot from './StatusDot.jsx';
 
 const ROW = 'flex w-full min-h-[40px] items-center gap-2 px-2 py-1.5 text-left text-sm';
 
@@ -38,7 +39,7 @@ export default function WaitsFor({ waits: { label, rows }, text, labels, onOpenT
             const { id, project, task } = row;
             const content = (
               <>
-                <span className={`inline-block w-2 h-2 shrink-0 rounded-full ${task && !task.trashedAt ? `status-dot-${task.status}` : 'border border-solid border-muted'}`} aria-hidden="true" />
+                <StatusDot status={task && !task.trashedAt ? task.status : 'archived'} />
                 <span className="font-mono text-[11px] text-muted shrink-0">{id}</span>
                 <span className="flex-1 min-w-0 break-words text-text">{task?.title}</span>
                 <span className="shrink-0 text-xs text-muted">{stateOf(row, labels)}</span>

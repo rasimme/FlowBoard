@@ -4,7 +4,7 @@ import { useDashboard } from '../context/DashboardContext.jsx';
 import { useNavigation } from '../context/NavigationContext.jsx';
 import { useSpecify } from '../context/SpecifyContext.jsx';
 import { sortTasks } from './taskSort.js';
-import { Modal, PriorityPill, Popover, ActiveAgentsBar, Tooltip } from '../components/index.js';
+import { Modal, PriorityPill, StatusDot, Popover, ActiveAgentsBar, Tooltip } from '../components/index.js';
 import AgentChip, { agentColor } from '../components/AgentChip.jsx';
 import LeaseIndicator from '../components/LeaseIndicator.jsx';
 import BlockedChip from '../components/BlockedChip.jsx';
@@ -257,7 +257,7 @@ const SubtaskCard = memo(function SubtaskCard({ task, project, onTaskUpdated, st
       <div className="subtask-card-row">
         <span className="tree-dot" />
         <span className="status-dot-wrap" onClick={handleDotClick}>
-          <span className={`status-dot status-dot-${task.status}`} />
+          <StatusDot status={task.status} />
         </span>
         <span className="subtask-title">{task.title}</span>
         {task.agent && (
@@ -304,7 +304,7 @@ const SubtaskCard = memo(function SubtaskCard({ task, project, onTaskUpdated, st
         {['backlog', 'open', 'in-progress', 'review', 'done'].map(s => (
           <Popover.Option key={s} onClick={() => handleStatusSelect(s)}>
             <span className="flex items-center gap-2">
-              <span className={`status-dot status-dot-${s}`} />
+              <StatusDot status={s} />
               <span>{STATUS_LABELS[s]}</span>
             </span>
           </Popover.Option>

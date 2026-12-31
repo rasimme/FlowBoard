@@ -11,10 +11,10 @@ import { X } from 'lucide-react';
 const variants = {
   default: 'bg-bg-elevated text-text border-border',
   accent: 'bg-accent-subtle text-accent border-accent-subtle',
-  success: 'bg-ok-subtle text-ok border-ok-subtle',
+  success: 'bg-accent-subtle text-accent border-accent-subtle',
   warning: 'bg-warn-subtle text-warn border-warn-subtle',
   danger: 'bg-danger-subtle text-danger border-danger-subtle',
-  info: 'bg-info-subtle text-info border-info-subtle',
+  info: 'bg-bg-elevated text-text border-border-strong',
 };
 
 export default function Tag({

@@ -27,7 +27,7 @@ export const ICON_SIZES = {
 // text-text, text-text-strong, text-muted
 // border-border, border-border-strong
 // bg-accent, text-accent, bg-accent-hover, bg-accent-subtle
-// bg-accent-2, bg-accent-2-subtle
+// text-on-accent, bg-accent-raised: letters on a filled accent, and that surface when hovered
 // bg-ok, bg-ok-subtle, text-ok
 // bg-warn, bg-warn-subtle, text-warn
 // bg-danger, bg-danger-subtle, text-danger

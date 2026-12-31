@@ -18,6 +18,35 @@ and a dark-first approach. FlowBoard mirrors these patterns in vanilla CSS + JS 
 | Body weight | 400–500 |
 | Mono weight | 400–500 |
 
+## Colors
+
+One color says something: the **accent**. In the browser and in Telegram it is our red; inside
+OpenClaw it is that of the theme the user chose, light, dark or made by themselves, and it can change
+while the page is open. So a color is never written down where it is used, only a token.
+
+| What it is | How it looks |
+|------------|--------------|
+| Main button | `--accent`, letters `--on-accent`, hovered `--accent-raised`. One per place: if two would stand side by side, the other one is `secondary` |
+| Progress | `--accent` on `--bg-hover`. Nothing reported: no bar, not an empty one |
+| Status of a task | Steps of the accent, and a form for whom colors do not tell apart: dotted ring (backlog), ring (open), ring with a point (in progress), half full (review), full (done). `StatusDot.jsx`, `Mark` in `TaskMarks.jsx`, in bars `.is-fill-<status>` |
+| Selected, focused | `--accent` as a border, `--accent-subtle` as a surface |
+| Blocked | A lock and the word, `--status-blocked` |
+| Needs attention, waits for the user | `--warn` |
+| Error, cannot be undone, high priority | `--danger` |
+| A design topic was approved | `--ok`. **The only green there is** |
+| Everything else | `--text-strong`, `--text`, `--muted`, `--border-strong`, `--secondary`, `--veil`. When in doubt: this |
+
+- **Letters on a filled surface** are `--on-accent`, `--on-danger` or `--on-warn`, never white or
+  black. They are computed from the surface and have at least 4.5:1 on every one. Where a browser
+  cannot do that, the letters of the OpenClaw theme are used, or black.
+- **A new shade** is mixed from a token, such as `color-mix(in srgb, var(--accent) 20%, transparent)`.
+  Black is allowed for shadows and for what lies behind a dialog.
+- **Colors that mean somebody or something else** stay out of this: agents and notes on the canvas
+  (hues, below), and code.
+
+`test-design-tokens-drift.js` reports a fixed color, green or blue in the wrong place;
+`test-colors-e2e.js` measures forms and contrasts in a browser.
+
 ## Color Palette
 
 ### Core
@@ -39,21 +68,23 @@ and a dark-first approach. FlowBoard mirrors these patterns in vanilla CSS + JS 
 | Token | Value | Usage |
 |-------|-------|-------|
 | `--accent` | `#ff5c5c` | Primary accent (OpenClaw red) |
-| `--accent-hover` | `#ff7070` | Accent hover |
+| `--accent-hover` | `#ff7070` | Accent as text, hovered |
+| `--accent-raised` | computed | A filled accent surface, hovered |
+| `--on-accent` | computed (black on our red) | Letters on the accent |
 | `--accent-subtle` | `rgba(255, 92, 92, 0.15)` | Accent backgrounds |
-| `--accent-2` | `#14b8a6` | Secondary accent (teal) |
+| `--accent-border` | 35 % of the accent | Borders beside `--accent-subtle` |
 
 ### Semantic
 
 | Token | Value | Usage |
 |-------|-------|-------|
-| `--ok` | `#22c55e` | Success, low priority |
-| `--ok-subtle` | `rgba(34, 197, 94, 0.12)` | Success backgrounds |
+| `--ok` | `#22c55e` | An approved design topic, nothing else |
+| `--ok-subtle` | `rgba(34, 197, 94, 0.12)` | The same, as a background |
 | `--warn` | `#f59e0b` | Warning, medium priority |
 | `--warn-subtle` | `rgba(245, 158, 11, 0.12)` | Warning backgrounds |
 | `--danger` | `#ef4444` | Error, high priority |
 | `--danger-subtle` | `rgba(239, 68, 68, 0.12)` | Error backgrounds |
-| `--info` | `#3b82f6` | Info states |
+| `--info` | `#3b82f6` | Numbers in code |
 
 ## Border Radius
 
@@ -107,10 +138,10 @@ border-radius: var(--radius);
 width: 26–36px; height: 26–36px;
 display: inline-flex; align-items: center; justify-content: center;
 border: 1px solid var(--border);
-background: #ffffff0f;
+background: var(--veil);
 border-radius: var(--radius-sm);
 ```
-Hover: `background: #ffffff1f; border-color: var(--border-strong);`
+Hover: `background: var(--bg-hover); border-color: var(--border-strong);`
 
 ### Ghost Button
 Default state: transparent, invisible.
@@ -134,13 +165,13 @@ border-radius: var(--radius-full);
 font-size: 11px;
 font-weight: 500;
 ```
-Use semantic colors for priority pills (`--ok`, `--warn`, `--danger` + subtle bg).
+Priority pills: `--danger` (high), `--warn` (medium), `--muted` (low), each with 15 % of it as background.
 
 ## Interaction Patterns
 
 ### Hover
 - Cards: border-color transition to `--border-strong`
-- Buttons: background shift (`#ffffff0f` → `#ffffff1f`)
+- Buttons: background shift (`--veil` → `--bg-hover`)
 - Ghost elements: opacity fade-in (0 → 0.5 → 1)
 - Transitions: `var(--duration-fast)` (150ms)
 
@@ -158,7 +189,7 @@ animation: popIn var(--duration-fast);
 
 ### Toasts
 Position: bottom-right. Auto-dismiss after 3s.
-Types: info (default), success (green), error (red).
+Types: info (default) and success have no color, warn and error have theirs.
 
 ## Scrollbars
 
@@ -197,7 +228,7 @@ component.
 
 ## Color tokens — the Hue palette
 
-Agent chips, canvas notes and charts share one palette of numbered hue tokens defined as CSS custom
+Agent chips and canvas notes share one palette of numbered hue tokens defined as CSS custom
 properties in `dashboard/styles/dashboard.css` (`--hue-1` … `--hue-8`). Each hue exposes variants:
 
 | Variant | Use |
@@ -210,9 +241,9 @@ properties in `dashboard/styles/dashboard.css` (`--hue-1` … `--hue-8`). Each h
 
 Canvas note colors map to hues via `COLOR_STROKE` in `src/utils/canvasConstants.mjs`
 (`grey→1`, `teal→2`, `blue→3`, `green→4`, `red→5`, `yellow→6`). Never hard-code hex for these —
-reference the token so agent chips, canvas, and charts stay consistent (T-342). The token-drift test
+reference the token so agent chips and canvas stay consistent (T-342). The token-drift test
 (`test-design-tokens-drift.js`) fails the build if a `var(--…)` usage references an undefined token.
 
 ---
 
-*Based on OpenClaw Gateway Dashboard (control-ui), analyzed 2026-02-19. Updated 2026-02-26.*
+*Based on OpenClaw Gateway Dashboard (control-ui), analyzed 2026-02-19. Updated 2026-12-31.*
