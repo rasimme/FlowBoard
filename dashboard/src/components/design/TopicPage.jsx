@@ -11,7 +11,7 @@ import { copyablePath, dateOf, fileAction, isApprovalLast, isPending, pageSectio
 import { pointsOf, pointsWithoutFile } from '../../utils/designPoints.mjs';
 import { lastChecked, tasksOfTopic } from '../../utils/designTasks.mjs';
 import { showToast } from '../../utils/toast.js';
-import { OFF_KEY } from '../../utils/topicApproval.mjs';
+import { approvalOf, OFF_KEY } from '../../utils/topicApproval.mjs';
 import { ApprovalPanel } from './Approval.jsx';
 import ChangesDialog from './ChangesDialog.jsx';
 import DiscussTopic from './DiscussTopic.jsx';
@@ -292,7 +292,7 @@ export default function TopicPage({ project, topicId, element: wantedElement, st
             {topic.file && (
               <div className="design-actions">
                 <DiscussTopic project={project} topicId={topicId} stamp={stamp} />
-                <PlanTasks project={project} topicId={topicId} title={topic.title} stamp={stamp} onSettled={reload} />
+                <PlanTasks project={project} topicId={topicId} title={topic.title} stamp={stamp} quiet={approvalOf(topic)?.canApprove} onSettled={reload} />
               </div>
             )}
           </header>

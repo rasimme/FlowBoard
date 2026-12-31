@@ -354,9 +354,10 @@ const LABEL = { none: 'Plan tasks', waiting: 'Planning…', proposal: 'Show prop
 
 /**
  * Has an agent propose tasks for a topic, and creates those a person confirms
- * (T-543-18). The agent goes on while the dialog is closed; the button says so.
+ * (T-543-18). The agent goes on while the dialog is closed; the button says so. It is the
+ * main button of the page, unless `quiet`: then another one is (D-006).
  */
-export default function PlanTasks({ project, topicId, title, stamp, onSettled }) {
+export default function PlanTasks({ project, topicId, title, stamp, quiet = false, onSettled }) {
   const subject = useMemo(() => ({ project, topicId, title }), [project, topicId, title]);
   const form = useSyncExternalStore(onPlans, () => planOf(subject));
   const [open, setOpen] = useState(false);
@@ -390,7 +391,7 @@ export default function PlanTasks({ project, topicId, title, stamp, onSettled })
   const isOpen = Boolean(form.open) && !busy;
   return (
     <>
-      <Button onClick={show} aria-haspopup="dialog">{isOpen ? 'Continue planning' : LABEL[phase] || 'Continue planning'}</Button>
+      <Button {...(quiet && { className: 'design-outline', variant: 'secondary' })} onClick={show} aria-haspopup="dialog">{isOpen ? 'Continue planning' : LABEL[phase] || 'Continue planning'}</Button>
       {open && <PlanDialog subject={subject} stamp={stamp} onClose={() => setOpen(false)} />}
     </>
   );
