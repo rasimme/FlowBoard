@@ -273,7 +273,7 @@ function Building({ project, view, task, others, topic, now, crumbs, notices, on
   return (
     <Screen kind="building">
       {crumbs}
-      <Status tone={tone}>{said}</Status>
+      <Status tone={tone} blocked={task.workState === 'blocked'}>{said}</Status>
       <h3>{task.title}</h3>
       {why && <p className="fbc-text">{why}</p>}
       {family && <Progress family={family} />}

@@ -339,6 +339,7 @@ async function run({ api, page, restart }, base) {
     await d.open(p.session);
     await d.front('building');
     await d.has('Waits for Ada');
+    await page.waitForSelector('.fbc-status .fbc-lock', WAIT);
     await d.sign('FlowBoard · 1 waiting');
     await w.ok('PUT', `/projects/stuck/tasks/${p.ids[2]}`, { workState: 'working' });
     await d.tell('stuck');

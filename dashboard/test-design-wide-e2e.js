@@ -64,21 +64,23 @@ withDashboard(async ({ api, page, base }) => {
     }, WAIT);
   };
   /** How much is free at the left and at the right of each of these, inside the place of the tab. */
-  const room = selectors => page.evaluate((all) => {
+  const room = async (selectors) => {
+    // While a part of the page is fetched, what was there stays hidden beside the new, and some of it is not there yet.
+    await page.waitForFunction(all => all.every(selector => [...document.querySelectorAll(selector)].some(node => node.getClientRects().length)), WAIT, selectors);
+    return page.evaluate((all) => {
     const area = document.querySelector('.design-view').getBoundingClientRect();
     return all.map((selector) => {
-      const node = document.querySelector(selector);
-      if (!node) return `no ${selector}`;
-      const { left, right } = node.getBoundingClientRect();
+      const { left, right } = [...document.querySelectorAll(selector)].find(node => node.getClientRects().length).getBoundingClientRect();
       return [Math.round(left - area.left), Math.round(area.right - right)];
     });
-  }, selectors);
+    }, selectors);
+  };
   const middle = async (selectors, width) => {
     const all = await room(selectors);
     const [[side]] = all;
     assert.ok(side > 100, `nothing is free: ${JSON.stringify(all)}`);
     assert.deepEqual(all, selectors.map(() => [side, side]));
-    assert.equal(await page.$eval(selectors[0], node => Math.round(node.getBoundingClientRect().width)), width);
+    assert.equal(await page.$$eval(selectors[0], nodes => Math.round(nodes.find(node => node.getClientRects().length).getBoundingClientRect().width)), width);
     return `${side} pixels on both sides`;
   };
 

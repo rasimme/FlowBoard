@@ -100,6 +100,7 @@ withDashboard(async ({ api, page, base }) => {
   await ok('POST', `${T}/${parts[0]}/approve`, { actor: 'human' });
   await act(parts[2], 'claim');
   await act(parts[2], 'checkpoint', { message: 'Half way', progress: 50 });
+  await ok('PUT', `${T}/${parts[3]}`, { workState: 'blocked', workStateDetails: { reason: 'No tablet yet.' } });
   await build(await add('Draw the label', { design: { topic: labels } }));
   await ok('POST', `/projects/${PROJECT}/design/${labels}/check`, { agent: 'reviewer', result: 'matches', version: 1 });
 
@@ -199,6 +200,24 @@ withDashboard(async ({ api, page, base }) => {
       await open(view, { topic: lending });
       await page.waitForFunction(() => [...document.querySelectorAll('.design-topic button')].some(node => node.textContent === 'Plan tasks'), WAIT);
       await check('otherwise “Plan tasks” is the main button', async () => assert.deepEqual(await inAccent(), ['Plan tasks']));
+      const locked = rows => page.$$eval(rows, nodes => nodes.filter(node => node.querySelector('svg.lucide-lock') && /blocked/.test(node.textContent)).map(node => /T-\d+(?:-\d+)*/.exec(node.textContent)[0]));
+      await check('a blocked task has a lock and the word in the list of its topic', async () => {
+        await has('.design-tasks li');
+        assert.deepEqual(await locked('.design-tasks li'), [parts[3]]);
+      });
+      await open(view);
+      await page.evaluate(id => window.openTaskDetail(id), main);
+      await check('and among the subtasks in the task panel', async () => {
+        await page.waitForFunction(id => [...document.querySelectorAll('.space-y-1 > div')].some(node => node.textContent.includes(id)), WAIT, parts[3]);
+        assert.deepEqual(await locked('.space-y-1 > div'), [parts[3]]);
+      });
+      await open(view, {}, { viewport: { width: 390, height: 844 } });
+      await tab('tasks');
+      await has('.kanban');
+      await check('on a phone the board starts at its edge', async () => {
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+        assert.equal(await page.$eval('.kanban', node => node.scrollLeft), 0);
+      });
     }
 
     if (host) {

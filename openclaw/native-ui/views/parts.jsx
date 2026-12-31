@@ -1,4 +1,5 @@
 /** The pieces of the view beside a chat (T-577-2). Measures and weight are those of D-005. */
+import { Lock } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNear } from '../../../dashboard/src/components/design/TopicImage.jsx';
 import { useDesignImage } from '../../../dashboard/src/hooks/useDesignImage.js';
@@ -26,9 +27,9 @@ export function Crumbs({ project, id = null, name, onProject, onOpen }) {
   );
 }
 
-/** How it stands, in the color of that: `waits`, `works`, `done` or `quiet`. */
-export const Status = ({ tone, children, pager = null }) => (
-  <div className={`fbc-status is-${tone}`}><i className="fbc-dot" aria-hidden="true" /><span>{children}</span>{pager}</div>
+/** How it stands, in the color of that: `waits`, `works`, `done` or `quiet`. What is blocked has a lock, as on the board. */
+export const Status = ({ tone, children, blocked = false, pager = null }) => (
+  <div className={`fbc-status is-${tone}`}>{blocked ? <Lock className="fbc-lock" size={12} strokeWidth={2.5} aria-hidden="true" /> : <i className="fbc-dot" aria-hidden="true" />}<span>{children}</span>{pager}</div>
 );
 
 export function Progress({ family, built = false }) {

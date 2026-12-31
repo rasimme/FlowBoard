@@ -6,6 +6,7 @@ import { useDashboard } from '../context/DashboardContext.jsx';
 import { useNavigation } from '../context/NavigationContext.jsx';
 import Button from './Button.jsx';
 import StatusDot from './StatusDot.jsx';
+import BlockedChip from './BlockedChip.jsx';
 import Input from './Input.jsx';
 import Textarea from './Textarea.jsx';
 import Popover from './Popover.jsx';
@@ -1873,6 +1874,7 @@ export default function DetailPanel() {
                       <StatusDot status={sub.status} />
                       <span className="font-mono text-[11px] text-muted">{sub.id}</span>
                       <span className="text-sm text-text truncate flex-1">{sub.title}</span>
+                      {normalizeTaskWorkState(sub).workState === 'blocked' && <BlockedChip className="shrink-0" />}
                       {sub.agent && <AgentChip name={sub.agent} size="xs" variant={isActivelyClaimed(sub) ? 'solid' : 'soft'} title={ownerLabel(sub)} pulse={isActivelyClaimed(sub)} />}
                       {!sub.agent && sub.routedAgent && <AgentChip name={sub.routedAgent} size="xs" variant="ring" title={`Routed to ${sub.routedAgent}`} />}
                       <LeaseIndicator task={sub} staleThresholdMinutes={staleThresholdMinutes} />

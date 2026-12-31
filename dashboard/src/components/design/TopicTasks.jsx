@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { isBehind, progressOf, TASK_STATUS } from '../../utils/designTasks.mjs';
 import { countOf } from '../../utils/designTopics.mjs';
+import { normalizeTaskWorkState } from '../../utils/workState.js';
+import BlockedChip from '../BlockedChip.jsx';
 import { Mark } from './TaskMarks.jsx';
 
 const SHOWN_AT_FIRST = 8;
@@ -36,6 +38,7 @@ export default function TopicTasks({ tasks, version, onOpenTask }) {
                 <ChevronRight size={14} aria-hidden="true" />
                 <span className="design-task-status">
                   {TASK_STATUS[task.status] || task.status}
+                  {normalizeTaskWorkState(task).workState === 'blocked' && <> <BlockedChip /></>}
                   {isBehind(task, version) && <span className="is-warn"> · version {task.design.version}</span>}
                 </span>
               </button>

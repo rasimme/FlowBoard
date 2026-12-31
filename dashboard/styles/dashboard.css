@@ -2226,6 +2226,7 @@
         flex-direction: row !important;
         overflow-x: auto;
         scroll-snap-type: x mandatory;
+        scroll-padding-inline: 12px; /* its own padding, else the first column snaps past it */
         -webkit-overflow-scrolling: touch;
         gap: 10px;
         padding: 0 12px 16px;

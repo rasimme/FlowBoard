@@ -29,6 +29,7 @@
 .fbc-status.is-waits { color: var(--warn); }
 .fbc-status:is(.is-works, .is-done, .is-approved) { color: var(--text-strong); }
 .fbc-dot { box-sizing: border-box; flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.fbc-lock { flex: none; }
 .is-works > .fbc-dot { width: 10px; height: 10px; margin-inline: -1px; border: 1.5px solid var(--accent); background: var(--mark-active); }
 .is-done > .fbc-dot { background: var(--accent); }
 /* Green is only for this. */

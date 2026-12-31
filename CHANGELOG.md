@@ -4,6 +4,7 @@
 
 - **One color for what counts (D-006).** Main buttons, progress and the status of a task have the accent color everywhere; before, the parts of a design topic and the view beside a chat had blue, green and white ones of their own, and a bar on the board three.
   - **Status:** steps of the accent, and a form for each: an empty ring is open, one with a point in progress, half full in review, full done. So it can be told without colors, on the board, in the task panel, on design topics and beside a chat.
+  - **Blocked** has the lock and the word in the subtasks of the task panel, in the tasks of a design topic and beside a chat as well, not only on the board.
   - **Letters on the accent** are black or white, whichever can be read, and black on our red. With white on red, buttons were hard to read.
   - **Green** says only that a design topic is approved. Low priority, successful messages, the signs of files and GitHub widgets are quiet. Warnings and errors keep their colors.
   - **Plan tasks** is grey while the topic waits for **Looks good**, and can be used all the same.
