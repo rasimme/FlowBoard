@@ -305,9 +305,12 @@ async function run({ api, page, restart }, base) {
       await d.fits();
     });
   }
-  await step('what is built and nobody compares can be approved here after half an hour, and the sign counts it then', async () => {
-    const p = await w.project('left-alone');
-    for (const id of await p.plan()) await p.build(id);
+  for (const known of [true, false]) await step(`what is built and nobody compares can be approved here after half an hour, and the sign counts it then${known ? '' : ', also if no task knows its conversation'}`, async () => {
+    const p = await w.project(known ? 'left-alone' : 'left-unknown');
+    for (const id of await p.plan()) {
+      if (known) await p.build(id);
+      else for (const what of ['claim', 'complete']) await p.act(id, what, {});
+    }
     const { identifier } = await page.evaluateOnNewDocument(() => {
       const real = Date.now;
       window.ahead = 0;
@@ -315,7 +318,7 @@ async function run({ api, page, restart }, base) {
     });
     try {
       await d.open(p.session);
-      await d.front('topic');
+      await d.front(known ? 'topic' : 'quiet');
       await d.sign('FlowBoard');
       // Half an hour later, when somebody looks at it again.
       await d.host(() => { window.hostBeside.present(false); window.ahead = 31 * 60000; window.hostBeside.present(true); });

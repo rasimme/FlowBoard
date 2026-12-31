@@ -81,6 +81,14 @@ await check('topics nobody compares do not hide the task somebody works on; what
   assert.deepEqual([asked.kind, ids(asked.items)], ['waiting', ['D-004 question:q', 'D-001 approval']])
   assert.deepEqual([frontOf(view(), { topics: old }, NOW).kind, ids(frontOf(view({ topic: 'D-002' }), { topics: old }, NOW).items)], ['quiet', ['D-002 approval']], 'without a task only that of the conversation')
 })
+await check('a topic nobody compares waits here as well if the conversation of its task in review is not known', () => {
+  const unknown = (id, status = 'review') => ({ unassigned: [task('T-1-1', { status, ...about(id) })] })
+  const front = (over, minutes = 31) => frontOf(view(over), { topics: [builtAgo('D-001', minutes), builtAgo('D-002', 5000)] }, NOW)
+  assert.deepEqual([ids(front(unknown('D-001')).items), signOf(front(unknown('D-001'))).text], [['D-001 approval'], 'FlowBoard · 1 waiting'])
+  assert.equal(front(unknown('D-001'), 29).kind, 'quiet')
+  assert.equal(front({ ...unknown('D-001'), tasks: [task('T-7')] }).task?.id, 'T-7', 'it does not hide the work that goes on')
+  assert.equal(front({ tasks: [], unassigned: [] }).kind, 'quiet', 'the tasks of old topics are through')
+})
 await check('a task that is stuck until somebody decides counts in the sign while it is in front', () => {
   const stuck = (over, more = {}) => signOf(frontOf(view({ tasks: [task('T-1', over)], ...more }), { topics: [] }, NOW)).text
   const blocked = waitingFor => ({ workState: 'blocked', workStateDetails: { waitingFor } })

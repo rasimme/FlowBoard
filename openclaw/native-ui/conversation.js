@@ -42,18 +42,20 @@ function tasksToApprove({ tasks = [], unassigned = [], families = [] }, topics) 
  * All that waits for the user in this conversation and its project, in this order: what is about
  * the topics and tasks of the conversation, then the rest of the project. Within both it is the
  * order of the overview: questions, deviations, assumptions, topics to approve. A topic nobody
- * compares at the time `now` is the last of all, and only one of the conversation is here: those
- * of the rest of the project wait on the overview and in the tab "Design".
+ * compares at the time `now` is the last of all, and only one of the conversation is here, or one
+ * with a task in review whose conversation nobody knows, which would wait unseen: the others of
+ * the project wait on the overview and in the tab "Design".
  */
 export function waitingHere(view, design, now) {
   const own = ownTopics(view);
   const points = waitingOn(design, now);
-  const of = (isOwn, isLate) => points.filter(({ topic, late = false }) => own.has(topic) === isOwn && late === isLate);
+  const of = isOwn => points.filter(({ topic, late }) => !late && own.has(topic) === isOwn);
+  const unplaced = new Set((view?.unassigned || []).filter(({ status }) => status === 'review').map(task => task.design?.topic));
   return [
-    ...of(true, false),
+    ...of(true),
     ...tasksToApprove(view || {}, design?.topics || []),
-    ...of(false, false),
-    ...of(true, true),
+    ...of(false),
+    ...points.filter(({ topic, late }) => late && (own.has(topic) || unplaced.has(topic))),
   ];
 }
 
